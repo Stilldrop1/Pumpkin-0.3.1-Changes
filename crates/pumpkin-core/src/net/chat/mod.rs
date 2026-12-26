@@ -351,6 +351,19 @@ impl OutgoingChatMessage {
                     SText::new(content.clone().get_text(), sender_name.clone().get_text());
                 player.try_enqueue_packet_editioned(&je_packet, &be_packet);
             }
+            // Java takes signed messages only from players in its tab list.
+            Self::Player { message } if !player.can_see(&message.sender()) => {
+                Self::Disguised {
+                    content: message.decorated_content(),
+                }
+                .send_to_player(
+                    player,
+                    filtered,
+                    chat_type,
+                    sender_name,
+                    target_name,
+                );
+            }
             Self::Player { message } => {
                 let message = message.filter_by_bool(filtered);
                 if message.is_fully_filtered() {

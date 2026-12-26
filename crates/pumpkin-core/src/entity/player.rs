@@ -5,6 +5,7 @@ pub mod client_push;
 mod shoulders;
 pub mod simulated_player;
 pub mod statistics;
+pub(crate) mod visibility;
 
 pub use client_move::{ClientMove, ClientMoveOutcome};
 
@@ -845,7 +846,8 @@ pub struct Player {
     pub custom_scoreboard: std::sync::Mutex<Option<CustomScoreboard>>,
     pub compass_target: AtomicCell<Option<pumpkin_util::math::position::BlockPos>>,
     pub respawn_location: AtomicCell<Option<pumpkin_util::math::position::BlockPos>>,
-    pub hidden_players: Mutex<std::collections::HashSet<uuid::Uuid>>,
+    /// Entities that plugins hid from this player.
+    pub(crate) hidden_entities: ArcSwap<visibility::HiddenEntities>,
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
     pending_kills: tokio::sync::RwLock<PendingKills>,
     disconnecting_simulated: AtomicBool,
@@ -1206,7 +1208,7 @@ impl Player {
             custom_scoreboard: std::sync::Mutex::new(None),
             compass_target: AtomicCell::new(None),
             respawn_location: AtomicCell::new(None),
-            hidden_players: Mutex::new(std::collections::HashSet::new()),
+            hidden_entities: ArcSwap::default(),
             fishing_bobber: AtomicI32::new(-1),
             bedrock_skin: ArcSwap::new(Arc::new(bedrock_skin)),
             seen_credits: AtomicBool::new(false),
@@ -5435,32 +5437,6 @@ impl Player {
 
     pub fn get_respawn_location(&self) -> Option<pumpkin_util::math::position::BlockPos> {
         self.respawn_location.load()
-    }
-
-    pub fn hide_player(&self, other_id: uuid::Uuid) {
-        self.hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(other_id);
-    }
-
-    pub fn show_player(&self, other_id: uuid::Uuid) {
-        self.hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&other_id);
-    }
-
-    pub fn can_see(&self, other_id: &uuid::Uuid) -> bool {
-        !self
-            .hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(other_id)
-    }
-
-    pub fn can_see_player(&self, other_id: &uuid::Uuid) -> bool {
-        self.can_see(other_id)
     }
 
     // --- Experience & Leveling API ---

@@ -3024,7 +3024,9 @@ impl World {
 
         let players = server.player_list();
         for existing in players.iter().filter(|p| {
-            p.gameprofile.id != gameprofile.id && p.tab_list_listed.load(Ordering::Relaxed)
+            p.gameprofile.id != gameprofile.id
+                && p.tab_list_listed.load(Ordering::Relaxed)
+                && player.can_see(&p.gameprofile.id)
         }) {
             Self::enqueue_bedrock_player_list_entry(
                 server,
@@ -3167,7 +3169,9 @@ impl World {
         self.broadcast_new_player(player, None);
 
         let mut players = server.player_list();
-        players.retain(|p| p.gameprofile.id != player.gameprofile.id);
+        players.retain(|p| {
+            p.gameprofile.id != player.gameprofile.id && player.can_see(&p.gameprofile.id)
+        });
         Self::enqueue_java_player_list_snapshot(
             server,
             client,
@@ -4158,7 +4162,9 @@ impl World {
         let java = CPlayerInfoUpdate::new(Self::TAB_LIST_ADD_FLAGS, &entry);
         if let Some(server) = self.server.upgrade() {
             let players = server.player_list();
-            let recipients = players.iter().filter(|p| Some(p.gameprofile.id) != except);
+            let recipients = players
+                .iter()
+                .filter(|p| Some(p.gameprofile.id) != except && p.can_see(&profile.id));
             Self::broadcast_java_players(&java, recipients.clone());
             Self::send_bedrock_tab_list_visibility(&server, player, recipients);
         } else {
@@ -4193,7 +4199,10 @@ impl World {
         recipients: impl Iterator<Item = &'a Arc<Player>>,
     ) {
         let packet = player.bedrock_tab_list_update();
-        for client in recipients.filter_map(|recipient| recipient.client.bedrock()) {
+        for client in recipients
+            .filter(|recipient| recipient.can_see(&player.gameprofile.id))
+            .filter_map(|recipient| recipient.client.bedrock())
+        {
             Self::enqueue_bedrock_player_list_entry(server, client, player, &packet);
         }
     }
@@ -4306,6 +4315,29 @@ impl World {
             self.update_sleeping_player_list();
         }
         removed_player
+    }
+
+    /// Puts `player` in the tab list of one recipient.
+    pub(crate) fn send_player_list_entry(
+        server: &Server,
+        recipient: &Player,
+        player: &Arc<Player>,
+    ) {
+        match recipient.client.as_ref() {
+            ClientPlatform::Java(client) => Self::enqueue_java_player_list_snapshot(
+                server,
+                client,
+                std::slice::from_ref(player),
+                server.basic_config.allow_chat_reports,
+            ),
+            ClientPlatform::Bedrock(client) => Self::enqueue_bedrock_player_list_entry(
+                server,
+                client,
+                player,
+                &player.bedrock_tab_list_update(),
+            ),
+            ClientPlatform::SimulatedPlayer(_) => {}
+        }
     }
 
     fn enqueue_java_player_list_snapshot(

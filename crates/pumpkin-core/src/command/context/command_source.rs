@@ -2,6 +2,7 @@ use crate::command::CommandSender;
 use crate::command::argument_types::entity_anchor::{EntityAnchor, EntityAnchorExt};
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::entity::player::visibility::HiddenEntities;
 use crate::server::Server;
 use crate::world::World;
 use pumpkin_command::errors::command_syntax_error::CommandSyntaxError;
@@ -62,6 +63,15 @@ pub struct CommandSource {
 }
 
 impl CommandSource {
+    /// Entities that plugins hid from the player who runs the command.
+    pub(crate) fn hidden_entities(&self) -> Arc<HiddenEntities> {
+        self.entity
+            .as_ref()
+            .and_then(|entity| entity.get_player())
+            .map(|player| player.hidden_entities.load_full())
+            .unwrap_or_default()
+    }
+
     /// Creates a dummy [`CommandSource`], great for unit testing.
     ///
     /// # Note

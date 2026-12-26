@@ -428,6 +428,7 @@ impl PluginManager {
         // Last sweep: the plugin's own tasks can't register past it
         context.seal();
         context.unregister_commands();
+        context.show_hidden_entities();
         context.unregister_permissions();
         context.unregister_worldgen_overlays();
         self.pin_owner(&context, owner.as_deref());

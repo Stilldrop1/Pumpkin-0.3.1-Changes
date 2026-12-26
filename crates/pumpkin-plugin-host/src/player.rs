@@ -2701,22 +2701,58 @@ impl Player {
         self.0.config.load().view_distance.get()
     }
 
-    /// Hides another player from this player's view (vanish).
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "The v0.2 WIT signature takes an owned player handle"
-    )]
-    pub fn hide_player(&self, other: Self) {
-        self.0.hide_player(other.0.gameprofile.id);
+    /// Hides another player from this player, also in the tab list and in commands.
+    /// The other player stays hidden until every plugin that hid them shows them again.
+    #[api(blocking)]
+    pub fn hide_player(&self, ctx: &HostContext<'_>, other: Self) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        let other: Entity = other.0;
+        self.0.hide_entity(source, &other);
+        Ok(())
     }
 
-    /// Shows a previously hidden player to this player.
+    /// Shows a player again that this plugin hid from this player.
+    #[api(blocking)]
+    pub fn show_player(&self, ctx: &HostContext<'_>, other: Self) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        let other: Entity = other.0;
+        self.0.show_entity(source, &other);
+        Ok(())
+    }
+
+    /// Hides an entity from this player until every plugin that hid it shows it again.
+    #[api(blocking, since = "0.2.1")]
     #[expect(
         clippy::needless_pass_by_value,
-        reason = "The v0.2 WIT signature takes an owned player handle"
+        reason = "The v0.2 WIT signature takes an owned entity handle"
     )]
-    pub fn show_player(&self, other: Self) {
-        self.0.show_player(other.0.gameprofile.id);
+    pub fn hide_entity(&self, ctx: &HostContext<'_>, other: Entity) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        self.0.hide_entity(source, &other);
+        Ok(())
+    }
+
+    /// Shows an entity again that this plugin hid from this player.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned entity handle"
+    )]
+    pub fn show_entity(&self, ctx: &HostContext<'_>, other: Entity) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        self.0.show_entity(source, &other);
+        Ok(())
+    }
+
+    /// Checks whether no plugin hides an entity from this player.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned entity handle"
+    )]
+    pub fn can_see_entity(&self, other: Entity) -> bool {
+        self.0.can_see(&other.get_entity().entity_uuid)
     }
 
     /// Checks if this player can see another specified player.

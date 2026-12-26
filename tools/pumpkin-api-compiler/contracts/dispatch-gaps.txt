@@ -27,11 +27,9 @@ MapInitializeEvent
 PigZapEvent
 PlayerArmorStandManipulateEvent
 PlayerExpCooldownChangeEvent
-PlayerHideEntityEvent
 PlayerNameEntityEvent
 PlayerPortalEvent
 PlayerPreLoginEvent
-PlayerShowEntityEvent
 SculkBloomEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent

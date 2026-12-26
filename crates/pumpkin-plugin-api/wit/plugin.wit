@@ -14882,10 +14882,20 @@ interface player {
         get-last-death-location: func() -> option<tuple<string, block-pos>>;
         /// Returns the view distance reported by the player's client settings.
         get-client-view-distance: func() -> u8;
-        /// Hides another player from this player's view (vanish).
-        hide-player: func(other: player);
-        /// Shows a previously hidden player to this player.
-        show-player: func(other: player);
+        /// Hides another player from this player, also in the tab list and in commands.
+        /// The other player stays hidden until every plugin that hid them shows them again.
+        hide-player: async func(other: player);
+        /// Shows a player again that this plugin hid from this player.
+        show-player: async func(other: player);
+        /// Hides an entity from this player until every plugin that hid it shows it again.
+        @since(version = 0.2.1)
+        hide-entity: async func(other: entity);
+        /// Shows an entity again that this plugin hid from this player.
+        @since(version = 0.2.1)
+        show-entity: async func(other: entity);
+        /// Checks whether no plugin hides an entity from this player.
+        @since(version = 0.2.1)
+        can-see-entity: func(other: entity) -> bool;
         /// Checks if this player can see another specified player.
         can-see: func(other: player) -> bool;
         /// Checks if this player can see another specified player.
