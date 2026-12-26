@@ -2,7 +2,8 @@
 //!
 //! They get the numbers after vanilla's, once, before a world is opened. Items are saved by name.
 use crate::data_component::DataComponent;
-use crate::data_component_impl::{DataComponentImpl, ItemNameImpl, read_data};
+use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
+use crate::enchantment::Enchantment;
 use crate::item::Item;
 use pumpkin_nbt::compound::NbtCompound;
 use std::collections::HashSet;
@@ -15,8 +16,24 @@ pub struct Declaration {
     pub like: &'static Item,
     /// Written as in a saved item. `!name` takes one away.
     pub components: NbtCompound,
+    pub rules: Rules,
     /// Its mod is gone. It is only kept, and clients see the example.
     pub retired: bool,
+}
+
+/// What the game asks about a mod item.
+#[derive(Clone, Default)]
+pub struct Rules {
+    /// How much more than usual mending repairs.
+    pub mending: Option<f32>,
+    /// Two damaged ones can not be crafted into one.
+    pub no_combining: bool,
+    /// Grindstones do not take it.
+    pub no_grindstone: bool,
+    /// Every stack has at least these levels, without showing them.
+    pub enchantments: Vec<(&'static Enchantment, i32)>,
+    /// Added to the levels of a stack that has them.
+    pub enchantment_bonus: Vec<(&'static Enchantment, i32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +52,7 @@ struct Table {
     /// What each item is like, for clients that can not have mods.
     examples: Vec<&'static Item>,
     retired: Vec<bool>,
+    rules: Vec<Rules>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -54,6 +72,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         items: Vec::new(),
         examples: Vec::new(),
         retired: Vec::new(),
+        rules: Vec::new(),
     };
     for declared in declarations {
         let name = declared.name.clone();
@@ -69,6 +88,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         let id = u16::try_from(id).ok().filter(|id| *id != u16::MAX);
         table.examples.push(declared.like);
         table.retired.push(declared.retired);
+        table.rules.push(declared.rules.clone());
         table.items.push(Item {
             id: id.ok_or(Refusal::TooMany)?,
             components: components(&declared)?,
@@ -121,6 +141,36 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
         .then(|| all().iter().find(|item| item.registry_key == name))?
 }
 
+/// Nothing if this is not a mod item.
+#[must_use]
+pub fn rules(item: &Item) -> Option<&'static Rules> {
+    let index = usize::from(item.id.checked_sub(Item::COUNT)?);
+    TABLE.get()?.rules.get(index)
+}
+
+impl Rules {
+    pub(crate) fn enchantments_of(&self, own: Option<&EnchantmentsImpl>) -> EnchantmentsImpl {
+        let mut levels = own.map_or_else(Vec::new, |own| own.enchantment.to_vec());
+        for (enchantment, least) in &self.enchantments {
+            let known = levels.iter_mut().find(|(other, _)| other == enchantment);
+            match known {
+                Some((_, level)) => *level = (*level).max(*least),
+                None => levels.push((enchantment, *least)),
+            }
+        }
+        for (enchantment, more) in &self.enchantment_bonus {
+            for (other, level) in &mut levels {
+                if other == enchantment {
+                    *level += more;
+                }
+            }
+        }
+        EnchantmentsImpl {
+            enchantment: levels.into(),
+        }
+    }
+}
+
 /// The vanilla item that a mod item is like.
 #[must_use]
 pub fn example(id: u16) -> Option<&'static Item> {
@@ -165,6 +215,11 @@ mod tests {
             name: name.into(),
             like: &Item::STICK,
             components,
+            rules: Rules {
+                enchantments: vec![(&Enchantment::EFFICIENCY, 2)],
+                enchantment_bonus: vec![(&Enchantment::EFFICIENCY, 1)],
+                ..Rules::default()
+            },
             retired: name == "tools:other",
         }
     }
@@ -213,6 +268,13 @@ mod tests {
         assert_eq!(saved.get_string("id"), Some("tools:wrench"));
         let read = ItemStack::read_item_stack(&saved).unwrap();
         assert!(read.are_equal(&stack));
+
+        let level = |stack: &ItemStack| stack.get_enchantment_level(&Enchantment::EFFICIENCY);
+        assert_eq!((level(&stack), stack.has_enchantments()), (3, false));
+        let mut better = stack.clone();
+        better.add_enchantment(&Enchantment::EFFICIENCY, 4);
+        assert_eq!(level(&better), 5);
+        assert_eq!(level(&ItemStack::new(1, &Item::STICK)), 0);
 
         let named = stack.get_data_component::<ItemNameImpl>().unwrap();
         assert_eq!(named.name, "item.tools.wrench");

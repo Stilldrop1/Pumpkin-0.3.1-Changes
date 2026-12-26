@@ -5,7 +5,7 @@ use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::mods::hooks::BlockHook;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
-use pumpkin_data::{Block, Flammable, Property, mod_blocks, mod_items};
+use pumpkin_data::{Block, Enchantment, Flammable, Property, mod_blocks, mod_items};
 use pumpkin_mod_loader::declarations::ContentKind;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -84,6 +84,22 @@ struct ItemForm {
     /// Written as in the give command, such as `{max_stack_size:16}`.
     #[serde(default)]
     components: String,
+    mending: Option<f32>,
+    /// Whether two damaged ones can be crafted into one.
+    #[serde(default = "yes")]
+    combine: bool,
+    #[serde(default = "yes")]
+    grindstone: bool,
+    /// Levels that every stack has, without showing them.
+    #[serde(default)]
+    enchantments: BTreeMap<String, i32>,
+    /// Added to the levels of a stack that has them.
+    #[serde(default)]
+    enchantment_bonus: BTreeMap<String, i32>,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// What mods declared so far.
@@ -118,14 +134,20 @@ impl Content {
             let mut block =
                 block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
             if !form.no_item {
-                let like = Item::from_id(block.like.item_id);
+                // The mod can declare the item itself, under the same name.
+                let own = items.iter().position(|item| item.name == name);
+                let number = own.map_or(number, |own| usize::from(Item::COUNT) + own);
                 block.item_id = u16::try_from(number).map_err(|_| "there are too many items")?;
-                items.push(mod_items::Declaration {
-                    name: name.clone(),
-                    like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
-                    components: NbtCompound::new(),
-                    retired: false,
-                });
+                if own.is_none() {
+                    let like = Item::from_id(block.like.item_id);
+                    items.push(mod_items::Declaration {
+                        name: name.clone(),
+                        like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
+                        components: NbtCompound::new(),
+                        rules: mod_items::Rules::default(),
+                        retired: false,
+                    });
+                }
             }
             properties.insert(name, known_properties(&block));
             blocks.push(block);
@@ -161,6 +183,7 @@ impl Content {
                 name,
                 like: &Item::PAPER,
                 components: NbtCompound::new(),
+                rules: mod_items::Rules::default(),
                 retired: true,
             });
         }
@@ -192,10 +215,26 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         let read = read.and_then(|components| components.extract_compound().cloned());
         read.ok_or("the components can not be read")?
     };
+    let levels = |levels: &BTreeMap<String, i32>| {
+        let levels = levels.iter().map(|(name, level)| {
+            let found = Enchantment::from_name(name);
+            let found = found.ok_or_else(|| format!("there is no enchantment {name}"))?;
+            Ok((found, *level))
+        });
+        levels.collect::<Result<Vec<_>, String>>()
+    };
+    let rules = mod_items::Rules {
+        mending: form.mending,
+        no_combining: !form.combine,
+        no_grindstone: !form.grindstone,
+        enchantments: levels(&form.enchantments)?,
+        enchantment_bonus: levels(&form.enchantment_bonus)?,
+    };
     Ok(mod_items::Declaration {
         name: name.to_owned(),
         like: like.ok_or_else(|| format!("there is no item {}", form.like))?,
         components,
+        rules,
         retired: false,
     })
 }
@@ -375,10 +414,11 @@ mod tests {
             ]
         }"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
-        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}"}"#;
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "grindstone": false,
+            "enchantments": {"minecraft:efficiency": 2}}"#;
         let content = content(
             &[("kit:lamp", lamp), ("kit:stairs", stairs)],
-            &[("kit:wrench", wrench)],
+            &[("kit:wrench", wrench), ("kit:lamp", r#"{"like": "torch"}"#)],
         )
         .unwrap();
         content.publish(world.path()).unwrap();
@@ -393,7 +433,11 @@ mod tests {
         let item = Item::from_registry_key("kit:lamp").unwrap();
         assert_eq!(lamp.item_id, item.id);
         assert_eq!(Block::from_item_id(item.id), Some(lamp));
-        assert!(Item::from_registry_key("kit:wrench").is_some());
+        assert_eq!(mod_items::example(item.id), Some(&Item::TORCH));
+        let wrench = Item::from_registry_key("kit:wrench").unwrap();
+        let rules = mod_items::rules(wrench).unwrap();
+        assert!(rules.no_grindstone && !rules.no_combining);
+        assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 
         let stairs = Block::from_name("kit:stairs").unwrap();
         assert_eq!(stairs.states.len(), Block::OAK_STAIRS.states.len());
