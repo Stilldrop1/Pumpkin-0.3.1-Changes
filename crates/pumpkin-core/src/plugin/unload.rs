@@ -406,6 +406,7 @@ impl PluginManager {
         context.unregister_commands();
         context.unregister_permissions();
         context.unregister_worldgen_overlays();
+        context.release_chunks();
 
         if let Some(instance) = &instance {
             let mut unloading = UNLOADING_PLUGINS.try_with(Clone::clone).unwrap_or_default();
@@ -430,6 +431,7 @@ impl PluginManager {
         context.unregister_commands();
         context.unregister_permissions();
         context.unregister_worldgen_overlays();
+        context.release_chunks();
         self.pin_owner(&context, owner.as_deref());
 
         // The loader keeps the library, so the record stays as an inactive copy until restart

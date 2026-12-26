@@ -10,10 +10,10 @@ use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
-use crate::plugin::PluginManager;
 use crate::plugin::loader::PluginLoader;
 use crate::plugin::player::player_login::PlayerLoginEvent;
 use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
+use crate::plugin::{PluginManager, PluginStatus};
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
 use crate::world::custom_bossbar::CustomBossbars;
@@ -1087,6 +1087,19 @@ impl Server {
                     java_client.try_enqueue_packet(data);
                 }
             }
+        }
+    }
+
+    /// Releases the chunks held by plugins that are gone since the last start.
+    pub(crate) async fn release_missing_chunk_owners(&self) {
+        let plugins = self.plugin_manager.plugin_entries().await;
+        for world in self.worlds.load().iter() {
+            world.retain_chunk_owners(|owner| {
+                plugins.iter().any(|plugin| {
+                    matches!(plugin.status, PluginStatus::Active | PluginStatus::Loading)
+                        && plugin.name() == owner
+                })
+            });
         }
     }
 

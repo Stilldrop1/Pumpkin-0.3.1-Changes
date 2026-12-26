@@ -482,6 +482,7 @@ impl PumpkinServer {
     pub async fn init_plugins(&self) -> std::time::Duration {
         if !self.server.advanced_config.plugins.enabled {
             info!("Plugin system is disabled in configuration.");
+            self.server.release_missing_chunk_owners().await;
             return std::time::Duration::ZERO;
         }
 
@@ -492,6 +493,8 @@ impl PumpkinServer {
                 std::time::Duration::ZERO
             }
         };
+
+        self.server.release_missing_chunk_owners().await;
 
         if self.server.advanced_config.plugins.hot_reload {
             if let Err(err) = self.server.plugin_manager.start_watcher(&self.server).await {

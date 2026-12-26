@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    LoggerOption,
+    LoggerOption, SHOULD_STOP,
     command::client_suggestions,
     entity::player::Player,
     net::ClientPlatform,
@@ -330,6 +330,17 @@ impl Context {
     pub(crate) fn unregister_permissions(&self) {
         self.permission_manager
             .unregister_namespace(&self.metadata.name);
+    }
+
+    /// Releases the chunks this plugin holds. They stay when the server stops, so they are held
+    /// again after a restart.
+    pub(crate) fn release_chunks(&self) {
+        if SHOULD_STOP.load(Ordering::Acquire) {
+            return;
+        }
+        for world in self.server.worlds.load().iter() {
+            world.retain_chunk_owners(|owner| owner != self.metadata.name);
+        }
     }
 
     /// Removes the worldgen overlays this plugin added to any world.
