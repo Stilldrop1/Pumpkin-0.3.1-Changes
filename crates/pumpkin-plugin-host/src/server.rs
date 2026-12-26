@@ -852,6 +852,13 @@ impl Server {
         self.0.broadcast_packet_all(&packet);
     }
 
+    /// Returns the chat format of the server config, with its placeholders.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_chat_format(&self) -> String {
+        self.0.advanced_config.chat.format.clone()
+    }
+
     /// Broadcasts a tab list header and footer to all players.
     #[expect(
         clippy::needless_pass_by_value,
