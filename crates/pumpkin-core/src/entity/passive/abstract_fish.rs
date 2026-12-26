@@ -296,6 +296,10 @@ macro_rules! fish_mob_hooks {
             );
         }
 
+        fn handles_own_air_supply(&self) -> bool {
+            true
+        }
+
         fn base_tick(&self) {
             $crate::entity::passive::abstract_fish::AbstractFish::fish_base_tick(self, self);
         }

@@ -2613,6 +2613,11 @@ pub trait Mob: EntityBase + Send + Sync {
 
     fn base_tick(&self) {}
 
+    /// Whether `base_tick` runs the air rules itself, like for mobs that dry out on land.
+    fn handles_own_air_supply(&self) -> bool {
+        false
+    }
+
     fn travel(&self, _caller: &dyn EntityBase) -> bool {
         false
     }

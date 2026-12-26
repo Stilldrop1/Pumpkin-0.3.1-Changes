@@ -5293,6 +5293,9 @@ impl EntityBase for LivingEntity {
         self.tick_last_hurt_by_mob();
         if let Some(mob) = caller.get_mob() {
             mob.tick_ambient_sound();
+            if !mob.handles_own_air_supply() {
+                self.tick_air_supply(mob);
+            }
             mob.base_tick();
         }
         let arrow_count = self.get_arrow_count();
