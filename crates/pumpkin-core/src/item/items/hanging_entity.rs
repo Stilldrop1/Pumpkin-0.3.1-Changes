@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::block::registry::BlockActionResult;
-use crate::entity::Entity;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::decoration::painting::PaintingEntity;
 use crate::entity::player::Player;
+use crate::entity::{Entity, EntityBase};
 use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::plugin::api::events::hanging::HangingPlaceEvent;
 use crate::server::Server;
 use pumpkin_data::data_component_impl::PaintingVariantImpl;
 use pumpkin_data::entity::EntityType;
@@ -32,6 +33,25 @@ impl ItemMetadata for HangingEntityItem {
         ]
         .into()
     }
+}
+
+/// Fires `HangingPlaceEvent`. Returns whether the entity is placed.
+fn may_place(
+    entity: Arc<dyn EntityBase>,
+    player: &Player,
+    block_pos: BlockPos,
+    block_face: BlockDirection,
+) -> bool {
+    let world = player.world();
+    let Some(server) = world.server.upgrade() else {
+        return true;
+    };
+    let player = world.get_player_by_id(player.entity_id());
+    let event = HangingPlaceEvent::new(entity, player, block_pos, block_face);
+    !server
+        .plugin_manager
+        .fire_blocking(&server, event)
+        .cancelled
 }
 
 impl ItemBehaviour for HangingEntityItem {
@@ -90,6 +110,9 @@ impl ItemBehaviour for HangingEntityItem {
                 painting.as_ref(),
                 Some(player),
             );
+            if !may_place(painting.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(
                 Sound::EntityPaintingPlace,
                 SoundCategory::Blocks,
@@ -137,6 +160,9 @@ impl ItemBehaviour for HangingEntityItem {
             }
             let sound = frame.get_place_sound();
             let frame_arc = Arc::new(frame);
+            if !may_place(frame_arc.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(sound, SoundCategory::Blocks, &frame_pos);
             world.emit_game_event(GameEvent::EntityPlace.name(), frame_pos);
             world.spawn_entity(frame_arc);
