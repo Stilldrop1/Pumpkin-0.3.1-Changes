@@ -1,20 +1,31 @@
 //! The running mods of a server, and what they listen to.
 use crate::declarations::{Declaration, DeclaredMod, Listener};
-use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod};
+use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Status};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, PoisonError};
 use thiserror::Error;
 
+/// Calls a function of another mod. The request is the name with its length, and then the data.
+const CALL_MOD: u32 = 32;
+#[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
+const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=CALL_MOD];
+
 const NOTICE: Phase = Phase {
     export: "on-event",
-    operations: &[],
+    operations: OPERATIONS,
     replies: false,
 };
 
 const QUESTION: Phase = Phase {
     export: "on-question",
-    operations: &[],
+    operations: OPERATIONS,
+    replies: true,
+};
+const FUNCTION: Phase = Phase {
+    export: "on-call",
+    operations: OPERATIONS,
     replies: true,
 };
 
@@ -53,11 +64,93 @@ struct Entry {
     hears_refused: bool,
 }
 
+struct Running {
+    mods: Vec<Mutex<RunningMod>>,
+    /// The mod of each function.
+    functions: BTreeMap<String, usize>,
+}
+
+/// What a mod can ask for during a call.
+struct Operations {
+    running: Arc<Running>,
+    /// The mod that asks.
+    slot: usize,
+    server: Arc<dyn HostOperations>,
+    /// The mods that failed while this one called them.
+    failed: Arc<Mutex<Vec<RunError>>>,
+}
+
+impl HostOperations for Operations {
+    fn limit(&self, id: u32) -> Option<u32> {
+        self.server.limit(id)
+    }
+
+    fn call(&self, operation: u32, request: &[u8], most: usize) -> Result<Vec<u8>, Status> {
+        if operation != CALL_MOD {
+            return self.server.call(operation, request, most);
+        }
+        let (length, rest) = request.split_first_chunk().ok_or(Status::Malformed)?;
+        let length = u32::from_be_bytes(*length) as usize;
+        let (name, _) = rest.split_at_checked(length).ok_or(Status::Malformed)?;
+        let name = std::str::from_utf8(name).map_err(|_| Status::Malformed)?;
+        let slot = *self
+            .running
+            .functions
+            .get(name)
+            .ok_or(Status::InvalidTarget)?;
+        // Calls only go to mods that loaded earlier, so two mods never wait for each other.
+        if slot >= self.slot {
+            return Err(Status::WrongScope);
+        }
+        let reply = self
+            .running
+            .call(slot, FUNCTION, request.to_vec(), &self.server, &self.failed);
+        match reply {
+            Some(Ok(reply)) => Ok(reply.unwrap_or_default()),
+            Some(Err(RunError::Denied { .. })) => Err(Status::Denied),
+            Some(Err(error)) => {
+                self.failed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(error);
+                Err(Status::InvalidTarget)
+            }
+            None => Err(Status::InvalidTarget),
+        }
+    }
+}
+
+impl Running {
+    /// Nothing if the mod was stopped earlier.
+    fn call(
+        self: &Arc<Self>,
+        slot: usize,
+        phase: Phase,
+        request: Vec<u8>,
+        server: &Arc<dyn HostOperations>,
+        failed: &Arc<Mutex<Vec<RunError>>>,
+    ) -> Option<Result<Option<Vec<u8>>, RunError>> {
+        let mut running = self.mods[slot]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if running.is_stopped() {
+            return None;
+        }
+        let operations = Arc::new(Operations {
+            running: self.clone(),
+            slot,
+            server: server.clone(),
+            failed: failed.clone(),
+        });
+        Some(running.call(phase, request, CallLimits::default(), operations))
+    }
+}
+
 /// The mods of a server. One mod handles one event at a time.
 pub struct ModHost {
     ids: Vec<String>,
     content: Vec<Declaration>,
-    mods: Vec<Mutex<RunningMod>>,
+    running: Arc<Running>,
     /// By event, in the order that they run in.
     listeners: BTreeMap<String, Vec<Entry>>,
 }
@@ -70,12 +163,20 @@ impl ModHost {
         let ids = mods.iter().map(|declared| declared.running.id().to_owned());
         let ids = ids.collect();
         let mut content = Vec::new();
+        let mut functions = BTreeMap::new();
         let mut running = Vec::with_capacity(mods.len());
         for (slot, declared) in mods.into_iter().enumerate() {
             for declaration in declared.declarations {
-                let Declaration::Listener(listener) = declaration else {
-                    content.push(declaration);
-                    continue;
+                let listener = match declaration {
+                    Declaration::Listener(listener) => listener,
+                    Declaration::Function { name } => {
+                        functions.insert(name, slot);
+                        continue;
+                    }
+                    other => {
+                        content.push(other);
+                        continue;
+                    }
                 };
                 if !events.contains(&listener.event.as_str()) {
                     return Err(ListenError::Unknown {
@@ -95,7 +196,10 @@ impl ModHost {
         Ok(Self {
             ids,
             content,
-            mods: running,
+            running: Arc::new(Running {
+                mods: running,
+                functions,
+            }),
             listeners,
         })
     }
@@ -127,7 +231,7 @@ impl ModHost {
     ) -> Vec<RunError> {
         let mut failed = Vec::new();
         for entry in self.listeners.get(event).into_iter().flatten() {
-            if let Some(Err(error)) = self.call(entry, NOTICE, data, operations) {
+            if let Some(Err(error)) = self.call(entry, NOTICE, data, operations, &mut failed) {
                 failed.push(error);
             }
         }
@@ -156,7 +260,7 @@ impl ModHost {
                 continue;
             }
             let question = [&[asked.answer as u8], asked.data.as_slice()].concat();
-            match self.call(entry, QUESTION, &question, operations) {
+            match self.call(entry, QUESTION, &question, operations, &mut asked.failed) {
                 None => {}
                 Some(Err(error)) => asked.failed.push(error),
                 Some(Ok(reply)) => match read_reply(reply.as_deref(), &valid) {
@@ -175,7 +279,7 @@ impl ModHost {
     }
 
     fn stop(&self, entry: &Entry) -> RunError {
-        let mut running = self.mods[entry.slot]
+        let mut running = self.running.mods[entry.slot]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         running.stop();
@@ -186,26 +290,26 @@ impl ModHost {
         }
     }
 
-    /// Nothing if the mod was stopped earlier.
+    /// Nothing if the mod was stopped earlier. Adds the other mods that failed to `failed`.
     fn call(
         &self,
         entry: &Entry,
         phase: Phase,
         data: &[u8],
         operations: &Arc<dyn HostOperations>,
+        failed: &mut Vec<RunError>,
     ) -> Option<Result<Option<Vec<u8>>, RunError>> {
-        let mut running = self.mods[entry.slot]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if running.is_stopped() {
-            return None;
-        }
         let name = entry.name.as_bytes();
         let mut request = Vec::with_capacity(4 + name.len() + data.len());
         request.extend((name.len() as u32).to_be_bytes());
         request.extend(name);
         request.extend(data);
-        Some(running.call(phase, request, CallLimits::default(), operations.clone()))
+        let others = Arc::default();
+        let reply = self
+            .running
+            .call(entry.slot, phase, request, operations, &others);
+        failed.append(&mut others.lock().unwrap_or_else(PoisonError::into_inner));
+        reply
     }
 }
 
@@ -273,7 +377,7 @@ fn order(mut listeners: Vec<(usize, Listener)>) -> Result<Vec<Entry>, ListenErro
 #[cfg(test)]
 mod tests {
     use super::{Answer, ListenError, ModHost, order};
-    use crate::declarations::{DeclaredMod, LISTENER, Listener, declare};
+    use crate::declarations::{DeclaredMod, FUNCTION, LISTENER, Listener, declare};
     use crate::runtime::{HostOperations, RunLimits, Runtime};
     use crate::test_guest::{guest, text};
     use std::sync::Arc;
@@ -378,5 +482,46 @@ mod tests {
         assert_eq!(ask(&[&[1], &[2], &[1, 9]]), (Answer::No, 7, 0));
         // An unknown answer and data of the wrong size are not used.
         assert_eq!(ask(&[&[3], &[1, 9, 9], &[1, 8]]), (Answer::Yes, 8, 2));
+    }
+
+    #[test]
+    fn a_mod_calls_a_function_of_another() {
+        let runtime = Runtime::new(RunLimits::default()).unwrap();
+        // Answers "yes" with the data 5, for a call and a question alike.
+        let answer = "(drop (call $begin_reply (i32.const 2)))
+            (drop (call $push_reply (i64.const 0x0105000000000000) (i64.const 0) (i64.const 0) (i64.const 0)))
+            (return (call $end_reply))";
+        let function = |name: &str| (FUNCTION, text(name));
+        let start = |id: &str, name: &str, code: &str| {
+            let code = guest(&[function(name)], code);
+            declare(runtime.start_component(id, &code).unwrap()).unwrap()
+        };
+        // Calls "wires:on" and answers with what comes back.
+        let caller = "(drop (call $begin (i32.const 32) (i32.const 12)))
+            (drop (call $push (i64.const 0x0000000877697265) (i64.const 0x733a6f6e00000000) (i64.const 0) (i64.const 0)))
+            (if (call $end) (then (return (i32.const 1))))
+            (drop (call $begin_reply (i32.const 2)))
+            (drop (call $push_reply (call $response (i32.const 0)) (i64.const 0) (i64.const 0) (i64.const 0)))
+            (return (call $end_reply))";
+        let ask = |mods| {
+            let host = ModHost::new(mods, &[JOIN]).unwrap();
+            let operations: Arc<dyn HostOperations> = Arc::new(());
+            let asked = host.ask(JOIN, vec![7], |_| true, &operations);
+            let failed: Vec<_> = asked.failed.iter().map(ToString::to_string).collect();
+            (asked.data[0], failed)
+        };
+        let lamps = || started(&runtime, "lamps", caller);
+        let found = ask(vec![start("wires", "wires:on", answer), lamps()]);
+        assert_eq!(found, (5, vec![]));
+
+        // Nobody offers it, or the mod loads later. The caller is told and can go on.
+        let refused = (7, vec!["lamps refused on-question".to_owned()]);
+        assert_eq!(ask(vec![lamps()]), refused);
+        let later = ask(vec![lamps(), start("wires", "wires:on", answer)]);
+        assert_eq!(later, refused);
+
+        let (data, failed) = ask(vec![start("wires", "wires:on", "unreachable"), lamps()]);
+        assert_eq!((data, failed.len()), (7, 2));
+        assert!(failed[0].starts_with("wires was stopped in on-call"));
     }
 }
