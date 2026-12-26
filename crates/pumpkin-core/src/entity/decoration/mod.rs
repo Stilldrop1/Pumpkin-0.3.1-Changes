@@ -23,6 +23,7 @@ use crate::world::World;
 use crate::world::game_event::GameEventContext;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
+use pumpkin_data::item_stack::ItemStack;
 use std::sync::{Arc, OnceLock};
 
 pub(crate) struct LastDamage {
@@ -209,6 +210,13 @@ pub fn hanging_block(
     height: u32,
 ) -> BlockPos {
     BlockPos::floored_v(position - hanging_offset(facing, width, height))
+}
+
+/// Vanilla `HangingEntity.spawnAtLocation`: the item appears a little in front of the wall.
+fn drop_in_front(entity: &super::Entity, stack: ItemStack, facing: BlockDirection, y: f64) {
+    let offset = facing.to_offset();
+    let offset = Vector3::new(f64::from(offset.x) * 0.15, y, f64::from(offset.z) * 0.15);
+    entity.spawn_at_location_with_offset(stack, offset);
 }
 
 #[cfg(test)]
@@ -635,6 +643,33 @@ mod tests {
                 act();
                 assert!(watch.take().is_empty(), "{way}: broken twice");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_frame_drops_in_front_of_its_wall() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{EntityBase, item_frame::ItemFrameEntity};
+        use pumpkin_data::{damage::DamageType, entity::EntityType};
+
+        let world = crate::test_support::TestWorld::new();
+        for (facing, offset) in [
+            (BlockDirection::South, Vector3::new(0.0, 0.0, 0.15)),
+            (BlockDirection::West, Vector3::new(-0.15, 0.0, 0.0)),
+            (BlockDirection::Up, Vector3::new(0.0, 0.0, 0.0)),
+            (BlockDirection::Down, Vector3::new(0.0, -0.25, 0.0)),
+        ] {
+            let pos = hanging_position(BlockPos::new(8, 65, 8), facing, 1, 1);
+            let entity = crate::entity::Entity::new(world.clone(), pos, &EntityType::ITEM_FRAME);
+            let frame = std::sync::Arc::new(ItemFrameEntity::new(entity));
+            frame.set_facing(facing);
+            assert!(world.add_entity_silent(frame.clone()));
+            frame.damage_with_context(frame.as_ref(), 1.0, DamageType::GENERIC, None, None, None);
+            let entities = world.entities.load();
+            let item = entities.first().ok_or("nothing dropped")?;
+            let dropped = item.get_entity().pos.load() - pos;
+            assert!((dropped - offset).length() < 1.0e-6, "{facing:?}");
+            world.entities.store(std::sync::Arc::new(Vec::new()));
         }
         Ok(())
     }

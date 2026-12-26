@@ -429,22 +429,25 @@ impl ItemFrameEntity {
             return;
         }
 
-        let y_item_offset = if self.get_facing() == BlockDirection::Down {
+        let facing = self.get_facing();
+        let y_item_offset = if facing == BlockDirection::Down {
             -0.25
         } else {
             0.0
         };
-        let offset = Vector3::new(0.0, y_item_offset, 0.0);
         if with_frame {
-            self.entity
-                .spawn_at_location_with_offset(self.get_frame_item_stack_with_data(), offset);
+            super::drop_in_front(
+                &self.entity,
+                self.get_frame_item_stack_with_data(),
+                facing,
+                y_item_offset,
+            );
         }
 
         if !item_stack.is_empty() {
             let drop_chance = self.item_drop_chance.load();
             if rand::random::<f32>() < drop_chance {
-                self.entity
-                    .spawn_at_location_with_offset(item_stack, offset);
+                super::drop_in_front(&self.entity, item_stack, facing, y_item_offset);
             }
         }
     }
