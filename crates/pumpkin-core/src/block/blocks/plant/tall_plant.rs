@@ -1,11 +1,12 @@
 use crate::block::{BonemealArgs, BrokenArgs, PlacedArgs};
+use crate::world::World;
 use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
 use pumpkin_data::BlockId;
 use pumpkin_data::BlockStateId;
 use pumpkin_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockFlags;
 
 use crate::block::{
@@ -82,17 +83,31 @@ impl BlockBehaviour for TallPlantBlock {
         Block::AIR.default_state.id
     }
 
-    fn placed(&self, args: PlacedArgs<'_>) {
-        let mut tall_plant_props = TallSeagrassLikeProperties::from_state_id(args.state_id);
-        if tall_plant_props.half != DoubleBlockHalf::Lower {
-            return;
+    fn second_part(
+        &self,
+        _world: &World,
+        block: &Block,
+        state_id: BlockStateId,
+        position: &BlockPos,
+    ) -> Option<(BlockPos, BlockStateId)> {
+        let mut upper = TallSeagrassLikeProperties::from_state_id(state_id);
+        if upper.half != DoubleBlockHalf::Lower {
+            return None;
         }
-        tall_plant_props.half = DoubleBlockHalf::Upper;
-        args.world.set_block_state(
-            &args.position.offset(BlockDirection::Up.to_offset()),
-            tall_plant_props.to_state_id(args.block),
-            BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
-        );
+        upper.half = DoubleBlockHalf::Upper;
+        Some((position.up(), upper.to_state_id(block)))
+    }
+
+    fn placed(&self, args: PlacedArgs<'_>) {
+        if let Some((position, state_id)) =
+            self.second_part(args.world, args.block, args.state_id, args.position)
+        {
+            args.world.set_block_state(
+                &position,
+                state_id,
+                BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+            );
+        }
     }
 
     fn broken(&self, args: BrokenArgs<'_>) {
