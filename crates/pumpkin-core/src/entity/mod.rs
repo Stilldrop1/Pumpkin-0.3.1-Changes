@@ -1,6 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::{
+    entity_combust_by_block::EntityCombustByBlockEvent,
+    entity_combust_by_entity::EntityCombustByEntityEvent,
     entity_portal_enter::EntityPortalEnterEvent, entity_remove::EntityRemoveEvent,
     entity_teleport::EntityTeleportEvent,
 };
@@ -745,7 +747,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         lightning: &lightning::LightningBoltEntity,
     ) {
         // Vanilla `Entity.thunderHit` hits entities with 5 damage and sets them on fire for 8 seconds.
-        self.set_on_fire_for(8.0);
+        self.set_on_fire_by_entity(8.0, lightning.get_entity());
         let cause = lightning.get_cause();
         self.damage_with_context(
             caller,
@@ -1263,6 +1265,39 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         // Exclude fire-immune entities (ex. certain items) from burn damage
         if !entity.is_fire_immune() {
             self.set_on_fire_for_ticks((seconds * 20.0).floor() as u32);
+        }
+    }
+
+    /// [`Self::set_on_fire_for`] by a block, which plugins can cancel or change.
+    fn set_on_fire_by_block(&self, seconds: f32, block: &dyn Fn() -> BlockPos) {
+        let entity = self.get_entity();
+        if entity.is_fire_immune() {
+            return;
+        }
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| EntityCombustByBlockEvent::new(entity.entity_id, block(), seconds));
+        match event {
+            Some(event) if event.cancelled => {}
+            Some(event) => self.set_on_fire_for(event.duration),
+            None => self.set_on_fire_for(seconds),
+        }
+    }
+
+    /// [`Self::set_on_fire_for`] by another entity, which plugins can cancel or change.
+    fn set_on_fire_by_entity(&self, seconds: f32, combuster: &Entity) {
+        let entity = self.get_entity();
+        if entity.is_fire_immune() {
+            return;
+        }
+        let event = entity.world.load().plugin_event(|| {
+            EntityCombustByEntityEvent::new(entity.entity_id, combuster.entity_id, seconds)
+        });
+        match event {
+            Some(event) if event.cancelled => {}
+            Some(event) => self.set_on_fire_for(event.duration),
+            None => self.set_on_fire_for(seconds),
         }
     }
 
@@ -8007,6 +8042,9 @@ fn interact_with_shears(
         None
     }
 }
+
+#[cfg(test)]
+mod combust_event_tests;
 
 #[cfg(test)]
 mod tests {
