@@ -7057,7 +7057,7 @@ impl World {
                 .to_save_data()
         };
         let snapshot = self.snapshot_dragon_fight(save_all_entities).await;
-        let functions = self.server_wide_save_data();
+        let server_wide = self.server_wide_save_data();
         let folder = self.level.level_folder.dim_folder.clone();
         let root_folder = self.level.level_folder.root_folder.clone();
         tokio::task::spawn_blocking(move || {
@@ -7071,26 +7071,40 @@ impl World {
                 )
                 .map_err(|err| format!("Failed to save dragon fight: {err}"))?;
             }
-            let functions = functions.map_or(Ok(()), |data| {
-                pumpkin_world::world_info::data_files::write_saved_data(
+            let mut result = raids;
+            for (name, data) in server_wide.into_iter().flatten() {
+                let saved = pumpkin_world::world_info::data_files::write_saved_data(
                     &root_folder,
-                    crate::server::scheduler::SAVE_FILE,
+                    name,
                     data,
                 )
-                .map_err(|err| format!("Failed to save scheduled functions: {err}"))
-            });
-            raids.and(functions)
+                .map_err(|err| format!("Failed to save {name}: {err}"));
+                result = result.and(saved);
+            }
+            result
         })
         .await
         .map_err(|err| format!("Dimension save task failed: {err}"))?
     }
 
-    /// The scheduled functions belong to the whole server and are saved with its overworld.
-    fn server_wide_save_data(&self) -> Option<NbtCompound> {
+    /// The scheduled functions and tasks belong to the whole server and are saved with its
+    /// overworld.
+    fn server_wide_save_data(&self) -> Option<[(&'static str, NbtCompound); 2]> {
         let server = self.server.upgrade()?;
         (self.dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name
             && Arc::ptr_eq(&self.level_info, &server.level_info))
-        .then(|| server.scheduled_functions.to_save_data())
+        .then(|| {
+            [
+                (
+                    crate::server::scheduler::SAVE_FILE,
+                    server.scheduled_functions.to_save_data(),
+                ),
+                (
+                    crate::server::saved_tasks::SAVE_FILE,
+                    server.saved_tasks.to_save_data(),
+                ),
+            ]
+        })
     }
 
     pub async fn save(&self) -> Result<(), String> {
