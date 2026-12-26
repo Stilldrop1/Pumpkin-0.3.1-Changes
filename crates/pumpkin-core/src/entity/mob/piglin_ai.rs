@@ -330,8 +330,12 @@ impl PiglinAi {
     }
 
     #[must_use]
-    pub fn is_food(item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_PIGLIN_FOOD)
+    pub fn is_food(piglin: &PiglinEntity, item_stack: &ItemStack) -> bool {
+        piglin
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:piglin_food")
     }
 
     #[must_use]
@@ -456,7 +460,7 @@ impl PiglinAi {
         if item_stack.item.id == Item::GOLD_NUGGET.id {
             return has_space;
         }
-        if Self::is_food(item_stack) {
+        if Self::is_food(piglin, item_stack) {
             let ate_recently = Self::has_memory(piglin, brain, types::ATE_RECENTLY.id());
             return !ate_recently && has_space;
         }
@@ -500,7 +504,7 @@ impl PiglinAi {
         let ate_recently = piglin
             .mob_entity
             .brain_has_memory_value(types::ATE_RECENTLY.id());
-        if Self::is_food(&taken) && !ate_recently {
+        if Self::is_food(piglin, &taken) && !ate_recently {
             Self::eat(piglin);
             return;
         }

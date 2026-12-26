@@ -7,7 +7,6 @@ use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::java::client::play::CEntityPositionSync;
 use pumpkin_util::GameMode;
@@ -321,11 +320,15 @@ fn is_tempt_item(mob: &dyn Mob, stack: &ItemStack) -> bool {
         return false;
     };
     if happy_ghast.is_wearing_body_armor() || happy_ghast.is_baby() {
-        stack.item.has_tag(&tag::Item::MINECRAFT_HAPPY_GHAST_FOOD)
+        mob.get_entity()
+            .world
+            .load()
+            .has_live_tag(stack.item, "minecraft:happy_ghast_food")
     } else {
-        stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_HAPPY_GHAST_TEMPT_ITEMS)
+        mob.get_entity()
+            .world
+            .load()
+            .has_live_tag(stack.item, "minecraft:happy_ghast_tempt_items")
     }
 }
 
@@ -346,9 +349,10 @@ impl AgeableMob for HappyGhastEntity {
 
 impl Animal for HappyGhastEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_HAPPY_GHAST_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:happy_ghast_food")
     }
 
     fn can_fall_in_love(&self) -> bool {

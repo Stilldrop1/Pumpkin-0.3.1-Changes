@@ -412,11 +412,15 @@ crate::impl_abstract_horse!(
 
 impl Animal for CamelEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(if self.is_husk() {
-            &tag::Item::MINECRAFT_CAMEL_HUSK_FOOD
+        let tag = if self.is_husk() {
+            "minecraft:camel_husk_food"
         } else {
-            &tag::Item::MINECRAFT_CAMEL_FOOD
-        })
+            "minecraft:camel_food"
+        };
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, tag)
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {
