@@ -4,7 +4,6 @@ EntityPortalExitEvent
 PlayerArmorStandManipulateEvent
 PlayerHideEntityEvent
 PlayerPortalEvent
-PlayerPreLoginEvent
 PlayerShowEntityEvent
 SculkBloomEvent
 VaultDisplayItemEvent
