@@ -7297,7 +7297,7 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    pub fn handle_killed(&self, death_msg: &TextComponent, keep_inventory: bool) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -7313,8 +7313,6 @@ impl Player {
             ResourceLocation::from(self.world().dimension.minecraft_name),
             BlockPos::floored_v(self.position()),
         ));
-
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
 
         if !keep_inventory {
             let (main_inv, equipment) = {
