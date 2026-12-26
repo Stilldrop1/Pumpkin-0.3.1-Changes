@@ -6161,6 +6161,8 @@ impl Player {
                 // TODO: a world change fires both `PlayerChangeWorldEvent` and
                 // `PlayerTeleportEvent`, so plugins see two events for one teleport.
                 player.send_teleport(position, event_yaw, event_pitch, cause);
+                // Vanilla `PlayerList.sendActivePlayerEffects`: the respawn packet clears them.
+                player.send_active_effects();
                 if cause == TeleportCause::EndPortal && current_world.dimension != Dimension::THE_END {
                     if let Some(client) = player.client.java() {
                         client.try_send_packet(&pumpkin_protocol::java::client::play::CWorldEvent::new(
