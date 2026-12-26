@@ -1332,7 +1332,11 @@ impl World {
         let mut groups: FxHashMap<Vector2<i32>, (bool, Vec<NbtCompound>)> = FxHashMap::default();
         for entity in entities {
             let base_entity = entity.get_entity();
-            if base_entity.is_removed() || is_saved_as_passenger(entity.as_ref()) {
+            if base_entity.is_removed()
+                || is_saved_as_passenger(entity.as_ref())
+                // An unloading chunk takes the vehicle with it, so it must be written here.
+                || (!unloading && is_saved_with_player(entity.as_ref()))
+            {
                 continue;
             }
             let mut nbt = NbtCompound::new();
@@ -3006,6 +3010,7 @@ impl World {
         // Vanilla `level.addNewPlayer`: in-range viewers get the spawn from the tracker.
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
+        player.world().spawn_saved_vehicle(&player);
 
         self.send_player_equipment(&player);
         player
@@ -3252,6 +3257,7 @@ impl World {
         // Vanilla `level.addNewPlayer`: in-range viewers get the spawn from the tracker.
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
+        player.world().spawn_saved_vehicle(player);
 
         // Broadcast metadata to Java players so they can correctly interact with the new player
         let skin_parts = player.config.load().skin_parts;
@@ -4674,6 +4680,61 @@ impl World {
         self.spawn_entity(entity)
     }
 
+    /// Vanilla `ServerPlayer.loadAndSpawnParentVehicle`. The player is seated once the entity
+    /// tracker shows them the vehicle.
+    pub(crate) fn spawn_saved_vehicle(self: &Arc<Self>, player: &Player) {
+        let Some(vehicle) = player.take_saved_vehicle() else {
+            return;
+        };
+        let Some(root) = load_entity_from_nbt(&vehicle, Vector3::default(), self) else {
+            return;
+        };
+        for entity in self_and_passengers(&root) {
+            match entity.get_mob() {
+                Some(mob) => mob.mob_init_data_tracker(),
+                None => entity.init_data_tracker(),
+            }
+            entity.clear_motion_on_chunk_load();
+            if !self.add_entity_silent(entity) {
+                // The vehicle is in the world already.
+                return;
+            }
+        }
+    }
+
+    /// Takes the vehicle of a leaving player out of the world, it is in their data now.
+    pub(crate) fn unload_vehicle_with_player(&self, root: &Arc<dyn EntityBase>) {
+        let leaving = self_and_passengers(root);
+        self.entities.rcu(|entities| {
+            let mut entities = (**entities).clone();
+            entities.retain(|entity| {
+                !leaving
+                    .iter()
+                    .any(|gone| gone.get_entity().entity_id == entity.get_entity().entity_id)
+            });
+            entities
+        });
+        for entity in leaving {
+            self.finish_unload(entity.as_ref(), RemovalReason::UnloadedWithPlayer);
+        }
+    }
+
+    fn finish_unload(&self, entity: &dyn EntityBase, reason: RemovalReason) {
+        let base = entity.get_entity();
+        if base
+            .removal_reason
+            .compare_exchange(None, Some(reason))
+            .is_ok()
+        {
+            base.removed.store(true, Ordering::Release);
+        }
+        self.entity_tracker.remove_entity(entity, self);
+        self.spawn_state.load().remove_entity(self, entity);
+        if let Some(mob) = entity.get_mob() {
+            mob.get_mob_entity().finish_removal(mob);
+        }
+    }
+
     pub fn add_entity_silent(&self, entity: Arc<dyn EntityBase>) -> bool {
         self.add_entity_with(entity, || true)
     }
@@ -4863,19 +4924,7 @@ impl World {
         drop(save_guard);
 
         for entity in entities_to_remove {
-            let base = entity.get_entity();
-            if base
-                .removal_reason
-                .compare_exchange(None, Some(RemovalReason::UnloadedToChunk))
-                .is_ok()
-            {
-                base.removed.store(true, Ordering::Release);
-            }
-            self.entity_tracker.remove_entity(entity.as_ref(), self);
-            self.spawn_state.load().remove_entity(self, entity.as_ref());
-            if let Some(mob) = entity.get_mob() {
-                mob.get_mob_entity().finish_removal(mob);
-            }
+            self.finish_unload(entity.as_ref(), RemovalReason::UnloadedToChunk);
         }
 
         for chunk_pos in &chunks_set {
@@ -7466,6 +7515,21 @@ fn saving_vehicle(entity: &dyn EntityBase) -> Option<Arc<dyn EntityBase>> {
 
 fn is_saved_as_passenger(entity: &dyn EntityBase) -> bool {
     saving_vehicle(entity).is_some()
+}
+
+/// Vanilla keeps the vehicle of a single player in that player's data, not in the chunk.
+fn is_saved_with_player(entity: &dyn EntityBase) -> bool {
+    let base = entity.get_entity();
+    let passengers = base
+        .passengers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    base.has_exactly_one_player_passenger()
+        && passengers
+            .iter()
+            .flat_map(self_and_passengers)
+            .any(|passenger| passenger.get_player().is_some_and(Player::saves_vehicle))
 }
 
 fn saved_chunk_pos(entity: &dyn EntityBase) -> Vector2<i32> {

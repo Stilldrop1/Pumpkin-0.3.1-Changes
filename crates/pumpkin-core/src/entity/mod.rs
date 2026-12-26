@@ -7194,6 +7194,26 @@ impl Entity {
         }
     }
 
+    fn count_player_passengers(&self) -> usize {
+        let passengers = self
+            .passengers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        passengers
+            .iter()
+            .map(|passenger| {
+                usize::from(passenger.get_player().is_some())
+                    + passenger.get_entity().count_player_passengers()
+            })
+            .sum()
+    }
+
+    /// Vanilla `Entity.hasExactlyOnePlayerPassenger`, counting passengers of passengers.
+    pub(crate) fn has_exactly_one_player_passenger(&self) -> bool {
+        self.count_player_passengers() == 1
+    }
+
     pub(crate) fn remove_passenger_on_disconnect(&self, passenger_id: i32) {
         let mut passengers = self
             .passengers
