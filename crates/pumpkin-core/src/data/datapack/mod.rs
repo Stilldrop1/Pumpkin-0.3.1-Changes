@@ -16,7 +16,7 @@ pub mod test_loader;
 pub mod trade_loader;
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -343,6 +343,7 @@ impl DatapackManager {
 
         let damage_type_registry = build_damage_type_registry(all_damage_type_defs);
 
+        keep_last_recipes(&mut all_recipes);
         recipe_manager.set_recipes(all_recipes);
         *self
             .loaded_packs
@@ -2000,8 +2001,6 @@ fn world_pack_dirs(datapacks_dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Loads the enabled world and feature packs in `DataPacks.Enabled` order, so a later pack
 /// overrides an earlier one like in vanilla `MultiPackResourceManager`.
-// TODO: recipes don't follow that yet: every pack's recipes are appended and lookups take the
-// first match, so an earlier pack wins a duplicate recipe id.
 fn load_enabled_packs(
     datapacks_dir: &Path,
     enabled_packs: &[String],
@@ -2808,6 +2807,18 @@ fn load_recipes_recursive(
     }
 }
 
+/// Of the recipes with the same id, only the one of the last pack stays.
+fn keep_last_recipes(recipes: &mut Vec<DynamicRecipe>) {
+    let mut seen = HashSet::new();
+    recipes.reverse();
+    recipes.retain(|recipe| {
+        recipe
+            .recipe_id()
+            .is_none_or(|id| seen.insert(id.to_owned()))
+    });
+    recipes.reverse();
+}
+
 fn load_recipes_from_dir(
     namespace: &str,
     dir: &Path,
@@ -3471,6 +3482,27 @@ mod tests {
             manager.get_dynamic_registry_raw_id(registry, "test:added"),
             None
         );
+    }
+
+    #[test]
+    fn a_later_pack_replaces_a_recipe() {
+        let world = tempfile::tempdir().unwrap();
+        for (name, result) in [("first", "stick"), ("second", "bowl")] {
+            let pack = world.path().join("datapacks").join(name);
+            std::fs::create_dir_all(pack.join("data/test/recipe")).unwrap();
+            std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+            let recipe = format!(
+                r#"{{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt"],"result":{{"id":"minecraft:{result}"}}}}"#
+            );
+            std::fs::write(pack.join("data/test/recipe/same.json"), recipe).unwrap();
+        }
+        let recipes = super::RecipeManager::new();
+        let packs = ["file/first".to_owned(), "file/second".to_owned()];
+        DatapackManager::new().load_all(world.path(), &packs, &recipes);
+        let loaded = recipes.get_dynamic_recipes_internal();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].recipe_id(), Some("test:same"));
+        assert!(format!("{:?}", loaded[0]).contains("bowl"));
     }
 
     #[test]
