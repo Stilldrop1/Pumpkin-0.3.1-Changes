@@ -706,17 +706,13 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         use pumpkin_data::data_component_impl::{
                             DataComponentImpl, PotionContentsImpl,
                         };
-                        use pumpkin_data::potion::Potion;
 
-                        let key = potion_name
-                            .strip_prefix("minecraft:")
-                            .unwrap_or(&potion_name);
-                        if let Some(potion) = Potion::from_name(key) {
+                        if let Some(id) = pumpkin_data::mod_potions::usable_id_of(&potion_name) {
                             set_patch_component(
                                 &mut stack.patch,
                                 DataComponent::PotionContents,
                                 PotionContentsImpl {
-                                    potion_id: Some(i32::from(potion.id)),
+                                    potion_id: Some(id),
                                     custom_color: None,
                                     custom_effects: Vec::new(),
                                     custom_name: None,
