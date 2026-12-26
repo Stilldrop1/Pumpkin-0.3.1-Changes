@@ -229,6 +229,8 @@ pub struct ChunkSections {
     pub randomly_ticking_mask: RandomTickMask,
     pub biome_sections: RwLock<Box<[BiomePalette]>>,
     pub min_y: i32,
+    /// Counts block changes, see [`Self::revision`].
+    pub revision: AtomicU64,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -573,6 +575,7 @@ impl ChunkSections {
             count: num_sections,
             block_sections: RwLock::new(block_sections),
             random_tick_sections: RwLock::new(random_tick_sections),
+            revision: AtomicU64::new(0),
             randomly_ticking_mask: RandomTickMask::from_bits(randomly_ticking_mask),
             biome_sections: RwLock::new(biome_sections),
             min_y,
@@ -598,6 +601,7 @@ impl ChunkSections {
             count,
             block_sections: RwLock::new(block_sections),
             random_tick_sections: RwLock::new(random_tick_sections),
+            revision: AtomicU64::new(0),
             randomly_ticking_mask: RandomTickMask::from_bits(randomly_ticking_mask),
             biome_sections: RwLock::new(biome_sections),
             min_y,
@@ -742,6 +746,17 @@ impl ChunkSections {
         .unwrap_or(BlockStateId::AIR)
     }
 
+    /// Changes whenever a block does, so a reader of the chunk can tell that it changed meanwhile.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn mark_changed(&self) {
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     /// Like `set_block_no_heightmap_update`, but only sets the block when `condition` accepts
     /// the current state. The check and the write share one lock, so no other write can land
     /// in between. Returns the replaced state, or `None` when nothing was written.
@@ -778,6 +793,7 @@ impl ChunkSections {
             if replaced_block_state_id == block_state_id {
                 return Some(replaced_block_state_id);
             }
+            self.mark_changed();
 
             if (has_random_ticks(block_state_id) || has_random_ticking_fluid(block_state_id))
                 && random_tick_sections_guard.is_none()
@@ -947,6 +963,7 @@ impl ChunkData {
         if old != block_state_id {
             let state = BlockState::from_id(block_state_id);
             self.update_heightmap(relative_x, relative_y, relative_z, state);
+            self.section.mark_changed();
         }
         Some(old)
     }
@@ -1034,6 +1051,7 @@ impl ChunkData {
 
         if modified {
             self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.section.mark_changed();
         }
 
         drop(sections);
@@ -1045,6 +1063,8 @@ impl ChunkData {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.scan_heightmap_columns(&mut heightmap, changed_columns);
+            drop(heightmap);
+            self.section.mark_changed();
         }
 
         results

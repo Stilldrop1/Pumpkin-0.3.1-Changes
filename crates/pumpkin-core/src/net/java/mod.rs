@@ -89,7 +89,7 @@ use arc_swap::ArcSwap;
 use pending::PendingConnection;
 
 use crate::entity::player::Player;
-use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
+use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure, encode_unchanged};
 use crate::net::{
     ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig, decrement_pending_bytes,
 };
@@ -540,15 +540,19 @@ impl JavaClient {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                let mut buf = Vec::with_capacity(32 * 1024);
                 let biomes = chunk_data::section_biomes(&chunk, &level);
                 let packet = CChunkData::new(&chunk, &biomes, has_skylight);
-                if let Err(err) = Self::write_packet(&packet, &mut buf) {
-                    error!("Failed to write chunk data: {err:?}");
-                    serialized.push((pos, None));
-                    continue;
+                let (revision, written) = encode_unchanged(&chunk, || {
+                    let mut buf = Vec::with_capacity(32 * 1024);
+                    Self::write_packet(&packet, &mut buf).map(|()| buf)
+                });
+                match written {
+                    Ok(buf) => serialized.push((pos, Some((chunk, revision, Bytes::from(buf))))),
+                    Err(err) => {
+                        error!("Failed to write chunk data: {err:?}");
+                        serialized.push((pos, None));
+                    }
                 }
-                serialized.push((pos, Some(Bytes::from(buf))));
             }
             let _ = tx.send(serialized);
         });
@@ -590,10 +594,14 @@ impl JavaClient {
 
         // One FIFO per connection: batch start/data/end stay in enqueue order.
         for (pos, chunk_data) in serialized {
-            let Some(chunk_data) = chunk_data else {
+            let Some((chunk, revision, chunk_data)) = chunk_data else {
                 outcome.failed.push((pos, DeliveryFailure::Unencodable));
                 continue;
             };
+            if chunk.section.revision() != revision {
+                outcome.failed.push((pos, DeliveryFailure::Deferred));
+                continue;
+            }
             match self.send_tracked_chunk_packet(chunk_data).await {
                 Ok(()) => outcome.sent.push(pos),
                 Err(failure) => outcome.failed.push((pos, failure)),
