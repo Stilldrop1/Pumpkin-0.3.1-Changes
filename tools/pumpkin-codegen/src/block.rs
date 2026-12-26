@@ -2031,7 +2031,7 @@ pub fn build() -> TokenStream {
                 #[allow(unreachable_patterns)]
                 match id {
                     #(#block_from_item_id_arms)*
-                    _ => None
+                    _ => crate::mod_blocks::by_item(id)
                 }
             }
 

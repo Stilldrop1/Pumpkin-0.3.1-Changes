@@ -473959,7 +473959,7 @@ impl Block {
             312u16 => Some(Self::from_id(BlockId::OPEN_EYEBLOSSOM)),
             313u16 => Some(Self::from_id(BlockId::CLOSED_EYEBLOSSOM)),
             257u16 => Some(Self::from_id(BlockId::FIREFLY_BUSH)),
-            _ => None,
+            _ => crate::mod_blocks::by_item(id),
         }
     }
     #[track_caller]

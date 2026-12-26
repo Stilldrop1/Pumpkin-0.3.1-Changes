@@ -15,12 +15,12 @@ impl OwnedRecipeIngredient {
     pub fn match_item(&self, item: &Item) -> bool {
         match self {
             Self::Simple(id) => {
-                let name = format!("minecraft:{}", item.registry_key);
+                let name = item.key();
                 name == *id
             }
             Self::Tagged(tag) => item.is_tagged_with(tag).unwrap_or(false),
             Self::OneOf(ids) => {
-                let name = format!("minecraft:{}", item.registry_key);
+                let name = item.key();
                 ids.contains(&name)
             }
         }

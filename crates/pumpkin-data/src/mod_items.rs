@@ -1,0 +1,202 @@
+//! Items declared by mods, next to the generated vanilla list.
+//!
+//! They get the numbers after vanilla's, once, before a world is opened. Items are saved by name.
+use crate::data_component::DataComponent;
+use crate::data_component_impl::{DataComponentImpl, ItemNameImpl, read_data};
+use crate::item::Item;
+use pumpkin_nbt::compound::NbtCompound;
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+pub struct Declaration {
+    /// `mod:path`.
+    pub name: String,
+    /// The vanilla item that decides everything which is not said here.
+    pub like: &'static Item,
+    /// Written as in a saved item. `!name` takes one away.
+    pub components: NbtCompound,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The items are already there.
+    TooLate,
+    TooMany,
+    BadName(String),
+    NameTwice(String),
+    /// The item, and the component that is not known or makes no sense.
+    BadComponent(String, String),
+}
+
+struct Table {
+    items: Vec<Item>,
+    /// What each item is like, for clients that can not have mods.
+    examples: Vec<&'static Item>,
+}
+
+static TABLE: OnceLock<Table> = OnceLock::new();
+
+/// Adds the items. The first one gets the number [`Item::COUNT`]. This works once.
+pub fn publish(items: Vec<Declaration>) -> Result<(), Refusal> {
+    if TABLE.get().is_some() {
+        return Err(Refusal::TooLate);
+    }
+    let table = build(items)?;
+    TABLE.set(table).map_err(|_| Refusal::TooLate)
+}
+
+fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
+    let mut names = HashSet::new();
+    let mut table = Table {
+        items: Vec::new(),
+        examples: Vec::new(),
+    };
+    for declared in declarations {
+        let name = declared.name.clone();
+        let split = name.split_once(':');
+        if !split.is_some_and(|(owner, path)| owner != "minecraft" && !path.is_empty()) {
+            return Err(Refusal::BadName(name));
+        }
+        if !names.insert(name.clone()) {
+            return Err(Refusal::NameTwice(name));
+        }
+        // The last number says that there is no item.
+        let id = usize::from(Item::COUNT) + table.items.len();
+        let id = u16::try_from(id).ok().filter(|id| *id != u16::MAX);
+        table.examples.push(declared.like);
+        table.items.push(Item {
+            id: id.ok_or(Refusal::TooMany)?,
+            components: components(&declared)?,
+            // These stay for as long as the server runs, like the vanilla items.
+            registry_key: Box::leak(declared.name.into_boxed_str()),
+            crafting_remainder: declared.like.crafting_remainder,
+        });
+    }
+    Ok(table)
+}
+
+type Component = (DataComponent, &'static dyn DataComponentImpl);
+
+fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
+    let mut components = declared.like.components.to_vec();
+    let mut set = |id, value: Option<&'static dyn DataComponentImpl>| {
+        components.retain(|(other, _)| *other != id);
+        components.extend(value.map(|value| (id, value)));
+    };
+    let name = ItemNameImpl {
+        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
+    };
+    set(DataComponent::ItemName, Some(&*Box::leak(name.to_dyn())));
+    for (name, data) in &declared.components.child_tags {
+        let bad = || Refusal::BadComponent(declared.name.clone(), name.to_string());
+        if let Some(name) = name.strip_prefix('!') {
+            set(DataComponent::try_from_name(name).ok_or_else(bad)?, None);
+        } else {
+            let id = DataComponent::try_from_name(name).ok_or_else(bad)?;
+            let value = read_data(id, data).ok_or_else(bad)?;
+            set(id, Some(&*Box::leak(value)));
+        }
+    }
+    Ok(Box::leak(components.into_boxed_slice()))
+}
+
+/// The items of all mods.
+#[must_use]
+pub fn all() -> &'static [Item] {
+    TABLE.get().map_or(&[], |table| &table.items)
+}
+
+pub(crate) fn by_id(id: u16) -> Option<&'static Item> {
+    all().get(usize::from(id.checked_sub(Item::COUNT)?))
+}
+
+pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
+    // Vanilla names are never looked for here.
+    name.contains(':')
+        .then(|| all().iter().find(|item| item.registry_key == name))?
+}
+
+/// The vanilla item that a mod item is like.
+#[must_use]
+pub fn example(id: u16) -> Option<&'static Item> {
+    let index = usize::from(id.checked_sub(Item::COUNT)?);
+    TABLE.get()?.examples.get(index).copied()
+}
+
+impl Item {
+    /// The full name, such as `minecraft:stone` or `mod:path`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        if self.registry_key.contains(':') {
+            self.registry_key.to_owned()
+        } else {
+            format!("minecraft:{}", self.registry_key)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_component_impl::MaxStackSizeImpl;
+    use crate::item_stack::ItemStack;
+
+    fn wrench(name: &str, component: &str) -> Declaration {
+        let mut components = NbtCompound::new();
+        components.put_int(component, 7);
+        components.put_int("!minecraft:rarity", 0);
+        Declaration {
+            name: name.into(),
+            like: &Item::STICK,
+            components,
+        }
+    }
+
+    #[test]
+    fn a_mod_item_is_saved_by_name() {
+        let size = "minecraft:max_stack_size";
+        let refused = |names: [&str; 2], component| {
+            let items = names.map(|name| wrench(name, component));
+            build(items.into()).err().unwrap()
+        };
+        let name = || "tools:wrench".to_owned();
+        assert_eq!(
+            refused(["tools:wrench"; 2], size),
+            Refusal::NameTwice(name())
+        );
+        assert_eq!(
+            refused(["tools:wrench", "wrench"], size),
+            Refusal::BadName("wrench".into())
+        );
+        assert_eq!(
+            refused(["tools:wrench"; 2], "minecraft:nothing"),
+            Refusal::BadComponent(name(), "minecraft:nothing".into())
+        );
+
+        assert!(Item::from_id(Item::COUNT).is_none());
+        assert!(Item::from_id(Item::COUNT - 1).is_some());
+        publish(vec![
+            wrench("tools:other", size),
+            wrench("tools:wrench", size),
+        ])
+        .unwrap();
+        assert_eq!(publish(Vec::new()), Err(Refusal::TooLate));
+
+        let item = Item::from_registry_key("tools:wrench").unwrap();
+        assert_eq!(item.id, Item::COUNT + 1);
+        assert_eq!(Item::from_id(item.id), Some(item));
+        let stack = ItemStack::new(3, item);
+        assert_eq!(stack.get_max_stack_size(), 7);
+        let saved = stack.to_nbt().unwrap();
+        assert_eq!(saved.get_string("id"), Some("tools:wrench"));
+        let read = ItemStack::read_item_stack(&saved).unwrap();
+        assert!(read.are_equal(&stack));
+
+        let named = stack.get_data_component::<ItemNameImpl>().unwrap();
+        assert_eq!(named.name, "item.tools.wrench");
+        assert!(stack.get_data_component::<MaxStackSizeImpl>().is_some());
+        assert!(!stack.has_data_component(DataComponent::Rarity));
+        assert_eq!(example(item.id), Some(&Item::STICK));
+        assert_eq!(Item::STICK.key(), "minecraft:stick");
+    }
+}

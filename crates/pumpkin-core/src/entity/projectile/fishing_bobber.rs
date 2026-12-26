@@ -249,7 +249,7 @@ impl FishingBobberEntity {
 
     fn trigger_fished_item(player: &Player, item: &Item) {
         player.trigger_advancement(AdvancementTrigger::FishedItem {
-            item_id: format!("minecraft:{}", item.registry_key),
+            item_id: item.key(),
         });
     }
 
