@@ -1891,6 +1891,21 @@ impl WorldHandle {
             .collect()
     }
 
+    /// Places a configured feature, such as `minecraft:oak` or `minecraft:ore_iron`.
+    ///
+    /// Returns false when it does not fit, and an error when the feature is unknown or the
+    /// chunks around the position are not loaded.
+    #[api(blocking, since = "0.2.1")]
+    pub fn place_feature(&self, pos: BlockPos, feature: &str) -> Result<bool, String> {
+        let pos = pos.into();
+        let key = pumpkin_data::configured_feature::ConfiguredFeature::from_name(feature)
+            .ok_or_else(|| format!("There is no feature {feature}"))?;
+        if !self.0.is_feature_area_loaded(&pos) {
+            return Err("The chunks around the position are not loaded".to_string());
+        }
+        Ok(self.0.place_feature(key, pos))
+    }
+
     /// Returns the block entity at the specified position, if any.
     #[must_use]
     pub fn get_block_entity(&self, pos: BlockPos) -> Option<BlockEntityType> {
