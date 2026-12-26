@@ -8,7 +8,7 @@ use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use tracing::{error, info, warn};
@@ -17,13 +17,35 @@ use tracing::{error, info, warn};
 const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
 
 /// Passes what mods ask on to the game.
-struct GameOperations(OnceLock<Weak<Server>>);
+struct GameOperations {
+    server: OnceLock<Weak<Server>>,
+    /// The permissions of each mod.
+    grants: BTreeMap<String, BTreeSet<String>>,
+}
 
 impl HostOperations for GameOperations {
-    fn call(&self, operation: u32, request: &[u8], most: usize) -> Result<Vec<u8>, Status> {
-        let server = self.0.get().and_then(Weak::upgrade);
+    fn call(&self, _: u32, _: &[u8], _: usize) -> Result<Vec<u8>, Status> {
+        Err(Status::WrongScope)
+    }
+
+    fn call_from(
+        &self,
+        id: &str,
+        operation: u32,
+        request: &[u8],
+        most: usize,
+    ) -> Result<Vec<u8>, Status> {
+        let server = self.server.get().and_then(Weak::upgrade);
         let server = server.ok_or(Status::WrongScope)?;
-        let reply = operations::read(&server, operation, request).map_err(status)?;
+        let grants = self.grants.get(id);
+        let allowed = |name: &str| grants.is_some_and(|grants| grants.contains(name));
+        let reply = match operations::read(&server, operation, request) {
+            Err(Refusal::Unsupported) => {
+                operations::change(&server, id, allowed, operation, request)
+            }
+            reply => reply,
+        };
+        let reply = reply.map_err(status)?;
         if reply.len() > most {
             return Err(Status::Limit);
         }
@@ -59,12 +81,15 @@ pub fn load(
     let loaded = start(directory, config)?;
     let content = loaded.as_ref().map_or(&[][..], |mods| mods.host.content());
     publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
-    let Some(LoadedFolder { host, data }) = loaded else {
+    let Some(LoadedFolder { host, data, grants }) = loaded else {
         return Ok(None);
     };
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
-    let game = Arc::new(GameOperations(OnceLock::new()));
+    let game = Arc::new(GameOperations {
+        server: OnceLock::new(),
+        grants,
+    });
     Ok(Some(Arc::new(LoadedMods {
         host,
         data,
@@ -118,7 +143,7 @@ fn report(failed: &[RunError]) {
 
 impl Mods for LoadedMods {
     fn connect(&self, server: Weak<Server>) {
-        let _ = self.game.0.set(server);
+        let _ = self.game.server.set(server);
     }
 
     fn data_packs(&self) -> Vec<ModPack> {

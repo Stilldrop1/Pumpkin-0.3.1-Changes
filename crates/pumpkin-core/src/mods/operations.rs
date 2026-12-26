@@ -3,8 +3,11 @@ use super::fields::{EventField, Input, Value, write_choice, write_optional, writ
 use crate::entity::EntityBase;
 use crate::server::Server;
 use crate::world::World;
+use crate::world::mod_requests::ModRequest;
+use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{Block, BlockStateId};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
@@ -20,6 +23,18 @@ const FIND_BLOCKS: u32 = 66;
 const LOOK_AT: u32 = 67;
 /// The id of a player: the last name that this server knows.
 const PLAYER_NAME: u32 = 68;
+
+/// The world and a list of changes. All of them happen in the next tick, or none.
+const CHANGE: u32 = 96;
+
+/// What a mod needs for blocks, spawning and sounds.
+pub const CHANGE_WORLD: &str = "pumpkin:change_world";
+/// What a mod needs to hurt, heal or move things.
+pub const CHANGE_ENTITIES: &str = "pumpkin:change_entities";
+/// What a mod needs for experience, the player list and kicking.
+pub const CHANGE_PLAYERS: &str = "pumpkin:change_players";
+/// The most changes of one request.
+const MAX_CHANGES: u32 = 1024;
 
 const MAX_FIND_DISTANCE: u32 = 32;
 const MAX_FOUND: u32 = 1024;
@@ -39,6 +54,133 @@ pub enum Refusal {
     Unloaded,
     /// Something else is changing it. Asking later helps.
     Busy,
+}
+
+/// Queues what a mod wants to change. `allowed` tells whether it has a permission.
+pub fn change(
+    server: &Server,
+    mod_id: &str,
+    allowed: impl Fn(&str) -> bool,
+    operation: u32,
+    request: &[u8],
+) -> Result<Vec<u8>, Refusal> {
+    if operation != CHANGE {
+        return Err(Refusal::Unsupported);
+    }
+    let mut input = Input(request);
+    let world = world(server, &mut input)?;
+    let count: u32 = value(&mut input)?;
+    if count > MAX_CHANGES {
+        return Err(Refusal::Limit);
+    }
+    let mut changes = Vec::new();
+    for _ in 0..count {
+        let (permission, change) = read_change(&mut input)?;
+        if !allowed(permission) {
+            return Err(Refusal::Denied);
+        }
+        changes.push(change);
+    }
+    finish(&input)?;
+    // A refusal is written to the log with the name of the mod.
+    world.queue_mod_requests(mod_id.to_owned(), changes, drop);
+    Ok(Vec::new())
+}
+
+fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refusal> {
+    Ok(match value::<u8>(input)? {
+        0 => (
+            CHANGE_WORLD,
+            ModRequest::SetBlock {
+                position: value(input)?,
+                state: value(input)?,
+            },
+        ),
+        1 => (
+            CHANGE_WORLD,
+            ModRequest::Spawn {
+                kind: value(input)?,
+                position: value(input)?,
+            },
+        ),
+        2 => (
+            CHANGE_WORLD,
+            ModRequest::Sound {
+                sound: named(input, Sound::from_name)?,
+                category: named(input, SoundCategory::from_name)?,
+                position: value(input)?,
+                volume: value(input)?,
+                pitch: value(input)?,
+                players: value(input)?,
+            },
+        ),
+        3 => (
+            CHANGE_ENTITIES,
+            ModRequest::Damage {
+                target: value(input)?,
+                amount: value(input)?,
+                kind: named(input, DamageType::from_name)?,
+                attacker: value(input)?,
+            },
+        ),
+        4 => (
+            CHANGE_ENTITIES,
+            ModRequest::Heal {
+                target: value(input)?,
+                amount: value(input)?,
+            },
+        ),
+        5 => (
+            CHANGE_ENTITIES,
+            ModRequest::Teleport {
+                target: value(input)?,
+                position: value(input)?,
+                yaw: value(input)?,
+                pitch: value(input)?,
+            },
+        ),
+        6 => (
+            CHANGE_ENTITIES,
+            ModRequest::Push {
+                target: value(input)?,
+                velocity: value(input)?,
+            },
+        ),
+        kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
+    })
+}
+
+fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    let player = value(input)?;
+    Ok(match kind {
+        7 => ModRequest::Experience {
+            player,
+            points: value(input)?,
+        },
+        8 => ModRequest::Levels {
+            player,
+            levels: value(input)?,
+        },
+        9 => ModRequest::ListName {
+            player,
+            name: value(input)?,
+        },
+        10 => ModRequest::ListTexts {
+            player,
+            header: value(input)?,
+            footer: value(input)?,
+        },
+        11 => ModRequest::Kick {
+            player,
+            reason: value(input)?,
+        },
+        _ => return Err(Refusal::Malformed),
+    })
+}
+
+fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T, Refusal> {
+    let name: String = value(input)?;
+    find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
 /// Answers what a mod wants to know.
@@ -240,7 +382,10 @@ fn offset(middle: BlockPos, x: i32, y: i32, z: i32) -> Option<BlockPos> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FIND_BLOCKS, READ_BLOCK, READ_ENTITY, Refusal, Value, find_blocks, read};
+    use super::{
+        CHANGE, CHANGE_WORLD, FIND_BLOCKS, READ_BLOCK, READ_ENTITY, Refusal, Value, change,
+        find_blocks, read,
+    };
     use crate::test_support::TestServer;
     use pumpkin_data::{Block, dimension::Dimension, entity::EntityType};
     use pumpkin_util::math::position::BlockPos;
@@ -296,5 +441,41 @@ mod tests {
         let cow = ask(READ_ENTITY, &[&entity]).unwrap();
         assert_eq!(&cow[..7], b"\0\0\0\x03cow");
         assert_eq!(cow[7..15], place.to_f64().x.to_be_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_change_needs_its_permission() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(1, 64, 1);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let mut request = Vec::new();
+        "minecraft:overworld".to_owned().write(&mut request);
+        Value::write(&2u32, &mut request);
+        request.push(0);
+        Value::write(&place, &mut request);
+        Value::write(&Block::STONE.default_state.id, &mut request);
+        let kick = request.len();
+        request.push(11);
+        Value::write(&Uuid::new_v4(), &mut request);
+        Value::write(
+            &pumpkin_util::text::TextComponent::text("bye"),
+            &mut request,
+        );
+
+        let ask =
+            |request: &[u8]| change(&server, "kit", |name| name == CHANGE_WORLD, CHANGE, request);
+        assert_eq!(ask(&request), Err(Refusal::Denied));
+        request.truncate(kick);
+        assert_eq!(ask(&request), Err(Refusal::Malformed));
+        let count = "minecraft:overworld".len() + 7;
+        request[count] = 1;
+        assert_eq!(ask(&request), Ok(Vec::new()));
+        world.run_mod_requests();
+        assert_eq!(world.get_block(&place), &Block::STONE);
     }
 }

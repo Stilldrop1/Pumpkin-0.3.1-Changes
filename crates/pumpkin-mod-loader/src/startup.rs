@@ -5,6 +5,7 @@ use crate::package::{PackageError, verify_zip};
 use crate::runtime::{RunError, RunLimits, Runtime};
 use crate::server_plan::{HostProfile, PackageInput, PlanError, PlannedMod, plan_server};
 use crate::settings::Settings;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ pub struct LoadedFolder {
     pub host: ModHost,
     /// The ids of the mods with data, and the folders that their `data` is in, in load order.
     pub data: Vec<(String, PathBuf)>,
+    /// The permissions of each mod.
+    pub grants: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Starts the mods in `folder`, which are the files that end with `.zip`.
@@ -86,7 +89,11 @@ pub fn load_folder(
     problems.into_iter().for_each(warn);
     let host = ModHost::new(declared, events, settings)?;
     let data = unpack(&plan, &folder.join(".data"))?;
-    Ok(LoadedFolder { host, data })
+    let grants = plan
+        .iter()
+        .map(|planned| (planned.manifest().id.clone(), planned.grants().clone()));
+    let grants = grants.collect();
+    Ok(LoadedFolder { host, data, grants })
 }
 
 /// Replaces `folder` with the data of the mods.
@@ -164,7 +171,7 @@ mod tests {
         fs::write(folder.path().join("lamps.zip"), zip).unwrap();
         fs::write(folder.path().join("notes.txt"), "not a mod").unwrap();
         fs::create_dir_all(folder.path().join(".data/gone/data")).unwrap();
-        let LoadedFolder { host, data } = load().unwrap();
+        let LoadedFolder { host, data, .. } = load().unwrap();
         let root = folder.path().join(".data/lamps");
         assert_eq!(fs::read(root.join("data/a.json")).unwrap(), b"{}");
         assert_eq!(data, [("lamps".to_owned(), root)]);
