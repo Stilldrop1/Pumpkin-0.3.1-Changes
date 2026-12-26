@@ -103,6 +103,9 @@ pub mod data_component;
 #[cfg(feature = "data_component")]
 pub mod data_component_impl;
 
+#[cfg(feature = "data_component")]
+pub mod mod_potions;
+
 #[cfg(feature = "attributes")]
 #[rustfmt::skip]
 #[path = "generated/attributes.rs"]
