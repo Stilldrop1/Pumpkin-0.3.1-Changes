@@ -65,7 +65,7 @@ impl BlockBehaviour for RespawnAnchorBlock {
         }
 
         if !args.world.dimension.respawn_anchor_works {
-            args.world.break_block(
+            args.world.remove_block(
                 args.position,
                 None,
                 BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,

@@ -311,10 +311,15 @@ impl Mob for RavagerEntity {
             let mut destroyed = false;
             if world.has_chunks_at(min.0.x, min.0.z, max.0.x, max.0.z) {
                 for pos in BlockPos::iterate(min, max) {
-                    let block = world.get_block(&pos);
+                    let (block, state) = world.get_block_and_state(&pos);
                     if block.has_tag(&tag::Block::MINECRAFT_LEAVES)
                         && world
-                            .break_block(&pos, None, BlockFlags::NOTIFY_ALL)
+                            .break_block_if_state(
+                                &pos,
+                                state.id,
+                                BlockFlags::NOTIFY_ALL,
+                                Some(self),
+                            )
                             .is_some()
                     {
                         destroyed = true;

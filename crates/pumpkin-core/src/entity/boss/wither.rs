@@ -10,7 +10,6 @@ use pumpkin_data::{
     Block,
     damage::DamageType,
     entity::EntityType,
-    game_event::GameEvent,
     item::Item,
     item_stack::ItemStack,
     sound::Sound,
@@ -48,7 +47,6 @@ use crate::{
     world::{
         ExplosionInteraction,
         bossbar::{Bossbar, BossbarColor, BossbarDivisions, BossbarFlags},
-        game_event::GameEventContext,
     },
 };
 
@@ -396,11 +394,6 @@ impl WitherEntity {
                     .break_block_if_state(&bpos, state.id, BlockFlags::NOTIFY_ALL, Some(self))
                     .is_some()
             {
-                world.emit_game_event_with_context(
-                    GameEvent::BlockDestroy.name(),
-                    bpos.to_centered_f64(),
-                    &GameEventContext::new(Some(self), Some(state)),
-                );
                 destroyed = true;
             }
         }

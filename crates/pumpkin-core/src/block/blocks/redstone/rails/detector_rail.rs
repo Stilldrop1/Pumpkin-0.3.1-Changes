@@ -135,7 +135,7 @@ impl BlockBehaviour for DetectorRailBlock {
     fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {
         if !rail_placement_is_valid(args.world, args.block, args.position) {
             args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+                .remove_block(args.position, None, BlockFlags::NOTIFY_ALL);
         }
     }
 

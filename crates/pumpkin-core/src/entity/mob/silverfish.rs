@@ -3,7 +3,6 @@ use std::sync::{Arc, Weak};
 
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
@@ -24,7 +23,7 @@ use crate::entity::ai::target_match::TargetMatch;
 use crate::entity::mob::{Mob, MobEntity, spawn::SpawnRuleLevel};
 use crate::entity::{Entity, EntityBase};
 use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
-use crate::world::{World, game_event::GameEventContext};
+use crate::world::World;
 
 const SILVERFISH_HUNTS: &[Hunt] = &[Hunt::new(2, TargetMatch::Type(&EntityType::PLAYER), true)];
 
@@ -235,16 +234,8 @@ impl SilverfishWakeUpFriendsGoal {
                 if !world.level_info.load().game_rules.block_drops {
                     flags.insert(BlockFlags::SKIP_DROPS);
                 }
-                if !cancelled_block_change(entity, world, pos, BlockStateId::AIR)
-                    && world
-                        .break_block_if_state(&pos, state.id, flags, Some(mob))
-                        .is_some()
-                {
-                    world.emit_game_event_with_context(
-                        GameEvent::BlockDestroy.name(),
-                        pos.to_centered_f64(),
-                        &GameEventContext::new(Some(mob), None),
-                    );
+                if !cancelled_block_change(entity, world, pos, BlockStateId::AIR) {
+                    world.break_block_if_state(&pos, state.id, flags, Some(mob));
                 }
             } else if !cancelled_block_change(entity, world, pos, host) {
                 world.set_block_state_if(&pos, host, BlockFlags::NOTIFY_ALL, |id| id == state.id);

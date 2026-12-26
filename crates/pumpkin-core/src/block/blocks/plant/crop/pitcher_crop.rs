@@ -175,8 +175,12 @@ impl BlockBehaviour for PitcherCropBlock {
         if args.entity.get_entity().entity_type == &EntityType::RAVAGER
             && args.world.level_info.load().game_rules.mob_griefing
         {
-            args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+            args.world.break_block_if_state(
+                args.position,
+                args.state.id,
+                BlockFlags::NOTIFY_ALL,
+                Some(args.entity),
+            );
         }
     }
 

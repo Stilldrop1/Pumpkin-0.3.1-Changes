@@ -223,8 +223,8 @@ impl BedBlock {
 
         // BedRule.destroyOnUse: BedBlock explodes
         if world.dimension.bed_rule.destroy_on_use {
-            world.break_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
-            world.break_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
+            world.remove_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
+            world.remove_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
 
             let explosion = Explosion::new(
                 5.0,

@@ -884,6 +884,115 @@ async fn comparator_callback_updates_and_saves_a_second_chest_in_the_same_flush(
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn block_destroy_is_sent_once_and_only_for_destroyed_blocks()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::plugin::api::events::{EventPriority, world::generic_game::GenericGameEvent};
+    use pumpkin_data::{
+        block_properties::{DoubleBlockHalf, OakDoorLikeProperties},
+        game_event::GameEvent,
+    };
+    use pumpkin_world::world::BlockFlags;
+
+    struct Destroyed(Mutex<Vec<BlockPos>>);
+    impl EventRwHandler<GenericGameEvent> for Destroyed {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut GenericGameEvent,
+        ) -> BoxFuture<'a, ()> {
+            if event.event_key == GameEvent::BlockDestroy.name() {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(BlockPos::floored_v(event.position));
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    let folder = tempfile::tempdir()?;
+    let server = crate::entity::ai::test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+    force_test_chunk(&world);
+    let (player, _peer) =
+        crate::entity::ai::test_support::java_sound_recipient(&server, &world, "DoorMiner")?;
+    player
+        .permission_lvl
+        .store(pumpkin_util::permission::PermissionLvl::Four);
+    let destroyed = Arc::new(Destroyed(Mutex::new(Vec::new())));
+    server
+        .plugin_manager
+        .register_blocking(destroyed.clone(), EventPriority::Normal, None);
+    let sent = || std::mem::take(&mut *destroyed.0.lock().unwrap());
+    let place = |pos: &BlockPos, state| {
+        world.set_block_state(
+            pos,
+            state,
+            BlockFlags::UPDATE_KNOWN_SHAPE | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+        );
+    };
+    let air = Block::AIR.default_state.id;
+    let support = BlockPos::new(8, 64, 8);
+    let pos = support.up();
+
+    // A shape update destroys the lily pad.
+    place(&support, Block::WATER.default_state.id);
+    place(&pos, Block::LILY_PAD.default_state.id);
+    world.set_block_state(&support, air, BlockFlags::NOTIFY_ALL);
+    assert_eq!(world.get_block_state_id(&pos), air);
+    assert_eq!(sent(), [pos]);
+
+    // `DiodeBlock.neighborChanged` removes the repeater.
+    place(&support, Block::STONE.default_state.id);
+    place(&pos, Block::REPEATER.default_state.id);
+    world.set_block_state(&support, air, BlockFlags::NOTIFY_ALL);
+    assert_eq!(world.get_block_state_id(&pos), air);
+    assert_eq!(sent(), []);
+
+    // Destroying water leaves it in place.
+    place(&pos, Block::WATER.default_state.id);
+    world.break_block(&pos, None, BlockFlags::NOTIFY_ALL);
+    assert_eq!(sent(), []);
+
+    // The miner sends one event, the unsupported other half another.
+    place(&support, Block::STONE.default_state.id);
+    let mut door = OakDoorLikeProperties::default(&Block::OAK_DOOR);
+    door.half = DoubleBlockHalf::Lower;
+    place(&pos, door.to_state_id(&Block::OAK_DOOR));
+    door.half = DoubleBlockHalf::Upper;
+    place(&pos.up(), door.to_state_id(&Block::OAK_DOOR));
+    assert!(player.break_block(&world, &pos));
+    assert_eq!(sent(), [pos, pos.up()]);
+
+    // An arrow that breaks a pot sends one event.
+    let pot = Block::DECORATED_POT.default_state;
+    place(&pos, pot.id);
+    let arrow = crate::entity::r#type::from_type(
+        &pumpkin_data::entity::EntityType::ARROW,
+        pos.to_centered_f64(),
+        &world,
+        Uuid::new_v4(),
+    );
+    crate::block::BlockBehaviour::on_projectile_hit(
+        &crate::block::blocks::decorated_pot::DecoratedPotBlock,
+        crate::block::OnProjectileHitArgs {
+            server: &server,
+            world: &world,
+            block: &Block::DECORATED_POT,
+            state: pot,
+            position: &pos,
+            projectile: arrow.as_ref(),
+            hit_pos: &pos.to_centered_f64(),
+        },
+    );
+    assert_eq!(world.get_block_state_id(&pos), air);
+    assert_eq!(sent(), [pos]);
+
+    server.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn delayed_chest_removal_preserves_the_replacement_inventory()
 -> Result<(), Box<dyn std::error::Error>> {
