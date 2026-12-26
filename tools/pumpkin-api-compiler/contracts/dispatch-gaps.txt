@@ -15,7 +15,6 @@ EntityPortalEnterEvent
 EntityPortalExitEvent
 EntitySpellCastEvent
 EntityTargetBlockEvent
-EntityTargetLivingEntityEvent
 ExpBottleEvent
 FluidLevelChangeEvent
 HangingBreakByEntityEvent
