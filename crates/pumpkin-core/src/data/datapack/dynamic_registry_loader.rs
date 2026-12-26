@@ -353,6 +353,8 @@ const EXCLUDED_REGISTRY_DIRS: &[&str] = &[
     "damage_type",
     "damage_types",
     "datapacks",
+    // Not a registry, and clients do not need it.
+    "pumpkin",
 ];
 
 /// Scans a namespace directory for any dynamic registry subfolders and loads their JSON definitions.

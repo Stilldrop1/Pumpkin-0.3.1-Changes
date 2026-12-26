@@ -19,8 +19,8 @@ use pumpkin_protocol::java::server::play::{SClickSlot, SlotActionType};
 use pumpkin_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 use pumpkin_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use pumpkin_util::text::TextComponent;
-use pumpkin_world::generation::feature::configured_features::CONFIGURED_FEATURES;
-use pumpkin_world::generation::feature::placed_features::{Feature, PLACED_FEATURES};
+use pumpkin_world::generation::feature::pack_features;
+use pumpkin_world::generation::feature::placed_features::Feature;
 use pumpkin_world::generation::height_limit::HeightLimitView;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
@@ -480,12 +480,10 @@ impl World {
         let (Some(key), Some(portal)) = (PlacedFeature::from_name(name), portal.as_ref()) else {
             return;
         };
-        let configured = PLACED_FEATURES
-            .get(&key)
-            .and_then(|placed| match &placed.feature {
-                Feature::Named(name) => CONFIGURED_FEATURES.get(name),
-                Feature::Inlined(feature) => Some(feature.as_ref()),
-            });
+        let configured = pack_features::placed(&key).and_then(|placed| match &placed.feature {
+            Feature::Named(name) => pack_features::configured(name),
+            Feature::Inlined(feature) => Some(feature.as_ref()),
+        });
         let Some(feature) = configured else {
             return;
         };

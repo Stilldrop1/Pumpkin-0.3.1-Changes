@@ -236,10 +236,12 @@ fn visit_feature(
     if discovered.contains(&feature) {
         return;
     }
-    assert!(
-        visiting.insert(feature),
-        "feature order cycle contains {feature:?}"
-    );
+    if !visiting.insert(feature) {
+        // Only data packs can do this. The features then keep the order of one of the biomes.
+        let name = feature.feature.to_name();
+        tracing::error!("Biomes have {name} before and after the same other feature");
+        return;
+    }
     if let Some(next_features) = edges.get(&feature) {
         for &next in next_features {
             visit_feature(next, edges, discovered, visiting, sorted);

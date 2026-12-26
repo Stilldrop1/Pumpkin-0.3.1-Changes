@@ -9,7 +9,7 @@ use std::{
     fmt,
     hash::{Hash, Hasher},
 };
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Biome {
     pub id: u8,
     pub registry_id: &'static str,
@@ -32,7 +32,7 @@ impl PartialEq<Biome> for u8 {
         *self == other.id
     }
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SpawnGroups {
     pub monster: &'static [Spawner],
     pub ambient: &'static [Spawner],

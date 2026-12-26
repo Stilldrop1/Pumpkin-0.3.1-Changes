@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     GlobalRandomConfig, biome_coords,
     blender::{Blender, BlenderImpl},
-    feature::placed_features::PLACED_FEATURES,
+    feature::pack_features,
     feature_order::select_features,
     noise::router::{
         multi_noise_sampler::MultiNoiseSampler, proto_noise_router::DoublePerlinNoiseBuilder,
@@ -2048,7 +2048,7 @@ impl ProtoChunk {
             let selected = select_features(&possible_biomes, step);
 
             for (global_index, feature_enum) in selected {
-                if let Some(feature) = PLACED_FEATURES.get(&feature_enum) {
+                if let Some(feature) = pack_features::placed(&feature_enum) {
                     let decorator_seed =
                         get_decorator_seed(population_seed, global_index as u64, step as u64);
                     let mut random =

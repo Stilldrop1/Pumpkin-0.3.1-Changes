@@ -3,6 +3,8 @@
 //! Vanilla chooses where biomes generate in the file of the dimension. To add one without
 //! replacing that file, a biome can have `pumpkin:generation` with the biomes it generates
 //! over, and the part of them that it takes.
+//!
+//! Files in `pumpkin/biome_features` add features to biomes, also to those of others.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -13,6 +15,7 @@ use pumpkin_data::pack_biomes;
 use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_util::biome::{TemperatureModifier, Weather};
+use pumpkin_world::generation::feature::pack_features;
 use serde::Deserialize;
 use serde_json::Value;
 use tracing::{error, warn};
@@ -28,6 +31,9 @@ type Tags = HashMap<String, HashMap<String, DynamicTagEntry>>;
 #[derive(Default)]
 pub(super) struct WorldgenFiles {
     biomes: BTreeMap<String, Value>,
+    /// What to add to biomes.
+    additions: BTreeMap<String, Value>,
+    features: pack_features::Files,
 }
 
 fn load(namespace: &str, folder: &Path, files: &mut BTreeMap<String, Value>) {
@@ -40,16 +46,35 @@ impl WorldgenFiles {
     /// Reads the files of one namespace of a pack.
     pub fn load(&mut self, namespace: &str, path: &Path) {
         load(namespace, &path.join("worldgen/biome"), &mut self.biomes);
+        let additions = path.join("pumpkin/biome_features");
+        load(namespace, &additions, &mut self.additions);
+        let features = &mut self.features;
+        let placed = path.join("worldgen/placed_feature");
+        load(namespace, &placed, &mut features.placed);
+        for folder in ["worldgen/configured_feature", "worldgen/feature"] {
+            load(namespace, &path.join(folder), &mut features.configured);
+        }
     }
 
     /// Makes the world generate and act as the files say. `numbers` has the number of every biome.
     pub fn publish(self, tags: &Tags, numbers: &HashMap<String, u16>) {
+        // The biomes name features.
+        if !self.features.placed.is_empty() || !self.features.configured.is_empty() {
+            for error in pack_features::publish(&self.features) {
+                error!("Features of data packs: {error}");
+            }
+        }
         let reader = Reader { tags, numbers };
         let mut biomes = Vec::new();
         for (name, json) in self.biomes {
             match reader.read(&name, json) {
                 Ok(biome) => biomes.push(biome),
                 Err(error) => error!("The biome {name} does not generate: {error}"),
+            }
+        }
+        for (name, json) in self.additions {
+            if let Err(error) = reader.add_features(&mut biomes, json) {
+                error!("{name} adds no features: {error}");
             }
         }
         if !biomes.is_empty() && !pack_biomes::publish(biomes) {
@@ -111,6 +136,28 @@ struct GenerationForm {
     over: Names,
     chance: f32,
 }
+
+#[derive(Deserialize)]
+struct AdditionForm {
+    biomes: Names,
+    step: String,
+    features: Names,
+}
+
+/// The steps of generation, in order.
+const STEPS: [&str; 11] = [
+    "raw_generation",
+    "lakes",
+    "local_modifications",
+    "underground_structures",
+    "surface_structures",
+    "strongholds",
+    "underground_ores",
+    "underground_decoration",
+    "fluid_springs",
+    "vegetal_decoration",
+    "top_layer_modification",
+];
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -188,6 +235,16 @@ fn spawners(forms: Option<Vec<SpawnerForm>>) -> &'static [Spawner] {
     keep(forms.collect())
 }
 
+fn placed_features(names: &Names) -> Read<Vec<PlacedFeature>> {
+    let features = names.list().iter();
+    let features =
+        features.map(|name| known("placed feature", name, PlacedFeature::from_name(name)));
+    features.collect()
+}
+
+/// A biome, the numbers of those it generates over, and the part of them it takes.
+type Placed = (Biome, Vec<u8>, f32);
+
 /// Reads the biomes of one load of the data packs.
 struct Reader<'a> {
     tags: &'a Tags,
@@ -201,8 +258,7 @@ impl Reader<'_> {
         u8::try_from(*number).ok()
     }
 
-    /// The biome, the numbers of those it generates over, and the part of them it takes.
-    fn read(&self, name: &str, json: Value) -> Read<(Biome, Vec<u8>, f32)> {
+    fn read(&self, name: &str, json: Value) -> Read<Placed> {
         let form: BiomeForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
         let id = self.number(name).ok_or("there are too many biomes")?;
         let vanilla = Biome::from_name(plain(name));
@@ -222,12 +278,7 @@ impl Reader<'_> {
             Some((attribute, argument(value).as_bool()?))
         });
         let carvers = form.carvers.list().iter().map(|name| carver(name));
-        let step = |names: &Names| {
-            let features = names.list().iter();
-            let features =
-                features.map(|name| known("placed feature", name, PlacedFeature::from_name(name)));
-            features.collect::<Read<Vec<_>>>().map(keep)
-        };
+        let step = |names: &Names| placed_features(names).map(keep);
         let features = form.features.iter().map(step).collect::<Read<Vec<_>>>()?;
         let (over, chance) = match &form.generation {
             Some(generation) => (self.biomes(&generation.over)?, generation.chance),
@@ -260,6 +311,33 @@ impl Reader<'_> {
             spawn_costs: costs(spawns.spawn_costs),
         };
         Ok((biome, over, chance))
+    }
+
+    fn add_features(&self, own: &mut Vec<Placed>, json: Value) -> Read<()> {
+        let form: AdditionForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
+        let step = STEPS.iter().position(|step| *step == plain(&form.step));
+        let step = known("step", &form.step, step)?;
+        let added = placed_features(&form.features)?;
+        for id in self.biomes(&form.biomes)? {
+            let index = own.iter().position(|(biome, ..)| biome.id == id);
+            let index = match (index, Biome::ALL.get(usize::from(id))) {
+                (Some(index), _) => index,
+                (None, Some(vanilla)) => {
+                    own.push(((*vanilla).clone(), Vec::new(), 0.0));
+                    own.len() - 1
+                }
+                // The file of this one was wrong.
+                (None, None) => continue,
+            };
+            let biome = &mut own[index].0;
+            let mut steps = biome.features.to_vec();
+            steps.resize(steps.len().max(step + 1), &[]);
+            let mut features = steps[step].to_vec();
+            features.extend(added.iter().filter(|new| !steps[step].contains(new)));
+            steps[step] = keep(features);
+            biome.features = keep(steps);
+        }
+        Ok(())
     }
 
     fn biomes(&self, names: &Names) -> Read<Vec<u8>> {
@@ -361,5 +439,31 @@ mod tests {
         let (_, rivers, _) = read("#minecraft:is_river").unwrap();
         assert!(rivers.contains(&Biome::FROZEN_RIVER.id));
         assert!(read("kit:none").unwrap_err().contains("kit:none"));
+    }
+
+    #[test]
+    fn features_can_be_added_to_the_biomes_of_vanilla() {
+        let (tags, numbers) = (HashMap::new(), numbers());
+        let reader = Reader {
+            tags: &tags,
+            numbers: &numbers,
+        };
+        let mut biomes = Vec::new();
+        let json = serde_json::json!({
+            "biomes": ["minecraft:desert", "minecraft:plains"],
+            "step": "underground_ores", "features": "minecraft:ore_emerald"
+        });
+        reader.add_features(&mut biomes, json.clone()).unwrap();
+        reader.add_features(&mut biomes, json).unwrap();
+        assert_eq!(biomes.len(), 2);
+        let (desert, ..) = &biomes[0];
+        assert_eq!(desert, &Biome::DESERT);
+        let vanilla = Biome::DESERT.features;
+        assert_eq!(desert.features[..6], vanilla[..6]);
+        let (new, old) = desert.features[6].split_last().unwrap();
+        assert_eq!((*new, old), (PlacedFeature::OreEmerald, vanilla[6]));
+        assert_eq!(desert.features[7..], vanilla[7..]);
+        let wrong = serde_json::json!({"biomes": [], "step": "ores", "features": []});
+        assert!(reader.add_features(&mut biomes, wrong).is_err());
     }
 }

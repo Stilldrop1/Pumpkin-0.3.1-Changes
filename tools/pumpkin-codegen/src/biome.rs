@@ -526,7 +526,7 @@ pub fn build() -> TokenStream {
         use serde::{Deserializer, de};
         use std::{fmt, hash::{Hasher, Hash}};
 
-        #[derive(Debug)]
+        #[derive(Clone, Debug)]
         pub struct Biome {
             pub id: u8,
             pub registry_id: &'static str,
@@ -552,7 +552,7 @@ pub fn build() -> TokenStream {
             }
         }
 
-        #[derive(Debug)]
+        #[derive(Clone, Debug)]
         pub struct SpawnGroups {
             pub monster: &'static [Spawner],
             pub ambient: &'static [Spawner],

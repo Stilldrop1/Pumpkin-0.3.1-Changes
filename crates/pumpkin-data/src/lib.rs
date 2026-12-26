@@ -301,6 +301,7 @@ pub mod pack_biomes;
 #[cfg(feature = "tag")]
 pub mod pack_damage;
 pub mod pack_enchantments;
+pub mod pack_features;
 pub mod pack_tags;
 #[cfg(feature = "tag")]
 #[rustfmt::skip]
