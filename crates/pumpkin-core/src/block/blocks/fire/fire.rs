@@ -41,7 +41,7 @@ impl FireBlock {
             return false;
         }
 
-        block.flammable.as_ref().is_some_and(|f| f.burn_chance > 0)
+        block.burning().is_some_and(|f| f.burn_chance > 0)
     }
 
     fn are_blocks_around_flammable(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
@@ -97,7 +97,7 @@ impl FireBlock {
             if *world.get_fluid(&pos.offset(dir.to_offset())) != Fluid::EMPTY {
                 continue; // Skip if there is a fluid
             }
-            if let Some(flammable) = &neighbor_block.flammable {
+            if let Some(flammable) = neighbor_block.burning() {
                 total_burn_chance = total_burn_chance.max(i32::from(flammable.spread_chance));
             }
         }
@@ -115,7 +115,7 @@ impl FireBlock {
 
     // Get burn odds for a block, used in try_spreading_fire
     fn get_burn_odds(block: &Block) -> i32 {
-        block.flammable.as_ref().map_or(0, |f| f.burn_chance.into())
+        block.burning().map_or(0, |f| f.burn_chance.into())
     }
 
     fn is_increased_burnout_biome(world: &World, pos: &BlockPos) -> bool {
@@ -448,5 +448,40 @@ impl BlockBehaviour for FireBlock {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn packs_change_how_blocks_burn() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let load = |value: serde_json::Value| {
+            let file = json!({"values": {"end_stone_bricks": value, "dried_kelp_block": null}});
+            load_pack(&server, &[("pumpkin/data_maps/block/flammable.json", file)])
+        };
+        let burns = |block: &Block| {
+            let state = block.default_state;
+            (
+                FireBlock::is_flammable(state.id),
+                FireBlock::get_burn_odds(block),
+                block.burns_from_lava(state),
+            )
+        };
+        let bricks = &Block::END_STONE_BRICKS;
+        assert_eq!(burns(bricks), (false, 0, false));
+        load(json!({"ignite": 30, "burn": 60}))?;
+        assert_eq!(burns(bricks), (true, 60, true));
+        assert_eq!(burns(&Block::DRIED_KELP_BLOCK), (false, 0, false));
+        assert_eq!(burns(&Block::OAK_PLANKS), (true, 20, true));
+        load(json!({"burn": 5}))?;
+        assert_eq!(burns(bricks), (true, 5, false));
+        server.shutdown().await;
+        Ok(())
     }
 }
