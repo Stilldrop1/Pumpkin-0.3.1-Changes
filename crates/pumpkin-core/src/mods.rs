@@ -1,8 +1,11 @@
 //! How the game talks to mods. The code that runs them is in `pumpkin-mod-loader`.
 pub mod fields;
 mod names;
+pub mod operations;
 
+use crate::server::Server;
 use std::path::PathBuf;
+use std::sync::Weak;
 
 /// Told once, when the worlds are ready and before players can join.
 pub const SERVER_STARTED: &str = "pumpkin:server_started";
@@ -42,6 +45,9 @@ pub trait Mods: Send + Sync {
     /// The data of the mods, in the order that they were loaded in.
     fn data_packs(&self) -> Vec<ModPack>;
 
+    /// Gives the mods the server that they can ask things of.
+    fn connect(&self, server: Weak<Server>);
+
     /// Whether a mod listens to `event`. Ask this before collecting the data of an event.
     fn listens(&self, event: &str) -> bool;
 
@@ -73,6 +79,7 @@ mod tests {
         fn data_packs(&self) -> Vec<ModPack> {
             Vec::new()
         }
+        fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
         fn listens(&self, event: &str) -> bool {
             event == "pumpkin:block_break"
         }

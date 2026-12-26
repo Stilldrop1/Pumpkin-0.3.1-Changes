@@ -32,7 +32,7 @@ impl<'a> Input<'a> {
     }
 }
 
-fn write_part(part: &[u8], out: &mut Vec<u8>) {
+pub(super) fn write_part(part: &[u8], out: &mut Vec<u8>) {
     Value::write(&(part.len() as u32), out);
     out.extend(part);
 }
@@ -59,7 +59,7 @@ pub fn same<T: EventField + ?Sized>(field: &T, input: &mut Input<'_>) -> Option<
 }
 
 /// A field that a mod can replace.
-trait Value: Sized {
+pub(super) trait Value: Sized {
     fn write(&self, out: &mut Vec<u8>);
     fn read(input: &mut Input<'_>) -> Option<Self>;
 }
@@ -320,7 +320,11 @@ fn write_entity(entity: &dyn EntityBase, out: &mut Vec<u8>) {
     out.extend(entity.get_entity().entity_uuid.as_bytes());
 }
 
-fn write_optional<T>(value: Option<T>, out: &mut Vec<u8>, write: impl FnOnce(T, &mut Vec<u8>)) {
+pub(super) fn write_optional<T>(
+    value: Option<T>,
+    out: &mut Vec<u8>,
+    write: impl FnOnce(T, &mut Vec<u8>),
+) {
     out.push(u8::from(value.is_some()));
     if let Some(value) = value {
         write(value, out);
@@ -328,7 +332,7 @@ fn write_optional<T>(value: Option<T>, out: &mut Vec<u8>, write: impl FnOnce(T, 
 }
 
 /// The name of the variant.
-fn write_choice(choice: &impl Debug, out: &mut Vec<u8>) {
+pub(super) fn write_choice(choice: &impl Debug, out: &mut Vec<u8>) {
     write_part(format!("{choice:?}").as_bytes(), out);
 }
 

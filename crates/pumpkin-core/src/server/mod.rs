@@ -497,6 +497,9 @@ impl Server {
             available_update: std::sync::OnceLock::new(),
         };
         let server = Arc::new(server);
+        if let Some(mods) = &server.mods {
+            mods.connect(Arc::downgrade(&server));
+        }
 
         // Fetch / generate keys in background tasks to avoid blocking startup
         // Unit tests that need a key store initialize it through the login path.

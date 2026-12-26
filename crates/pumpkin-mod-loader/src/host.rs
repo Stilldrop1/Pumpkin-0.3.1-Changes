@@ -15,8 +15,8 @@ const CALL_MOD: u32 = 32;
 const READ_SETTING: u32 = 33;
 /// Reads one entry of a list. The request is the name with its length, and then the index.
 const READ_LIST: u32 = 34;
-#[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
-const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=READ_LIST];
+/// From 64 on, the server answers.
+const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=READ_LIST, 64..=1023];
 
 const NOTICE: Phase = Phase {
     export: "on-event",
@@ -104,7 +104,8 @@ impl HostOperations for Operations {
             return value.map(<[u8]>::to_vec).ok_or(Status::InvalidTarget);
         }
         if !matches!(operation, CALL_MOD | READ_LIST) {
-            return self.server.call(operation, request, most);
+            let id = &self.running.ids[self.slot];
+            return self.server.call_from(id, operation, request, most);
         }
         let (length, rest) = request.split_first_chunk().ok_or(Status::Malformed)?;
         let length = u32::from_be_bytes(*length) as usize;

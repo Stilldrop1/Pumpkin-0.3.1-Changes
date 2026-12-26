@@ -83,6 +83,17 @@ pub trait HostOperations: Send + Sync {
         request: &[u8],
         max_response_bytes: usize,
     ) -> Result<Vec<u8>, Status>;
+
+    /// The same with the id of the mod that asks.
+    fn call_from(
+        &self,
+        _id: &str,
+        operation: u32,
+        request: &[u8],
+        max_response_bytes: usize,
+    ) -> Result<Vec<u8>, Status> {
+        self.call(operation, request, max_response_bytes)
+    }
 }
 
 impl HostOperations for () {

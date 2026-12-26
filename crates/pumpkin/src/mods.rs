@@ -1,22 +1,52 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
 use pumpkin_config::ModsConfig;
+use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
+use pumpkin_core::server::Server;
 use pumpkin_mod_loader::host::{self, ModHost};
-use pumpkin_mod_loader::runtime::{HostOperations, RunError};
+use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use tracing::{error, info, warn};
 
 /// The version of the interface between this server and mods.
 const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
 
+/// Passes what mods ask on to the game.
+struct GameOperations(OnceLock<Weak<Server>>);
+
+impl HostOperations for GameOperations {
+    fn call(&self, operation: u32, request: &[u8], most: usize) -> Result<Vec<u8>, Status> {
+        let server = self.0.get().and_then(Weak::upgrade);
+        let server = server.ok_or(Status::WrongScope)?;
+        let reply = operations::read(&server, operation, request).map_err(status)?;
+        if reply.len() > most {
+            return Err(Status::Limit);
+        }
+        Ok(reply)
+    }
+}
+
+const fn status(refusal: Refusal) -> Status {
+    match refusal {
+        Refusal::Unsupported => Status::Unsupported,
+        Refusal::Malformed => Status::Malformed,
+        Refusal::Limit => Status::Limit,
+        Refusal::Denied => Status::Denied,
+        Refusal::Gone => Status::InvalidTarget,
+        Refusal::Unloaded => Status::Unloaded,
+        Refusal::Busy => Status::Conflict,
+    }
+}
+
 struct LoadedMods {
     host: ModHost,
     data: Vec<(String, PathBuf)>,
+    game: Arc<GameOperations>,
     operations: Arc<dyn HostOperations>,
 }
 
@@ -34,10 +64,12 @@ pub fn load(
     };
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
+    let game = Arc::new(GameOperations(OnceLock::new()));
     Ok(Some(Arc::new(LoadedMods {
         host,
         data,
-        operations: Arc::new(()),
+        operations: game.clone(),
+        game,
     })))
 }
 
@@ -85,6 +117,10 @@ fn report(failed: &[RunError]) {
 }
 
 impl Mods for LoadedMods {
+    fn connect(&self, server: Weak<Server>) {
+        let _ = self.game.0.set(server);
+    }
+
     fn data_packs(&self) -> Vec<ModPack> {
         let pack = |(id, root): &(String, PathBuf)| ModPack {
             id: id.clone(),
