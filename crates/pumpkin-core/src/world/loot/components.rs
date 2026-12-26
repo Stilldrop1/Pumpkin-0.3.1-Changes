@@ -1,6 +1,8 @@
 //! Reads and writes item components for loot functions.
 use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{DataComponentImpl, read_data};
+use pumpkin_data::data_component_impl::{
+    BundleContentsImpl, ChargedProjectilesImpl, ContainerImpl, DataComponentImpl, read_data,
+};
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use serde_json::Value;
@@ -164,4 +166,65 @@ pub(super) fn change_list<T: Clone>(
         return original.to_vec();
     }
     changed
+}
+
+/// The items in a container component; `None` when the item doesn't have it.
+pub(super) fn contents(stack: &ItemStack, component: &str) -> Option<Vec<ItemStack>> {
+    match component.trim_start_matches("minecraft:") {
+        "container" => {
+            let container = stack.get_data_component::<ContainerImpl>()?;
+            let slots = container.slots().into_iter();
+            Some(
+                slots
+                    .map(|slot| slot.unwrap_or(ItemStack::EMPTY).clone())
+                    .collect(),
+            )
+        }
+        "bundle_contents" => {
+            let bundle = stack.get_data_component::<BundleContentsImpl>()?;
+            Some(bundle.items.clone())
+        }
+        "charged_projectiles" => {
+            let charged = stack.get_data_component::<ChargedProjectilesImpl>()?;
+            let items = charged.projectiles.iter();
+            Some(items.filter_map(ItemStack::read_item_stack).collect())
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn set_contents(stack: &mut ItemStack, component: &str, items: Vec<ItemStack>) {
+    let filled = |items: Vec<ItemStack>| items.into_iter().filter(|item| !item.is_empty());
+    let (component, value) = match component.trim_start_matches("minecraft:") {
+        "container" => {
+            let items = (0..=u8::MAX)
+                .zip(items)
+                .filter(|(_, item)| !item.is_empty())
+                .collect();
+            (DataComponent::Container, ContainerImpl { items }.to_dyn())
+        }
+        "bundle_contents" => {
+            // Vanilla adds one at a time and leaves out what no longer fits.
+            let mut bundle = BundleContentsImpl {
+                items: Vec::new(),
+                selected_item: -1,
+            };
+            for mut item in filled(items) {
+                bundle.try_insert(&mut item);
+            }
+            (DataComponent::BundleContents, bundle.to_dyn())
+        }
+        "charged_projectiles" => {
+            let projectiles = filled(items).filter_map(|item| item.to_nbt()).collect();
+            (
+                DataComponent::ChargedProjectiles,
+                ChargedProjectilesImpl { projectiles }.to_dyn(),
+            )
+        }
+        name => {
+            tracing::error!("Unknown container component \"{name}\" in a loot table");
+            return;
+        }
+    };
+    set(stack, component, Some(value));
 }

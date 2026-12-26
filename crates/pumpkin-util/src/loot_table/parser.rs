@@ -46,6 +46,18 @@ pub fn parse_functions_with_predicates(
     Parser { predicates }.modifier(modifier)
 }
 
+/// Parses a list of loot entries on its own, like the contents of an item.
+pub fn parse_entries_with_predicates(
+    entries: &Value,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> Option<Vec<Entry>> {
+    let parser = Parser { predicates };
+    many(entries)
+        .iter()
+        .map(|entry| parser.entry(entry))
+        .collect()
+}
+
 struct Parser<'a, R> {
     predicates: &'a R,
 }
@@ -625,6 +637,8 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     "sequence"
                     | "discard"
                     | "reference"
+                    | "set_contents"
+                    | "modify_contents"
                     | "set_item"
                     | "set_components"
                     | "set_custom_data"
