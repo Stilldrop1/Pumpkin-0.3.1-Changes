@@ -204,10 +204,12 @@ impl ItemBehaviour for BoneMealItem {
         let world = player.world();
         let original = (player.gamemode.load() == GameMode::Creative).then(|| item.clone());
         if Self::grow_crop(item, &world, &location) {
+            player
+                .living_entity
+                .cause_use_vibration(item, GameEvent::ItemInteractFinish);
             if let Some(original) = original {
                 *item = original;
             }
-            world.emit_game_event(GameEvent::ItemInteractFinish.name(), player.position());
             world.sync_world_event(WorldEvent::ParticlesAndSoundPlantGrowth, location, 15);
             return BlockActionResult::SuccessServer;
         }
@@ -217,10 +219,12 @@ impl ItemBehaviour for BoneMealItem {
         if clicked_state.is_side_solid(face)
             && Self::grow_water_plant(item, &world, &relative, Some(face))
         {
+            player
+                .living_entity
+                .cause_use_vibration(item, GameEvent::ItemInteractFinish);
             if let Some(original) = original {
                 *item = original;
             }
-            world.emit_game_event(GameEvent::ItemInteractFinish.name(), player.position());
             world.sync_world_event(WorldEvent::ParticlesAndSoundPlantGrowth, relative, 15);
             BlockActionResult::Success
         } else {
@@ -230,5 +234,85 @@ impl ItemBehaviour for BoneMealItem {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        entity::{EntityBase, ai::test_support},
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::vector2::Vector2;
+    use pumpkin_world::chunk::ChunkData;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sculk_sensor_only_hears_a_standing_player_with_bone_meal_left()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+            }
+        }
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Farmer")?;
+        player.get_entity().set_pos(Vector3::new(8.5, 64.0, 10.5));
+        let sensor = BlockPos::new(8, 64, 12);
+        let plant = BlockPos::new(8, 64, 8);
+        let floor = BlockPos::new(4, 64, 8);
+
+        for (target, clicked, grown) in [
+            (plant, &Block::WHEAT, None),
+            (floor, &Block::STONE, Some(&Block::WATER)),
+        ] {
+            for (sneaking, count, heard) in [(true, 2, false), (false, 1, false), (false, 2, true)]
+            {
+                world.set_block_state(&target, clicked.default_state.id, BlockFlags::empty());
+                if let Some(water) = grown {
+                    world.set_block_state(
+                        &target.up(),
+                        water.default_state.id,
+                        BlockFlags::empty(),
+                    );
+                }
+                for block in [&Block::AIR, &Block::SCULK_SENSOR] {
+                    world.set_block_state(&sensor, block.default_state.id, BlockFlags::NOTIFY_ALL);
+                }
+                player.get_entity().set_sneaking(sneaking);
+                let mut stack = ItemStack::new(count, &Item::BONE_MEAL);
+                let result = BoneMealItem.use_on_block(
+                    &mut stack,
+                    &player,
+                    target,
+                    BlockDirection::Up,
+                    Vector3::new(0.5, 1.0, 0.5),
+                    clicked,
+                    &server,
+                );
+                assert!(result.consumes_action());
+                assert_eq!(stack.item_count, count - 1);
+                let saved = world
+                    .get_block_entity_nbt(&sensor)
+                    .ok_or("missing sensor")?;
+                let event = saved
+                    .get_compound("listener")
+                    .and_then(|listener| listener.get_compound("selector"))
+                    .and_then(|selector| selector.get_compound("event"))
+                    .and_then(|event| event.get_string("game_event"));
+                assert_eq!(
+                    event,
+                    heard.then_some("minecraft:item_interact_finish"),
+                    "{} sneaking={sneaking} count={count}",
+                    clicked.name
+                );
+            }
+        }
+        Ok(())
     }
 }
