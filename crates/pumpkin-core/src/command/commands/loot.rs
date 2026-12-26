@@ -502,6 +502,7 @@ impl CommandExecutor for LootExecutor {
                 let params = LootContextParameters {
                     world: Some(context.world()),
                     block_state: Some(block_state),
+                    block_entity: world.get_block_entity(&pos),
                     tool: Some(tool_stack.unwrap_or_else(|| ItemStack::EMPTY.clone())),
                     position: Some(Vector3::new(
                         f64::from(pos.0.x) + 0.5,

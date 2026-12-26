@@ -940,14 +940,16 @@ impl FireworkExplosionImpl {
     pub fn read_data(tag: &NbtTag) -> Option<Self> {
         let compound = tag.extract_compound()?;
         let shape = FireworkExplosionShape::from_name(compound.get_string("shape")?)?;
-        let colors = compound
-            .get_int_array("colors")
-            .map(|v| v.to_vec())
-            .unwrap_or_default();
-        let fade_colors = compound
-            .get_int_array("fade_colors")
-            .map(|v| v.to_vec())
-            .unwrap_or_default();
+        // A list of numbers is as good as an int array.
+        let ints = |key| match compound.get(key) {
+            Some(NbtTag::IntArray(values)) => values.clone(),
+            Some(NbtTag::List(values)) => {
+                values.iter().filter_map(NbtTag::as_numeric_int).collect()
+            }
+            _ => Vec::new(),
+        };
+        let colors = ints("colors");
+        let fade_colors = ints("fade_colors");
         let has_trail = compound.get_bool("has_trail").unwrap_or(false);
         let has_twinkle = compound.get_bool("has_twinkle").unwrap_or(false);
         Some(Self {
@@ -1263,6 +1265,20 @@ impl DataComponentImpl for RecipesImpl {
 mod tests {
     use super::BundleContentsImpl;
     use crate::{item::Item, item_stack::ItemStack};
+
+    #[test]
+    fn firework_colors_can_be_a_plain_list() {
+        use super::{FireworkExplosionImpl, NbtTag};
+        use pumpkin_nbt::compound::NbtCompound;
+
+        let mut tag = NbtCompound::new();
+        tag.put_string("shape", "star".to_owned());
+        tag.put_list("colors", vec![NbtTag::Int(255), NbtTag::Int(65280)]);
+        tag.put("fade_colors", NbtTag::IntArray(vec![7]));
+        let explosion = FireworkExplosionImpl::read_data(&NbtTag::Compound(tag));
+        let colors = explosion.map(|explosion| (explosion.colors, explosion.fade_colors));
+        assert_eq!(colors, Some((vec![255, 65280], vec![7])));
+    }
 
     #[test]
     fn profile_hash_matches_vanilla_inventory_clicks() {

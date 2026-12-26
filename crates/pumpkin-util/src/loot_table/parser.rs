@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::{
     DynamicLootCondition as Condition, DynamicLootEntry as Entry,
     DynamicLootEntryKind as EntryKind, DynamicLootFunction as Function, DynamicLootPool as Pool,
-    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionKind,
-    LootNumberProvider, LootStewEffect,
+    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionData,
+    LootFunctionKind, LootNumberProvider, LootStewEffect,
 };
 
 const MAX_PREDICATE_DEPTH: usize = 128;
@@ -36,6 +36,26 @@ pub fn parse_loot_table_with_predicates(
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Option<Table> {
     Parser { predicates }.table(&serde_json::from_str::<Value>(json).ok()?)
+}
+
+/// Parses an item modifier: a name, one function or a list of them.
+pub fn parse_functions_with_predicates(
+    modifier: &Value,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> Vec<Function> {
+    Parser { predicates }.modifier(modifier)
+}
+
+/// Parses a list of loot entries on its own, like the contents of an item.
+pub fn parse_entries_with_predicates(
+    entries: &Value,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> Option<Vec<Entry>> {
+    let parser = Parser { predicates };
+    many(entries)
+        .iter()
+        .map(|entry| parser.entry(entry))
+        .collect()
 }
 
 struct Parser<'a, R> {
@@ -85,9 +105,11 @@ fn number(value: &Value) -> Option<i32> {
 }
 
 fn scalar(value: &Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.get("value").and_then(Value::as_f64))
+    value.as_f64().or_else(|| {
+        matches!(kind(value), "constant" | "")
+            .then(|| value.get("value").and_then(Value::as_f64))
+            .flatten()
+    })
 }
 
 fn level_based_chance(value: &Value) -> Option<(f32, f32)> {
@@ -103,7 +125,8 @@ fn level_based_chance(value: &Value) -> Option<(f32, f32)> {
     None
 }
 
-fn provider(value: &Value) -> Option<LootNumberProvider> {
+/// The providers that need no context to roll.
+fn plain_provider(value: &Value) -> Option<LootNumberProvider> {
     if let Some(value) = scalar(value) {
         return Some(LootNumberProvider::Constant(value));
     }
@@ -118,6 +141,50 @@ fn provider(value: &Value) -> Option<LootNumberProvider> {
         }),
         _ => None,
     }
+}
+
+fn provider(value: &Value) -> Option<LootNumberProvider> {
+    plain_provider(value).or_else(|| {
+        is_provider(value, 0)
+            .then(|| LootNumberProvider::Data(LootFunctionData::Dynamic(value.clone().into())))
+    })
+}
+
+/// Whether this and every provider inside it has a known type and all it needs.
+fn is_provider(value: &Value, depth: usize) -> bool {
+    if depth >= MAX_PREDICATE_DEPTH {
+        return false;
+    }
+    if value.is_number() || value.is_string() {
+        return true;
+    }
+    let needed: &[&str] = match kind(value) {
+        "constant" => return value.get("value").is_some_and(Value::is_number),
+        "uniform" | "" => &["min", "max"],
+        "binomial" => &["n", "p"],
+        "abs" | "negate" | "from_float" | "from_int" | "ceil" | "cos" | "floor" | "round"
+        | "sin" | "sqrt" | "truncate" => &["input"],
+        "sub" | "mod" | "div" | "floor_mod" | "floor_div" => &["left", "right"],
+        "pow" => &["base", "exponent"],
+        "add" | "sum" | "mul" | "min" | "max" | "avg" | "length" => {
+            return value
+                .get("inputs")
+                .and_then(Value::as_array)
+                .is_some_and(|inputs| inputs.iter().all(|input| is_provider(input, depth + 1)));
+        }
+        "conditional" => &["on_true"],
+        "number_dispatcher" | "score" | "storage" => &[],
+        "weighted_list" => return value.get("distribution").is_some_and(Value::is_array),
+        "enchantment_level" => return value.get("amount").is_some(),
+        "environment_attribute" => return value.get("attribute").is_some_and(Value::is_string),
+        _ => return false,
+    };
+    needed.iter().all(|key| value.get(key).is_some())
+        && needed
+            .iter()
+            .chain(&["on_false", "default", "fallback"])
+            .filter_map(|key| value.get(key))
+            .all(|value| is_provider(value, depth + 1))
 }
 
 impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
@@ -254,10 +321,14 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         per_level_above_first,
                     }
                 }
-                // Other number providers can't be rolled here, so the condition is rejected.
-                Some(chance) => Condition::RandomChance {
-                    chance: scalar(chance)? as f32,
-                },
+                Some(chance) => scalar(chance).map_or_else(
+                    || provider(chance).map(Condition::RandomChanceOf),
+                    |chance| {
+                        Some(Condition::RandomChance {
+                            chance: chance as f32,
+                        })
+                    },
+                )?,
                 None => return None,
             },
             "random_chance_with_enchanted_bonus" => {
@@ -484,15 +555,23 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         all(conditions)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn functions(&self, value: &Value) -> Vec<Function> {
-        let Some(functions) = value.get("modifier").or_else(|| value.get("functions")) else {
-            return Vec::new();
+        value
+            .get("modifier")
+            .or_else(|| value.get("functions"))
+            .map_or_else(Vec::new, |modifier| self.modifier(modifier))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn modifier(&self, modifier: &Value) -> Vec<Function> {
+        let data = |function: &Value| {
+            LootFunctionKind::Data(LootFunctionData::Dynamic(function.clone().into()))
         };
-        many(functions)
+        many(modifier)
             .iter()
             .filter_map(|function| {
                 let kind = match kind(function) {
+                    "" if function.is_string() => data(function),
                     "set_count" => {
                         let count = provider(function.get("count")?)?;
                         LootFunctionKind::SetCount {
@@ -593,22 +672,43 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         }
                     }
                     "filtered" => {
-                        let checks_map_id = function
-                            .pointer("/item_filter/predicates")
-                            .and_then(Value::as_object)
-                            .is_some_and(|predicates| {
-                                predicates.contains_key("minecraft:map_id")
-                                    || predicates.contains_key("map_id")
-                            });
+                        let checks_map_id = ["minecraft:map_id", "map_id"].iter().any(|key| {
+                            function.get("item_filter")
+                                == Some(&serde_json::json!({"predicates": {*key: {}}}))
+                        }) && function.get("on_pass").is_none();
                         let discards_on_fail = function
                             .get("on_fail")
                             .is_some_and(|on_fail| kind(on_fail) == "discard");
                         if checks_map_id && discards_on_fail {
                             LootFunctionKind::DiscardWithoutMapId
                         } else {
-                            return None;
+                            data(function)
                         }
                     }
+                    "sequence"
+                    | "discard"
+                    | "reference"
+                    | "set_contents"
+                    | "modify_contents"
+                    | "set_item"
+                    | "set_components"
+                    | "set_custom_data"
+                    | "set_lore"
+                    | "set_loot_table"
+                    | "copy_name"
+                    | "copy_custom_data"
+                    | "fill_player_head"
+                    | "set_banner_pattern"
+                    | "toggle_tooltips"
+                    | "set_fireworks"
+                    | "set_firework_explosion"
+                    | "set_book_cover"
+                    | "set_written_book_pages"
+                    | "set_writable_book_pages"
+                    | "set_random_dyes"
+                    | "set_random_potion"
+                    | "set_attributes"
+                    | "set_custom_model_data" => data(function),
                     "set_potion" => {
                         let id = function.get("id").and_then(Value::as_str)?.to_owned();
                         LootFunctionKind::SetPotion(id.into())
@@ -625,10 +725,14 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         let amplifier = provider(function.get("amplifier")?)?;
                         LootFunctionKind::SetOminousBottleAmplifier(amplifier)
                     }
+                    "set_instrument" if function.get("options").is_some_and(Value::is_array) => {
+                        data(function)
+                    }
                     "set_instrument" => {
                         let options = function.get("options").and_then(Value::as_str)?.to_owned();
                         LootFunctionKind::SetInstrument(options.into())
                     }
+                    "set_name" if function.get("name").is_some_and(is_styled) => data(function),
                     "set_name" => {
                         let name_val = function.get("name")?;
                         let (name, is_translate) = if let Some(s) = name_val.as_str() {
@@ -649,6 +753,17 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             target_item_name,
                         }
                     }
+                    "copy_components"
+                        if function.get("source").and_then(Value::as_str)? != "block_entity" =>
+                    {
+                        data(function)
+                    }
+                    "copy_components" => LootFunctionKind::CopyBlockEntityComponents {
+                        include: function
+                            .get("include")
+                            .map(|include| parse_string_list(Some(include)).into()),
+                        exclude: parse_string_list(function.get("exclude")).into(),
+                    },
                     "copy_state" => {
                         let block = function.get("block").and_then(Value::as_str)?.to_owned();
                         let properties: Vec<std::borrow::Cow<'static, str>> = function
@@ -723,6 +838,15 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                 })
             })
             .collect()
+    }
+}
+
+/// Whether a text has more than the plain text or translation key itself.
+fn is_styled(name: &Value) -> bool {
+    match name {
+        Value::Object(parts) => parts.len() > 1,
+        Value::Array(_) => true,
+        _ => false,
     }
 }
 
