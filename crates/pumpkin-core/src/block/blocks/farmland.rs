@@ -118,6 +118,7 @@ impl BlockBehaviour for FarmlandBlock {
                 .world
                 .get_block(&args.position.up())
                 .has_tag(&tag::Block::MINECRAFT_MAINTAINS_FARMLAND)
+                && args.world.may_block_fade(args.position)
             {
                 //TODO push entities up
                 args.world.set_block_state(
