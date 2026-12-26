@@ -297,20 +297,47 @@ fn custom_data_path(folder: &LevelFolder) -> std::path::PathBuf {
     folder.dim_folder.join("data").join(CUSTOM_DATA_FILE)
 }
 
-/// The data plugins stored on a dimension, empty when missing or unreadable.
+/// Reads a file of plugin data, `None` when there is none.
+fn parse_custom_data(path: &std::path::Path) -> Result<Option<NbtCompound>, String> {
+    let fail =
+        |e: &dyn std::fmt::Display| format!("Failed to read plugin data {}: {e}", path.display());
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(fail(&e)),
+    };
+    pumpkin_nbt::Nbt::read(&mut pumpkin_nbt::deserializer::NbtReadHelperJava::new(
+        &mut std::io::Cursor::new(bytes),
+    ))
+    .map(|nbt| Some(nbt.root_tag))
+    .map_err(|e| fail(&e))
+}
+
+/// The data plugins stored on a dimension. A damaged file is reported and kept under another name.
 fn read_custom_data(folder: &LevelFolder) -> NbtCompound {
-    // Every dimension used to write the same file, so one without its own starts from that.
-    let shared = || std::fs::read(folder.root_folder.join(CUSTOM_DATA_FILE));
-    if let Ok(bytes) = std::fs::read(custom_data_path(folder)).or_else(|_| shared())
-        && let Ok(nbt) =
-            pumpkin_nbt::Nbt::read(&mut pumpkin_nbt::deserializer::NbtReadHelperJava::new(
-                &mut std::io::Cursor::new(bytes),
-            ))
-    {
-        nbt.root_tag
-    } else {
-        NbtCompound::new()
-    }
+    let path = custom_data_path(folder);
+    let data = parse_custom_data(&path).and_then(|own| {
+        own.map_or_else(
+            // Every dimension used to write the same file, so one without its own starts from that.
+            || parse_custom_data(&folder.root_folder.join(CUSTOM_DATA_FILE)),
+            |own| Ok(Some(own)),
+        )
+    });
+    data.unwrap_or_else(|e| {
+        error!("{e}");
+        if path.exists() {
+            let kept = (0..u32::MAX)
+                .map(|n| path.with_extension(format!("nbt.damaged{n}")))
+                .find(|kept| !kept.exists());
+            match kept.map(|kept| std::fs::rename(&path, &kept).map(|()| kept)) {
+                Some(Ok(kept)) => error!("Kept the damaged file as {}", kept.display()),
+                Some(Err(e)) => error!("Failed to rename the damaged file: {e}"),
+                None => {}
+            }
+        }
+        None
+    })
+    .unwrap_or_default()
 }
 
 /// Saves the data plugins stored on a dimension.
@@ -326,9 +353,9 @@ fn write_custom_data(folder: &LevelFolder, custom_data: &NbtCompound) -> Result<
     let bytes = pumpkin_nbt::Nbt::from(custom_data.clone())
         .try_write()
         .map_err(|e| format!("Failed to serialize world custom data: {e}"))?;
-    path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(path, bytes))
+    // Never replace a file that could be neither read nor renamed.
+    parse_custom_data(&path)?;
+    pumpkin_world::chunk::io::write_file_atomically(&path, &bytes, true)
         .map_err(|e| format!("Failed to save world custom data: {e}"))
 }
 
