@@ -517,6 +517,11 @@ impl PumpkinServer {
     }
 
     pub async fn start(&self) {
+        // Not while loading the packs, because plugins can still add commands after that.
+        self.server
+            .datapack_manager
+            .log_wrong_commands(&self.server);
+
         // Console input belongs to the process, so an embedded server leaves it to the host
         if self.standalone
             && self.server.advanced_config.commands.use_console
