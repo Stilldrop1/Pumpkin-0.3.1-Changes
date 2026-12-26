@@ -35,7 +35,7 @@ impl ClientPacket for CUpdateTags<'_> {
         write.write_list(&valid_keys, |p, &registry_key| {
             p.write_string(&format!("minecraft:{}", registry_key.identifier_string()))?;
 
-            let values = pumpkin_data::pack_tags::all(registry_key);
+            let values = pumpkin_data::pack_tags::for_clients(registry_key);
             p.write_var_int(&values.len().try_into().map_err(|_| {
                 WritingError::Message(format!("{} isn't representable as a VarInt", values.len()))
             })?)?;
@@ -43,7 +43,7 @@ impl ClientPacket for CUpdateTags<'_> {
             for (key, values) in values {
                 // This is technically a `ResourceLocation` but same thing
                 p.write_string_bounded(key, u16::MAX as usize)?;
-                p.write_list(values.1, |p, &id| p.write_var_int(&VarInt::from(id)))?;
+                p.write_list(&values, |p, &id| p.write_var_int(&VarInt::from(id)))?;
             }
 
             Ok(())

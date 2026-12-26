@@ -1688,7 +1688,7 @@ impl DataComponentCodec<Self> for MinimumAttackChargeImpl {
 
 impl DataComponentCodec<Self> for DamageTypeImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.damage_type.id as i32))
+        seq.write_var_int(&VarInt::from(self.damage_type.network_id() as i32))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {

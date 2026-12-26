@@ -112,6 +112,7 @@ pub mod mod_potions;
 pub mod attributes;
 
 #[cfg(feature = "attributes")]
+pub mod damage_kinds;
 pub mod mod_attributes;
 
 #[cfg(feature = "tracked_data")]

@@ -1886,7 +1886,9 @@ fn build_damage_type_registry(
             .and_then(pumpkin_data::damage::DamageType::from_name);
         let numeric_id = vanilla.map(|vanilla| vanilla.id).or_else(|| {
             let own = next_custom_id;
-            next_custom_id = own.and_then(|own| own.checked_add(1));
+            next_custom_id = own
+                .and_then(|own| own.checked_add(1))
+                .filter(|next| *next != pumpkin_data::damage::DamageType::POISON.id);
             own
         });
         let Some(numeric_id) = numeric_id else {

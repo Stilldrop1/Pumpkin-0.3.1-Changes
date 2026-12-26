@@ -82,11 +82,11 @@ impl ClientPacket for CUpdateTagsPlay<'_> {
             };
 
             for &key in categories {
-                let values = pumpkin_data::pack_tags::all(key);
+                let values = pumpkin_data::pack_tags::for_clients(key);
                 write.write_var_int(&VarInt(values.len() as i32))?;
                 for (tag_name, tag_val) in values {
                     write.write_string_bounded(tag_name, u16::MAX as usize)?;
-                    write.write_list(tag_val.1, |p, &id| p.write_var_int(&VarInt::from(id)))?;
+                    write.write_list(&tag_val, |p, &id| p.write_var_int(&VarInt::from(id)))?;
                 }
             }
             return Ok(());
@@ -102,7 +102,7 @@ impl ClientPacket for CUpdateTagsPlay<'_> {
         write.write_list(&valid_keys, |p, &registry_key| {
             p.write_string(&format!("minecraft:{}", registry_key.identifier_string()))?;
 
-            let values = pumpkin_data::pack_tags::all(registry_key);
+            let values = pumpkin_data::pack_tags::for_clients(registry_key);
             p.write_var_int(&values.len().try_into().map_err(|_| {
                 WritingError::Message(format!("{} isn't representable as a VarInt", values.len()))
             })?)?;
@@ -110,7 +110,7 @@ impl ClientPacket for CUpdateTagsPlay<'_> {
             for (key, values) in values {
                 // This is technically a `ResourceLocation` but same thing
                 p.write_string_bounded(key, u16::MAX as usize)?;
-                p.write_list(values.1, |p, &id| p.write_var_int(&VarInt::from(id)))?;
+                p.write_list(&values, |p, &id| p.write_var_int(&VarInt::from(id)))?;
             }
 
             Ok(())

@@ -1,6 +1,8 @@
 //! What data packs change about the built-in tags, for every place that asks for a tag.
+use crate::damage::DamageType;
 use crate::tag::{RegistryKey, TAG_COUNT, Tag, get_latest_map};
 use arc_swap::ArcSwap;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -110,7 +112,10 @@ pub fn find(registry: RegistryKey, name: &str) -> Option<&'static Tag> {
             return Some(tag);
         }
     }
-    get_latest_map(registry).get(name).copied()
+    let built_in = get_latest_map(registry).get(name).copied();
+    built_in.or_else(|| {
+        (registry == RegistryKey::DamageType).then(|| crate::damage_kinds::find(name))?
+    })
 }
 
 /// All tags of a registry, also those that only packs have.
@@ -125,7 +130,32 @@ pub fn all(registry: RegistryKey) -> Vec<(&'static str, &'static Tag)> {
     let named = changes.named.get(&registry).into_iter().flatten();
     let new = named.filter(|(name, _)| !built_in.contains_key(name));
     tags.extend(new.map(|(name, tag)| (*name, *tag)));
+    if registry == RegistryKey::DamageType {
+        for (name, tag) in crate::damage_kinds::all() {
+            if !tags.iter().any(|(other, _)| *other == name) {
+                tags.push((name, tag));
+            }
+        }
+    }
     tags
+}
+
+/// The numbers in each tag of a registry, without what only the server knows.
+#[must_use]
+pub fn for_clients(registry: RegistryKey) -> Vec<(&'static str, Cow<'static, [u16]>)> {
+    let all = all(registry).into_iter();
+    if registry != RegistryKey::DamageType {
+        return all
+            .map(|(name, tag)| (name, Cow::Borrowed(tag.1)))
+            .collect();
+    }
+    let known = all.filter(|(name, _)| !crate::damage_kinds::all().any(|(own, _)| own == *name));
+    let poison = u16::from(DamageType::POISON.id);
+    let known = known.map(|(name, tag)| {
+        let ids = tag.1.iter().copied().filter(|id| *id != poison);
+        (name, ids.collect::<Cow<'static, [u16]>>())
+    });
+    known.collect()
 }
 
 #[cfg(test)]

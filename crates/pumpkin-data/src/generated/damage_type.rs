@@ -567,4 +567,17 @@ impl Taggable for DamageType {
     fn registry_id(&self) -> u16 {
         self.id as u16
     }
+    fn is_tagged_with(&self, tag: &str) -> Option<bool> {
+        let tag = tag.strip_prefix('#').unwrap_or(tag);
+        let ids = if tag.contains(':') {
+            crate::tag::get_tag_ids(Self::tag_key(), tag)
+        } else {
+            crate::tag::get_tag_ids(Self::tag_key(), &["minecraft:", tag].concat())
+        }?;
+        Some(ids.contains(&self.registry_id()) || ids.contains(&u16::from(self.network_id())))
+    }
+    fn has_tag(&self, tag: &'static Tag) -> bool {
+        let ids = crate::pack_tags::current(tag).1;
+        ids.contains(&self.registry_id()) || ids.contains(&u16::from(self.network_id()))
+    }
 }
