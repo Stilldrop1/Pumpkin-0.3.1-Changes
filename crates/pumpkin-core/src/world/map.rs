@@ -1,5 +1,6 @@
 use crate::block::entities::banner::{BannerBlockEntity, banner_base_color};
 use crate::entity::player::Player;
+use crate::plugin::api::events::server::map_initialize::MapInitializeEvent;
 use crate::world::{BlockEntityLookup, World};
 use dashmap::DashMap;
 use pumpkin_data::data_component_impl::{CustomNameImpl, DataComponentImpl, MapIdImpl};
@@ -808,13 +809,14 @@ pub fn create_exploration_map(
     data.render_biome_preview(world);
     data.add_target_decoration(target, decoration_id);
     drop(data);
+    world.plugin_event(|| MapInitializeEvent::new(map_id));
     Some(map_id)
 }
 
 /// Resolves `minecraft:map_post_processing` (`MapItem.onCraftedPostProcess`) on a crafted map stack.
 pub fn resolve_map_post_processing(
     stack: &mut pumpkin_data::item_stack::ItemStack,
-    server: &crate::server::Server,
+    world: &World,
 ) -> bool {
     use pumpkin_data::data_component::DataComponent;
     use pumpkin_data::data_component_impl::{MapIdImpl, MapPostProcessing, MapPostProcessingImpl};
@@ -826,6 +828,9 @@ pub fn resolve_map_post_processing(
         return false;
     };
     let Some(orig_id) = stack.get_data_component::<MapIdImpl>().map(|m| m.id) else {
+        return false;
+    };
+    let Some(server) = world.server.upgrade() else {
         return false;
     };
     let Some(orig_arc) = server.map_manager.get_map(orig_id) else {
@@ -872,6 +877,8 @@ pub fn resolve_map_post_processing(
             }
         }
     }
+    drop(orig);
+    world.plugin_event(|| MapInitializeEvent::new(new_id));
     stack
         .patch
         .retain(|(id, _)| *id != DataComponent::MapPostProcessing);
@@ -887,6 +894,63 @@ mod tests {
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    /// The new maps with their scale, read while the event runs.
+    struct NewMaps(std::sync::Mutex<Vec<(i32, i8)>>);
+
+    impl crate::plugin::EventRwHandler<MapInitializeEvent> for NewMaps {
+        fn handle<'a>(
+            &'a self,
+            server: &'a std::sync::Arc<crate::server::Server>,
+            event: &'a mut MapInitializeEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let map = server.map_manager.get_map(event.map_id);
+                let scale = map.and_then(|map| map.try_lock().ok().map(|map| map.scale));
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((event.map_id, scale.unwrap_or(-1)));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_hears_about_every_new_map() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::item::{ItemBehaviour, items::map::MapItem};
+        use pumpkin_data::data_component_impl::{MapPostProcessing, MapPostProcessingImpl};
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Mapper")?;
+        let maps = std::sync::Arc::new(NewMaps(std::sync::Mutex::default()));
+        server.plugin_manager.register_blocking(
+            maps.clone(),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        let id_of = |stack: &ItemStack| stack.get_data_component::<MapIdImpl>().map(|map| map.id);
+
+        player
+            .inventory()
+            .set_stack_in_hand(pumpkin_util::Hand::Right, ItemStack::new(1, &Item::MAP));
+        MapItem.normal_use(&Item::MAP, &player);
+        let mut stack = player.inventory().held_item();
+        let drawn = id_of(&stack).ok_or("no drawn map")?;
+        stack.set_data_component(MapPostProcessingImpl {
+            processing: Some(MapPostProcessing::Scale),
+        });
+        assert!(resolve_map_post_processing(&mut stack, &world));
+        let scaled = id_of(&stack).ok_or("no scaled map")?;
+        let found = create_exploration_map(&world, BlockPos::new(0, 64, 0), 2, 0)
+            .ok_or("no exploration map")?;
+        let seen = maps
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(*seen, [(drawn, 0), (scaled, 1), (found, 2)]);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn banner_marker_tracks_the_named_block_across_reload()

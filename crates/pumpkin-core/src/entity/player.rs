@@ -7797,7 +7797,7 @@ impl Player {
         }
     }
 
-    fn tick_inventory_item_components(&self, server: &Server) {
+    fn tick_inventory_item_components(&self) {
         use pumpkin_data::data_component_impl::{LodestoneTrackerImpl, MapPostProcessingImpl};
         use pumpkin_inventory::Inventory;
 
@@ -7843,7 +7843,7 @@ impl Player {
         let world = self.world();
         let mut any_changed = false;
         for (slot_idx, mut stack) in candidates {
-            let mut changed = crate::world::map::resolve_map_post_processing(&mut stack, server);
+            let mut changed = crate::world::map::resolve_map_post_processing(&mut stack, &world);
 
             if let Some(tracker) = stack.get_data_component::<LodestoneTrackerImpl>()
                 && tracker.tracked
@@ -7880,7 +7880,7 @@ impl Player {
         use pumpkin_data::data_component_impl::MapIdImpl;
         use pumpkin_data::tag::{self, Taggable};
 
-        self.tick_inventory_item_components(server);
+        self.tick_inventory_item_components();
 
         for hand in Hand::all() {
             let stack = self.inventory().get_stack_in_hand(hand);
@@ -11191,9 +11191,7 @@ impl InventoryPlayer for Player {
     }
 
     fn on_crafted_post_process(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
-        if let Some(server) = self.world().server.upgrade() {
-            crate::world::map::resolve_map_post_processing(stack, &server);
-        }
+        crate::world::map::resolve_map_post_processing(stack, &self.world());
     }
 
     fn map_state(&self, map_id: i32) -> Option<(bool, i8)> {

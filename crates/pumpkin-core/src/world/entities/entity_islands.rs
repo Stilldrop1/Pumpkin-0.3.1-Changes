@@ -34,6 +34,7 @@ use crate::plugin::api::events::{
         SheepRegrowWoolEvent, StriderTemperatureChangeEvent, VillagerAcquireTradeEvent,
         VillagerCareerChangeEvent, VillagerReplenishTradeEvent, VillagerReputationChangeEvent,
     },
+    server::map_initialize::MapInitializeEvent,
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
 };
@@ -153,6 +154,7 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<MapInitializeEvent>()
         || plugins.has_handlers::<EntityCombustByEntityEvent>()
         || plugins.has_handlers::<EntityCombustByBlockEvent>()
         || plugins.has_handlers::<ArrowBodyCountChangeEvent>()

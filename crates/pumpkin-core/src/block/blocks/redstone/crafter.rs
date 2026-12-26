@@ -154,9 +154,7 @@ impl CrafterBlock {
             world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_LISTENERS);
 
             let mut result_stack = recipe_result.to_item_stack();
-            if let Some(server) = server.as_deref() {
-                crate::world::map::resolve_map_post_processing(&mut result_stack, server);
-            }
+            crate::world::map::resolve_map_post_processing(&mut result_stack, world);
             if let Some(server) = server {
                 let mut event =
                     crate::plugin::api::events::block::crafter_craft::CrafterCraftEvent::new(
