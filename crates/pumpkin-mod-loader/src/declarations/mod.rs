@@ -1,5 +1,8 @@
 //! What mods add to the game. Every mod says it once, when the server starts.
+mod layout;
 mod reader;
+
+pub use layout::Shape;
 
 use crate::package::valid_id;
 use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Runtime, Status};
@@ -24,6 +27,7 @@ pub(crate) const SETTING: u32 = FIRST_OPERATION + 36;
 pub(crate) const LIST: u32 = FIRST_OPERATION + 37;
 pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
 pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
+pub(crate) const DATA: u32 = FIRST_OPERATION + 40;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -86,6 +90,13 @@ pub enum Declaration {
         data: Vec<u8>,
     },
     Command(Command),
+    /// What a mod saves with a world, chunk, block or entity.
+    Data {
+        name: String,
+        /// Goes up when the shape changes.
+        version: u32,
+        shape: Vec<Shape>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -314,6 +325,11 @@ impl Declaration {
                     data.list(MAX_COMMAND_PARTS, CommandPart::read)
                 })?,
             }),
+            DATA => Self::Data {
+                name,
+                version: data.u32()?,
+                shape: data.list(layout::MAX_FIELDS, |data| Shape::read(data, 0))?,
+            },
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -331,7 +347,8 @@ impl Declaration {
             | Self::Setting { name, .. }
             | Self::List { name }
             | Self::ListEntry { name, .. }
-            | Self::Command(Command { name, .. }) => name,
+            | Self::Command(Command { name, .. })
+            | Self::Data { name, .. } => name,
         }
     }
 
@@ -346,6 +363,7 @@ impl Declaration {
             Self::List { .. } => "list",
             Self::ListEntry { .. } => "list entry",
             Self::Command(_) => "command",
+            Self::Data { .. } => "data",
         }
     }
 
@@ -358,6 +376,9 @@ impl Declaration {
             | Self::List { .. }
             | Self::ListEntry { .. } => None,
             Self::Command(command) => command.problem(),
+            Self::Data { version, .. } => {
+                (i32::try_from(*version).is_err()).then_some("the version is too high")
+            }
             Self::Setting { kind, .. } => match kind {
                 SettingKind::Number { default, min, max } if min > default || default > max => {
                     Some("the default is not between the smallest and largest value")
