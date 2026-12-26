@@ -7,7 +7,6 @@ BlockMultiPlaceEvent
 BlockReceiveGameEvent
 ChunkLoad
 ChunkSave
-EnderDragonChangePhaseEvent
 EntityCombustByBlockEvent
 EntityCombustByEntityEvent
 EntityPortalExitEvent

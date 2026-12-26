@@ -9,6 +9,7 @@ use crate::{
         experience_orb::ExperienceOrbEntity,
         mob::{Mob, MobEntity},
     },
+    plugin::api::events::entity::ender_dragon_change_phase::EnderDragonChangePhaseEvent,
 };
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::{
@@ -87,7 +88,8 @@ impl EnderDragonEntity {
 
     pub fn start_fight(&self, origin: BlockPos) {
         self.fight_origin.store(origin);
-        self.set_phase(EnderDragonPhase::Circling);
+        // The dragon is not in the world yet, so plugins are not asked.
+        self.change_phase(EnderDragonPhase::Circling);
     }
 
     fn fight_origin(&self) -> BlockPos {
@@ -98,7 +100,32 @@ impl EnderDragonEntity {
         self.phase.load()
     }
 
+    /// Starts another phase, unless a plugin cancels it or picks a different one.
     pub fn set_phase(&self, kind: EnderDragonPhase) {
+        let old = self.current_phase();
+        if old == kind {
+            return;
+        }
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| EnderDragonChangePhaseEvent {
+                entity_id: entity.entity_id,
+                current_phase: format!("{old:?}"),
+                new_phase: format!("{kind:?}"),
+                cancelled: false,
+            });
+        match event {
+            Some(event) if event.cancelled => {}
+            Some(event) => {
+                self.change_phase(EnderDragonPhase::from_name(&event.new_phase).unwrap_or(kind));
+            }
+            None => self.change_phase(kind),
+        }
+    }
+
+    fn change_phase(&self, kind: EnderDragonPhase) {
         let old = self.current_phase();
         if old == kind {
             return;
@@ -688,7 +715,7 @@ impl Mob for EnderDragonEntity {
         self.summoning_crystal
             .store(nbt.get_uuid("PumpkinSummoningCrystal"));
         if let Some(id) = nbt.get_numeric_int("DragonPhase") {
-            self.set_phase(EnderDragonPhase::from_id(id));
+            self.change_phase(EnderDragonPhase::from_id(id));
         }
         self.dragon_death_time
             .store(nbt.get_numeric_int("DragonDeathTime").unwrap_or(0), Relaxed);
@@ -724,7 +751,78 @@ impl CustomSound for EnderDragonEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support;
+    use crate::plugin::{BoxFuture, EventPriority, EventRwHandler};
+    use crate::server::Server;
+    use crate::test_support::TestServer;
     use pumpkin_data::dimension::Dimension;
+    use std::sync::PoisonError;
+
+    /// Keeps the dragon from landing and lets it take off instead of charging.
+    struct Phases(Mutex<Vec<(i32, String, String)>>);
+
+    impl EventRwHandler<EnderDragonChangePhaseEvent> for Phases {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EnderDragonChangePhaseEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.0.lock().unwrap_or_else(PoisonError::into_inner).push((
+                    event.entity_id,
+                    event.current_phase.clone(),
+                    event.new_phase.clone(),
+                ));
+                event.cancelled = event.new_phase == "Landing";
+                if event.new_phase == "Charging" {
+                    event.new_phase = "TakingOff".to_owned();
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_a_dragon_phase() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let dragon = EnderDragonEntity::new(Entity::new(
+            world,
+            Vector3::new(0.0, 100.0, 0.0),
+            &EntityType::ENDER_DRAGON,
+        ));
+        let phases = Arc::new(Phases(Mutex::default()));
+        server
+            .plugin_manager
+            .register_blocking(phases.clone(), EventPriority::Normal, None);
+
+        // Starting a fight and loading a saved dragon ask nobody.
+        dragon.start_fight(BlockPos::new(0, 64, 0));
+        let mut nbt = NbtCompound::new();
+        nbt.put_int(
+            "DragonPhase",
+            EnderDragonPhase::LandingApproach.network_id(),
+        );
+        dragon.mob_read_nbt(&nbt);
+        for (phase, result) in [
+            (EnderDragonPhase::Landing, EnderDragonPhase::LandingApproach),
+            (EnderDragonPhase::Charging, EnderDragonPhase::TakingOff),
+            (EnderDragonPhase::TakingOff, EnderDragonPhase::TakingOff),
+            (EnderDragonPhase::Circling, EnderDragonPhase::Circling),
+        ] {
+            dragon.set_phase(phase);
+            assert_eq!(dragon.current_phase(), result);
+        }
+        let id = dragon.get_entity().entity_id;
+        let seen = phases.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            *seen,
+            [
+                ("LandingApproach", "Landing"),
+                ("LandingApproach", "Charging"),
+                ("TakingOff", "Circling"),
+            ]
+            .map(|(old, new)| (id, old.to_owned(), new.to_owned()))
+        );
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn lethal_hits_only_start_the_final_flight_in_the_air()
