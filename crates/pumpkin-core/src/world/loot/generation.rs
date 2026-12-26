@@ -208,7 +208,7 @@ struct Candidate<'a> {
 }
 pub(super) struct Stack {
     item: &'static Item,
-    count: i32,
+    pub(super) count: i32,
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
 }
 
@@ -313,7 +313,7 @@ pub(super) fn generate_with_random(
 
 pub(super) struct Generator<'a, 'b, R> {
     pub(super) params: &'a LootContextParameters<'b>,
-    rng: &'a mut R,
+    pub(super) rng: &'a mut R,
     visited: HashSet<*const ()>,
     /// The named item modifiers that are running, to stop loops.
     pub(super) modifiers: Vec<String>,
@@ -616,6 +616,11 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         if super::modifiers::steers_functions(&function) =>
                     {
                         self.steer(&function, stack);
+                    }
+                    LootFunctionKind::Data(function)
+                        if super::rolled_functions::needs_roll(&function) =>
+                    {
+                        self.set_rolled(&function, stack);
                     }
                     LootFunctionKind::Data(function) => {
                         if !stack.is_empty() {

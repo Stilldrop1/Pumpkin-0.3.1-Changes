@@ -284,3 +284,49 @@ fn contents_are_filled_and_changed() -> TestResult {
     assert_eq!(held(&crossbow, "charged_projectiles"), expected);
     Ok(())
 }
+
+#[test]
+fn functions_set_values_from_the_roll() -> TestResult {
+    let context = LootContextParameters::default();
+    let model = json!({"type": "set_custom_model_data",
+        "floats": {"mode": "append", "values": [1.5]},
+        "flags": {"mode": "append", "values": [true]},
+        "strings": {"mode": "append", "values": ["s"]},
+        "colors": {"mode": "append", "values": [3, [1, 0, 0]]}});
+    let stack = one("stone", &model, &context)?;
+    assert_eq!(
+        component(&stack, "custom_model_data"),
+        Some(json!({"floats": [1.5], "flags": [1], "strings": ["s"], "colors": [3, -65536]}))
+    );
+    let armor = json!({"type": "set_attributes", "modifiers": [{"id": "a:b", "slot": "head",
+        "attribute": "minecraft:armor", "operation": "add_value", "amount": 2}]});
+    assert_eq!(
+        component(&one("stone", &armor, &context)?, "attribute_modifiers"),
+        Some(
+            json!([{"type": "minecraft:armor", "slot": "head", "id": "a:b", "amount": 2.0, "operation": "add_value"}])
+        )
+    );
+    let potion = json!({"type": "set_random_potion", "options": ["minecraft:swiftness"]});
+    assert_eq!(
+        component(&one("potion", &potion, &context)?, "potion_contents"),
+        Some(json!({"potion": "minecraft:swiftness"}))
+    );
+    Ok(())
+}
+
+#[test]
+fn random_dyes_can_give_every_color() -> TestResult {
+    let table = json!({"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item",
+        "name": "minecraft:leather_helmet",
+        "modifier": {"type": "set_random_dyes", "number_of_dyes": 1}}]}]});
+    let table = parse_loot_table(&table.to_string()).ok_or("the table can't be read")?;
+    let colors: std::collections::HashSet<_> = (0..400)
+        .flat_map(|seed| {
+            generate_dynamic_loot_with_context(&table, seed, &LootContextParameters::default())
+        })
+        .filter_map(|stack| component(&stack, "dyed_color")?.as_i64())
+        .collect();
+    assert_eq!(colors.len(), 16);
+    assert!(colors.contains(&0x00F9_FFFE), "white");
+    Ok(())
+}
