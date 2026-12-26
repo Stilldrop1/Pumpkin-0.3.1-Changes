@@ -6,7 +6,6 @@ EntityPortalExitEvent
 HangingBreakByEntityEvent
 HangingBreakEvent
 HangingPlaceEvent
-InventoryBlockStartEvent
 PlayerArmorStandManipulateEvent
 PlayerHideEntityEvent
 PlayerNameEntityEvent

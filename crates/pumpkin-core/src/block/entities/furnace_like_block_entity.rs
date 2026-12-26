@@ -572,6 +572,14 @@ macro_rules! impl_block_entity_for_cooking {
                                     self.set_cooking_total_time(start_event.cooking_time as u16);
                                 }
                             }
+                            if !start_cancelled {
+                                world.plugin_event(|| {
+                                    $crate::plugin::api::events::block::inventory_block_start::InventoryBlockStartEvent::new(
+                                        self.position,
+                                        world.clone(),
+                                    )
+                                });
+                            }
                         }
                         if !start_cancelled {
                             self.cooking_time_spent.fetch_add(1, Ordering::Relaxed);
