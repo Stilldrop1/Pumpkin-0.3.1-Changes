@@ -850,6 +850,7 @@ pub struct Player {
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
     pending_kills: tokio::sync::RwLock<PendingKills>,
     disconnecting_simulated: AtomicBool,
+    drops_menu_items: AtomicBool,
     pub enchantment_seed: AtomicI32,
     /// Ticks spent gliding, vanilla `fallFlyTicks`
     pub fall_fly_ticks: AtomicI32,
@@ -1087,6 +1088,7 @@ impl Player {
             config: ArcSwap::new(Arc::new(config)),
             pending_kills: tokio::sync::RwLock::default(),
             disconnecting_simulated: AtomicBool::new(false),
+            drops_menu_items: AtomicBool::new(false),
             advancements: Arc::new(Mutex::new(
                 server
                     .advancement_manager
@@ -1698,8 +1700,16 @@ impl Player {
         data.and(advancements)
     }
 
-    /// Removes the [`Player`] out of the current [`World`].
-    pub async fn remove(self: &Arc<Self>) {
+    /// Closes the menus of a player who disconnects or respawns after death, and drops the
+    /// items left in them.
+    ///
+    /// Must run before the player leaves the world, or the items land in an unloaded chunk.
+    pub(crate) fn close_menus_on_removal(&self) {
+        self.drops_menu_items.store(true, Ordering::Release);
+        self.player_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_closed(self);
         if !self
             .current_screen_handler
             .lock()
@@ -1711,6 +1721,12 @@ impl Player {
         {
             self.on_handled_screen_closed();
         }
+        self.drops_menu_items.store(false, Ordering::Release);
+    }
+
+    /// Removes the [`Player`] out of the current [`World`].
+    pub async fn remove(self: &Arc<Self>) {
+        self.close_menus_on_removal();
 
         let vehicle = self.living_entity.entity.get_vehicle();
         if let Some(vehicle) = vehicle {
@@ -11161,6 +11177,10 @@ impl InventoryPlayer for Player {
         })
     }
 
+    fn drops_menu_items(&self) -> bool {
+        self.drops_menu_items.load(Ordering::Acquire)
+    }
+
     fn on_enchanted_item(&self, levels: i32) {
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::EnchantedItem {
@@ -11862,6 +11882,91 @@ mod tests {
         player.tick(&server);
         assert_eq!(player.inventory().count_item(&Item::OAK_PLANKS), 3);
         assert_eq!(player.inventory().count_item(&Item::STICK), 2);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn menu_items_drop_on_disconnect_and_death_respawn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{EntityBase, ai::test_support, item::ItemEntity};
+        use pumpkin_data::{dimension::Dimension, item::Item, item_stack::ItemStack};
+        use pumpkin_inventory::screen_handler::ScreenHandler;
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let left_items = [&Item::DIRT, &Item::STICK, &Item::OAK_PLANKS, &Item::STONE];
+
+        for (block, input_slot, respawns) in [
+            (&Block::ANVIL, 0, false),
+            (&Block::STONECUTTER, 0, false),
+            (&Block::SMITHING_TABLE, 0, false),
+            (&Block::CARTOGRAPHY_TABLE, 0, false),
+            (&Block::CRAFTING_TABLE, 1, false),
+            (&Block::LOOM, 0, false),
+            (&Block::GRINDSTONE, 0, false),
+            (&Block::ENCHANTING_TABLE, 0, false),
+            (&Block::CRAFTING_TABLE, 1, true),
+        ] {
+            let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Leaver")?;
+            player.get_entity().set_pos(pos.up().to_centered_f64());
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+            let factory = server
+                .block_registry
+                .get_screen_handler_factory(block, &player, &pos, &server, &world)
+                .unwrap();
+            player.open_handled_screen(factory.as_ref(), Some(pos));
+            let fill = |menu: &dyn ScreenHandler, slot: usize, item, cursor_item| {
+                let menu = menu.get_behaviour();
+                menu.slots[slot].set_stack(ItemStack::new(1, item));
+                *menu.cursor_stack.lock().unwrap() = ItemStack::new(1, cursor_item);
+            };
+            let menu = player.current_screen_handler.lock().unwrap().clone();
+            fill(
+                &*menu.lock().unwrap(),
+                input_slot,
+                left_items[0],
+                left_items[1],
+            );
+            fill(
+                &*player.player_screen_handler.lock().unwrap(),
+                1,
+                left_items[2],
+                left_items[3],
+            );
+
+            if respawns {
+                player.living_entity.set_health(0.0);
+                world.respawn_player(&player, false).await;
+            } else {
+                player.remove().await;
+                player.save_on_disconnect(&server).await;
+            }
+
+            let entities = world.entities.load();
+            let dropped: Vec<_> = entities
+                .iter()
+                .filter_map(|entity| entity.cast_any().downcast_ref::<ItemEntity>())
+                .map(|entity| entity.get_item_stack().lock().unwrap().clone())
+                .collect();
+            for item in left_items {
+                assert_eq!(player.inventory().count_item(item), 0, "{}", block.name);
+                let count: u8 = dropped
+                    .iter()
+                    .filter(|stack| stack.item.id == item.id)
+                    .map(|stack| stack.item_count)
+                    .sum();
+                assert_eq!(count, 1, "{} {}", block.name, item.registry_key);
+            }
+            for entity in entities.iter() {
+                world.remove_entity(entity.as_ref());
+            }
+        }
         Ok(())
     }
 }
