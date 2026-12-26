@@ -700,6 +700,13 @@ impl Server {
         self.0.get_player_by_uuid(id.into())
     }
 
+    /// Searches for a player by entity ID, for events that give only the number.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Player> {
+        self.0.get_player_by_entity_id(id)
+    }
+
     /// Returns a list of all worlds on this server.
     #[must_use]
     pub fn get_all_worlds(&self) -> Vec<World> {
