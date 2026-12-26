@@ -410,6 +410,13 @@ macro_rules! impl_inventory_for_cooking {
                 }
             }
 
+            fn still_valid(
+                &self,
+                player: &dyn pumpkin_inventory::screen_handler::InventoryPlayer,
+            ) -> bool {
+                $crate::block::entities::BlockEntity::still_valid_for(self, player)
+            }
+
             fn as_any(&self) -> &dyn std::any::Any {
                 self
             }

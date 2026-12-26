@@ -322,9 +322,6 @@ impl PropertyDelegate for BeaconBlockEntity {
 
 impl BeaconAccess for BeaconBlockEntity {
     fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
-        let Some(player) = player.as_any().downcast_ref::<Player>() else {
-            return false;
-        };
         self.still_valid_for(player)
     }
 

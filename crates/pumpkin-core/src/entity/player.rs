@@ -364,6 +364,7 @@ use pumpkin_world::world::BlockFlags;
 use crate::block;
 use crate::block::blocks::bed::BedBlock;
 use crate::block::blocks::straw_bed::StrawBedBlock;
+use crate::block::entities::DEFAULT_DISTANCE_BUFFER;
 use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::{CommandSender, client_suggestions};
@@ -8428,6 +8429,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+        if !screen_handler.can_use(self.as_ref()) {
+            return;
+        }
         if let Some(anvil_handler) = screen_handler
             .as_any_mut()
             .downcast_mut::<pumpkin_inventory::anvil::AnvilScreenHandler>()
@@ -9060,7 +9064,10 @@ impl Player {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-            if i32::from(screen_handler.sync_id()) != packet.window_id.0 {
+            if i32::from(screen_handler.sync_id()) != packet.window_id.0
+                || self.is_spectator()
+                || !screen_handler.can_use(self)
+            {
                 return;
             }
 
@@ -11147,6 +11154,13 @@ impl InventoryPlayer for Player {
         }
     }
 
+    fn can_use_block_menu(&self, matches: fn(&Block) -> bool) -> bool {
+        self.open_container_pos.load().is_none_or(|pos| {
+            matches(self.world().get_block(&pos))
+                && self.can_interact_with_block_at(&pos, DEFAULT_DISTANCE_BUFFER)
+        })
+    }
+
     fn on_enchanted_item(&self, levels: i32) {
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::EnchantedItem {
@@ -11748,5 +11762,106 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn block_menus_close_without_their_block_or_out_of_reach()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{EntityBase, ai::test_support};
+        use pumpkin_data::{dimension::Dimension, item::Item, item_stack::ItemStack};
+        use pumpkin_inventory::{Clearable, Inventory};
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Menus")?;
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let near = pos.up().to_centered_f64();
+        let place = |block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        let open = |block: &Block| {
+            place(block);
+            player.get_entity().set_pos(near);
+            if block == &Block::LECTERN {
+                let lectern = world.get_block_entity(&pos).unwrap();
+                let lectern = lectern
+                    .as_any()
+                    .downcast_ref::<crate::block::entities::lectern::LecternBlockEntity>()
+                    .unwrap();
+                lectern.set_stack(0, ItemStack::new(1, &Item::WRITTEN_BOOK));
+                crate::block::blocks::lectern::LecternBlock::set_has_book(&world, &pos, true);
+            }
+            let factory = server
+                .block_registry
+                .get_screen_handler_factory(block, &player, &pos, &server, &world)
+                .unwrap();
+            player.open_handled_screen(factory.as_ref(), Some(pos));
+            player.tick(&server);
+            assert!(player.open_container_pos.load().is_some(), "{}", block.name);
+        };
+
+        for block in [
+            &Block::FURNACE,
+            &Block::BLAST_FURNACE,
+            &Block::SMOKER,
+            &Block::LECTERN,
+            &Block::ANVIL,
+            &Block::DAMAGED_ANVIL,
+            &Block::STONECUTTER,
+            &Block::SMITHING_TABLE,
+            &Block::CHEST,
+            &Block::TRAPPED_CHEST,
+            &Block::COPPER_CHEST,
+            &Block::ENDER_CHEST,
+            &Block::SHULKER_BOX,
+            &Block::BARREL,
+            &Block::BREWING_STAND,
+            &Block::CARTOGRAPHY_TABLE,
+            &Block::CRAFTING_TABLE,
+            &Block::LOOM,
+            &Block::GRINDSTONE,
+            &Block::ENCHANTING_TABLE,
+            &Block::HOPPER,
+            &Block::CRAFTER,
+            &Block::DISPENSER,
+            &Block::DROPPER,
+        ] {
+            open(block);
+            place(&Block::AIR);
+            player.tick(&server);
+            assert!(player.open_container_pos.load().is_none(), "{}", block.name);
+
+            open(block);
+            player
+                .get_entity()
+                .set_pos(near.add(&Vector3::new(0.0, 20.0, 0.0)));
+            player.tick(&server);
+            assert!(player.open_container_pos.load().is_none(), "{}", block.name);
+            place(&Block::AIR);
+        }
+
+        player.inventory().clear();
+        open(&Block::CRAFTING_TABLE);
+        let menu = player.current_screen_handler.lock().unwrap().clone();
+        menu.lock().unwrap().get_behaviour().slots[1]
+            .set_stack(ItemStack::new(3, &Item::OAK_PLANKS));
+        *menu
+            .lock()
+            .unwrap()
+            .get_behaviour()
+            .cursor_stack
+            .lock()
+            .unwrap() = ItemStack::new(2, &Item::STICK);
+        place(&Block::AIR);
+        player.tick(&server);
+        player.tick(&server);
+        assert_eq!(player.inventory().count_item(&Item::OAK_PLANKS), 3);
+        assert_eq!(player.inventory().count_item(&Item::STICK), 2);
+        Ok(())
     }
 }

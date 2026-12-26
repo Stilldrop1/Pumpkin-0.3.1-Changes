@@ -3,6 +3,7 @@ use crate::world::World;
 use pumpkin_data::block_properties::CrafterLikeProperties;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_inventory::crafting::recipes::RecipeInputInventory;
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{
     Clearable, Inventory, PropertyDelegate, sync_read_items_from_nbt, sync_write_items_to_nbt,
 };
@@ -432,6 +433,10 @@ impl Inventory for CrafterBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.still_valid_for(player)
     }
 
     fn as_any(&self) -> &dyn Any {

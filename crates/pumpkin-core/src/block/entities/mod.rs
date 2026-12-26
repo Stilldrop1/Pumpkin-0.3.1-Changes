@@ -6,11 +6,13 @@ use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 
+use crate::entity::player::Player;
 use crate::world::World;
 use pumpkin_data::BlockStateId;
 use pumpkin_inventory::Inventory;
 
 pub mod barrel;
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 pub mod beacon;
 pub mod bed;
 pub mod bedrock;
@@ -69,6 +71,9 @@ pub mod vault;
 
 pub use furnace_like_block_entity::ExperienceContainer;
 pub use pumpkin_inventory::PropertyDelegate;
+
+/// Vanilla `Container.DEFAULT_DISTANCE_BUFFER`.
+pub const DEFAULT_DISTANCE_BUFFER: f64 = 4.0;
 
 pub trait BlockEntity: Any + Send + Sync {
     fn write_nbt(&self, nbt: &mut NbtCompound);
@@ -145,13 +150,16 @@ pub trait BlockEntity: Any + Send + Sync {
     }
 
     /// Vanilla `Container.stillValidBlockEntity`.
-    fn still_valid_for(&self, player: &crate::entity::player::Player) -> bool {
+    fn still_valid_for(&self, player: &dyn InventoryPlayer) -> bool {
+        let Some(player) = player.as_any().downcast_ref::<Player>() else {
+            return false;
+        };
         let position = self.get_position();
         player
             .world()
             .get_live_block_entity(&position)
             .is_some_and(|current| std::ptr::addr_eq(current.as_ref(), self))
-            && player.can_interact_with_block_at(&position, 4.0)
+            && player.can_interact_with_block_at(&position, DEFAULT_DISTANCE_BUFFER)
     }
 
     /// Vanilla `Container`: the inventory hoppers, droppers and crafters move items through.

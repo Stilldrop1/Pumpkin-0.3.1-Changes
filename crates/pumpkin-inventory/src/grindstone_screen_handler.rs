@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::inventory::Inventory;
+use pumpkin_data::Block;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{EnchantmentsImpl, MaxDamageImpl, StoredEnchantmentsImpl};
 use pumpkin_data::enchantment::Enchantment;
@@ -373,6 +374,10 @@ impl ScreenHandler for GrindstoneScreenHandler {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::GRINDSTONE)
     }
 
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {

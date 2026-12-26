@@ -98,6 +98,10 @@ impl ScreenHandler for LecternScreenHandler {
         self
     }
 
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        self.inventory.still_valid(player)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }

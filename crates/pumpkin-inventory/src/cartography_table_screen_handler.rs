@@ -8,6 +8,7 @@ use crate::slot::Slot;
 
 use crate::inventory::Inventory;
 use crate::inventory::SimpleInventory;
+use pumpkin_data::Block;
 use pumpkin_data::data_component_impl::{MapIdImpl, MapPostProcessingImpl};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -139,6 +140,10 @@ impl CartographyTableScreenHandler {
 }
 
 impl ScreenHandler for CartographyTableScreenHandler {
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::CARTOGRAPHY_TABLE)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }

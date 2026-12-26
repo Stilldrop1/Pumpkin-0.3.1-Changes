@@ -12,6 +12,7 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Potion;
 use pumpkin_data::potion_brewing::BREWING_RECIPES;
 use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{Inventory, sync_read_items_from_nbt, sync_write_items_to_nbt};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
@@ -505,6 +506,10 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        crate::block::entities::BlockEntity::still_valid_for(self, player)
     }
 
     fn as_any(&self) -> &dyn Any {

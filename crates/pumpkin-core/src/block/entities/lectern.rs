@@ -13,6 +13,7 @@ use std::{
 
 use crate::block::entities::BlockEntity;
 use crate::world::World;
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{Clearable, Inventory};
 
 pub struct LecternBlockEntity {
@@ -262,6 +263,10 @@ impl Inventory for LecternBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.still_valid_for(player) && !self.is_empty()
     }
 
     fn as_any(&self) -> &dyn Any {

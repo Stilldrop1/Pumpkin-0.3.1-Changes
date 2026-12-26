@@ -16,6 +16,7 @@ use crate::entity::mob::shulker::ShulkerEntity;
 use crate::world::{BlockFlags, World};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::{FacingExt, block_properties::ShulkerBoxProperties};
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -411,6 +412,10 @@ impl Inventory for ShulkerBoxBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.still_valid_for(player)
     }
 
     fn as_any(&self) -> &dyn Any {

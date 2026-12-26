@@ -2,6 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::inventory::Inventory;
+use pumpkin_data::Block;
 use pumpkin_data::Enchantment;
 use pumpkin_data::data_component_impl::EnchantableImpl;
 use pumpkin_data::item::Item;
@@ -306,6 +307,10 @@ impl ScreenHandler for EnchantingTableScreenHandler {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::ENCHANTING_TABLE)
     }
 
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {

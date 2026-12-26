@@ -393,6 +393,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:leashed_bucket_pickup_respects_unleash" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/leashed_bucket_pickup_respects_unleash.json"
         )),
+        "pumpkin:lectern_menu_closes_when_book_is_taken" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/lectern_menu_closes_when_book_is_taken.json"
+        )),
         "pumpkin:lever_breaks_when_support_removed" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/lever_breaks_when_support_removed.json"
         )),
@@ -416,6 +419,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         )),
         "pumpkin:magma_cube_leaps_in_lava" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/magma_cube_leaps_in_lava.json"
+        )),
+        "pumpkin:menus_close_without_their_block" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/menus_close_without_their_block.json"
         )),
         "pumpkin:minecart_carries_chest_boat_to_hopper" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/minecart_carries_chest_boat_to_hopper.json"
@@ -1162,6 +1168,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:lava_source_turned_to_obsidian_by_water",
         "pumpkin:leashed_bucket_pickup_cancelled_unleash",
         "pumpkin:leashed_bucket_pickup_respects_unleash",
+        "pumpkin:lectern_menu_closes_when_book_is_taken",
         "pumpkin:lever_breaks_when_support_removed",
         "pumpkin:lever_strong_powers_supporting_block",
         "pumpkin:lever_toggles_power",
@@ -1170,6 +1177,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:list_counts_visible_simulated_players",
         "pumpkin:loot_entity_context_and_nested_tables",
         "pumpkin:magma_cube_leaps_in_lava",
+        "pumpkin:menus_close_without_their_block",
         "pumpkin:minecart_carries_chest_boat_to_hopper",
         "pumpkin:minecart_dismounts_beside_its_motion",
         "pumpkin:mining_infested_stone_releases_silverfish",
