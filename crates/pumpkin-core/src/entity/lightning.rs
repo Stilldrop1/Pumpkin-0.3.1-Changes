@@ -308,29 +308,22 @@ fn random_in_cube(count: usize, center: &BlockPos, radius: i32) -> Vec<BlockPos>
 }
 
 #[must_use]
-pub const fn is_waxed_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_unwaxed(id).is_some()
+pub fn is_waxed_copper(id: BlockId) -> bool {
+    pumpkin_data::weathering::get_unwaxed(id).is_some()
 }
 
 #[must_use]
-pub const fn is_weathering_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_previous_weathering(id).is_some()
-        || pumpkin_data::block_transformer::get_next_weathering(id).is_some()
+pub fn is_weathering_copper(id: BlockId) -> bool {
+    pumpkin_data::weathering::get_previous_weathering(id).is_some()
+        || pumpkin_data::weathering::get_next_weathering(id).is_some()
 }
 
 #[must_use]
-pub const fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
-    if !is_weathering_copper(id) {
-        return None;
-    }
-    let mut cur = id;
-    while let Some(prev) = pumpkin_data::block_transformer::get_previous_weathering(cur) {
-        cur = prev;
-    }
-    Some(cur)
+pub fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
+    pumpkin_data::weathering::get_first_weathering(id).map(|(first, _)| first)
 }
 
 #[must_use]
-pub const fn get_previous_stage_copper(id: BlockId) -> Option<BlockId> {
-    pumpkin_data::block_transformer::get_previous_weathering(id)
+pub fn get_previous_stage_copper(id: BlockId) -> Option<BlockId> {
+    pumpkin_data::weathering::get_previous_weathering(id)
 }

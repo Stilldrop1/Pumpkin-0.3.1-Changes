@@ -3,9 +3,9 @@ use std::sync::Arc;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     block_properties::WallTorchLikeProperties,
-    block_transformer::get_unwaxed,
     entity::EntityType,
     tag::{self, Taggable},
+    weathering::get_unwaxed,
     world::WorldEvent,
 };
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};

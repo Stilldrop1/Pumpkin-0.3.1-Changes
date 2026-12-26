@@ -10,6 +10,7 @@ use super::{
     PathComputationType, PlacedArgs, PlayerPlacedArgs, PrepareArgs, RandomTickArgs,
     UseWithItemArgs, can_support_center,
 };
+use crate::block::blocks::weathering_copper;
 use crate::mods::hooks::{BlockHook, Call, Use};
 use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
@@ -195,7 +196,11 @@ impl BlockBehaviour for ModBlock {
     fn random_tick(&self, args: RandomTickArgs<'_>) {
         let hook = BlockHook::RandomTick;
         self.hook(hook, args.world, args.state_id, args.position, |call| call);
-        self.like.random_tick(args);
+        if weathering_copper::is_weathering(args.block) {
+            weathering_copper::change_over_time(args.world, args.position, args.block);
+        } else {
+            self.like.random_tick(args);
+        }
     }
 
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
