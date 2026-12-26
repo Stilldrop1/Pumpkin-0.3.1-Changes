@@ -8,7 +8,40 @@ use pumpkin_protocol::java::client::play::{CDisguisedChatMessage, CPlayerChatMes
 use pumpkin_util::text::TextComponent;
 use uuid::Uuid;
 
-use crate::{entity::player::Player, net::ClientPlatform};
+use crate::{
+    entity::player::Player, net::ClientPlatform,
+    plugin::api::events::player::async_player_chat::AsyncPlayerChatEvent, server::Server,
+};
+
+/// Lets plugins stop or change a chat message and the line shown for it.
+/// `decorate` builds the line again when only the message changed.
+pub(crate) async fn chat_after_plugins(
+    server: &Arc<Server>,
+    player: &Arc<Player>,
+    message: String,
+    decorate: impl Fn(&str) -> TextComponent + Send,
+) -> Option<(String, TextComponent)> {
+    let line = decorate(&message);
+    if !server.plugin_manager.has_handlers::<AsyncPlayerChatEvent>() {
+        return Some((message, line));
+    }
+    let event = AsyncPlayerChatEvent {
+        player: player.clone(),
+        message: message.clone(),
+        format: line.clone(),
+        cancelled: false,
+    };
+    let event = server.plugin_manager.fire(server, event).await;
+    if event.cancelled {
+        return None;
+    }
+    let line = if event.format == line && event.message != message {
+        decorate(&event.message)
+    } else {
+        event.format
+    };
+    Some((event.message, line))
+}
 
 /// Mask specifying how a message should be filtered for a receiving client.
 #[derive(Clone, Debug, PartialEq, Eq)]
