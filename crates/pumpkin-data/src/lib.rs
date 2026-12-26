@@ -113,6 +113,7 @@ pub mod attributes;
 
 #[cfg(feature = "attributes")]
 pub mod damage_kinds;
+pub mod data_maps;
 pub mod mod_attributes;
 
 #[cfg(feature = "tracked_data")]
