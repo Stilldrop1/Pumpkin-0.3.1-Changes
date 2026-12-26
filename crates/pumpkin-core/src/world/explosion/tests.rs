@@ -620,3 +620,54 @@ async fn wind_burst_explosion_uses_large_gust_particle_and_immune_block_resistan
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocks_give_experience_when_a_player_blows_them_up()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::{
+        ai::test_support::java_sound_recipient, experience_orb::ExperienceOrbEntity,
+    };
+    use pumpkin_util::math::vector2::Vector2;
+
+    let server = crate::test_support::TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            let pos = Vector2::new(x, z);
+            world
+                .level
+                .loaded_chunks
+                .insert(pos, ChunkData::empty_sync(x, z));
+        }
+    }
+    let (player, _peer) = java_sound_recipient(&server, &world, "Miner")?;
+    let ore = BlockPos::new(8, 65, 8);
+    for (by_player, block_drops) in [(true, true), (true, false), (false, true)] {
+        world.level_info.rcu(|info| {
+            let mut info = (**info).clone();
+            info.game_rules.block_drops = block_drops;
+            info
+        });
+        world.set_block_state(
+            &ore,
+            Block::DIAMOND_ORE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let mut explosion =
+            Explosion::new(2.0, ore.up().to_centered_f64(), BlockInteraction::Destroy);
+        if by_player {
+            explosion = explosion.with_indirect_source(Some(player.clone()));
+        }
+        explosion.explode(&world);
+        assert!(world.get_block_state(&ore).is_air());
+        let experience = world
+            .entities
+            .load()
+            .iter()
+            .filter(|entity| entity.cast_any().is::<ExperienceOrbEntity>())
+            .count();
+        assert_eq!(experience > 0, by_player && block_drops);
+        world.entities.store(Arc::new(Vec::new()));
+    }
+    Ok(())
+}

@@ -33,7 +33,7 @@ enum Entry<'a> {
     Dynamic(&'a DynamicLootEntry),
 }
 #[derive(Clone, Copy)]
-enum Functions<'a> {
+pub(super) enum Functions<'a> {
     Static(&'a [LootFunction]),
     Dynamic(&'a [DynamicLootFunction]),
 }
@@ -205,10 +205,68 @@ struct Candidate<'a> {
     item: Option<&'static Item>,
     parents: Vec<Functions<'a>>,
 }
-struct Stack {
+pub(super) struct Stack {
     item: &'static Item,
     count: i32,
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
+}
+
+impl From<ItemStack> for Stack {
+    fn from(item: ItemStack) -> Self {
+        Self {
+            item: item.item,
+            count: i32::from(item.item_count),
+            patch: item.patch,
+        }
+    }
+}
+
+impl Stack {
+    pub(super) fn is_empty(&self) -> bool {
+        self.count <= 0 || self.item == &Item::AIR
+    }
+
+    /// Changes what the item is, not how many there are.
+    pub(super) fn change_item(&mut self, change: impl FnOnce(&mut ItemStack)) {
+        let mut item = ItemStack::new(1, self.item);
+        item.patch = std::mem::take(&mut self.patch);
+        change(&mut item);
+        self.item = item.item;
+        self.patch = item.patch;
+    }
+
+    /// Leaves nothing, also for the functions that come later.
+    pub(super) fn discard(&mut self) {
+        self.item = &Item::AIR;
+        self.count = 0;
+        self.patch.clear();
+    }
+
+    /// Adds the items in stacks that are no bigger than allowed.
+    fn split_into(&self, output: &mut Vec<ItemStack>) {
+        if self.is_empty() {
+            return;
+        }
+        let mut item = self.to_item();
+        let max_count = i32::from(item.get_max_stack_size()).max(1);
+        let mut count = self.count;
+        while count > 0 {
+            item.item_count = count.min(max_count) as u8;
+            count -= i32::from(item.item_count);
+            output.push(item.clone());
+        }
+    }
+
+    pub(super) fn to_item(&self) -> ItemStack {
+        let count = self.count.clamp(0, i32::from(u8::MAX)) as u8;
+        let mut item = ItemStack::new(count, self.item);
+        item.patch = self
+            .patch
+            .iter()
+            .map(|(id, value)| (*id, value.as_ref().map(|value| value.clone_dyn())))
+            .collect();
+        item
+    }
 }
 
 pub(super) fn generate(
@@ -236,6 +294,7 @@ pub(super) fn generate_with_random(
         params,
         rng,
         visited: HashSet::new(),
+        modifiers: Vec::new(),
         has_silk_touch,
         has_shears,
     };
@@ -243,29 +302,17 @@ pub(super) fn generate_with_random(
     generator.table(table, &[], &mut stacks);
     let mut result = Vec::new();
     for stack in stacks {
-        let max_count = i32::from(ItemStack::new(1, stack.item).get_max_stack_size());
-        let mut count = stack.count;
-        while count > 0 {
-            let split = count.min(max_count);
-            let mut item_stack = ItemStack::new(split as u8, stack.item);
-            item_stack.patch = stack
-                .patch
-                .iter()
-                .map(|(component, value)| {
-                    (*component, value.as_ref().map(|value| value.clone_dyn()))
-                })
-                .collect();
-            result.push(item_stack);
-            count -= split;
-        }
+        stack.split_into(&mut result);
     }
     result
 }
 
-struct Generator<'a, 'b, R> {
-    params: &'a LootContextParameters<'b>,
+pub(super) struct Generator<'a, 'b, R> {
+    pub(super) params: &'a LootContextParameters<'b>,
     rng: &'a mut R,
     visited: HashSet<*const ()>,
+    /// The named item modifiers that are running, to stop loops.
+    pub(super) modifiers: Vec<String>,
     has_silk_touch: bool,
     has_shears: bool,
 }
@@ -551,14 +598,48 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
             Kind::Empty | Kind::Alternatives(_) | Kind::Group(_) | Kind::Sequence(_) => {}
         }
     }
-    #[allow(clippy::too_many_lines)]
+    /// Everything these entries give at once, as vanilla fills a container item.
+    pub(super) fn all_items(&mut self, entries: &[DynamicLootEntry]) -> Vec<ItemStack> {
+        let mut candidates = Vec::new();
+        for entry in Entries::Dynamic(entries).iter() {
+            self.expand(entry, &mut Vec::new(), &mut candidates);
+        }
+        let mut stacks = Vec::new();
+        for candidate in &candidates {
+            let mut functions = chain(candidate.entry.functions(), &[]);
+            functions.extend(candidate.parents.iter().rev().copied());
+            self.create(candidate, &functions, &mut stacks);
+        }
+        let mut items = Vec::new();
+        for stack in stacks {
+            stack.split_into(&mut items);
+        }
+        items
+    }
     fn emit(&mut self, mut stack: Stack, functions: &[Functions<'_>], output: &mut Vec<Stack>) {
+        self.run(&mut stack, functions);
+        output.push(stack);
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn run(&mut self, stack: &mut Stack, functions: &[Functions<'_>]) {
         for functions in functions {
             for (kind, condition, enchantment) in functions.iter() {
                 if !self.test(condition) {
                     continue;
                 }
                 match kind.clone() {
+                    LootFunctionKind::Data(function)
+                        if super::modifiers::steers_functions(&function) =>
+                    {
+                        self.steer(&function, stack);
+                    }
+                    LootFunctionKind::Data(function) => {
+                        if !stack.is_empty() {
+                            stack.change_item(|item| {
+                                super::functions::set_data(&function, self.params, item);
+                            });
+                        }
+                    }
                     LootFunctionKind::SetCount { count, add } => {
                         let count = self.number_int(count);
                         stack.count = if add {
@@ -698,7 +779,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             .iter()
                             .any(|(id, val)| *id == DataComponent::MapId && val.is_some());
                         if !has_map_id {
-                            return;
+                            stack.discard();
                         }
                     }
                     LootFunctionKind::SetPotion(potion_name) => {
@@ -831,6 +912,26 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             );
                         }
                     }
+                    LootFunctionKind::CopyBlockEntityComponents { include, exclude } => {
+                        let Some(block_entity) = &self.params.block_entity else {
+                            continue;
+                        };
+                        let mut source = ItemStack::new(1, stack.item);
+                        block_entity.collect_pick_item_components(&mut source);
+                        for (id, value) in source.patch {
+                            let listed = |names: &[std::borrow::Cow<'static, str>]| {
+                                names
+                                    .iter()
+                                    .any(|name| DataComponent::try_from_name(name) == Some(id))
+                            };
+                            if let Some(value) = value
+                                && include.as_deref().is_none_or(listed)
+                                && !listed(&exclude)
+                            {
+                                set_patch_component(&mut stack.patch, id, value);
+                            }
+                        }
+                    }
                     LootFunctionKind::CopyState { block, properties } => {
                         use pumpkin_data::data_component::DataComponent;
                         use pumpkin_data::data_component_impl::{
@@ -898,7 +999,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         let enc =
                             candidates[self.rng.next_bounded_i32(candidates.len() as i32) as usize];
                         let level = 1 + self.rng.next_bounded_i32(enc.max_level.max(1));
-                        apply_loot_enchantment(&mut stack, enc, level, false);
+                        apply_loot_enchantment(stack, enc, level, false);
                     }
                     LootFunctionKind::EnchantWithLevels { levels, options } => {
                         use pumpkin_data::data_component_impl::EnchantableImpl;
@@ -964,7 +1065,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             level /= 2;
                         }
                         for (enc, enc_level) in chosen {
-                            apply_loot_enchantment(&mut stack, enc, enc_level, false);
+                            apply_loot_enchantment(stack, enc, enc_level, false);
                         }
                     }
                     LootFunctionKind::SetEnchantments { enchantments, add } => {
@@ -974,13 +1075,12 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                                 continue;
                             };
                             let delta = self.number_int(*level_provider);
-                            apply_loot_enchantment(&mut stack, enc, delta, add);
+                            apply_loot_enchantment(stack, enc, delta, add);
                         }
                     }
                 }
             }
         }
-        output.push(stack);
     }
 }
 

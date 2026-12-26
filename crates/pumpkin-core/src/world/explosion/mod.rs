@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     block::{
-        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, finish_loot, roll_loot,
+        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, drop_explosion_experience,
+        fire_block_drop_event, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
@@ -708,6 +709,16 @@ impl<'a> Explosion<'a> {
         (!event.cancelled).then_some(event.affected_blocks)
     }
 
+    /// Vanilla `onExplosionHit`: blocks only drop experience when a player caused the blast.
+    fn drop_experience(&self, world: &Arc<World>, block: &Block, pos: &BlockPos) {
+        if self
+            .indirect_source()
+            .is_some_and(|cause| cause.get_player().is_some())
+        {
+            drop_explosion_experience(world, block, pos);
+        }
+    }
+
     fn trigger_blocks(&self, world: &Arc<World>, blocks: &[BlockPos]) {
         for pos in blocks {
             // Vanilla `interactWithBlocks` reads the live state.
@@ -786,7 +797,6 @@ impl<'a> Explosion<'a> {
                     }
                     let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
 
-                    // TODO vanilla `onExplosionHit`: blocks drop XP (`spawnAfterBreak`) when the indirect source is a player.
                     let drop_items =
                         pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion());
                     if drop_items
@@ -801,7 +811,7 @@ impl<'a> Explosion<'a> {
                             position: Some(pos.to_centered_f64()),
                             ..base_params.clone()
                         };
-                        roll_loot(world, block, &params)
+                        roll_loot(world, block, pos, &params)
                     });
                     let infested = block.id.host_by_infested().is_some();
                     let args = ExplodeArgs {
@@ -824,7 +834,8 @@ impl<'a> Explosion<'a> {
                         continue;
                     }
                     if let Some(items) = items {
-                        for stack in finish_loot(world, block, pos, None, items) {
+                        self.drop_experience(world, block, pos);
+                        for stack in fire_block_drop_event(world, pos, items) {
                             add_or_append_stack(&mut drops, stack, *pos);
                         }
                     }
