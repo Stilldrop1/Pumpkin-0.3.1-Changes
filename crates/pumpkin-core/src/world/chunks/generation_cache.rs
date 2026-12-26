@@ -4,19 +4,22 @@ use pumpkin_data::{
     Block, BlockState, BlockStateId,
     biome::Biome,
     block_properties::is_air,
+    configured_feature::ConfiguredFeature as FeatureKey,
     fluid::{Fluid, FluidState},
+    placed_feature::PlacedFeature,
 };
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use pumpkin_util::{
     HeightMap,
     math::{position::BlockPos, vector2::Vector2, vector3::Vector3},
+    random::{RandomGenerator, xoroshiro128::Xoroshiro},
 };
 use pumpkin_world::{
     ProtoChunk,
     chunk::{CHUNK_WIDTH, ChunkData, ChunkHeightmapType, io::Dirtiable},
     generation::{
-        blender::blending_data::BlendingData, height_limit::HeightLimitView,
-        proto_chunk::GenerationCache,
+        blender::blending_data::BlendingData, feature::configured_features::CONFIGURED_FEATURES,
+        height_limit::HeightLimitView, proto_chunk::GenerationCache,
     },
     world::{BlockAccessor, BlockFlags},
 };
@@ -26,6 +29,44 @@ use crate::block::{OnScheduledTickArgs, entities::block_entity_from_nbt};
 use crate::world::World;
 
 impl World {
+    /// Places a configured feature, such as a tree or an ore, in the live world.
+    ///
+    /// Returns `false` when it does not fit; nothing changes then. The chunks around `pos` have
+    /// to be loaded, see [`Self::is_feature_area_loaded`].
+    pub fn place_feature(self: &Arc<Self>, key: FeatureKey, pos: BlockPos) -> bool {
+        let Some(feature) = CONFIGURED_FEATURES.get(&key) else {
+            return false;
+        };
+        let portal = self.level.world_portal.load_full();
+        let Some(portal) = portal.as_ref() else {
+            return false;
+        };
+        let mut cache = WorldGenerationCache::new(self.clone(), &pos);
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random()));
+        let (min_y, height) = (cache.bottom_y(), cache.height());
+        // Only biome filters read the placed feature, and a feature on its own passes none.
+        let placed = PlacedFeature::Acacia;
+        if !feature.generate(
+            &mut cache,
+            &**portal,
+            min_y,
+            height,
+            placed,
+            &mut random,
+            pos,
+        ) {
+            return false;
+        }
+        cache.apply();
+        true
+    }
+
+    /// Whether the chunk of `pos` and all chunks next to it are loaded.
+    #[must_use]
+    pub fn is_feature_area_loaded(&self, pos: &BlockPos) -> bool {
+        self.has_chunks_at(pos.0.x - 16, pos.0.z - 16, pos.0.x + 16, pos.0.z + 16)
+    }
+
     pub(in crate::world) fn post_process_generation(self: &Arc<Self>, chunk: &Arc<ChunkData>) {
         let data = || {
             chunk
@@ -313,5 +354,39 @@ impl GenerationCache for WorldGenerationCache {
 
     fn get_blending_data(&self, _chunk_x: i32, _chunk_z: i32) -> Option<&BlendingData> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::dimension::Dimension;
+
+    use super::*;
+    use crate::entity::ai::test_support::server;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ore_is_placed_in_loaded_chunks() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(100_008, 40, 100_008);
+        assert!(!world.is_feature_area_loaded(&pos));
+        let chunk = pos.chunk_position();
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            let at = Vector2::new(chunk.x + x, chunk.y + z);
+            let data = ChunkData::empty_sync(at.x, at.y);
+            world.level.loaded_chunks.insert(at, data);
+        }
+        assert!(world.is_feature_area_loaded(&pos));
+        let near = || BlockPos::iterate(pos.add(-6, -6, -6), pos.add(6, 6, 6));
+        for at in near() {
+            world.set_block_state(&at, Block::STONE.default_state.id, BlockFlags::empty());
+        }
+
+        // An ore can miss by chance.
+        assert!((0..50).any(|_| world.place_feature(FeatureKey::OreIron, pos)));
+        assert!(near().any(|at| world.get_block(&at) == &Block::IRON_ORE));
+        server.shutdown().await;
+        Ok(())
     }
 }
