@@ -5349,6 +5349,11 @@ impl Entity {
             }
         }
 
+        self.restore_pose(pose);
+    }
+
+    /// Sets the pose without firing `EntityPoseChangeEvent`, for state read from a save.
+    pub(crate) fn restore_pose(&self, pose: EntityPose) {
         self.pose.store(pose);
         let mut bedrock_meta = SyncedActorDataList::new();
         if self.entity_type == &EntityType::WARDEN {
