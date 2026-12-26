@@ -173,6 +173,15 @@ pub struct CommandInfo {
     pub description: String,
 }
 
+/// Figures about the process of the server.
+#[api(since = "0.2.1")]
+pub struct ProcessInfo {
+    /// The memory in use, in bytes.
+    pub used_memory: Option<u64>,
+    /// How long the server has been running, in seconds.
+    pub uptime_seconds: Option<u64>,
+}
+
 /// Snapshot of server tick timing and tick-rate state.
 #[api]
 pub struct ServerTickInfo {
@@ -205,6 +214,21 @@ impl CommandSender {
             Self::Player(player) => CoreCommandSender::Player(player),
         }
     }
+}
+
+fn read_process_info(may_read_memory: bool) -> Option<ProcessInfo> {
+    let pid = sysinfo::get_current_pid().ok()?;
+    let mut system = sysinfo::System::new().ok()?;
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_memory(),
+    );
+    let process = system.process(pid)?;
+    Some(ProcessInfo {
+        used_memory: may_read_memory.then(|| process.memory()),
+        uptime_seconds: Some(process.run_time()),
+    })
 }
 
 /// Interface for querying and managing server operators.
@@ -663,6 +687,20 @@ impl Server {
             os_version,
             pumpkin_version: env!("CARGO_PKG_VERSION").to_string(),
         }
+    }
+
+    /// Returns figures about the process of the server.
+    /// The memory needs the same permission as in `get-sys-info`.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_process_info(&self, ctx: &HostContext<'_>) -> ProcessInfo {
+        let may_read_memory = ctx.permissions.iter().any(|permission| {
+            permission == permissions::SYS_INFO || permission == permissions::SYS_INFO_RAM
+        });
+        read_process_info(may_read_memory).unwrap_or(ProcessInfo {
+            used_memory: None,
+            uptime_seconds: None,
+        })
     }
 
     /// Returns the current difficulty level of the server.
@@ -1358,5 +1396,21 @@ impl From<Dimension> for CoreDimension {
             Dimension::Nether => Self::THE_NETHER,
             Dimension::End => Self::THE_END,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_of_the_process_needs_a_permission() -> Result<(), Box<dyn std::error::Error>> {
+        let allowed = read_process_info(true).ok_or("no process")?;
+        assert!(allowed.used_memory.is_some_and(|memory| memory > 0));
+        assert!(allowed.uptime_seconds.is_some());
+
+        let refused = read_process_info(false).ok_or("no process")?;
+        assert_eq!(refused.used_memory, None);
+        Ok(())
     }
 }
