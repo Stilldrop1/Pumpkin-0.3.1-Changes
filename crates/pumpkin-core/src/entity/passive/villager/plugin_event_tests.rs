@@ -13,14 +13,15 @@ use pumpkin_protocol::{
 };
 use pumpkin_util::math::vector3::Vector3;
 
-use super::VillagerEntity;
+use super::{VillagerEntity, reputation::ReputationEventType};
 use crate::{
-    entity::{Entity, EntityBase},
+    entity::{Entity, EntityBase, ai::test_support::java_sound_recipient},
     plugin::{
         BoxFuture, EventPriority, EventRwHandler, Payload,
         api::events::entity::{
             villager_acquire_trade::VillagerAcquireTradeEvent,
             villager_replenish_trade::VillagerReplenishTradeEvent,
+            villager_reputation_change::VillagerReputationChangeEvent,
         },
     },
     server::Server,
@@ -148,4 +149,51 @@ async fn a_plugin_can_stop_or_limit_restocking() {
     quantity.store(9, Relaxed);
     villager.restock(300);
     assert_eq!(uses(&villager), [0; 4]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_can_stop_or_change_a_villager_reputation()
+-> Result<(), Box<dyn std::error::Error>> {
+    use ReputationEventType::{Trade, VillagerHurt, VillagerKilled, ZombieVillagerCured};
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let villager = villager(&world);
+    let (player, _peer) = java_sound_recipient(&server, &world, "Trader")?;
+    let ids = (
+        villager.get_entity().entity_id,
+        player.get_entity().entity_id,
+    );
+
+    // The change to expect and the one to make of it, `None` cancels.
+    let answer = Arc::new(Mutex::new((0, None)));
+    listen(&server, {
+        let answer = answer.clone();
+        move |event: &mut VillagerReputationChangeEvent| {
+            assert_eq!((event.entity_id, event.target_id), ids);
+            let (expected, change) = *answer.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(event.reputation_change, expected);
+            event.cancelled = change.is_none();
+            event.reputation_change = change.unwrap_or(event.reputation_change);
+        }
+    });
+    let uuid = player.get_entity().entity_uuid;
+    for (cause, expected, change) in [
+        (Trade, 2, None),
+        (Trade, 2, Some(2)),
+        (Trade, 2, Some(7)),
+        (VillagerHurt, -25, Some(-10)),
+        (VillagerKilled, -125, None),
+        (VillagerKilled, -125, Some(-50)),
+        (ZombieVillagerCured, 125, Some(50)),
+        (ZombieVillagerCured, 75, Some(75)),
+    ] {
+        let before = villager.get_player_reputation(&player);
+        *answer.lock().unwrap_or_else(PoisonError::into_inner) = (expected, change);
+        villager.on_reputation_event_from(cause, uuid);
+        assert_eq!(
+            villager.get_player_reputation(&player) - before,
+            change.unwrap_or(0)
+        );
+    }
+    Ok(())
 }
