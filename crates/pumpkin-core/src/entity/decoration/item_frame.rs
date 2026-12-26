@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{Entity, EntityBase, MoverType, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::{World, map::MapData};
@@ -628,6 +628,16 @@ impl EntityBase for ItemFrameEntity {
             && !self.survives()
         {
             self.entity.remove();
+            self.break_frame(None);
+        }
+    }
+
+    /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
+    fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
+        if !self.is_fixed()
+            && motion.length_squared() > 0.0
+            && super::kill_with_damage(self, &self.last_damage, None)
+        {
             self.break_frame(None);
         }
     }
