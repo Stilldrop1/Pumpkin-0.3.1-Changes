@@ -681,6 +681,17 @@ impl ItemStack {
         repairable.is_some_and(|r| r.is_valid_repair_item(repair_item))
     }
 
+    /// [`Self::is_valid_repair_item`] with `in_tag` deciding which tags the item is in.
+    #[must_use]
+    pub fn is_valid_repair_item_by(
+        &self,
+        repair_item: &ItemStack,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.get_data_component::<crate::data_component_impl::RepairableImpl>()
+            .is_some_and(|repairable| repairable.is_valid_repair_item_by(repair_item, in_tag))
+    }
+
     #[must_use]
     pub fn get_swing_animation(&self) -> SwingAnimationImpl {
         self.get_data_component::<SwingAnimationImpl>()

@@ -314,8 +314,8 @@ use pumpkin_inventory::player::{
     player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler,
 };
 use pumpkin_inventory::screen_handler::{
-    ClickType, InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenHandlerFactory,
-    ScreenHandlerListener, SharedScreenHandler,
+    ClickType, InventoryPlayer, ItemTagLookup, ScreenHandler, ScreenHandlerBehaviour,
+    ScreenHandlerFactory, ScreenHandlerListener, SharedScreenHandler,
 };
 use pumpkin_inventory::sync_handler::SyncHandler;
 use pumpkin_macros::send_cancellable;
@@ -10575,6 +10575,16 @@ impl MessageCache {
 impl InventoryPlayer for Player {
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn item_tags(&self) -> ItemTagLookup {
+        let server = self.world().server.clone();
+        Arc::new(move |item, tag| {
+            server.upgrade().map_or_else(
+                || item.is_tagged_with(tag).unwrap_or(false),
+                |server| server.datapack_manager.has_tag(item, tag),
+            )
+        })
     }
 
     fn drop_item(&self, item: ItemStack, _retain_ownership: bool) {
