@@ -352,17 +352,17 @@ fn read_entry(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::{Manifest, PackageError, Role, verify_zip};
     use ed25519_dalek::{Signer, SigningKey};
     use std::collections::BTreeMap;
     use std::io::{Cursor, Write};
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    fn manifest(digest: &str) -> String {
+    fn manifest(id: &str, extra: &str, digest: &str) -> String {
         format!(
             r#"format = 2
-id = "lamps"
+id = "{id}"
 version = "1.0.0"
 host_api = "^1"
 client_requirement = "server-only"
@@ -371,11 +371,12 @@ path = "server.wasm"
 world = "pumpkin:mod/server@1.0.0"
 [content]
 data_roots = ["data"]
-digest = "{digest}""#
+digest = "{digest}"
+{extra}"#
         )
     }
 
-    fn package(manifest: &str, files: &[(&str, &[u8])]) -> Cursor<Vec<u8>> {
+    pub fn package(manifest: &str, files: &[(&str, &[u8])]) -> Cursor<Vec<u8>> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, bytes) in std::iter::once(&("mod.toml", manifest.as_bytes())).chain(files) {
             zip.start_file(*name, SimpleFileOptions::default()).unwrap();
@@ -384,17 +385,18 @@ digest = "{digest}""#
         zip.finish().unwrap()
     }
 
-    fn manifest_of(files: &[(&str, &[u8])]) -> String {
+    /// A `mod.toml` with the checksum of `files`.
+    pub fn manifest_of(id: &str, extra: &str, files: &[(&str, &[u8])]) -> String {
         let inventory: BTreeMap<_, _> = files
             .iter()
             .map(|(name, bytes)| ((*name).to_owned(), bytes.to_vec()))
             .collect();
         let empty = format!("sha256:{}", "0".repeat(64));
-        let digest = Manifest::parse(&manifest(&empty))
+        let digest = Manifest::parse(&manifest(id, extra, &empty))
             .unwrap()
             .package_digest(&inventory)
             .unwrap();
-        manifest(&digest)
+        manifest(id, extra, &digest)
     }
 
     #[test]
@@ -403,7 +405,7 @@ digest = "{digest}""#
         let trusted = key.verifying_key().to_bytes();
         let open = |code: &[u8]| {
             let files = [("server.wasm", code), ("data/lamp.json", b"{}")];
-            verify_zip(package(&manifest_of(&files), &files)).unwrap()
+            verify_zip(package(&manifest_of("lamps", "", &files), &files)).unwrap()
         };
         let lamps = open(b"code");
         let signature = key.sign(&lamps.signature_payload()).to_bytes();
@@ -422,7 +424,7 @@ digest = "{digest}""#
     #[test]
     fn a_good_package_opens_and_a_damaged_one_is_refused() {
         let files: [(&str, &[u8]); 2] = [("server.wasm", b"code"), ("data/lamp.json", b"{}")];
-        let good = manifest_of(&files);
+        let good = manifest_of("lamps", "", &files);
 
         let opened = verify_zip(package(&good, &files)).unwrap();
         assert_eq!(opened.manifest().id, "lamps");
