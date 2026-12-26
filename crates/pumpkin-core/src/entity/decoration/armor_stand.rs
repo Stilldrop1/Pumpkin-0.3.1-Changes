@@ -174,15 +174,18 @@ impl ArmorStandEntity {
     }
 
     pub fn is_slot_disabled(&self, slot: &EquipmentSlot) -> bool {
-        let disabled_slots = self.disabled_slots.load(Ordering::Relaxed);
-        let slot_bit = 1 << slot.get_offset_entity_slot_id(0);
-
-        (disabled_slots & slot_bit) != 0
+        self.has_slot_bit(slot, 0)
             || (slot.slot_type() == EquipmentType::Hand && !self.should_show_arms())
     }
 
+    /// Vanilla `disabledSlots & (1 << slot.getFilterBit(offset))`: offset 0 locks
+    /// the slot, 8 locks taking or replacing, 16 locks placing.
+    fn has_slot_bit(&self, slot: &EquipmentSlot, offset: i32) -> bool {
+        self.disabled_slots.load(Ordering::Relaxed) & (1 << (slot.get_slot_index() + offset)) != 0
+    }
+
     pub fn set_slot_disabled(&self, slot: &EquipmentSlot, disabled: bool) {
-        let slot_bit = 1 << slot.get_offset_entity_slot_id(0);
+        let slot_bit = 1 << slot.get_slot_index();
         let current = self.disabled_slots.load(Ordering::Relaxed);
 
         let new_val = if disabled {
@@ -481,4 +484,39 @@ pub enum ArmorStandFlags {
     HideBasePlate = 8,
     /// Marker Flag
     Marker = 16,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestWorld;
+
+    /// Each slot has its own lock bits: vanilla `EquipmentSlot.getFilterBit`.
+    #[tokio::test]
+    async fn locking_one_slot_leaves_the_others_open() {
+        let world = TestWorld::new();
+        let stand = ArmorStandEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::ARMOR_STAND,
+        ));
+        stand.set_show_arms(true);
+        let slots = [
+            EquipmentSlot::MAIN_HAND,
+            EquipmentSlot::FEET,
+            EquipmentSlot::LEGS,
+            EquipmentSlot::CHEST,
+            EquipmentSlot::HEAD,
+            EquipmentSlot::OFF_HAND,
+        ];
+        for (bit, locked) in slots.iter().enumerate() {
+            stand.disabled_slots.store(1 << bit, Ordering::Relaxed);
+            for slot in &slots {
+                assert_eq!(stand.is_slot_disabled(slot), slot == locked);
+            }
+            stand.disabled_slots.store(0, Ordering::Relaxed);
+            stand.set_slot_disabled(locked, true);
+            assert_eq!(stand.disabled_slots.load(Ordering::Relaxed), 1 << bit);
+        }
+    }
 }
