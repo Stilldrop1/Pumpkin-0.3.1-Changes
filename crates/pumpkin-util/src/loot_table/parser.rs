@@ -696,6 +696,7 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     | "set_lore"
                     | "set_loot_table"
                     | "copy_name"
+                    | "copy_custom_data"
                     | "fill_player_head"
                     | "set_banner_pattern"
                     | "toggle_tooltips"
@@ -724,10 +725,14 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         let amplifier = provider(function.get("amplifier")?)?;
                         LootFunctionKind::SetOminousBottleAmplifier(amplifier)
                     }
+                    "set_instrument" if function.get("options").is_some_and(Value::is_array) => {
+                        data(function)
+                    }
                     "set_instrument" => {
                         let options = function.get("options").and_then(Value::as_str)?.to_owned();
                         LootFunctionKind::SetInstrument(options.into())
                     }
+                    "set_name" if function.get("name").is_some_and(is_styled) => data(function),
                     "set_name" => {
                         let name_val = function.get("name")?;
                         let (name, is_translate) = if let Some(s) = name_val.as_str() {
@@ -748,18 +753,17 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             target_item_name,
                         }
                     }
-                    "copy_components" => {
-                        // TODO: vanilla can also copy from the tool or an entity.
-                        if function.get("source").and_then(Value::as_str)? != "block_entity" {
-                            return None;
-                        }
-                        LootFunctionKind::CopyBlockEntityComponents {
-                            include: function
-                                .get("include")
-                                .map(|include| parse_string_list(Some(include)).into()),
-                            exclude: parse_string_list(function.get("exclude")).into(),
-                        }
+                    "copy_components"
+                        if function.get("source").and_then(Value::as_str)? != "block_entity" =>
+                    {
+                        data(function)
                     }
+                    "copy_components" => LootFunctionKind::CopyBlockEntityComponents {
+                        include: function
+                            .get("include")
+                            .map(|include| parse_string_list(Some(include)).into()),
+                        exclude: parse_string_list(function.get("exclude")).into(),
+                    },
                     "copy_state" => {
                         let block = function.get("block").and_then(Value::as_str)?.to_owned();
                         let properties: Vec<std::borrow::Cow<'static, str>> = function
@@ -834,6 +838,15 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                 })
             })
             .collect()
+    }
+}
+
+/// Whether a text has more than the plain text or translation key itself.
+fn is_styled(name: &Value) -> bool {
+    match name {
+        Value::Object(parts) => parts.len() > 1,
+        Value::Array(_) => true,
+        _ => false,
     }
 }
 

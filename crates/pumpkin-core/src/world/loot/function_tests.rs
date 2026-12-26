@@ -330,3 +330,53 @@ fn random_dyes_can_give_every_color() -> TestResult {
     assert!(colors.contains(&0x00F9_FFFE), "white");
     Ok(())
 }
+
+#[test]
+fn data_is_copied_from_the_tool_and_block_entity() -> TestResult {
+    let mut tool = ItemStack::new(1, &Item::STONE);
+    let mine = pumpkin_nbt::tag::NbtTag::String("Mine".into());
+    components::set_nbt(&mut tool, DataComponent::CustomName, &mine);
+    let barrel = crate::block::entities::barrel::BarrelBlockEntity::new(
+        pumpkin_util::math::position::BlockPos::ZERO,
+    );
+    pumpkin_inventory::Inventory::set_stack(&barrel, 1, ItemStack::new(3, &Item::STONE));
+    let context = LootContextParameters {
+        tool: Some(tool),
+        block_entity: Some(std::sync::Arc::new(barrel)),
+        ..Default::default()
+    };
+    for (list, expected) in [("include", Some(json!("Mine"))), ("exclude", None)] {
+        let copy =
+            json!({"type": "copy_components", "source": "tool", list: ["minecraft:custom_name"]});
+        assert_eq!(
+            component(&one("dirt", &copy, &context)?, "custom_name"),
+            expected
+        );
+    }
+    let copy = json!({"type": "copy_custom_data", "source": "block_entity", "ops": [
+        {"source": "Items[0].count", "target": "a.count", "op": "replace"},
+        {"source": "Items[].id", "target": "ids", "op": "append"},
+        {"source": "Items[0]", "target": "merged", "op": "merge"},
+        {"source": "missing", "target": "missing", "op": "replace"},
+    ]});
+    let data = component(&one("dirt", &copy, &context)?, "custom_data").unwrap_or_default();
+    assert_eq!(data["a"]["count"], json!(3), "{data}");
+    assert_eq!(data["ids"], json!(["minecraft:stone"]));
+    assert_eq!(data["merged"]["id"], json!("minecraft:stone"));
+    assert_eq!(data.get("missing"), None);
+    Ok(())
+}
+
+#[test]
+fn names_keep_their_style_and_horns_take_a_list() -> TestResult {
+    let context = LootContextParameters::default();
+    let name = json!({"type": "set_name", "name": {"text": "A", "color": "red"}});
+    let found = component(&one("stone", &name, &context)?, "custom_name").unwrap_or_default();
+    assert_eq!(found["color"], json!("red"), "{found}");
+    let horn = json!({"type": "set_instrument", "options": ["minecraft:ponder_goat_horn"]});
+    assert_eq!(
+        component(&one("goat_horn", &horn, &context)?, "instrument"),
+        Some(json!("minecraft:ponder_goat_horn"))
+    );
+    Ok(())
+}
