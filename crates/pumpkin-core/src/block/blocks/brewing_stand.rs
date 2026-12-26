@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::block::{GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, PathComputationType};
+use crate::block::{
+    GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, OnStateReplacedArgs, PathComputationType,
+};
 use crate::block::{
     registry::BlockActionResult,
     {BlockBehaviour, NormalUseArgs},
@@ -74,6 +76,11 @@ impl BlockBehaviour for BrewingStandBlock {
         let inventory = block_entity.clone().get_inventory()?;
         let pd = block_entity.to_property_delegate()?;
         Some(Box::new(BrewingScreenFactory(inventory, pd)))
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
