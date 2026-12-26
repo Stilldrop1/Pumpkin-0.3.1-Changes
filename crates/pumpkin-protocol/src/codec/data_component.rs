@@ -649,6 +649,10 @@ impl DataComponentCodec<Self> for EquippableImpl {
 
 impl DataComponentCodec<Self> for PotionContentsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        if let Some(sent) = pumpkin_data::mod_potions::client_form(self) {
+            return sent.serialize(seq);
+        }
+
         // Potion ID (optional)
         if let Some(potion_id) = self.potion_id {
             seq.write_bool(true)?;
@@ -699,12 +703,12 @@ impl DataComponentCodec<Self> for PotionContentsImpl {
             .then(|| seq.get_str().map(String::from))
             .transpose()?;
 
-        Ok(Self {
+        Ok(pumpkin_data::mod_potions::from_client(Self {
             potion_id,
             custom_color,
             custom_effects,
             custom_name,
-        })
+        }))
     }
 }
 
