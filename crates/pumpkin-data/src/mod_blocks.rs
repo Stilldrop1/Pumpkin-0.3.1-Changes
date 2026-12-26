@@ -29,6 +29,8 @@ pub struct Declaration {
     pub random_ticks: bool,
     /// The number of the item that places it, or 0.
     pub item_id: u16,
+    /// Its mod is gone. It only keeps its place in the world, and clients see the example.
+    pub retired: bool,
     pub states: Vec<StateChange>,
 }
 
@@ -58,6 +60,7 @@ struct Table {
     owners: Vec<BlockId>,
     /// What each block is like, for clients that can not have mods.
     examples: Vec<&'static Block>,
+    retired: Vec<bool>,
     shapes: Vec<BoundingBox>,
 }
 
@@ -82,6 +85,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         states: Vec::new(),
         owners: Vec::new(),
         examples: Vec::new(),
+        retired: Vec::new(),
         shapes: Vec::new(),
     };
     let mut names = HashSet::new();
@@ -160,12 +164,13 @@ impl Table {
             item_id: declared.item_id,
             default_state: &states[0],
             states,
-            loot_table: Some(loot_table),
+            loot_table: (!declared.retired).then_some(loot_table),
             block_entity_type: u16::MAX,
             property_slots: Box::leak(slots.into_boxed_slice()),
             ..like.clone()
         });
         self.examples.push(like);
+        self.retired.push(declared.retired);
         Ok(())
     }
 
@@ -314,6 +319,18 @@ pub fn example(id: BlockId) -> Option<&'static Block> {
     example.copied()
 }
 
+/// The state that clients are told about.
+#[cold]
+pub(crate) fn sent_state(id: BlockStateId) -> BlockStateId {
+    let index = index(id.to_block_id().as_u16(), BlockId::COUNT);
+    match TABLE.get() {
+        Some(table) if table.retired.get(index) == Some(&true) => {
+            table.examples[index].default_state.id
+        }
+        _ => id,
+    }
+}
+
 /// The blocks of all mods.
 #[must_use]
 pub fn all() -> &'static [Block] {
@@ -397,6 +414,7 @@ mod tests {
             slipperiness: None,
             random_ticks: true,
             item_id: 0,
+            retired: name == "lamps:gone",
             states: vec![
                 StateChange {
                     when: Vec::new(),
@@ -439,7 +457,12 @@ mod tests {
 
         let free = BlockStateId::COUNT;
         assert!(BlockStateId::from_number(free).is_none());
-        publish(vec![lamp("lamps:lamp"), lamp("lamps:other")]).unwrap();
+        publish(vec![
+            lamp("lamps:lamp"),
+            lamp("lamps:other"),
+            lamp("lamps:gone"),
+        ])
+        .unwrap();
         assert_eq!(publish(Vec::new()), Err(Refusal::TooLate));
 
         let block = Block::from_name("lamps:other").unwrap();
@@ -453,11 +476,15 @@ mod tests {
         let first = block.default_state;
         assert_eq!(first.id.as_u16(), free + 4);
         assert!(
-            BlockStateId::from_number(free + 7).is_some()
-                && BlockStateId::from_number(free + 8).is_none()
+            BlockStateId::from_number(free + 11).is_some()
+                && BlockStateId::from_number(free + 12).is_none()
         );
         assert_eq!(Block::from_state_id(first.id).id, block.id);
         assert_eq!(BlockState::from_id(first.id).id, first.id);
+
+        let gone = Block::from_name("lamps:gone").unwrap().default_state.id;
+        assert_eq!(gone.network_id(), Block::STONE.default_state.id.as_u16());
+        assert_eq!(first.id.network_id(), first.id.as_u16());
 
         let lit = block.with_property(first.id, Property::Lit(true)).unwrap();
         assert_eq!((first.luminance, lit.to_state().luminance), (0, 12));

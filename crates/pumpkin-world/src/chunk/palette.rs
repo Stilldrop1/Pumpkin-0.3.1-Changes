@@ -839,7 +839,7 @@ impl BlockPalette {
         match self {
             Self::Homogeneous(registry_id) => NetworkSerialization {
                 bits_per_entry: 0,
-                palette: NetworkPalette::Single(registry_id.as_u16()),
+                palette: NetworkPalette::Single(registry_id.network_id()),
                 packed_data: Box::new([]),
             },
             Self::Heterogeneous(data) => {
@@ -857,7 +857,7 @@ impl BlockPalette {
                                 let y = (current_idx + i) / (Self::SIZE * Self::SIZE);
                                 let z = ((current_idx + i) / Self::SIZE) % Self::SIZE;
                                 let x = (current_idx + i) % Self::SIZE;
-                                let value = data.get(x, y, z).as_u16();
+                                let value = data.get(x, y, z).network_id();
                                 debug_assert!((1u32 << bits_per_entry) > u32::from(value));
                                 acc |= (value as u64) << (bits_per_entry as u64 * i as u64);
                             }
@@ -878,7 +878,7 @@ impl BlockPalette {
                     NetworkSerialization {
                         bits_per_entry,
                         palette: NetworkPalette::Indirect(
-                            palette.iter().map(|v| v.as_u16()).collect(),
+                            palette.iter().map(|v| v.network_id()).collect(),
                         ),
                         packed_data: packed,
                     }

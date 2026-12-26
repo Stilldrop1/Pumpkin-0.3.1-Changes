@@ -309,7 +309,7 @@ impl EntityBase for FallingEntity {
                         let placed = world.get_block_state_id(&landing_pos);
                         world.send_to_tracking_players_editioned(
                             entity,
-                            &CBlockUpdate::new(landing_pos, i32::from(placed.as_u16()).into()),
+                            &CBlockUpdate::new(landing_pos, i32::from(placed.network_id()).into()),
                             &CUpdateBlock::new(landing_pos, BlockState::to_be_network_id(placed)),
                         );
                     }

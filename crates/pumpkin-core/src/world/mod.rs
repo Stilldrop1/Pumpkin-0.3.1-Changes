@@ -2181,7 +2181,7 @@ impl World {
             if let [(block_pos, block_state_id)] = updates {
                 self.broadcast_to_chunk_editioned(
                     chunk_pos,
-                    &CBlockUpdate::new(*block_pos, i32::from(block_state_id.as_u16()).into()),
+                    &CBlockUpdate::new(*block_pos, i32::from(block_state_id.network_id()).into()),
                     &CUpdateBlock::new(*block_pos, BlockState::to_be_network_id(*block_state_id)),
                 );
             } else {

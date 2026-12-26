@@ -13,12 +13,14 @@ OriginalFilename = "pumpkin.exe"
 LegalCopyright = "Copyright © 2026 Aleksander Medvedev"
 
 [dependencies]
+pumpkin-command.workspace = true
 pumpkin-core.workspace = true
 pumpkin-wasm-host.workspace = true
 pumpkin-config.workspace = true
 pumpkin-data = { workspace = true, features = ["default"] }
 pumpkin-gametest.workspace = true
 pumpkin-mod-loader.workspace = true
+pumpkin-nbt.workspace = true
 pumpkin-util.workspace = true
 pumpkin-world.workspace = true
 
