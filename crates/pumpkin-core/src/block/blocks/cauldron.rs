@@ -63,17 +63,45 @@ fn change_cauldron(
     if world.get_block_state_id(&pos) != state_id {
         return false;
     }
-    // TODO: `new_level` is writable by listeners but ignored; apply it to `new_state_id`.
     let event =
         CauldronLevelChangeEvent::new(pos, world.clone(), old_level, new_level, reason, entity);
+    let Some(event) = world.fire_block_event(&pos, Block::from_state_id(state_id), event) else {
+        return false;
+    };
+    let new_state_id = if event.new_level == new_level {
+        new_state_id
+    } else {
+        state_id_with_level(state_id, new_state_id, event.new_level)
+    };
     world
-        .fire_block_event(&pos, Block::from_state_id(state_id), event)
+        .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
+            id == state_id
+        })
         .is_some()
-        && world
-            .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
-                id == state_id
-            })
-            .is_some()
+}
+
+/// The state for a level that a plugin picked. Lava is always full, and 0 empties any cauldron.
+fn state_id_with_level(
+    old_state_id: BlockStateId,
+    new_state_id: BlockStateId,
+    level: i32,
+) -> BlockStateId {
+    if level <= 0 {
+        return Block::CAULDRON.default_state.id;
+    }
+    // A cauldron that would have become empty keeps what it held.
+    let filled_state_id = if Block::from_state_id(new_state_id).id == BlockId::CAULDRON {
+        old_state_id
+    } else {
+        new_state_id
+    };
+    let block = Block::from_state_id(filled_state_id);
+    match block.id {
+        BlockId::WATER_CAULDRON | BlockId::POWDER_SNOW_CAULDRON => {
+            layered_state_id(block, level.min(3) as u8)
+        }
+        _ => filled_state_id,
+    }
 }
 
 fn cauldron_level(block_id: BlockId, state_id: BlockStateId) -> i32 {
@@ -786,11 +814,66 @@ impl BlockBehaviour for CauldronBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
     use pumpkin_data::data_component_impl::{
         BannerPatternHolder, BannerPatternLayer, CustomNameImpl,
     };
+    use pumpkin_data::dimension::Dimension;
     use pumpkin_data::dye_color::DyeColor;
     use pumpkin_util::text::TextComponent;
+    use pumpkin_world::chunk::ChunkData;
+
+    struct SetLevel(i32);
+
+    impl EventRwHandler<CauldronLevelChangeEvent> for SetLevel {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut CauldronLevelChangeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.new_level = self.0 })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_change_the_new_level() {
+        let empty = Block::CAULDRON.default_state.id;
+        let lava = Block::LAVA_CAULDRON.default_state.id;
+        let water = |level| layered_state_id(&Block::WATER_CAULDRON, level);
+        // The level the plugin sets, the state before, the usual next state and the expected one.
+        for (level, old, new, expected) in [
+            (3, empty, water(1), water(3)),
+            (9, water(1), water(2), water(3)),
+            (0, water(1), water(2), empty),
+            (2, water(1), empty, water(2)),
+            (2, empty, lava, lava),
+        ] {
+            let server = TestServer::new();
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            let pos = BlockPos::new(8, 64, 8);
+            world
+                .level
+                .loaded_chunks
+                .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+            server.plugin_manager.register_blocking(
+                Arc::new(SetLevel(level)),
+                EventPriority::Normal,
+                None,
+            );
+            world.set_block_state(&pos, old, BlockFlags::empty());
+            let old_level = cauldron_level(Block::from_state_id(old).id, old);
+            let new_level = cauldron_level(Block::from_state_id(new).id, new);
+            let reason = CauldronChangeReason::Unknown;
+            assert!(change_cauldron(
+                &world, pos, old, old_level, new_level, new, reason, None
+            ));
+            assert_eq!(world.get_block_state_id(&pos), expected);
+        }
+    }
 
     #[test]
     fn water_potion_detection_rejects_non_water_potions() {
