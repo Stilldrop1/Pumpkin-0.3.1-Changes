@@ -1,5 +1,8 @@
 //! Plugin event helpers on `World`.
 
+use std::sync::Arc;
+
+use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
 use pumpkin_util::math::position::BlockPos;
@@ -22,6 +25,13 @@ impl World {
     ) -> bool {
         self.plugin_event(event)
             .is_some_and(|event| event.cancelled())
+    }
+
+    /// Whether the block at `position` may melt, burn out, dry up or die.
+    pub fn may_block_fade(self: &Arc<Self>, position: &BlockPos) -> bool {
+        !self.cancelled_by_plugin(|| {
+            BlockFadeEvent::new(self.clone(), *position, self.get_block(position))
+        })
     }
 
     pub fn populate_chunk(&self, chunk_pos: Vector2<i32>) {
