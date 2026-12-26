@@ -692,6 +692,14 @@ interface %world {
         is-chunk-force-loaded: func(x: s32, z: s32) -> bool;
         /// Sets whether the chunk at the specified chunk coordinates is force-loaded.
         set-chunk-force-loaded: func(x: s32, z: s32, forced: bool);
+        /// Keeps a chunk loaded and ticking for this plugin, for a number of ticks or, without one,
+        /// until it is released. Holding it again replaces the time. This lasts through a restart, and
+        /// ends when the plugin is unloaded.
+        @since(version = 0.2.1)
+        hold-chunk: func(x: s32, z: s32, ticks: option<u32>);
+        /// Releases a chunk that this plugin holds. Returns whether it held the chunk.
+        @since(version = 0.2.1)
+        release-chunk: func(x: s32, z: s32) -> bool;
         /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
         get-force-loaded-chunks: func() -> list<tuple<s32, s32>>;
         /// Gets the block state ID at the specified position.
