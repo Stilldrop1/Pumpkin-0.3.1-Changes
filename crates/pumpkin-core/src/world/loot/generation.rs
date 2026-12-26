@@ -211,9 +211,28 @@ pub(super) struct Stack {
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
 }
 
+impl From<ItemStack> for Stack {
+    fn from(item: ItemStack) -> Self {
+        Self {
+            item: item.item,
+            count: i32::from(item.item_count),
+            patch: item.patch,
+        }
+    }
+}
+
 impl Stack {
     pub(super) fn is_empty(&self) -> bool {
         self.count <= 0 || self.item == &Item::AIR
+    }
+
+    /// Changes what the item is, not how many there are.
+    pub(super) fn change_item(&mut self, change: impl FnOnce(&mut ItemStack)) {
+        let mut item = ItemStack::new(1, self.item);
+        item.patch = std::mem::take(&mut self.patch);
+        change(&mut item);
+        self.item = item.item;
+        self.patch = item.patch;
     }
 
     /// Leaves nothing, also for the functions that come later.
@@ -221,6 +240,21 @@ impl Stack {
         self.item = &Item::AIR;
         self.count = 0;
         self.patch.clear();
+    }
+
+    /// Adds the items in stacks that are no bigger than allowed.
+    fn split_into(&self, output: &mut Vec<ItemStack>) {
+        if self.is_empty() {
+            return;
+        }
+        let mut item = self.to_item();
+        let max_count = i32::from(item.get_max_stack_size()).max(1);
+        let mut count = self.count;
+        while count > 0 {
+            item.item_count = count.min(max_count) as u8;
+            count -= i32::from(item.item_count);
+            output.push(item.clone());
+        }
     }
 
     pub(super) fn to_item(&self) -> ItemStack {
@@ -268,21 +302,7 @@ pub(super) fn generate_with_random(
     generator.table(table, &[], &mut stacks);
     let mut result = Vec::new();
     for stack in stacks {
-        let max_count = i32::from(ItemStack::new(1, stack.item).get_max_stack_size());
-        let mut count = stack.count;
-        while count > 0 && stack.item != &Item::AIR {
-            let split = count.min(max_count);
-            let mut item_stack = ItemStack::new(split as u8, stack.item);
-            item_stack.patch = stack
-                .patch
-                .iter()
-                .map(|(component, value)| {
-                    (*component, value.as_ref().map(|value| value.clone_dyn()))
-                })
-                .collect();
-            result.push(item_stack);
-            count -= split;
-        }
+        stack.split_into(&mut result);
     }
     result
 }
@@ -578,6 +598,24 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
             Kind::Empty | Kind::Alternatives(_) | Kind::Group(_) | Kind::Sequence(_) => {}
         }
     }
+    /// Everything these entries give at once, as vanilla fills a container item.
+    pub(super) fn all_items(&mut self, entries: &[DynamicLootEntry]) -> Vec<ItemStack> {
+        let mut candidates = Vec::new();
+        for entry in Entries::Dynamic(entries).iter() {
+            self.expand(entry, &mut Vec::new(), &mut candidates);
+        }
+        let mut stacks = Vec::new();
+        for candidate in &candidates {
+            let mut functions = chain(candidate.entry.functions(), &[]);
+            functions.extend(candidate.parents.iter().rev().copied());
+            self.create(candidate, &functions, &mut stacks);
+        }
+        let mut items = Vec::new();
+        for stack in stacks {
+            stack.split_into(&mut items);
+        }
+        items
+    }
     fn emit(&mut self, mut stack: Stack, functions: &[Functions<'_>], output: &mut Vec<Stack>) {
         self.run(&mut stack, functions);
         output.push(stack);
@@ -596,13 +634,11 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         self.steer(&function, stack);
                     }
                     LootFunctionKind::Data(function) => {
-                        let mut item = ItemStack::new(1, stack.item);
-                        item.patch = std::mem::take(&mut stack.patch);
                         if !stack.is_empty() {
-                            super::functions::set_data(&function, self.params, &mut item);
+                            stack.change_item(|item| {
+                                super::functions::set_data(&function, self.params, item);
+                            });
                         }
-                        stack.item = item.item;
-                        stack.patch = item.patch;
                     }
                     LootFunctionKind::SetCount { count, add } => {
                         let count = self.number_int(count);
