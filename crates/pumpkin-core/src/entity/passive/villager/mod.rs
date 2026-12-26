@@ -37,7 +37,10 @@ use crate::entity::{
     experience_orb::ExperienceOrbEntity,
     mob::{Mob, MobEntity},
 };
-use crate::plugin::api::events::entity::villager_career_change::VillagerCareerChangeEvent;
+use crate::plugin::api::events::entity::{
+    villager_acquire_trade::VillagerAcquireTradeEvent,
+    villager_career_change::VillagerCareerChangeEvent,
+};
 use crate::world::World;
 use rand::RngExt;
 
@@ -48,6 +51,9 @@ pub mod golem;
 pub mod gossip;
 pub mod reputation;
 pub mod sleep;
+
+#[cfg(test)]
+mod plugin_event_tests;
 pub use data::{
     BREEDING_FOOD_THRESHOLD, GossipType, VillagerData, VillagerProfession, VillagerType,
     can_level_up, get_food_points, get_max_xp_per_level,
@@ -725,10 +731,35 @@ impl VillagerEntity {
             }
         }
 
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(new_offers);
+        for offer in new_offers {
+            self.acquire_trade(offer);
+        }
+    }
+
+    /// Adds one new trade unless a plugin cancels it. Plugins can move it to another place.
+    fn acquire_trade(&self, offer: pumpkin_protocol::java::client::play::MerchantOffer) {
+        let lock_offers = || {
+            self.offers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerAcquireTradeEvent {
+                entity_id: entity.entity_id,
+                recipe_index: lock_offers().len() as i32,
+                cancelled: false,
+            });
+        let mut offers = lock_offers();
+        let end = offers.len();
+        let index = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.recipe_index).unwrap_or(0).min(end),
+            None => end,
+        };
+        offers.insert(index, offer);
     }
 
     pub fn generate_trades(&self, profession: VillagerProfession, level: i32) {
