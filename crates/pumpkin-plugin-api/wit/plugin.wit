@@ -18943,6 +18943,9 @@ interface %world {
         set-biome: func(pos: block-pos, biome: biome);
         /// Spawns an entity of the specified type at the given position.
         spawn-entity: async func(entity-type: entity-type, pos: position) -> entity;
+        /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+        @since(version = 0.2.1)
+        spawn-entity-with-data: async func(entity-type: entity-type, pos: position, data: nbt-tree) -> result<entity, string>;
         /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
         drop-item: async func(pos: position, item: item-stack) -> entity;
         /// Spawns a dropped item entity with natural random block-drop velocity and offset around the given position.
