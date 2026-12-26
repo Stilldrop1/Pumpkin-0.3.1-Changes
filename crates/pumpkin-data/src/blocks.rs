@@ -224,7 +224,7 @@ impl Block {
     }
 
     #[must_use]
-    pub const fn is_waterlogged(&self, id: BlockStateId) -> bool {
+    pub fn is_waterlogged(&self, id: BlockStateId) -> bool {
         id.is_waterlogged()
     }
 
@@ -457,10 +457,10 @@ impl BlockId {
     // depends on generated impl:
     // pub(crate) const BLOCK_COUNT: u16;
 
-    /// The total count of all registered blocks.
+    /// The number of vanilla blocks.
     pub const COUNT: u16 = Self::BLOCK_COUNT;
 
-    // SAFETY: There must never be a BlockId where self.0 >= BlockId::BLOCK_COUNT
+    // There must never be a BlockId where self.0 >= BlockId::total()
 
     #[inline]
     #[must_use]
@@ -482,8 +482,27 @@ impl BlockId {
 
     #[inline]
     #[must_use]
-    pub const fn to_block(self) -> &'static Block {
+    pub fn to_block(self) -> &'static Block {
         Block::from_id(self)
+    }
+
+    /// The vanilla or mod block with this number.
+    #[must_use]
+    pub fn from_number(number: u16) -> Option<Self> {
+        (number < Self::total()).then_some(Self(number))
+    }
+
+    /// The number of blocks, with those of mods.
+    #[must_use]
+    pub fn total() -> u16 {
+        Self::BLOCK_COUNT + crate::mod_blocks::all().len() as u16
+    }
+
+    /// # Safety
+    /// `inner < total()`.
+    #[must_use]
+    pub(crate) const unsafe fn new_unchecked(inner: u16) -> Self {
+        Self(inner)
     }
 
     #[inline(always)]

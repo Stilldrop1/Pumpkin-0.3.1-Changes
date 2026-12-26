@@ -7372,12 +7372,15 @@ pub const fn is_air(id: BlockStateId) -> bool {
 }
 #[inline(always)]
 #[must_use]
-pub const fn is_liquid(id: BlockStateId) -> bool {
+pub fn is_liquid(id: BlockStateId) -> bool {
     BlockState::from_id(id).is_liquid()
 }
 #[inline(always)]
 #[must_use]
 pub fn has_random_ticks(id: BlockStateId) -> bool {
+    if id.as_u16() >= BlockStateId::STATE_COUNT {
+        return BlockState::from_id(id).has_random_ticks();
+    }
     __random_ticks_bitset::random_ticks_contains(id.as_u16())
 }
 #[must_use]
@@ -12818,29 +12821,32 @@ impl BlockState {
     #[doc = r" If you need access to the block use `BlockState::from_id_with_block` instead."]
     #[inline]
     #[must_use]
-    pub const fn from_id(id: BlockStateId) -> &'static Self {
-        unsafe { lookup(&mappings::BLOCK_STATES, id.as_u16()) }
+    pub fn from_id(id: BlockStateId) -> &'static Self {
+        mappings::BLOCK_STATES
+            .get(id.as_u16() as usize)
+            .unwrap_or_else(|| crate::mod_blocks::state(id))
     }
     #[doc = r" Get a block state from a state id and the corresponding block."]
     #[inline]
     #[must_use]
-    pub const fn from_id_with_block(id: BlockStateId) -> (&'static Block, &'static Self) {
+    pub fn from_id_with_block(id: BlockStateId) -> (&'static Block, &'static Self) {
         let block = Block::from_state_id(id);
         let state = Self::from_id(id);
         (block, state)
     }
     #[must_use]
-    pub const fn to_be_network_id(id: BlockStateId) -> u32 {
-        unsafe { *lookup(Self::STATE_ID_TO_BEDROCK, id.as_u16()) }
+    pub fn to_be_network_id(id: BlockStateId) -> u32 {
+        let table = Self::STATE_ID_TO_BEDROCK;
+        table.get(id.as_u16() as usize).copied().unwrap_or_else(|| {
+            let example = crate::mod_blocks::example(id.to_block_id());
+            let example = example.unwrap_or(&Block::AIR).default_state;
+            table[example.id.as_u16() as usize]
+        })
     }
 }
 impl BlockStateId {
     pub const AIR: Self = Block::AIR.default_state.id;
     pub(crate) const STATE_COUNT: u16 = mappings::BLOCK_STATES.len() as u16;
-}
-#[inline(always)]
-const unsafe fn lookup<T>(table: &'static [T], index: u16) -> &'static T {
-    unsafe { &*table.as_ptr().add(index as usize) }
 }
 const fn block_states(first: usize, len: usize) -> &'static [BlockState] {
     mappings::BLOCK_STATES.split_at(first).1.split_at(len).0
@@ -472751,33 +472757,39 @@ impl Block {
     #[inline]
     #[must_use]
     pub fn from_registry_key(name: &str) -> Option<&'static Self> {
-        mappings::BLOCK_FROM_NAME_MAP
-            .get(name)
-            .map(|id| Self::from_id(*id))
+        let vanilla = mappings::BLOCK_FROM_NAME_MAP.get(name);
+        vanilla.map_or_else(
+            || crate::mod_blocks::by_name(name),
+            |id| Some(Self::from_id(*id)),
+        )
     }
     #[doc = r" Try to get a block from a namespace prefixed name."]
     #[must_use]
     pub fn from_name(name: &str) -> Option<&'static Self> {
         let key = name.strip_prefix("minecraft:").unwrap_or(name);
-        mappings::BLOCK_FROM_NAME_MAP
-            .get(key)
-            .map(|id| Self::from_id(*id))
+        let vanilla = mappings::BLOCK_FROM_NAME_MAP.get(key);
+        vanilla.map_or_else(
+            || crate::mod_blocks::by_name(key),
+            |id| Some(Self::from_id(*id)),
+        )
     }
     #[doc = r" Get a [`Block`] from a [`BlockId`]"]
     #[inline]
     #[must_use]
-    pub const fn from_id(id: BlockId) -> &'static Self {
-        unsafe { lookup(&mappings::BLOCKS, id.as_u16()) }
+    pub fn from_id(id: BlockId) -> &'static Self {
+        mappings::BLOCKS
+            .get(id.as_u16() as usize)
+            .unwrap_or_else(|| crate::mod_blocks::block(id))
     }
     #[doc = r" Get a [`Block`] from a state id"]
     #[inline]
     #[must_use]
-    pub const fn from_state_id(id: BlockStateId) -> &'static Self {
+    pub fn from_state_id(id: BlockStateId) -> &'static Self {
         Self::from_id(BlockId::from_state_id(id))
     }
     #[doc = r" Try to parse a block from an item id."]
     #[must_use]
-    pub const fn from_item_id(id: u16) -> Option<&'static Self> {
+    pub fn from_item_id(id: u16) -> Option<&'static Self> {
         #[allow(unreachable_patterns)]
         match id {
             0u16 => Some(Self::from_id(BlockId::AIR)),
@@ -474953,6 +474965,9 @@ impl Block {
             }
             BlockId::CAKE => Box::new(CakeLikeProperties::from_state_id(state_id)),
             BlockId::CHORUS_FLOWER => Box::new(ChorusFlowerLikeProperties::from_state_id(state_id)),
+            id if id.as_u16() >= BlockId::BLOCK_COUNT => {
+                return crate::mod_blocks::Values::of(self, state_id);
+            }
             _ => return None,
         })
     }
@@ -475959,6 +475974,9 @@ impl Block {
             }
             BlockId::CAKE => Box::new(CakeLikeProperties::from_props(props, self)),
             BlockId::CHORUS_FLOWER => Box::new(ChorusFlowerLikeProperties::from_props(props, self)),
+            id if id.as_u16() >= BlockId::BLOCK_COUNT => {
+                Box::new(crate::mod_blocks::Values(props.to_vec()))
+            }
             _ => panic!("Invalid props"),
         }
     }
@@ -477279,8 +477297,11 @@ impl BlockId {
     #[doc = r" Get a [`BlockId`] from a [`BlockStateId`]"]
     #[inline]
     #[must_use]
-    pub const fn from_state_id(id: BlockStateId) -> BlockId {
-        unsafe { *lookup(&mappings::BLOCK_ID_FROM_STATE_ID, id.as_u16()) }
+    pub fn from_state_id(id: BlockStateId) -> BlockId {
+        let vanilla = mappings::BLOCK_ID_FROM_STATE_ID.get(id.as_u16() as usize);
+        vanilla
+            .copied()
+            .unwrap_or_else(|| crate::mod_blocks::owner(id))
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
