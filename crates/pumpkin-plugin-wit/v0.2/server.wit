@@ -184,6 +184,9 @@ interface server {
         /// Returns the effective Ticks Per Second (TPS).
         /// Ideal value is 20.0.
         get-tps: func() -> f64;
+        /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+        @since(version = 0.2.1)
+        get-tps-averages: func() -> tuple<f64, f64, f64>;
         /// Returns a list of all online players across all worlds.
         get-all-players: func() -> list<player>;
         /// Searches for a player by their exact name.

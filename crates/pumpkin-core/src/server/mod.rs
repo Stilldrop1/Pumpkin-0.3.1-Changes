@@ -77,6 +77,7 @@ pub mod server_test_manager;
 pub mod session_key_exchange;
 pub mod structure_editor;
 mod test_environment;
+mod tick_history;
 pub mod tick_rate_manager;
 pub mod ticker;
 
@@ -186,6 +187,7 @@ pub struct Server {
     pub tick_times_nanos: std::sync::Mutex<[i64; 100]>,
     /// Aggregated tick times for efficient rolling average calculation
     pub aggregated_tick_times_nanos: AtomicI64,
+    tick_history: std::sync::Mutex<tick_history::TickHistory>,
     /// Total number of ticks processed by the server
     pub tick_count: AtomicI32,
     /// Owns the server-wide tick profiling session used by `/debug`.
@@ -452,6 +454,7 @@ impl Server {
             tick_rate_manager,
             tick_times_nanos: std::sync::Mutex::new([0; 100]),
             aggregated_tick_times_nanos: AtomicI64::new(0),
+            tick_history: std::sync::Mutex::new(tick_history::TickHistory::new()),
             tick_count: AtomicI32::new(0),
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
@@ -2110,6 +2113,13 @@ impl Server {
     /// Updates the tick time statistics with the duration of the last tick.
     pub fn update_tick_times(&self, tick_duration_nanos: i64) {
         let tick_count = self.tick_count.fetch_add(1, Ordering::Relaxed);
+        let mut history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let second = history.start.elapsed().as_secs();
+        history.record(second);
+        drop(history);
         let index = (tick_count % 100) as usize;
 
         let mut tick_times = self
@@ -2173,6 +2183,19 @@ impl Server {
             return 0.0;
         }
         1000.0 / mspt
+    }
+
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    ///
+    /// Until a full second has passed, this is the target rate.
+    pub fn get_tps_averages(&self) -> [f64; 3] {
+        let history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = history.start.elapsed().as_secs_f64();
+        let target = f64::from(self.tick_rate_manager.tickrate());
+        [1, 5, 15].map(|minutes| history.average(now, minutes * 60).unwrap_or(target))
     }
 
     /// Returns a copy of the last 100 tick times.
