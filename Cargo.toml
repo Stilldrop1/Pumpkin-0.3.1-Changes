@@ -14,6 +14,7 @@ members = [
     "crates/pumpkin-gametest",
     "crates/pumpkin-inventory",
     "crates/pumpkin-macros",
+    "crates/pumpkin-mod-wire",
     "crates/pumpkin-nbt",
     "crates/pumpkin-native-wit",
     "crates/pumpkin-native-wit-macro",
