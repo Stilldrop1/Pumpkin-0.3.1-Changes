@@ -1,5 +1,6 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
+use super::mod_things::ModAction;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
 use bytes::Bytes;
@@ -17,7 +18,7 @@ use uuid::Uuid;
 /// How many requests a world takes in one tick.
 const MAX_QUEUED: usize = 4096;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum ModRequest {
     Damage {
         target: Uuid,
@@ -92,6 +93,7 @@ pub enum ModRequest {
         player: Uuid,
         reason: TextComponent,
     },
+    Action(ModAction),
 }
 
 /// Why requests were not carried out.
@@ -105,6 +107,8 @@ pub enum RequestRefusal {
     NoPlace,
     /// The amount or an angle is not a usable number.
     BadNumber,
+    /// There is no loot table or feature with this name.
+    Unknown,
 }
 
 type Answer = Box<dyn FnOnce(Result<(), RequestRefusal>) + Send>;
@@ -161,6 +165,7 @@ enum Checked {
         players: Vec<Arc<Player>>,
     },
     Player(Arc<Player>, PlayerChange),
+    Action(ModAction),
 }
 
 enum PlayerChange {
@@ -214,12 +219,12 @@ impl World {
             let checked = group
                 .requests
                 .iter()
-                .map(|request| self.check_mod_request(request))
+                .map(|request| self.check_mod_request(&group.owner, request))
                 .collect::<Result<Vec<_>, _>>();
             match checked {
                 Ok(checked) => {
                     for request in checked {
-                        self.run_mod_request(request);
+                        self.run_mod_request(&group.owner, request);
                     }
                     (group.answer)(Ok(()));
                 }
@@ -232,7 +237,11 @@ impl World {
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of request")]
-    fn check_mod_request(&self, request: &ModRequest) -> Result<Checked, RequestRefusal> {
+    fn check_mod_request(
+        &self,
+        owner: &str,
+        request: &ModRequest,
+    ) -> Result<Checked, RequestRefusal> {
         let entity = |id| {
             self.get_entity_by_uuid(id)
                 .filter(|entity| !entity.get_entity().is_removed())
@@ -249,6 +258,10 @@ impl World {
                 .ok_or(RequestRefusal::NoPlace)
         };
         Ok(match request.clone() {
+            ModRequest::Action(action) => {
+                self.check_mod_action(owner, &action)?;
+                Checked::Action(action)
+            }
             ModRequest::Damage {
                 target,
                 amount,
@@ -361,8 +374,9 @@ impl World {
         })
     }
 
-    fn run_mod_request(self: &Arc<Self>, request: Checked) {
+    fn run_mod_request(self: &Arc<Self>, owner: &str, request: Checked) {
         match request {
+            Checked::Action(action) => self.run_mod_action(owner, action),
             Checked::Damage {
                 target,
                 amount,

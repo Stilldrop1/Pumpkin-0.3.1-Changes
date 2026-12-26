@@ -4,6 +4,7 @@ use crate::entity::EntityBase;
 use crate::server::Server;
 use crate::world::World;
 use crate::world::mod_requests::ModRequest;
+use crate::world::mod_things::ModAction;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
@@ -39,6 +40,10 @@ pub const CHANGE_WORLD: &str = "pumpkin:change_world";
 pub const CHANGE_ENTITIES: &str = "pumpkin:change_entities";
 /// What a mod needs for experience, the player list and kicking.
 pub const CHANGE_PLAYERS: &str = "pumpkin:change_players";
+/// What a mod needs to keep areas loaded.
+pub const HOLD_AREAS: &str = "pumpkin:hold_areas";
+/// What a mod needs to make explosions.
+pub const EXPLODE: &str = "pumpkin:explode";
 /// The most changes of one request.
 const MAX_CHANGES: u32 = 1024;
 
@@ -164,7 +169,83 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 delay: value(input)?,
             },
         ),
+        kind @ 14..=21 => {
+            let (permission, action) = read_action(kind, input)?;
+            (permission, ModRequest::Action(action))
+        }
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
+    })
+}
+
+fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModAction), Refusal> {
+    Ok(match kind {
+        14 => {
+            let action = ModAction::ShowBar {
+                name: value(input)?,
+                title: value(input)?,
+                health: value(input)?,
+                look: value(input)?,
+                flags: value(input)?,
+                players: value(input)?,
+                owner: value(input)?,
+            };
+            (CHANGE_PLAYERS, action)
+        }
+        15 => {
+            let name = value(input)?;
+            (CHANGE_PLAYERS, ModAction::HideBar { name })
+        }
+        16 => {
+            let action = ModAction::OpenMenu {
+                name: value(input)?,
+                player: value(input)?,
+                title: value(input)?,
+                rows: value(input)?,
+                items: value(input)?,
+                moves: value(input)?,
+                owner: value(input)?,
+            };
+            (CHANGE_PLAYERS, action)
+        }
+        17 => {
+            let action = ModAction::HoldArea {
+                name: value(input)?,
+                position: value(input)?,
+                radius: value(input)?,
+                ticks: value(input)?,
+            };
+            (HOLD_AREAS, action)
+        }
+        18 => {
+            let name = value(input)?;
+            (HOLD_AREAS, ModAction::ReleaseArea { name })
+        }
+        19 => {
+            let action = ModAction::Explode {
+                position: value(input)?,
+                power: value(input)?,
+                breaks_blocks: value(input)?,
+                source: value(input)?,
+            };
+            (EXPLODE, action)
+        }
+        20 => {
+            let action = ModAction::RollLoot {
+                table: value(input)?,
+                position: value(input)?,
+                tool: value(input)?,
+                luck: value(input)?,
+                entity: value(input)?,
+            };
+            (CHANGE_WORLD, action)
+        }
+        _ => {
+            let action = ModAction::PlaceFeature {
+                name: value(input)?,
+                position: value(input)?,
+            };
+            (CHANGE_WORLD, action)
+        }
     })
 }
 
