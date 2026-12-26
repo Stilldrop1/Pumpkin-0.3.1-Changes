@@ -30,6 +30,7 @@ pub(crate) const LIST: u32 = FIRST_OPERATION + 37;
 pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
 pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
 pub(crate) const DATA: u32 = FIRST_OPERATION + 40;
+const CHANNEL: u32 = FIRST_OPERATION + 41;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -104,6 +105,12 @@ pub enum Declaration {
         /// Goes up when the shape changes.
         version: u32,
         shape: Vec<Shape>,
+    },
+    /// Messages between the mod and its half on the client.
+    Channel {
+        name: String,
+        /// Whether both have to finish something on it before a player joins.
+        joining: bool,
     },
 }
 
@@ -349,6 +356,10 @@ impl Declaration {
                     data.list(MAX_COMMAND_PARTS, CommandPart::read)
                 })?,
             }),
+            CHANNEL => Self::Channel {
+                name,
+                joining: data.flag()?,
+            },
             DATA => Self::Data {
                 name,
                 version: data.u32()?,
@@ -373,7 +384,8 @@ impl Declaration {
             | Self::List { name }
             | Self::ListEntry { name, .. }
             | Self::Command(Command { name, .. })
-            | Self::Data { name, .. } => name,
+            | Self::Data { name, .. }
+            | Self::Channel { name, .. } => name,
         }
     }
 
@@ -393,6 +405,7 @@ impl Declaration {
             Self::ListEntry { .. } => "list entry",
             Self::Command(_) => "command",
             Self::Data { .. } => "data",
+            Self::Channel { .. } => "channel",
         }
     }
 
@@ -404,7 +417,8 @@ impl Declaration {
             | Self::Listener(_)
             | Self::Function { .. }
             | Self::List { .. }
-            | Self::ListEntry { .. } => None,
+            | Self::ListEntry { .. }
+            | Self::Channel { .. } => None,
             Self::Command(command) => command.problem(),
             Self::Data { version, .. } => {
                 (i32::try_from(*version).is_err()).then_some("the version is too high")

@@ -50,7 +50,7 @@ fn login_connection(
     server: &Arc<Server>,
     version: JavaMinecraftVersion,
 ) -> (PendingConnection, TCPNetworkDecoder<DuplexStream>) {
-    let (transport, peer) = tokio::io::duplex(1 << 16);
+    let (transport, peer) = tokio::io::duplex(1 << 23);
     let (read, write) = tokio::io::split(transport);
     let connection = PendingConnection::from_transport(
         Box::new(read),
@@ -235,8 +235,15 @@ impl crate::mods::Mods for NeedsMods {
     fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
         None
     }
-    fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
-        None
+    /// Asks for a key, and only takes the right one.
+    fn run_hook(&self, _name: &str, data: &[u8]) -> Option<Vec<u8>> {
+        Some(if data.ends_with(b"key") {
+            Vec::new()
+        } else if data.ends_with(b"lie") {
+            b"\x01wrong key".to_vec()
+        } else {
+            vec![0, 5]
+        })
     }
     fn listens(&self, _event: &str) -> bool {
         false
@@ -253,7 +260,7 @@ impl crate::mods::Mods for NeedsMods {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_player_without_the_mods_gets_the_list() -> TestResult {
+async fn a_player_needs_the_mods_and_their_consent() -> TestResult {
     use crate::mods::clients::{CHANNEL, tests::needs};
     use pumpkin_protocol::java::client::config::{CConfigDisconnect, CPluginMessage};
     use pumpkin_protocol::java::server::config::SKnownPacks;
@@ -268,22 +275,29 @@ async fn a_player_without_the_mods_gets_the_list() -> TestResult {
         payload: Bytes::from_static(&[0]),
     };
 
-    for has_mods in [false, true] {
+    for (has_mods, key) in [(false, ""), (true, "key"), (true, "lie")] {
         let (mut connection, mut client) = login_connection(&server, CURRENT_MC_VERSION);
         connection.connection_state.store(ConnectionState::Config);
         connection.start_known_packs(&server).await;
         let question = receive(&mut client).await?;
         assert_eq!(question.id, CPluginMessage::to_id(CURRENT_MC_VERSION));
         if has_mods {
-            let mut payload = Vec::new();
-            CPluginMessage::new(CHANNEL, &answer)
-                .write_packet_data(&mut payload, &CURRENT_MC_VERSION)?;
-            let answer = RawPacket {
-                id: SPluginMessage::to_id(CURRENT_MC_VERSION),
-                payload: Bytes::from(payload),
+            let message = |channel, data| {
+                let mut packet =
+                    serverbound(&CPluginMessage::new(channel, data), CURRENT_MC_VERSION)?;
+                packet.id = SPluginMessage::to_id(CURRENT_MC_VERSION);
+                Ok::<_, Box<dyn std::error::Error>>(packet)
             };
+            let answer = message(CHANNEL, &answer)?;
             assert!(connection.handle_packet(&server, &answer).await?.is_none());
-            assert!(connection.mods_checked);
+            assert_eq!(connection.mod_tasks, ["lamps:key"]);
+            // The player waits until the mod is done.
+            assert!(connection.handle_packet(&server, &packs).await?.is_none());
+            assert!(connection.registries_sent && !connection.finish_config_sent);
+            let key_message = message("lamps:key", key.as_bytes())?;
+            let stopped = connection.handle_packet(&server, &key_message).await?;
+            assert_eq!(stopped.is_none(), key == "key");
+            assert_eq!(connection.finish_config_sent, key == "key");
             continue;
         }
         let stopped = connection.handle_packet(&server, &packs).await?;

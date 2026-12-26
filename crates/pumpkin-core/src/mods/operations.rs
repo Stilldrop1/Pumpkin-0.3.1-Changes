@@ -82,7 +82,12 @@ pub fn change(
     let mut changes = Vec::new();
     for _ in 0..count {
         let (permission, change) = read_change(&mut input)?;
-        if !allowed(permission) {
+        let others = |channel: &str| {
+            let owner = channel.split_once(':').map(|(owner, _)| owner);
+            owner != Some(mod_id)
+        };
+        let foreign = matches!(&change, ModRequest::Message { channel, .. } if others(channel));
+        if foreign || !allowed(permission) {
             return Err(Refusal::Denied);
         }
         changes.push(change);
@@ -182,6 +187,11 @@ fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Ref
             player,
             header: value(input)?,
             footer: value(input)?,
+        },
+        13 => ModRequest::Message {
+            player,
+            channel: value(input)?,
+            data: value(input)?,
         },
         11 => ModRequest::Kick {
             player,
@@ -528,6 +538,15 @@ mod tests {
         assert_eq!(ask(&request), Err(Refusal::Denied));
         request.truncate(kick);
         assert_eq!(ask(&request), Err(Refusal::Malformed));
+        let mut message = request[.."minecraft:overworld".len() + 4].to_vec();
+        Value::write(&1u32, &mut message);
+        message.push(13);
+        Value::write(&Uuid::new_v4(), &mut message);
+        Value::write(&"other:key".to_owned(), &mut message);
+        Value::write(&bytes::Bytes::new(), &mut message);
+        let any = change(&server, "kit", |_| true, CHANGE, &message);
+        assert_eq!(any, Err(Refusal::Denied));
+        assert!(change(&server, "other", |_| true, CHANGE, &message).is_ok());
         let count = "minecraft:overworld".len() + 7;
         request[count] = 1;
         assert_eq!(ask(&request), Ok(Vec::new()));

@@ -204,7 +204,6 @@ impl Call {
         self
     }
 
-    #[cfg(test)]
     #[must_use]
     pub fn data(&self) -> &[u8] {
         &self.0

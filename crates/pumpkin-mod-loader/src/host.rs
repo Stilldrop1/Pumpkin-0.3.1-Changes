@@ -267,6 +267,11 @@ impl ModHost {
         &self.content
     }
 
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.running.settings
+    }
+
     /// Whether a mod listens to `event`, so that its data is needed.
     #[must_use]
     pub fn listens(&self, event: &str) -> bool {

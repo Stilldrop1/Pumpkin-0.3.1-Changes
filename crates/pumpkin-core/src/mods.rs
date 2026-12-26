@@ -98,6 +98,8 @@ pub mod tests {
     pub static NO_NEEDS: clients::ClientNeeds = clients::ClientNeeds {
         content: false,
         mods: Vec::new(),
+        channels: std::collections::BTreeMap::new(),
+        messages: Vec::new(),
     };
 
     impl Mods for Test {

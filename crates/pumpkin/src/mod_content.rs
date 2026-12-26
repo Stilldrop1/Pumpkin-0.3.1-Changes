@@ -69,7 +69,8 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::List { .. }
             | Declaration::ListEntry { .. }
             | Declaration::Command(_)
-            | Declaration::Data { .. } => {}
+            | Declaration::Data { .. }
+            | Declaration::Channel { .. } => {}
         }
     }
     blocks.publish(world)?;

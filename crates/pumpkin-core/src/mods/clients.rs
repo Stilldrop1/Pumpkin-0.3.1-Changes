@@ -3,9 +3,13 @@
 //! The server names its mods in the message `pumpkin:mods` and goes on. A client that can load mods
 //! answers with its own list on the same channel, and it does so before it answers anything that
 //! came later. So a client that does not know about mods is found without waiting for it.
+use super::fields::Value;
+use bytes::Bytes;
 use pumpkin_protocol::ModVersion;
 use pumpkin_util::text::TextComponent;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 pub const CHANNEL: &str = "pumpkin:mods";
 const FORMAT: u32 = 1;
@@ -20,12 +24,83 @@ pub struct ClientMod {
     pub files: Option<String>,
 }
 
+/// The settings of the mods that the client needs: pairs of a name and a value.
+const SETTINGS: &str = "pumpkin:mod_settings";
+/// One thing that a mod added: what it is, its name, its first number, the number of its first
+/// state and its description.
+const CONTENT: &str = "pumpkin:mod_content";
+
+/// How long mods can take before a player joins.
+pub const JOIN_TIME: Duration = Duration::from_secs(30);
+const MAX_MESSAGES: u32 = 100;
+const MAX_BYTES: usize = 256 << 10;
+
 /// What a client has to have.
 #[derive(Clone, Debug, Default)]
 pub struct ClientNeeds {
     /// Even without mods in the list, it has to understand things that mods added.
     pub content: bool,
     pub mods: Vec<ClientMod>,
+    /// The channels that mods have, and whether they are used before a player joins.
+    pub channels: BTreeMap<String, bool>,
+    /// What a client is sent as soon as it showed its mods, with the channel of each.
+    pub messages: Vec<(&'static str, Vec<u8>)>,
+}
+
+/// Counts the messages of a client for mods. Those above the limits are dropped.
+#[derive(Default)]
+pub struct MessageLimit {
+    second: Option<Instant>,
+    messages: u32,
+    bytes: usize,
+    warned: bool,
+}
+
+impl MessageLimit {
+    /// Whether a message of this size is still allowed. The first one that is not is logged.
+    pub fn allows(&mut self, player: &str, channel: &str, bytes: usize) -> bool {
+        self.allows_at(Instant::now(), player, channel, bytes)
+    }
+
+    fn allows_at(&mut self, now: Instant, player: &str, channel: &str, bytes: usize) -> bool {
+        let same = |start| now.saturating_duration_since(start) < Duration::from_secs(1);
+        if !self.second.is_some_and(same) {
+            *self = Self {
+                second: Some(now),
+                ..Self::default()
+            };
+        }
+        self.messages = self.messages.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(bytes);
+        let allowed = self.messages <= MAX_MESSAGES && self.bytes <= MAX_BYTES;
+        if !allowed && !self.warned {
+            self.warned = true;
+            tracing::warn!("Dropping messages of {player} on {channel}, which are too many");
+        }
+        allowed
+    }
+}
+
+/// What the mod said to an answer of the client before joining.
+#[derive(Debug, PartialEq, Eq)]
+pub enum JoinStep {
+    Done,
+    /// The client is sent this and has to answer again.
+    More(Vec<u8>),
+    Refused(String),
+}
+
+impl JoinStep {
+    /// Nothing means that the mod failed, so nobody waits for it.
+    #[must_use]
+    pub fn read(reply: Option<Vec<u8>>) -> Self {
+        let reply = reply.unwrap_or_default();
+        match reply.split_first() {
+            Some((0, message)) => Self::More(message.to_vec()),
+            Some((_, reason)) => Self::Refused(String::from_utf8_lossy(reason).into_owned()),
+            None => Self::Done,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +113,42 @@ impl ClientNeeds {
     #[must_use]
     pub const fn any(&self) -> bool {
         self.content || !self.mods.is_empty()
+    }
+
+    /// Adds a setting to what clients are sent.
+    pub fn add_setting(&mut self, name: &str, value: &[u8]) {
+        if !self
+            .messages
+            .iter()
+            .any(|(channel, _)| *channel == SETTINGS)
+        {
+            self.messages.push((SETTINGS, Vec::new()));
+        }
+        for (channel, message) in &mut self.messages {
+            if *channel == SETTINGS {
+                Value::write(&name.to_owned(), message);
+                Value::write(&Bytes::copy_from_slice(value), message);
+            }
+        }
+    }
+
+    /// Adds a block or item to what clients are sent.
+    pub fn add_content(
+        &mut self,
+        kind: &str,
+        name: &str,
+        number: u16,
+        state: u16,
+        description: &[u8],
+    ) {
+        let mut message = Vec::new();
+        Value::write(&kind.to_owned(), &mut message);
+        Value::write(&name.to_owned(), &mut message);
+        Value::write(&number, &mut message);
+        Value::write(&state, &mut message);
+        message.extend(description);
+        self.messages.push((CONTENT, message));
+        self.content = true;
     }
 
     /// For the server list.
@@ -103,7 +214,10 @@ impl ClientNeeds {
 
 #[cfg(test)]
 pub mod tests {
-    use super::{ClientMod, ClientNeeds, List, TextComponent};
+    use super::{
+        BTreeMap, ClientMod, ClientNeeds, Duration, Instant, JoinStep, List, MAX_BYTES,
+        MAX_MESSAGES, MessageLimit, TextComponent,
+    };
 
     #[must_use]
     pub fn needs() -> ClientNeeds {
@@ -114,6 +228,8 @@ pub mod tests {
         };
         ClientNeeds {
             content: true,
+            channels: BTreeMap::from([("lamps:key".into(), true)]),
+            messages: vec![("pumpkin:mod_settings", vec![1])],
             mods: vec![
                 needed("lamps", Some("aa")),
                 needed("gears", Some("bb")),
@@ -148,5 +264,24 @@ pub mod tests {
         let none = needs.check(None).err().unwrap().get_text();
         assert!(none.contains("stones 1.2.0"));
         assert!(ClientNeeds::default().check(None).is_ok());
+    }
+
+    #[test]
+    fn too_many_messages_are_dropped() {
+        let now = Instant::now();
+        let mut limit = MessageLimit::default();
+        let mut allows = |now, bytes| limit.allows_at(now, "Steve", "lamps:key", bytes);
+        for _ in 0..MAX_MESSAGES {
+            assert!(allows(now, 10));
+        }
+        assert!(!allows(now, 10));
+        let later = now + Duration::from_secs(1);
+        assert!(allows(later, MAX_BYTES));
+        assert!(!allows(later, 1));
+
+        assert_eq!(JoinStep::read(None), JoinStep::Done);
+        assert_eq!(JoinStep::read(Some(vec![0, 7])), JoinStep::More(vec![7]));
+        let refused = JoinStep::read(Some(b"\x01no".to_vec()));
+        assert_eq!(refused, JoinStep::Refused("no".into()));
     }
 }
