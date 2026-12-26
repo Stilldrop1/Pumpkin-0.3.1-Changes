@@ -2,6 +2,7 @@ use crate::block::registry::BlockActionResult;
 use crate::entity::player::Player;
 use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
+use crate::plugin::api::events::server::map_initialize::MapInitializeEvent;
 use crate::server::Server;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::DataComponentImpl;
@@ -65,6 +66,9 @@ impl ItemBehaviour for MapItem {
             pos.z,
             0, // Default scale
         );
+        player
+            .world()
+            .plugin_event(|| MapInitializeEvent::new(map_id));
 
         let mut filled_map = ItemStack::new(1, &Item::FILLED_MAP);
         filled_map.patch.push((

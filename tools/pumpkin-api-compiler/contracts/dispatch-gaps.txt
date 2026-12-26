@@ -12,7 +12,6 @@ HangingBreakByEntityEvent
 HangingBreakEvent
 HangingPlaceEvent
 InventoryBlockStartEvent
-MapInitializeEvent
 PlayerArmorStandManipulateEvent
 PlayerExpCooldownChangeEvent
 PlayerHideEntityEvent
