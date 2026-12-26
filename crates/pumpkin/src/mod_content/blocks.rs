@@ -3,6 +3,7 @@ use super::remember;
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
 use pumpkin_data::{Block, Enchantment, Flammable, Property, mod_blocks, mod_items};
@@ -87,6 +88,8 @@ struct ItemForm {
     /// When code of the mod runs, such as `use`.
     #[serde(default)]
     hooks: Vec<String>,
+    /// What it can do as a tool, such as `axe_strip`. Without a list it can do what `like` can.
+    abilities: Option<Vec<String>>,
     mending: Option<f32>,
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
@@ -237,8 +240,16 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let hooks = hooks(&form.hooks, |name| {
         ItemHook::from_name(name).map(ItemHook::bit)
     })?;
+    let abilities = |names: Vec<String>| {
+        names.iter().try_fold(0, |bits, name| {
+            let ability = Ability::from_name(name);
+            let ability = ability.ok_or_else(|| format!("there is no ability {name}"))?;
+            Ok::<_, String>(bits | ability.bit())
+        })
+    };
     let rules = mod_items::Rules {
         hooks,
+        abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
@@ -428,6 +439,7 @@ mod tests {
         }"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
         let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+            "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
         let content = content(
             &[("kit:lamp", lamp), ("kit:stairs", stairs)],
@@ -451,6 +463,7 @@ mod tests {
         let rules = mod_items::rules(wrench).unwrap();
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
+        assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 
         let stairs = Block::from_name("kit:stairs").unwrap();

@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -1154,9 +1155,9 @@ impl Mob for SulfurCubeEntity {
         }
 
         if !self.can_explode()
-            || (item.id != Item::FLINT_AND_STEEL.id && item.id != Item::FIRE_CHARGE.id)
+            || (!item.can(Ability::FirestarterLight) && item.id != Item::FIRE_CHARGE.id)
         {
-            if item.id == Item::SHEARS.id && self.has_body_item() {
+            if item.can(Ability::ShearsRemoveArmor) && self.has_body_item() {
                 let entity = self.get_entity();
                 let world = entity.world.load();
                 if let Some(server) = world.server.upgrade() {
@@ -1211,7 +1212,7 @@ impl Mob for SulfurCubeEntity {
         self.prime_time(false);
         let sound_pos = self.get_entity().block_pos.load().to_centered_f64();
         let mut rng = rand::rng();
-        if item.id == Item::FLINT_AND_STEEL.id {
+        if item.can(Ability::FirestarterLight) {
             world.play_sound_fine(
                 Sound::ItemFlintandsteelUse,
                 SoundCategory::Players,

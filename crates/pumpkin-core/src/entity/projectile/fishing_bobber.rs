@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -779,9 +780,9 @@ impl FishingBobberEntity {
     fn should_stop_fishing(&self, player: &Player) -> bool {
         if player.can_interact_with_level() {
             let inventory = player.inventory();
-            let main_hand_rod = inventory.held_item().item.id == Item::FISHING_ROD.id;
-            let off_hand_rod =
-                inventory.get_stack_in_hand(Hand::Left).item.id == Item::FISHING_ROD.id;
+            let main_hand_rod = inventory.held_item().item.can(Ability::FishingRodCast);
+            let off_hand = inventory.get_stack_in_hand(Hand::Left);
+            let off_hand_rod = off_hand.item.can(Ability::FishingRodCast);
             if (main_hand_rod || off_hand_rod)
                 && self
                     .entity

@@ -245,6 +245,9 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         Some(match kind(value) {
             "survives_explosion" => Condition::SurvivesExplosion,
             "killed_by_player" => Condition::KilledByPlayer,
+            "pumpkin:can_item_perform_ability" => {
+                Condition::ToolCan(value.get("ability")?.as_str()?.to_owned())
+            }
             "random_chance" => match value.get("chance") {
                 Some(chance) if kind(chance) == "enchantment_level" => {
                     let (base, per_level_above_first) =

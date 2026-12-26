@@ -1,10 +1,11 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicU8, Ordering},
 };
 
 use pumpkin_data::BlockState;
-use pumpkin_data::{entity::EntityType, item::Item};
+use pumpkin_data::entity::EntityType;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 use rand::RngExt;
@@ -363,7 +364,7 @@ impl Mob for SheepEntity {
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
 
-        if item == &Item::SHEARS {
+        if item.can(Ability::ShearsHarvest) {
             if !self.ready_for_shearing() {
                 return true;
             }

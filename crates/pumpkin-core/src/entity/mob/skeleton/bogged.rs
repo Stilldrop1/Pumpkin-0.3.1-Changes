@@ -1,10 +1,10 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pumpkin_data::BlockState;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tracked_data;
@@ -162,7 +162,7 @@ impl Mob for BoggedSkeletonEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if item_stack.get_item() == &Item::SHEARS && self.ready_for_shearing() {
+        if item_stack.item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return shear_by_player(self, player, item_stack);
         }
         false

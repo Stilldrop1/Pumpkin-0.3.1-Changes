@@ -221,6 +221,8 @@ pub enum DynamicLootCondition {
     NoSilkTouchOrShears,
     SurvivesExplosion,
     KilledByPlayer,
+    /// The name of an ability that the tool has to have.
+    ToolCan(String),
     RandomChance {
         chance: f32,
     },

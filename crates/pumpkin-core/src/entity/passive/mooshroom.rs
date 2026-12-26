@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -434,7 +435,7 @@ impl Mob for MooshroomEntity {
             return true;
         }
 
-        if item == &Item::SHEARS && self.ready_for_shearing() {
+        if item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return shear_by_player(self, player, item_stack);
         }
 

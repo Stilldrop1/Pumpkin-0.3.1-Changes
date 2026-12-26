@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::collections::HashSet;
 
 use super::{
@@ -231,7 +232,7 @@ pub(super) fn generate_with_random(
     let has_shears = params
         .tool
         .as_ref()
-        .is_some_and(|tool| tool.item == &Item::SHEARS);
+        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
     let mut generator = Generator {
         params,
         rng,
