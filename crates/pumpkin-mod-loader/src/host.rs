@@ -1,5 +1,6 @@
 //! The running mods of a server, and what they listen to.
 use crate::declarations::{Declaration, DeclaredMod, Listener};
+use crate::lists::Lists;
 use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Status};
 use crate::settings::Settings;
 use std::cmp::Reverse;
@@ -12,8 +13,10 @@ use thiserror::Error;
 const CALL_MOD: u32 = 32;
 /// Reads a setting of the mod that asks. The request is the part of the name after the id.
 const READ_SETTING: u32 = 33;
+/// Reads one entry of a list. The request is the name with its length, and then the index.
+const READ_LIST: u32 = 34;
 #[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
-const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=READ_SETTING];
+const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=READ_LIST];
 
 const NOTICE: Phase = Phase {
     export: "on-event",
@@ -57,6 +60,8 @@ pub struct Asked {
 pub enum ListenError {
     #[error("{listener} listens to {event}, which this server does not have")]
     Unknown { listener: String, event: String },
+    #[error("{entry} is for the list {list}, which no mod has")]
+    NoList { entry: String, list: String },
     #[error("the listeners {} all wait for each other", .0.join(", "))]
     Circle(Vec<String>),
 }
@@ -73,6 +78,7 @@ struct Running {
     functions: BTreeMap<String, usize>,
     ids: Vec<String>,
     settings: Settings,
+    lists: Lists,
 }
 
 /// What a mod can ask for during a call.
@@ -97,13 +103,19 @@ impl HostOperations for Operations {
             let value = self.running.settings.get(&name);
             return value.map(<[u8]>::to_vec).ok_or(Status::InvalidTarget);
         }
-        if operation != CALL_MOD {
+        if !matches!(operation, CALL_MOD | READ_LIST) {
             return self.server.call(operation, request, most);
         }
         let (length, rest) = request.split_first_chunk().ok_or(Status::Malformed)?;
         let length = u32::from_be_bytes(*length) as usize;
-        let (name, _) = rest.split_at_checked(length).ok_or(Status::Malformed)?;
+        let (name, rest) = rest.split_at_checked(length).ok_or(Status::Malformed)?;
         let name = std::str::from_utf8(name).map_err(|_| Status::Malformed)?;
+        if operation == READ_LIST {
+            let index = rest.try_into().map_err(|_| Status::Malformed)?;
+            let index = u32::from_be_bytes(index) as usize;
+            let entry = self.running.lists.entry(name, index);
+            return entry.ok_or(Status::InvalidTarget);
+        }
         let slot = *self
             .running
             .functions
@@ -209,6 +221,8 @@ impl ModHost {
         for (event, same) in by_event {
             listeners.insert(event, order(same)?);
         }
+        let lists = Lists::take(&mut content)
+            .map_err(|(entry, list)| ListenError::NoList { entry, list })?;
         Ok(Self {
             content,
             running: Arc::new(Running {
@@ -216,6 +230,7 @@ impl ModHost {
                 functions,
                 ids,
                 settings,
+                lists,
             }),
             listeners,
         })
@@ -394,7 +409,9 @@ fn order(mut listeners: Vec<(usize, Listener)>) -> Result<Vec<Entry>, ListenErro
 #[cfg(test)]
 mod tests {
     use super::{Answer, ListenError, ModHost, order};
-    use crate::declarations::{DeclaredMod, FUNCTION, LISTENER, Listener, declare};
+    use crate::declarations::{
+        DeclaredMod, FUNCTION, LIST, LIST_ENTRY, LISTENER, Listener, declare,
+    };
     use crate::runtime::{HostOperations, RunLimits, Runtime};
     use crate::settings::Settings;
     use crate::test_guest::{guest, text};
@@ -541,5 +558,33 @@ mod tests {
         let (data, failed) = ask(vec![start("wires", "wires:on", "unreachable"), lamps()]);
         assert_eq!((data, failed.len()), (7, 2));
         assert!(failed[0].starts_with("wires was stopped in on-call"));
+    }
+
+    #[test]
+    fn a_mod_reads_the_list_of_another() {
+        let runtime = Runtime::new(RunLimits::default()).unwrap();
+        // Reads the entry with this index from "wires:kinds" and stops if it is not there.
+        let reader = |index: u32| {
+            format!(
+                "(drop (call $begin (i32.const 34) (i32.const 19)))
+                (drop (call $push (i64.const 0x0000000b77697265) (i64.const 0x733a6b696e647300) (i64.const {}) (i64.const 0)))
+                (if (call $end) (then (unreachable)))",
+                u64::from(index) << 40
+            )
+        };
+        for (index, failures) in [(0, 0), (1, 1)] {
+            let wires = guest(&[(LIST, text("wires:kinds"))], "");
+            let entry = [text("lamps:thin"), text("wires:kinds"), vec![7]].concat();
+            let listener = [text("lamps:start"), text(JOIN), vec![0; 13]].concat();
+            let things = [(LIST_ENTRY, entry), (LISTENER, listener)];
+            let lamps = guest(&things, &reader(index));
+            let start = |id: &str, code: &[u8]| {
+                declare(runtime.start_component(id, code).unwrap()).unwrap()
+            };
+            let mods = vec![start("wires", &wires), start("lamps", &lamps)];
+            let host = ModHost::new(mods, &[JOIN], Settings::default()).unwrap();
+            let operations: Arc<dyn HostOperations> = Arc::new(());
+            assert_eq!(host.notify(JOIN, &[], &operations).len(), failures);
+        }
     }
 }

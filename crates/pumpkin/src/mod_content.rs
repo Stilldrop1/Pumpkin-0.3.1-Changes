@@ -56,7 +56,9 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             // The mod host keeps these.
             Declaration::Listener(_)
             | Declaration::Function { .. }
-            | Declaration::Setting { .. } => {}
+            | Declaration::Setting { .. }
+            | Declaration::List { .. }
+            | Declaration::ListEntry { .. } => {}
         }
     }
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();
