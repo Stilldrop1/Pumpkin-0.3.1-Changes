@@ -1,0 +1,18 @@
+[package]
+name = "pumpkin-mod-loader"
+description = "Reads mod packages and runs them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+semver = { workspace = true, features = ["serde"] }
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true

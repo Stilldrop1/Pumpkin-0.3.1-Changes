@@ -3328,6 +3328,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pumpkin-mod-loader"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "semver",
+ "serde",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "pumpkin-mod-wire"
 version = "0.3.1+26.4.1-26.70"
 dependencies = [
