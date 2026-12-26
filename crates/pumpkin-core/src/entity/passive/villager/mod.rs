@@ -37,6 +37,7 @@ use crate::entity::{
     experience_orb::ExperienceOrbEntity,
     mob::{Mob, MobEntity},
 };
+use crate::plugin::api::events::entity::villager_career_change::VillagerCareerChangeEvent;
 use crate::world::World;
 use rand::RngExt;
 
@@ -528,6 +529,29 @@ impl VillagerEntity {
             data.level.0,
         ));
         self.set_villager_data_finalized(true);
+    }
+
+    /// Asks plugins about a new profession, `None` when one cancelled the change.
+    pub(crate) fn approve_career_change(
+        &self,
+        profession: VillagerProfession,
+        reason: &str,
+    ) -> Option<VillagerProfession> {
+        let entity = self.get_entity();
+        let Some(event) = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerCareerChangeEvent {
+                entity_id: entity.entity_id,
+                profession: profession.to_name().to_owned(),
+                reason: reason.to_owned(),
+                cancelled: false,
+            })
+        else {
+            return Some(profession);
+        };
+        (!event.cancelled)
+            .then(|| VillagerProfession::from_name(&event.profession).unwrap_or(profession))
     }
 
     pub fn set_villager_data(&self, data: VillagerData) {
