@@ -24,6 +24,8 @@ pub struct Declaration {
 /// What the game asks about a mod item.
 #[derive(Clone, Default)]
 pub struct Rules {
+    /// Which code of the mod runs for it. The game gives the bits their meaning.
+    pub hooks: u32,
     /// How much more than usual mending repairs.
     pub mending: Option<f32>,
     /// Two damaged ones can not be crafted into one.

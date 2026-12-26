@@ -2,7 +2,7 @@
 use super::remember;
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
-use pumpkin_core::mods::hooks::BlockHook;
+use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
 use pumpkin_data::{Block, Enchantment, Flammable, Property, mod_blocks, mod_items};
@@ -84,6 +84,9 @@ struct ItemForm {
     /// Written as in the give command, such as `{max_stack_size:16}`.
     #[serde(default)]
     components: String,
+    /// When code of the mod runs, such as `use`.
+    #[serde(default)]
+    hooks: Vec<String>,
     mending: Option<f32>,
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
@@ -203,6 +206,13 @@ fn read<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, String> {
     serde_json::from_slice(json).map_err(|error| error.to_string())
 }
 
+fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Result<u32, String> {
+    names.iter().try_fold(0, |bits, name| {
+        let bit = bit(name).ok_or_else(|| format!("there is no hook {name}"))?;
+        Ok(bits | bit)
+    })
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
     let like = Item::from_registry_key(&form.like);
@@ -223,7 +233,11 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         });
         levels.collect::<Result<Vec<_>, String>>()
     };
+    let hooks = hooks(&form.hooks, |name| {
+        ItemHook::from_name(name).map(ItemHook::bit)
+    })?;
     let rules = mod_items::Rules {
+        hooks,
         mending: form.mending,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
@@ -303,11 +317,9 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             shape: shape.transpose()?,
         })
     });
-    let mut hooks = 0;
-    for name in &form.hooks {
-        let hook = BlockHook::from_name(name).ok_or_else(|| format!("there is no hook {name}"))?;
-        hooks |= hook.bit();
-    }
+    let hooks = hooks(&form.hooks, |name| {
+        BlockHook::from_name(name).map(BlockHook::bit)
+    })?;
     Ok(mod_blocks::Declaration {
         name: name.to_owned(),
         like,
@@ -414,7 +426,7 @@ mod tests {
             ]
         }"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
-        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "grindstone": false,
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
             "enchantments": {"minecraft:efficiency": 2}}"#;
         let content = content(
             &[("kit:lamp", lamp), ("kit:stairs", stairs)],
@@ -436,6 +448,7 @@ mod tests {
         assert_eq!(mod_items::example(item.id), Some(&Item::TORCH));
         let wrench = Item::from_registry_key("kit:wrench").unwrap();
         let rules = mod_items::rules(wrench).unwrap();
+        assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 

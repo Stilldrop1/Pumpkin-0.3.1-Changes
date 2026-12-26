@@ -152,7 +152,7 @@ impl BlockBehaviour for ModBlock {
             let call = call.with(args.player).with(args.hit.face);
             call.with(args.hit.cursor_pos).with(&*args.item_stack)
         });
-        match Use::read(&reply.unwrap_or_default()) {
+        match Use::read_with_stack(&reply.unwrap_or_default(), args.item_stack) {
             Use::Pass => self.like.use_with_item(args),
             Use::Done => BlockActionResult::Success,
             Use::Refused => BlockActionResult::Consume,

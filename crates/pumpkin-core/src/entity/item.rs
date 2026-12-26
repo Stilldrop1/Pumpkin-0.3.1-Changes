@@ -1,5 +1,6 @@
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::player::statistics::StatisticCategory;
+use crate::mods::hooks::{ItemHook, change_item};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -561,6 +562,26 @@ impl ItemEntity {
         entity.velocity.store(velo);
     }
 
+    /// Lets the mod of the item change it while it lies there.
+    fn ask_mod(&self) {
+        let stack = || {
+            let stack = self.item_stack.lock();
+            stack.unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let before = stack().clone();
+        let mut now = before.clone();
+        change_item(ItemHook::Ground, self, &mut now);
+        if now.are_equal(&before) || !stack().are_equal(&before) {
+            return;
+        }
+        if now.is_empty() {
+            self.entity.remove();
+        } else {
+            *stack() = now;
+            self.on_count_changed();
+        }
+    }
+
     fn process_age_and_merge(&self) -> bool {
         let entity = &self.entity;
 
@@ -687,6 +708,12 @@ impl EntityBase for ItemEntity {
         }
 
         self.decrement_pickup_delay();
+        if entity.tick_count.load(Ordering::Relaxed) % 20 == 0 {
+            self.ask_mod();
+            if entity.removed.load(Ordering::SeqCst) {
+                return;
+            }
+        }
 
         let original_velo = entity.velocity.load();
         entity
@@ -1062,6 +1089,50 @@ mod tests {
     use pumpkin_data::{Enchantment, damage::DamageType};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::text::TextComponent;
+
+    /// A mod makes its item smaller while it lies on the ground.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_changes_its_item_on_the_ground() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Arc, Entity, EntityType, ItemHook, Ordering, Vector3};
+        use crate::entity::ai::test_support::server_with_mods;
+        use crate::mods::{fields::EventField, hooks::tests::HookMods};
+        use pumpkin_data::mod_items;
+
+        let ice = mod_items::Declaration {
+            name: "test:ice".into(),
+            like: &Item::STICK,
+            components: NbtCompound::new(),
+            rules: mod_items::Rules {
+                hooks: ItemHook::Ground.bit(),
+                ..mod_items::Rules::default()
+            },
+            retired: false,
+        };
+        mod_items::publish(vec![ice]).map_err(|refusal| format!("{refusal:?}"))?;
+        let ice = Item::from_registry_key("test:ice").ok_or("no ice")?;
+        let mods = HookMods(Box::new(move |_, data| {
+            let mut left = ItemStack::new(1, ice);
+            let two = b"count\0\0\0\x02";
+            if !data.windows(two.len()).any(|part| part == two) {
+                left = ItemStack::EMPTY.clone();
+            }
+            let mut reply = Vec::new();
+            EventField::write(&left, &mut reply);
+            reply
+        }));
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let entity = Entity::new(world, Vector3::new(0.0, 80.0, 0.0), &EntityType::ITEM);
+        let item = ItemEntity::new(entity, ItemStack::new(2, ice));
+        item.ask_mod();
+        assert_eq!(item.item_stack.lock().map_err(|_| "lock")?.item_count, 1);
+        assert!(!item.entity.removed.load(Ordering::SeqCst));
+        item.ask_mod();
+        assert!(item.entity.removed.load(Ordering::SeqCst));
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn different_counts_merge_up_to_max_stack() {

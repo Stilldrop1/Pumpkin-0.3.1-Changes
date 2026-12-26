@@ -1,6 +1,11 @@
 //! Runs code of a mod for one of its own things. Only what the mod asked for is run.
-use super::fields::EventField;
+use super::fields::{EventField, Input, Value};
+use crate::block::registry::BlockActionResult;
+use crate::entity::EntityBase;
+use crate::entity::player::Player;
 use crate::world::World;
+use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 
 macro_rules! hooks {
     ($(#[$note:meta])* $kind:ident { $($(#[$doc:meta])* $hook:ident: $name:literal,)* }) => {
@@ -42,6 +47,7 @@ hooks! {
         /// place on the block. The reply is a [`Use`].
         Use: "use",
         /// A player clicks it with an item. The item comes after the data of `Use`.
+        /// The reply can end with the stack that is there now.
         UseItem: "use_item",
         /// Chooses the state before it is placed. More data: the player and the clicked side.
         /// The reply is the state.
@@ -68,6 +74,37 @@ hooks! {
     }
 }
 
+hooks! {
+    /// What an item can have code for. All data starts with the world, who has it and the stack.
+    /// Every reply can end with the stack that is there now. Replies of clicks start with a [`Use`].
+    ItemHook {
+        /// A player clicks with it. More data: the hand.
+        Use: "use",
+        /// A player clicks a block, before the block does anything. More data: the hand, the place,
+        /// the side and the place on the block.
+        UseFirst: "use_first",
+        /// The block did nothing. The data is the same as for `UseFirst`.
+        UseOnBlock: "use_on_block",
+        /// More data: the entity.
+        UseOnEntity: "use_on_entity",
+        /// It is held in use. More data: how many ticks are left. There is no reply.
+        UseTick: "use_tick",
+        /// The player let go. There is no reply.
+        Release: "release",
+        /// It was used until the end, such as eaten. More data: what is left of the stack. The
+        /// reply is only what is left.
+        Finish: "finish",
+        /// A player hits an entity with it. More data: the entity.
+        Hit: "hit",
+        /// More data: the hand.
+        Swing: "swing",
+        /// It lies on the ground. This is asked once a second. The reply is only the stack.
+        Ground: "ground",
+        /// It wore out. There is no reply.
+        Broken: "broken",
+    }
+}
+
 /// What a mod did with a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
@@ -86,6 +123,69 @@ impl Use {
             [2] => Self::Refused,
             _ => Self::Pass,
         }
+    }
+
+    /// Like [`Self::read`], for replies that can end with the new stack.
+    #[must_use]
+    pub fn read_with_stack(reply: &[u8], stack: &mut ItemStack) -> Self {
+        let Some((first, rest)) = reply.split_at_checked(1) else {
+            return Self::Pass;
+        };
+        read_stack(rest, stack);
+        Self::read(first)
+    }
+
+    /// Nothing means that the game goes on as usual.
+    #[must_use]
+    pub const fn result(self) -> Option<BlockActionResult> {
+        match self {
+            Self::Pass => None,
+            Self::Done => Some(BlockActionResult::Success),
+            Self::Refused => Some(BlockActionResult::Consume),
+        }
+    }
+}
+
+fn read_stack(reply: &[u8], stack: &mut ItemStack) {
+    let mut input = Input(reply);
+    if !reply.is_empty()
+        && let Some(new) = ItemStack::read(&mut input)
+        && input.0.is_empty()
+    {
+        *stack = new;
+    }
+}
+
+/// Runs code of a mod for its item. Nothing comes back if it has none for this.
+#[must_use]
+pub fn ask_item(
+    hook: ItemHook,
+    holder: &dyn EntityBase,
+    stack: &ItemStack,
+    more: impl FnOnce(Call) -> Call,
+) -> Option<Vec<u8>> {
+    let rules = mod_items::rules(stack.item)?;
+    if rules.hooks & hook.bit() == 0 || stack.is_empty() {
+        return None;
+    }
+    let entity = holder.get_entity();
+    let world = entity.world.load_full();
+    let call = Call::new(hook.name()).with(&*world);
+    let call = more(call.with(&entity.entity_uuid).with(stack));
+    call.run(&world, stack.item.registry_key)
+}
+
+/// Like [`ask_item`], when the reply can only be the stack that is there now.
+pub fn change_item(hook: ItemHook, holder: &dyn EntityBase, stack: &mut ItemStack) {
+    if let Some(reply) = ask_item(hook, holder, stack, |call| call) {
+        read_stack(&reply, stack);
+    }
+}
+
+/// Lets the mod of the used item change what is left of the stack.
+pub fn finish_item(player: &Player, used: &ItemStack, left: &mut ItemStack) {
+    if let Some(reply) = ask_item(ItemHook::Finish, player, used, |call| call.with(&*left)) {
+        read_stack(&reply, left);
     }
 }
 
@@ -121,9 +221,11 @@ impl Call {
 /// Mods in tests that only have hooks.
 #[cfg(test)]
 pub mod tests {
-    use super::{BlockHook, Use};
+    use super::{BlockHook, Use, Value};
     use crate::mods::{Answer, ModPack, Mods, commands::ModCommand};
     use crate::server::Server;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use std::sync::Weak;
 
     type Code = dyn Fn(&str, &[u8]) -> Vec<u8> + Send + Sync;
@@ -165,5 +267,13 @@ pub mod tests {
         assert_eq!(bits.count_ones() as usize, BlockHook::ALL.len());
         assert_eq!(Use::read(&[]), Use::Pass);
         assert_eq!(Use::read(&[2]), Use::Refused);
+
+        let mut stack = ItemStack::new(3, &Item::STICK);
+        let mut reply = vec![1];
+        assert_eq!(Use::read_with_stack(&reply, &mut stack), Use::Done);
+        assert_eq!(stack.item_count, 3);
+        Value::write(&ItemStack::new(2, &Item::STICK), &mut reply);
+        assert_eq!(Use::read_with_stack(&reply, &mut stack), Use::Done);
+        assert_eq!(stack.item_count, 2);
     }
 }
