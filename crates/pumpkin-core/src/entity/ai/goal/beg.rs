@@ -3,8 +3,8 @@ use crate::entity::EntityBase;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::Mob;
 use crate::entity::player::Player;
+use crate::world::World;
 use pumpkin_data::item::Item;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
 use std::sync::{Arc, Weak};
 
@@ -26,18 +26,19 @@ impl BegGoal {
         })
     }
 
-    fn is_interesting_item(item: &Item) -> bool {
-        item.id == Item::BONE.id || item.has_tag(&tag::Item::MINECRAFT_WOLF_FOOD)
+    fn is_interesting_item(world: &World, item: &Item) -> bool {
+        item.id == Item::BONE.id || world.has_live_tag(item, "minecraft:wolf_food")
     }
 
     fn player_holding_interesting(player: &Player) -> bool {
+        let world = player.world();
         let main_stack = player.inventory().held_item();
-        if main_stack.item_count > 0 && Self::is_interesting_item(main_stack.item) {
+        if main_stack.item_count > 0 && Self::is_interesting_item(&world, main_stack.item) {
             return true;
         }
 
         let off_stack = player.inventory().off_hand_item();
-        off_stack.item_count > 0 && Self::is_interesting_item(off_stack.item)
+        off_stack.item_count > 0 && Self::is_interesting_item(&world, off_stack.item)
     }
 
     fn distance_sq(mob: &dyn Mob, player: &Player) -> f64 {

@@ -9,7 +9,7 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::tag;
 use pumpkin_data::tracked_data;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -404,7 +404,13 @@ impl Mob for DolphinEntity {
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
-        if !item_stack.is_empty() && item.has_tag(&tag::Item::MINECRAFT_FISHES) {
+        if !item_stack.is_empty()
+            && self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(item, "minecraft:fishes")
+        {
             self.play_entity_sound(Sound::EntityDolphinEat, 1.0, 1.0);
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
             if self.can_age_up() {

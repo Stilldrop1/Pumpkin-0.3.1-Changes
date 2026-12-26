@@ -57,11 +57,7 @@ pub(super) fn register(bee: &BeeEntity) {
     selector.add_goal(2, BreedGoal::new(1.0));
     selector.add_goal(
         3,
-        Box::new(TemptGoal::with_tag(
-            1.25,
-            &tag::Item::MINECRAFT_BEE_FOOD,
-            false,
-        )),
+        Box::new(TemptGoal::with_tag(1.25, "minecraft:bee_food", false)),
     );
     selector.add_goal(
         3,
