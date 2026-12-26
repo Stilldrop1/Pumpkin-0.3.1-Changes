@@ -19,6 +19,7 @@ use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::{CMapItemData, CSetEntityMetadata, MapPatch, Metadata};
+use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 
@@ -347,6 +348,17 @@ impl ItemFrameEntity {
         }
     }
 
+    /// The space the frame takes. A map in it fills the whole block.
+    pub(super) fn space(&self) -> BoundingBox {
+        let has_map = self
+            .displayed_item()
+            .stack
+            .get_data_component::<MapIdImpl>()
+            .is_some();
+        let size = if has_map { 1.0 } else { 0.75 };
+        super::hanging_box(self.entity.pos.load(), self.get_facing(), size, size)
+    }
+
     /// Vanilla `ItemFrame.survives`.
     pub fn survives(&self) -> bool {
         if self.is_fixed() {
@@ -362,8 +374,17 @@ impl ItemFrameEntity {
             return true;
         }
         let (block, state) = world.get_block_and_state(&support);
+        let space = super::hanging_box(center, facing, 0.75, 0.75);
         (state.is_solid() || (facing.is_horizontal() && super::is_diode(block)))
-            && world.no_block_collision(super::hanging_box(center, facing, 0.75, 0.75))
+            && world.no_block_collision(space)
+            && super::can_coexist(
+                &world,
+                Some(&self.entity),
+                self.entity.entity_type,
+                facing,
+                &space,
+                false,
+            )
     }
 
     /// Vanilla `ItemFrame.dropItem`.
