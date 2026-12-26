@@ -1,8 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::{
-    entity_portal_enter::EntityPortalEnterEvent, entity_remove::EntityRemoveEvent,
-    entity_teleport::EntityTeleportEvent,
+    entity_portal_enter::EntityPortalEnterEvent, entity_portal_exit::EntityPortalExitEvent,
+    entity_remove::EntityRemoveEvent, entity_teleport::EntityTeleportEvent,
 };
 use crate::plugin::api::events::player::{
     player_portal::PlayerPortalEvent, player_teleport::TeleportCause,
@@ -4436,19 +4436,25 @@ impl Entity {
 
     /// Asks plugins whether the entity travels. They may change where it arrives.
     fn approve_portal(&self, world: &World, destination: &mut Vector3<f64>) -> bool {
-        let Some(player) = world.get_player_by_id(self.entity_id) else {
-            return true;
-        };
         let from_pos = self.block_pos.load();
         let to_pos = Some(BlockPos::floored_v(*destination));
-        let answer = world
-            .plugin_event(|| PlayerPortalEvent {
-                player,
-                from_pos,
-                to_pos,
-                cancelled: false,
-            })
-            .map(|event| (event.cancelled, event.to_pos));
+        let answer = world.get_player_by_id(self.entity_id).map_or_else(
+            || {
+                world
+                    .plugin_event(|| EntityPortalExitEvent::new(self.entity_id, from_pos, to_pos))
+                    .map(|event| (event.cancelled, event.to_pos))
+            },
+            |player| {
+                world
+                    .plugin_event(|| PlayerPortalEvent {
+                        player,
+                        from_pos,
+                        to_pos,
+                        cancelled: false,
+                    })
+                    .map(|event| (event.cancelled, event.to_pos))
+            },
+        );
         let Some((cancelled, chosen)) = answer else {
             return true;
         };
@@ -8887,6 +8893,40 @@ mod portal_event_tests {
             Vector3::new(40.5, 70.0, 0.5)
         );
         Ok(())
+    }
+
+    impl EventRwHandler<EntityPortalExitEvent> for Guide {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityPortalExitEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.from_pos, PORTAL);
+                event.cancelled = event.to_pos == Some(BlockPos::new(20, 64, 0));
+                event.to_pos = Some(BlockPos::new(40, 70, 0));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_redirect_an_entity_portal() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let start = PORTAL.to_centered_f64();
+        let cow = from_type(&EntityType::COW, start, &world, uuid::Uuid::new_v4());
+        assert!(world.add_entity_silent(cow.clone()));
+        server
+            .plugin_manager
+            .register_blocking::<EntityPortalExitEvent, _>(
+                Arc::new(Guide),
+                EventPriority::Normal,
+                None,
+            );
+        enter_portal(&world, &cow, Vector3::new(20.5, 64.0, 0.5));
+        assert_eq!(cow.get_entity().pos.load(), start);
+        enter_portal(&world, &cow, Vector3::new(30.5, 64.0, 0.5));
+        assert_eq!(cow.get_entity().pos.load(), Vector3::new(40.5, 70.0, 0.5));
     }
 
     /// Keeps the entity with this id out of the portal.
