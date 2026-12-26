@@ -53,6 +53,7 @@ use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use pumpkin_util::translation::Locale;
 use pumpkin_util::version::JavaMinecraftVersion;
 use pumpkin_world::chunk::ChunkData;
+use pumpkin_world::clip::traverse_blocks;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -4406,6 +4407,25 @@ impl Player {
         }
     }
 
+    /// Vanilla `fallDamageResettingHack`: one move can pass a ladder or cobweb without ending in it.
+    fn reset_fall_distance_between(&self, from: Vector3<f64>, to: Vector3<f64>) {
+        let world = self.world();
+        let passed = traverse_blocks(from, to, |pos| {
+            let (block, state) = world.get_block_and_state(pos);
+            if !self.living_entity.is_fall_resetting_block(block) {
+                return None;
+            }
+            let shape = world
+                .block_registry
+                .get_inside_collision_shape(block, &world, state, pos)
+                .at_pos(*pos);
+            (shape.contains(from) || shape.clip(from, to).is_some()).then_some(())
+        });
+        if passed.is_some() {
+            self.living_entity.entity.fall_distance.store(0.0);
+        }
+    }
+
     /// Vanilla `doCheckFallDamage` from the move handlers of both editions, plus the
     /// glide wall check vanilla runs in its server travel.
     pub fn do_check_fall_damage(
@@ -4448,6 +4468,10 @@ impl Player {
             );
             self.spawn_extra_particles_on_fall
                 .store(false, Ordering::Relaxed);
+        }
+        if movement.y < 0.0 {
+            let pos = self.living_entity.entity.pos.load();
+            self.reset_fall_distance_between(pos - movement, pos);
         }
         // Fall damage comes with the move packet, the glide wall damage with the tick after it
         self.living_entity.fall(self, movement.y, on_ground);
