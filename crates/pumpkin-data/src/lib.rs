@@ -291,6 +291,8 @@ pub mod bedrock_recipe;
 pub mod bedrock_voxel_shape;
 
 #[cfg(feature = "tag")]
+pub mod pack_tags;
+#[cfg(feature = "tag")]
 #[rustfmt::skip]
 #[path = "generated/tag.rs"]
 pub mod tag;

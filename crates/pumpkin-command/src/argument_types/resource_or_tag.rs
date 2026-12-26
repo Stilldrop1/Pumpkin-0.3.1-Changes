@@ -96,7 +96,11 @@ fn find_mob_effect(id: &Identifier) -> Option<&'static StatusEffect> {
 /// Registry-aware suggestions shared by both argument types: the known entry
 /// ids plus, when tag data exists for the registry, its `#`-prefixed tags.
 fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> Suggestions {
-    let tags = |key: RegistryKey| tag::get_latest_map(key).keys().copied();
+    let tags = |key: RegistryKey| {
+        pumpkin_data::pack_tags::all(key)
+            .into_iter()
+            .map(|(name, _)| name)
+    };
 
     if *registry == STRUCTURE_REGISTRY {
         let structures = StructureKeys::all_names()

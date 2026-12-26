@@ -420,6 +420,10 @@ impl DatapackManager {
             .slot_sources
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
+        // All servers of a process share these, and many tests run in one.
+        if !cfg!(test) {
+            pumpkin_data::pack_tags::replace(tag_loader::changed_tags(&all_tags));
+        }
         *self
             .tags
             .write()
