@@ -18759,6 +18759,13 @@ interface %world {
         /// Returns false for entities that can't be tamed this way.
         @since(version = 0.2.1)
         set-owner: async func(owner: option<uuid>) -> bool;
+        /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+        /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+        @since(version = 0.2.1)
+        get-variant: func() -> option<string>;
+        /// Changes the kind of an animal. Returns false if it has no such kind.
+        @since(version = 0.2.1)
+        set-variant: async func(%variant: string) -> bool;
         remove: func();
         /// Performs a raycast from the entity's eye position in its looking direction.
         raycast: func(max-distance: f64, fluid-handling: bool) -> option<raycast-result>;

@@ -880,6 +880,21 @@ impl EntityHandle {
         change_owner(self.0.as_ref(), owner.map(Into::into))
     }
 
+    /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+    /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_variant(&self) -> Option<String> {
+        saved_data::variant(self.0.as_ref())
+    }
+
+    /// Changes the kind of an animal. Returns false if it has no such kind.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_variant(&self, variant: &str) -> bool {
+        saved_data::set_variant(self.0.as_ref(), variant)
+    }
+
     pub fn remove(&self) {
         self.0.get_entity().remove();
     }
