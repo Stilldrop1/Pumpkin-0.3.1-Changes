@@ -18,7 +18,6 @@ EntitySpellCastEvent
 EntityTargetBlockEvent
 EntityTargetLivingEntityEvent
 ExpBottleEvent
-FluidLevelChangeEvent
 HangingBreakByEntityEvent
 HangingBreakEvent
 HangingPlaceEvent
