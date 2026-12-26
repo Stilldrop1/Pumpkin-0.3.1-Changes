@@ -1,10 +1,9 @@
 use rustc_hash::FxHashMap;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use flate2::Compression;
-use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use pumpkin_data::poi_type::PoiType;
 use pumpkin_data::tag::{PointOfInterestType, Taggable};
@@ -232,11 +231,19 @@ impl PoiRegion {
         encoder.finish()
     }
 
-    /// Decompress chunk data from bytes
-    fn decompress_chunk_data(compressed: &[u8]) -> std::io::Result<PoiChunkData> {
-        let mut decoder = ZlibDecoder::new(compressed);
-        let mut uncompressed = Vec::new();
-        decoder.read_to_end(&mut uncompressed)?;
+    /// Decompress chunk data from bytes in any region file `scheme`: vanilla and world
+    /// upgrades write these files with the configured compression.
+    fn decompress_chunk_data(scheme: u8, compressed: &[u8]) -> std::io::Result<PoiChunkData> {
+        use crate::chunk::format::anvil::Compression as Scheme;
+        let invalid = |error: String| std::io::Error::new(std::io::ErrorKind::InvalidData, error);
+        let uncompressed = match Scheme::from_byte(scheme) {
+            Ok(None) => compressed.to_vec(),
+            Ok(Some(scheme)) => scheme
+                .decompress_data(compressed)
+                .map_err(|error| invalid(error.to_string()))?
+                .into_vec(),
+            Err(()) => return Err(invalid(format!("unknown compression {scheme}"))),
+        };
 
         let mut cursor = Cursor::new(uncompressed);
         let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
@@ -426,13 +433,13 @@ impl PoiRegion {
             ]) as usize;
             let compression = chunk_bytes[4];
 
-            if compression != COMPRESSION_ZLIB || length < 1 || length > chunk_bytes.len() - 4 {
+            if length < 1 || length > chunk_bytes.len() - 4 {
                 continue;
             }
 
             let compressed = &chunk_bytes[5..5 + length - 1];
 
-            match Self::decompress_chunk_data(compressed) {
+            match Self::decompress_chunk_data(compression, compressed) {
                 Ok(chunk_data) => {
                     for (_section_key, section) in chunk_data.sections {
                         for entry in section.records {
@@ -1092,6 +1099,41 @@ mod tests {
         assert_eq!(results2.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn poi_loads_every_region_compression() {
+        use crate::chunk::format::anvil::Compression as Scheme;
+        let portal = BlockPos(Vector3::new(1, 64, 1));
+        let mut region = PoiRegion::new();
+        region.add(PoiEntry::new_portal(portal));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.0.0.mca");
+        region.save(&path).unwrap();
+        let file = std::fs::read(&path).unwrap();
+        let length = u32::from_be_bytes(file[HEADER_SIZE..HEADER_SIZE + 4].try_into().unwrap());
+        let payload = &file[HEADER_SIZE + 5..HEADER_SIZE + 4 + length as usize];
+        let nbt = Scheme::ZLib.decompress_data(payload).unwrap();
+
+        for (id, scheme) in [
+            (1, Some(Scheme::GZip)),
+            (2, Some(Scheme::ZLib)),
+            (3, None),
+            (4, Some(Scheme::LZ4)),
+        ] {
+            let data = scheme.map_or_else(
+                || nbt.to_vec(),
+                |scheme| scheme.compress_data(&nbt, 6).unwrap(),
+            );
+            let mut changed = file[..HEADER_SIZE].to_vec();
+            changed.extend((data.len() as u32 + 1).to_be_bytes());
+            changed.push(id);
+            changed.extend(data);
+            changed.resize(HEADER_SIZE + SECTOR_SIZE, 0);
+            std::fs::write(&path, changed).unwrap();
+            let loaded = PoiRegion::load(&path).unwrap();
+            assert_eq!(loaded.get_all().len(), 1, "compression {id}");
+        }
     }
 
     #[test]
