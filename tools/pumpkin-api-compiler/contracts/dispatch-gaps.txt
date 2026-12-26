@@ -2,7 +2,6 @@ AsyncPlayerChatEvent
 ChunkLoad
 ChunkSave
 EntityPortalExitEvent
-InventoryBlockStartEvent
 PlayerArmorStandManipulateEvent
 PlayerHideEntityEvent
 PlayerPortalEvent
