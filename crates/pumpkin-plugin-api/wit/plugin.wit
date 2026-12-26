@@ -18746,6 +18746,12 @@ interface %world {
         get-scoreboard-tags: func() -> list<string>;
         /// Returns whether this entity carries the specified scoreboard tag.
         has-scoreboard-tag: func(tag: string) -> bool;
+        /// Returns the saved data of this entity, as `/data get entity` shows it.
+        @since(version = 0.2.1)
+        get-nbt: func() -> nbt-tree;
+        /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+        @since(version = 0.2.1)
+        merge-nbt: async func(data: nbt-tree) -> result<_, string>;
         remove: func();
         /// Performs a raycast from the entity's eye position in its looking direction.
         raycast: func(max-distance: f64, fluid-handling: bool) -> option<raycast-result>;

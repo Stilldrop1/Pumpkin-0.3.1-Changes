@@ -11,6 +11,7 @@ use pumpkin_core::{
         experience_orb::ExperienceOrbEntity,
         item::ItemEntity,
         mob::spawn::{EntitySpawnReason, finalize_spawn},
+        saved_data,
     },
     plugin::player::player_teleport::TeleportCause,
     server::Server,
@@ -840,6 +841,26 @@ impl EntityHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tags.contains(tag)
+    }
+
+    /// Returns the saved data of this entity, as `/data get entity` shows it.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_nbt(&self) -> NbtOutput {
+        pumpkin_nbt::tag::NbtTag::Compound(saved_data::read(self.0.as_ref()))
+    }
+
+    /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+    #[api(blocking, since = "0.2.1")]
+    pub fn merge_nbt(&self, data: NbtInput) -> HostResult<Result<(), String>, String> {
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        if saved_data::merge(self.0.as_ref(), &data) {
+            Ok(Ok(()))
+        } else {
+            Ok(Err("The data of players cannot be changed".to_string()))
+        }
     }
 
     pub fn remove(&self) {
