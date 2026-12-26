@@ -60,6 +60,29 @@ pub(crate) mod test_support {
         .await
     }
 
+    /// Loads a pack that adds `values` to the vanilla tag `tag`, like `block/mineable/axe`.
+    pub fn load_tag_pack(
+        server: &Server,
+        tag: &str,
+        values: &[&str],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let packs = tempfile::tempdir()?;
+        let pack = packs.path().join("datapacks/tags");
+        let file = pack.join(format!("data/minecraft/tags/{tag}.json"));
+        std::fs::create_dir_all(file.parent().ok_or("tag without a folder")?)?;
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack": {"description": "", "pack_format": 100}}"#,
+        )?;
+        std::fs::write(file, serde_json::json!({ "values": values }).to_string())?;
+        server.datapack_manager.load_all(
+            packs.path(),
+            &["file/tags".to_owned()],
+            &server.recipe_manager,
+        );
+        Ok(())
+    }
+
     pub fn java_sound_recipient(
         server: &Arc<Server>,
         world: &Arc<World>,
