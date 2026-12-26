@@ -15252,6 +15252,28 @@ interface scheduler {
     ///
     /// * `task-id`: The ID of the task to cancel.
     cancel-task: func(task-id: u32);
+
+    /// Schedules a task that is saved with the world and goes on after a restart.
+    ///
+    /// The plugin says what the task does with `on-saved-task`, each time it is loaded. Scheduling
+    /// a name again replaces the task.
+    ///
+    /// * `name`: The name of the task. Each plugin has its own names.
+    /// * `delay-ticks`: The number of game ticks to wait before the first execution.
+    /// * `period-ticks`: The number of game ticks between executions, or none to run once.
+    @since(version = 0.2.1)
+    schedule-saved-task: func(name: string, delay-ticks: u64, period-ticks: option<u64>);
+
+    /// Cancels a saved task. Returns whether this plugin had a task with that name.
+    @since(version = 0.2.1)
+    cancel-saved-task: func(name: string) -> bool;
+
+    /// Sets the handler of a saved task. A task that came due in the meantime runs on the next tick.
+    ///
+    /// * `name`: The name of the task.
+    /// * `handler-id`: The unique ID of the handler to call when the task executes.
+    @since(version = 0.2.1)
+    on-saved-task: func(name: string, handler-id: u32);
 }
 
 // scoreboard.wit

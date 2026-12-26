@@ -22,6 +22,8 @@ pub trait TaskOwner: Send + Sync {
     ) -> u32;
 
     fn cancel_task(&self, task_id: u32);
+
+    fn on_saved_task(self: Arc<Self>, plugin: &str, name: String, handler_id: u32);
 }
 
 fn require_task_owner(ctx: &HostContext<'_>) -> HostResult<Arc<dyn TaskOwner>> {
@@ -76,5 +78,46 @@ pub fn schedule_repeating_task(
 pub fn cancel_task(ctx: &HostContext<'_>, task_id: u32) -> HostResult<()> {
     let plugin = require_task_owner(ctx)?;
     plugin.cancel_task(task_id);
+    Ok(())
+}
+
+/// Schedules a task that is saved with the world and goes on after a restart.
+///
+/// The plugin says what the task does with `on-saved-task`, each time it is loaded. Scheduling
+/// a name again replaces the task.
+///
+/// * `name`: The name of the task. Each plugin has its own names.
+/// * `delay-ticks`: The number of game ticks to wait before the first execution.
+/// * `period-ticks`: The number of game ticks between executions, or none to run once.
+#[api(since = "0.2.1")]
+pub fn schedule_saved_task(
+    ctx: &HostContext<'_>,
+    name: &str,
+    delay_ticks: u64,
+    period_ticks: Option<u64>,
+) -> HostResult<()> {
+    let plugin = ctx.name.ok_or("Plugin name not available")?;
+    let server = ctx.require_server()?;
+    server
+        .saved_tasks
+        .schedule(plugin, name, delay_ticks, period_ticks);
+    Ok(())
+}
+
+/// Cancels a saved task. Returns whether this plugin had a task with that name.
+#[api(since = "0.2.1")]
+pub fn cancel_saved_task(ctx: &HostContext<'_>, name: &str) -> HostResult<bool> {
+    let plugin = ctx.name.ok_or("Plugin name not available")?;
+    Ok(ctx.require_server()?.saved_tasks.cancel(plugin, name))
+}
+
+/// Sets the handler of a saved task. A task that came due in the meantime runs on the next tick.
+///
+/// * `name`: The name of the task.
+/// * `handler-id`: The unique ID of the handler to call when the task executes.
+#[api(since = "0.2.1")]
+pub fn on_saved_task(ctx: &HostContext<'_>, name: String, handler_id: u32) -> HostResult<()> {
+    let plugin = ctx.name.ok_or("Plugin name not available")?;
+    require_task_owner(ctx)?.on_saved_task(plugin, name, handler_id);
     Ok(())
 }

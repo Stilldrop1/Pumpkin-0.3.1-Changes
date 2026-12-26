@@ -71,6 +71,7 @@ pub mod enchantment;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
+pub mod saved_tasks;
 pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
@@ -198,6 +199,8 @@ pub struct Server {
     pub player_idle_timeout: AtomicI32,
     /// Manages scheduled tasks (e.g. from plugins)
     /// Manages scheduled datapack functions (`/schedule`)
+    /// Plugin tasks that are saved with the world
+    pub saved_tasks: saved_tasks::SavedTasks,
     pub scheduled_functions: Arc<crate::server::scheduler::ScheduledFunctionQueue>,
     tasks: TaskTracker,
     pub runtime: tokio::runtime::Handle,
@@ -461,7 +464,10 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
-            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::new()),
+            saved_tasks: saved_tasks::SavedTasks::read(&world_path),
+            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::read(
+                &world_path,
+            )),
             server_guid: rand::random(),
             player_idle_timeout: AtomicI32::new(0),
             mojang_public_keys: ArcSwap::from_pointee(Vec::new()),
@@ -2081,6 +2087,13 @@ impl Server {
         }
     }
 
+    /// The game time of the overworld, which is saved with the world.
+    #[must_use]
+    pub fn game_time(&self) -> u64 {
+        let world = self.get_world_from_dimension(&Dimension::OVERWORLD);
+        u64::try_from(world.get_world_age()).unwrap_or(0)
+    }
+
     /// Ticks the game logic for all worlds. This is the part that is affected by `/tick freeze`.
     pub fn tick_worlds(self: &Arc<Self>) {
         let source = crate::command::CommandSender::Console
@@ -2090,11 +2103,10 @@ impl Server {
             .datapack_manager
             .execute_function(self, &source, "#minecraft:tick");
 
+        self.saved_tasks.tick();
         self.plugin_manager.tick_loaders(self);
-        self.scheduled_functions.tick(
-            self,
-            self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,
-        );
+        // The worlds count this tick later, vanilla counts it before running the functions.
+        self.scheduled_functions.tick(self, self.game_time() + 1);
 
         self.sync_game_time();
 
