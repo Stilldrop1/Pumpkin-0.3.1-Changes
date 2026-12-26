@@ -350,7 +350,7 @@ impl EntityHandle {
     }
 
     pub fn get_type(&self) -> HostResult<EntityType, String> {
-        EntityTypeIndex::try_from(self.0.get_entity().entity_type.resource_name)
+        EntityTypeIndex::try_from(self.0.get_entity().entity_type.example().resource_name)
     }
 
     #[must_use]

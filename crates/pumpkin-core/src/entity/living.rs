@@ -1230,7 +1230,7 @@ impl LivingEntity {
             return;
         };
         player.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::ThrownItemPickedUpByEntity {
-            entity_type: format!("minecraft:{}", self.entity.entity_type.resource_name),
+            entity_type: self.entity.entity_type.key(),
             item_id: stack.item.registry_key.to_string(),
             is_baby: self.is_baby(),
             player_wearing_safe_armor: crate::entity::mob::piglin_ai::PiglinAi::is_wearing_safe_armor(&player.living_entity),
@@ -3661,10 +3661,9 @@ impl LivingEntity {
                         pending.push(trigger);
                     }
                 };
-                let resource_name = self.entity.entity_type.resource_name;
                 let distance = killer_player.position() - self.entity.pos.load();
                 credit(AdvancementTrigger::PlayerKilledEntity {
-                    entity_type_resource: format!("minecraft:{resource_name}"),
+                    entity_type_resource: self.entity.entity_type.key(),
                     horizontal_distance: distance.horizontal_length(),
                     absolute_distance: distance.length(),
                     damage_type,
@@ -3687,12 +3686,7 @@ impl LivingEntity {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
             })
-            .unwrap_or_else(|| {
-                format!(
-                    "minecraft:entities/{}",
-                    self.get_entity().entity_type.resource_name
-                )
-            });
+            .unwrap_or_else(|| self.get_entity().entity_type.loot_table());
         let world = self.entity.world.load();
         if let Some(loot_table) = world.get_loot_table(&key) {
             let seed = mob

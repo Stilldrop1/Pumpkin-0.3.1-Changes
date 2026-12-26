@@ -589,7 +589,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
         self.set_tamed(true);
         let entity = self.get_entity();
         player.trigger_advancement(AdvancementTrigger::TameAnimal {
-            entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+            entity_type: entity.entity_type.key(),
         });
         entity.world.load().send_entity_status(
             entity,

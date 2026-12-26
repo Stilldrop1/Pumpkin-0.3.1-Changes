@@ -360,7 +360,7 @@ impl Player {
 
     pub(crate) fn trigger_interacted_with_entity(&self, entity: &Entity, stack: &ItemStack) {
         self.trigger_advancement(AdvancementTrigger::PlayerInteractedWithEntity {
-            entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+            entity_type: entity.entity_type.key(),
             item_id: stack.item.registry_key.to_string(),
             is_baby: entity.age.load(Ordering::Relaxed) < 0,
             player_wearing_safe_armor: PiglinAi::is_wearing_safe_armor(&self.living_entity),

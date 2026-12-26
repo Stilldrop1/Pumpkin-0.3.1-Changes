@@ -90,7 +90,8 @@ static ERROR_NOT_SUMMONABLE_ENTITY: CommandErrorType<1> = CommandErrorType::new(
 
 pub static ENTITY_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(ENTITY_TYPE_REGISTRY, &|id: Identifier| {
-        EntityType::from_name(id.path()).map(|value| value as &'static (dyn Any + Send + Sync))
+        EntityType::from_name(&id.to_string())
+            .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 
 pub static ENCHANTMENT_ARGUMENT: ResourceArgument =
@@ -172,8 +173,10 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
         if self.0 == ENTITY_TYPE_REGISTRY {
             let entity_types = EntityType::ALL
                 .iter()
+                .copied()
+                .chain(pumpkin_data::mod_entities::all())
                 .filter(|entity_type| entity_type.summonable)
-                .map(|entity_type| format!("minecraft:{}", entity_type.resource_name));
+                .map(EntityType::key);
             suggestions_builder
                 .filter_and_suggest_iter(entity_types)
                 .build()

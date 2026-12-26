@@ -438,8 +438,7 @@ impl CommandExecutor for LootExecutor {
 
                 let mut last_key = None;
                 for entity in &target_entities {
-                    let resource_name = entity.get_entity().entity_type.resource_name;
-                    let key = format!("minecraft:entities/{resource_name}");
+                    let key = entity.get_entity().entity_type.loot_table();
                     if let Some(loot_table) = context.server().datapack_manager.get_loot_table(&key)
                     {
                         let params = LootContextParameters {

@@ -20,6 +20,7 @@ const FIRST_OPERATION: u32 = 1024;
 const OPERATIONS: &[RangeInclusive<u32>] = &[FIRST_OPERATION..=FIRST_OPERATION + 63];
 const BLOCK: u32 = FIRST_OPERATION;
 const ITEM: u32 = FIRST_OPERATION + 1;
+const MOB: u32 = FIRST_OPERATION + 2;
 const STATISTIC: u32 = FIRST_OPERATION + 27;
 const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
@@ -118,6 +119,7 @@ pub enum Declaration {
 pub enum ContentKind {
     Block,
     Item,
+    Mob,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,6 +290,11 @@ impl Declaration {
                 name,
                 description: data.rest(),
             },
+            MOB => Self::Content {
+                kind: ContentKind::Mob,
+                name,
+                description: data.rest(),
+            },
             STATISTIC => Self::Statistic {
                 name,
                 format: match data.u32()? {
@@ -394,6 +401,7 @@ impl Declaration {
             Self::Content { kind, .. } => match kind {
                 ContentKind::Block => "block",
                 ContentKind::Item => "item",
+                ContentKind::Mob => "mob",
             },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",

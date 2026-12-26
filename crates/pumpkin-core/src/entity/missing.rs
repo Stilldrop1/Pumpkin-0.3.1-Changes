@@ -1,0 +1,170 @@
+//! Mobs whose mod is not there.
+use pumpkin_data::block_state::PistonBehavior;
+use std::sync::{Mutex, PoisonError, atomic::Ordering};
+
+use crate::{
+    entity::{Entity, EntityBase, living::LivingEntity},
+    net::{bedrock::BedrockClient, java::JavaClient},
+    server::Server,
+};
+use pumpkin_data::damage::DamageType;
+use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_util::math::vector3::Vector3;
+
+/// Keeps the saved data of a mob until its mod is back. Players do not see it.
+pub struct MissingEntity {
+    entity: Entity,
+    data: Mutex<NbtCompound>,
+}
+
+impl MissingEntity {
+    #[must_use]
+    pub fn new(entity: Entity) -> Self {
+        entity.no_physics.store(true, Ordering::Relaxed);
+        Self {
+            entity,
+            data: Mutex::new(NbtCompound::new()),
+        }
+    }
+}
+
+impl EntityBase for MissingEntity {
+    fn piston_push_reaction(&self) -> PistonBehavior {
+        PistonBehavior::Ignore
+    }
+
+    fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
+        let data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
+        for (name, tag) in &data.child_tags {
+            // Entities that ride on it are saved by themselves.
+            if &**name != "Passengers" {
+                nbt.put(name, tag.clone());
+            }
+        }
+    }
+
+    fn read_custom_nbt(&self, nbt: &NbtCompound) {
+        *self.data.lock().unwrap_or_else(PoisonError::into_inner) = nbt.clone();
+    }
+
+    fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {}
+
+    fn init_data_tracker(&self) {}
+
+    fn get_entity(&self) -> &Entity {
+        &self.entity
+    }
+
+    fn get_living_entity(&self) -> Option<&LivingEntity> {
+        None
+    }
+
+    fn cast_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn is_pushable(&self) -> bool {
+        false
+    }
+
+    fn is_pushed_by_fluids(&self) -> bool {
+        false
+    }
+
+    fn can_hit(&self) -> bool {
+        false
+    }
+
+    fn ignore_explosion(
+        &self,
+        _explosion: &crate::world::Explosion<'_>,
+        _world: &crate::world::World,
+    ) -> bool {
+        true
+    }
+
+    fn damage_with_context(
+        &self,
+        _caller: &dyn EntityBase,
+        _amount: f32,
+        _damage_type: DamageType,
+        _position: Option<Vector3<f64>>,
+        _source: Option<&dyn EntityBase>,
+        _cause: Option<&dyn EntityBase>,
+    ) -> bool {
+        false
+    }
+
+    fn send_java_spawn_packets(&self, _client: &JavaClient, _send: &mut dyn FnMut(bytes::Bytes)) {}
+
+    fn send_bedrock_spawn_packets(
+        &self,
+        _client: &BedrockClient,
+        _send: &mut dyn FnMut(bytes::Bytes),
+    ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::ai::goal::zombie_attack::ZombieAttackGoal;
+    use crate::entity::r#type::{from_type, load_entity_from_nbt};
+    use crate::test_support::TestWorld;
+    use pumpkin_data::attributes::Attributes;
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_data::mod_entities::{Declaration, publish};
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::vector3::Vector3;
+    use uuid::Uuid;
+
+    fn declaration(name: &str, retired: bool) -> Declaration {
+        Declaration {
+            name: name.to_owned(),
+            like: &EntityType::ZOMBIE,
+            size: None,
+            attributes: vec![(Attributes::MAX_HEALTH, 60.0)],
+            fire_immune: None,
+            experience: None,
+            hurt_sound: None,
+            death_sound: None,
+            ambient_sound: None,
+            without: vec!["zombie_attack".to_owned()],
+            spawns: Vec::new(),
+            retired,
+        }
+    }
+
+    #[tokio::test]
+    async fn mod_mobs_are_saved_and_kept_without_their_mod() {
+        let brute = declaration("caves:brute", false);
+        publish(vec![brute, declaration("caves:gone", true)]).unwrap();
+        let world = TestWorld::new();
+        let kind = EntityType::from_name("caves:brute").unwrap();
+        let brute = from_type(kind, Vector3::default(), &world, Uuid::new_v4());
+        let zombie = &EntityType::ZOMBIE;
+        let zombie = from_type(zombie, Vector3::default(), &world, Uuid::new_v4());
+        let attacks = |mob: &dyn crate::entity::EntityBase| {
+            let mob = mob.get_mob().unwrap().get_mob_entity();
+            mob.goals_selector.has::<ZombieAttackGoal>()
+        };
+        assert!(attacks(zombie.as_ref()) && !attacks(brute.as_ref()));
+        let living = brute.get_living_entity().unwrap();
+        assert!((living.get_max_health() - 60.0).abs() < f32::EPSILON);
+
+        let mut saved = NbtCompound::new();
+        brute.write_nbt(&mut saved);
+        assert_eq!(saved.get_string("id"), Some("caves:brute"));
+        saved.put_int("Mood", 3);
+        let load = |nbt: &NbtCompound| {
+            let entity = load_entity_from_nbt(nbt, Vector3::default(), &world);
+            entity.unwrap()
+        };
+        assert_eq!(load(&saved).get_entity().entity_type, kind);
+
+        saved.put_string("id", "caves:gone".to_owned());
+        let mut again = NbtCompound::new();
+        load(&saved).write_nbt(&mut again);
+        assert_eq!(again.get_string("id"), Some("caves:gone"));
+        assert_eq!(again.get_int("Mood"), Some(3));
+    }
+}

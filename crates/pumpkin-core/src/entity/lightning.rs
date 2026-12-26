@@ -258,10 +258,7 @@ impl EntityBase for LightningBoltEntity {
                     if hit_guard.insert(hit_id) {
                         hit_entity.on_lightning_strike(hit_entity.as_ref(), self);
                         if let Some(player) = self.get_cause() {
-                            let type_name = format!(
-                                "minecraft:{}",
-                                hit_entity.get_entity().entity_type.resource_name
-                            );
+                            let type_name = hit_entity.get_entity().entity_type.key();
                             player.trigger_advancement(
                                 crate::entity::player::advancement::trigger::AdvancementTrigger::ChanneledLightning {
                                     victim_type: type_name.clone(),
