@@ -518,7 +518,7 @@ impl EnderDragonEntity {
             && damage_type.has_tag(&tag::DamageType::MINECRAFT_CANNOT_HURT_PERCHING_ENDER_DRAGON)
         {
             if let Some(direct) = source {
-                direct.set_on_fire_for(1.0);
+                direct.set_on_fire_by_entity(1.0, self.get_entity());
             }
             return false;
         }

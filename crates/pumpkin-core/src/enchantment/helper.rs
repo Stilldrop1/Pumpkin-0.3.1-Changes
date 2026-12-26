@@ -307,6 +307,9 @@ impl EnchantmentHelper {
                     );
                 }
             }
+            EnchantmentEntityEffect::Ignite { duration } => {
+                target.set_on_fire_by_entity(duration.calculate(level), holder.get_entity());
+            }
             _ => effect.apply(world, level, owner, Some(target), target.pos.load()),
         }
     }

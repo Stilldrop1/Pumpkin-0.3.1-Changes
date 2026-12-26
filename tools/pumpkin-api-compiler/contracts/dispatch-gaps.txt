@@ -6,8 +6,6 @@ BlockMultiPlaceEvent
 BlockReceiveGameEvent
 ChunkLoad
 ChunkSave
-EntityCombustByBlockEvent
-EntityCombustByEntityEvent
 EntityPortalExitEvent
 FluidLevelChangeEvent
 HangingBreakByEntityEvent
