@@ -15565,6 +15565,16 @@ interface server {
         pumpkin-version: string,
     }
 
+    /// What a command did and said.
+    @since(version = 0.2.1)
+    record command-output {
+        success: bool,
+        /// The number the command returned, or 0 if it failed.
+        value: s32,
+        /// The messages for the sender, also if they were not shown.
+        messages: list<text-component>,
+    }
+
     /// A command of the server with its other names.
     @since(version = 0.2.1)
     record command-info {
@@ -15666,6 +15676,10 @@ interface server {
         /// Checks if a world exists by name or dimension.
         has-world: func(name: string) -> bool;
         execute-command: async func(command: string, sender: command-sender);
+        /// Runs a command and returns its result and messages.
+        /// If silent, the sender and the operators don't see the messages.
+        @since(version = 0.2.1)
+        execute-command-with-output: async func(command: string, sender: command-sender, silent: bool) -> command-output;
         /// Lists the commands of the server, or only those a player may use.
         @since(version = 0.2.1)
         get-commands: func(for-player: option<player>) -> list<command-info>;

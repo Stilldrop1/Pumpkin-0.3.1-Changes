@@ -8,7 +8,7 @@ use crate::{
 };
 use pumpkin_config::{op::Op, whitelist::WhitelistEntry as CoreWhitelistEntry};
 use pumpkin_core::{
-    command::CommandSender as CoreCommandSender,
+    command::{CapturedOutput, CommandSender as CoreCommandSender},
     data::{
         SaveJSONConfiguration,
         banlist_serializer::{
@@ -155,6 +155,16 @@ pub struct SysInfo {
     pub pumpkin_version: String,
 }
 
+/// What a command did and said.
+#[api(since = "0.2.1")]
+pub struct CommandOutput {
+    pub success: bool,
+    /// The number the command returned, or 0 if it failed.
+    pub value: i32,
+    /// The messages for the sender, also if they were not shown.
+    pub messages: Vec<TextComponent>,
+}
+
 /// A command of the server with its other names.
 #[api(since = "0.2.1")]
 pub struct CommandInfo {
@@ -186,6 +196,15 @@ pub struct SoundEntry {
 pub enum CommandSender {
     Console,
     Player(Player),
+}
+
+impl CommandSender {
+    fn into_core(self) -> CoreCommandSender {
+        match self {
+            Self::Console => CoreCommandSender::Console,
+            Self::Player(player) => CoreCommandSender::Player(player),
+        }
+    }
 }
 
 /// Interface for querying and managing server operators.
@@ -728,12 +747,32 @@ impl Server {
 
     #[api(blocking)]
     pub fn execute_command(&self, command: &str, sender: CommandSender) {
-        let native_sender = match sender {
-            CommandSender::Console => CoreCommandSender::Console,
-            CommandSender::Player(player) => CoreCommandSender::Player(player),
-        };
         let dispatcher = self.0.command_dispatcher.load();
-        dispatcher.handle_command(&native_sender.into_source(&self.0), command);
+        dispatcher.handle_command(&sender.into_core().into_source(&self.0), command);
+    }
+
+    /// Runs a command and returns its result and messages.
+    /// If silent, the sender and the operators don't see the messages.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn execute_command_with_output(
+        &self,
+        command: &str,
+        sender: CommandSender,
+        silent: bool,
+    ) -> CommandOutput {
+        let output = CapturedOutput::new(sender.into_core(), silent);
+        let source = CoreCommandSender::Captured(output.clone()).into_source(&self.0);
+        let value = self
+            .0
+            .command_dispatcher
+            .load()
+            .run_command(&source, command);
+        CommandOutput {
+            success: value.is_some(),
+            value: value.unwrap_or(0),
+            messages: output.take_messages(),
+        }
     }
 
     /// Lists the commands of the server, or only those a player may use.
