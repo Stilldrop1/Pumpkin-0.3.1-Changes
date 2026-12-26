@@ -8,6 +8,7 @@ use crate::errors::error_types::{
 use crate::node::Redirection;
 use crate::node::attached::{CommandNodeId, NodeId};
 use crate::node::detached::CommandDetachedNode;
+use crate::node::overlay::Overlay;
 use crate::node::tree::{NodeIdClassification, ROOT_NODE_ID, Tree};
 use crate::source::{CommandSource, DummySource, ReturnValue};
 use crate::string_reader::StringReader;
@@ -99,7 +100,10 @@ pub struct CommandDispatcher<S: CommandSource = DummySource> {
     /// Commands whose plugin source is currently unloaded. These are kept
     /// separate from configuration disables so loading the plugin again can
     /// make its commands available without overriding server configuration.
-    inactive_plugin_commands: FxHashSet<String>,
+    pub(super) inactive_plugin_commands: FxHashSet<String>,
+
+    /// Names under which plugins laid their command over another one.
+    pub(super) overlays: FxHashMap<String, Overlay>,
 }
 
 /// A command as [`CommandDispatcher::list_commands`] shows it.
@@ -131,10 +135,11 @@ impl<S: CommandSource> CommandDispatcher<S> {
             consumer: Arc::new(ResultDeferrer),
             disabled: FxHashSet::default(),
             inactive_plugin_commands: FxHashSet::default(),
+            overlays: FxHashMap::default(),
         }
     }
 
-    fn normalize_command_name(name: &str) -> String {
+    pub(super) fn normalize_command_name(name: &str) -> String {
         name.to_ascii_lowercase()
     }
 
@@ -147,7 +152,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
     }
 
     /// Makes a plugin command unavailable until it is registered again.
-    fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
+    pub(super) fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
         self.inactive_plugin_commands
             .insert(Self::normalize_command_name(name.as_ref()));
     }
@@ -162,7 +167,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
     }
 
     /// Makes every root command registered by a plugin source unavailable.
+    ///
+    /// Commands that it was laid over come back.
     pub fn deactivate_commands_from_source(&mut self, source: &str) {
+        self.remove_layers(source, None);
         let primary_names = self
             .tree
             .get_root_children()
@@ -173,15 +181,20 @@ impl<S: CommandSource> CommandDispatcher<S> {
             })
             .collect::<Vec<_>>();
 
-        for primary_name in primary_names {
-            self.deactivate_plugin_command_and_aliases(&primary_name);
+        // An alias can outlive the name it was made for, when another plugin took that over.
+        for name in primary_names {
+            for alias in self.tree_alias_names(&name) {
+                self.deactivate_plugin_command(alias);
+            }
+            self.deactivate_plugin_command(name);
         }
     }
 
     /// Returns `true` if a command is disabled or its plugin is inactive.
     #[must_use]
     pub fn is_disabled(&self, name: &str) -> bool {
-        Self::contains_command_name(&self.disabled, name)
+        let built_in_name = name.strip_prefix("minecraft:").unwrap_or(name);
+        Self::contains_command_name(&self.disabled, built_in_name)
             || Self::contains_command_name(&self.inactive_plugin_commands, name)
     }
 
@@ -302,7 +315,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
                     alias = alias.executes_arc(executor.clone());
                 }
                 alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
-                self.tree.add_child_to_root(alias.build());
+                let source = main_node.meta.source.clone();
+                let mut alias = alias.build();
+                alias.meta.source = source;
+                self.tree.add_child_to_root(alias);
             }
         } else if let Some(stripped) = name.strip_prefix('/') {
             let double_slash = format!("//{stripped}");
@@ -316,7 +332,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
                     alias = alias.executes_arc(executor.clone());
                 }
                 alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
-                self.tree.add_child_to_root(alias.build());
+                let source = main_node.meta.source.clone();
+                let mut alias = alias.build();
+                alias.meta.source = source;
+                self.tree.add_child_to_root(alias);
             }
         }
 

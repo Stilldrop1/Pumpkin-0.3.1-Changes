@@ -508,7 +508,8 @@ macro_rules! sdk_exports {
         sdk_exports!(types event);
     };
     (types context) => {
-        pub use $crate::host::context:: { MarketplaceMetadata, Context };
+        pub use $crate::host::context:: { MarketplaceMetadata, CommandConflict, Context
+        };
     };
     (context) => {
         sdk_exports!(types context);

@@ -130,7 +130,7 @@ impl<S: CommandSource> Tree<S> {
 
     /// Helper to attach a given [`AttachedNode`], returning
     /// its [`NodeId`].
-    fn add(&mut self, node: AttachedNode<S>) -> NodeId {
+    pub(super) fn add(&mut self, node: AttachedNode<S>) -> NodeId {
         let global_id = node.global_id();
         let local_id = self.alloc();
 
@@ -144,7 +144,7 @@ impl<S: CommandSource> Tree<S> {
     /// Helper to attach a [`DetachedNode`] irreversibly
     /// into this [`Tree`], returning the ID of the now attached
     /// node.
-    fn attach(&mut self, node: DetachedNode<S>) -> NodeId {
+    pub(super) fn attach(&mut self, node: DetachedNode<S>) -> NodeId {
         // First, we decompose this node.
         let node = node.decompose();
 
@@ -230,22 +230,38 @@ impl<S: CommandSource> Tree<S> {
 
         let child = self[parent].children_ref().get(&node_name);
         if let Some(child) = child {
-            let node_command = self[node].command().clone();
-            let node_children: Vec<NodeId> = self[node].children_ref().values().copied().collect();
-
             let child = *child;
-            // Merge onto the child.
-            if let Some(command) = node_command {
-                self[child].set_command(Some(command));
-            }
-            for grandchild in node_children {
-                self.add_attached_child(child, grandchild);
-            }
+            self.merge_attached(child, node);
             child
         } else {
             self[parent].children_mut_ref().insert(node_name, node);
             node
         }
+    }
+
+    /// Merges `node` onto `child`, which has the same name.
+    pub(super) fn merge_attached(&mut self, child: NodeId, node: NodeId) {
+        if let Some(command) = self[node].command().clone() {
+            self[child].set_command(Some(command));
+        }
+        for grandchild in self.get_children(node) {
+            self.add_attached_child(child, grandchild);
+        }
+    }
+
+    /// Makes an attached command the one that `name` leads to.
+    pub(super) fn link_command(&mut self, name: &str, node: NodeId) {
+        self[ROOT_NODE_ID]
+            .children_mut_ref()
+            .insert(name.to_string(), node);
+        self.command_node_mappings
+            .insert(name.to_string(), CommandNodeId(node.0));
+    }
+
+    /// Takes a command out of the root. Redirects to it still work.
+    pub(super) fn unlink_command(&mut self, name: &str) {
+        self[ROOT_NODE_ID].children_mut_ref().remove(name);
+        self.command_node_mappings.remove(name);
     }
 
     /// Gets the children of a given node in the tree.

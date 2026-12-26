@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     LoggerOption,
-    command::client_suggestions,
+    command::{client_suggestions, node::overlay::CommandConflict},
     entity::player::Player,
     net::ClientPlatform,
     plugin::{
@@ -270,6 +270,22 @@ impl Context {
         aliases: &[String],
         permission: P,
     ) {
+        // Merging never refuses a name.
+        let _ = self.register_command_with(node, aliases, permission, CommandConflict::Merge);
+    }
+
+    /// Registers a new command with aliases. `conflict` decides about names already in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the command was not registered.
+    pub fn register_command_with<P: Into<String>>(
+        &self,
+        node: impl Into<crate::command::node::detached::CommandDetachedNode>,
+        aliases: &[String],
+        permission: P,
+        conflict: CommandConflict,
+    ) -> Result<(), String> {
         let permission = permission.into();
 
         let full_permission_node = if permission.contains(':') {
@@ -287,18 +303,28 @@ impl Context {
                 source.has_permission(&full_permission_node)
             })));
 
+        let mut result = Ok(());
         self.server.command_dispatcher.rcu(|dispatcher| {
             // Checked per attempt: an rcu that lost to the sweep sees the flag on retry
             if self.is_sealed() {
+                result = Err("The plugin is unloading".to_owned());
                 return Arc::clone(dispatcher);
             }
             self.mark_commands();
             let mut new_dispatcher = (**dispatcher).clone();
-            new_dispatcher.register_with_aliases(node.clone(), aliases);
+            result = new_dispatcher
+                .register_from_plugin(node.clone(), aliases, conflict)
+                .map_err(|name| format!("The command name {name} is in use"));
+            if result.is_err() {
+                return Arc::clone(dispatcher);
+            }
             Arc::new(new_dispatcher)
         });
 
-        self.reload_commands_for_everyone();
+        if result.is_ok() {
+            self.reload_commands_for_everyone();
+        }
+        result
     }
 
     /// Unregisters a command from the server.
@@ -308,7 +334,7 @@ impl Context {
     pub fn unregister_command(&self, name: &str) {
         self.server.command_dispatcher.rcu(|dispatcher| {
             let mut new_dispatcher = (**dispatcher).clone();
-            new_dispatcher.deactivate_plugin_command_and_aliases(name);
+            new_dispatcher.unregister_from_plugin(&self.metadata.name, name);
             Arc::new(new_dispatcher)
         });
 
