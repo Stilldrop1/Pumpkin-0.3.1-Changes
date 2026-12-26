@@ -120,7 +120,7 @@ pub struct Server {
     pub plugin_manager: Arc<PluginManager>,
 
     /// The mods, if this server has any.
-    pub mods: std::sync::OnceLock<Arc<dyn crate::mods::Mods>>,
+    pub mods: Option<Arc<dyn crate::mods::Mods>>,
 
     /// Permission manager for the server.
     pub permission_manager: Arc<PermissionManager>,
@@ -242,7 +242,6 @@ fn worker_pool(
 }
 
 impl Server {
-    #[expect(clippy::too_many_lines)]
     pub async fn new(
         basic_config: BasicConfiguration,
         advanced_config: AdvancedConfiguration,
@@ -250,6 +249,29 @@ impl Server {
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        Self::with_mods(
+            basic_config,
+            advanced_config,
+            telemetry_config,
+            vanilla_data,
+            plugin_loaders,
+            None,
+        )
+        .await
+    }
+
+    #[expect(clippy::too_many_lines)]
+    pub async fn with_mods(
+        basic_config: BasicConfiguration,
+        advanced_config: AdvancedConfiguration,
+        telemetry_config: TelemetryConfig,
+        vanilla_data: VanillaData,
+        plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Self>, WorldInfoError> {
+        let mod_packs = mods
+            .as_ref()
+            .map_or_else(Vec::new, |mods| mods.data_packs());
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
         let command_dispatcher = ArcSwap::from_pointee(default_dispatcher(
@@ -417,11 +439,11 @@ impl Server {
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
-            mods: std::sync::OnceLock::new(),
+            mods,
             permission_manager,
             container_id: 0.into(),
             recipe_manager: Arc::new(recipe::RecipeManager::new()),
-            datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
+            datapack_manager: Arc::new(DatapackManager::with_mod_packs(mod_packs)),
             game_test_state: server_test_manager::GameTestServerState::default(),
             game_test_driver: server_test_manager::GameTestDriver::default(),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),

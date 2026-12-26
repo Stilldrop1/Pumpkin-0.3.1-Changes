@@ -37,6 +37,7 @@ use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_util::loot_table::DynamicLootTable;
 
 use crate::command::context::command_source::CommandSource;
+use crate::mods::ModPack;
 use crate::server::Server;
 use crate::server::recipe::RecipeManager;
 use crate::world::loot::LootTableHandle;
@@ -87,6 +88,8 @@ pub enum DatapackEnablePosition {
 }
 
 pub struct DatapackManager {
+    /// Loaded before the packs of the world, so that these can change them.
+    mod_packs: Vec<ModPack>,
     loaded_packs: RwLock<Vec<LoadedDatapack>>,
     functions: RwLock<HashMap<String, Arc<[String]>>>,
     function_tags: RwLock<HashMap<String, Vec<String>>>,
@@ -221,7 +224,13 @@ impl Default for DatapackManager {
 impl DatapackManager {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_mod_packs(Vec::new())
+    }
+
+    #[must_use]
+    pub fn with_mod_packs(mod_packs: Vec<ModPack>) -> Self {
         Self {
+            mod_packs,
             loaded_packs: RwLock::new(Vec::new()),
             functions: RwLock::new(HashMap::new()),
             function_tags: RwLock::new(HashMap::new()),
@@ -334,6 +343,7 @@ impl DatapackManager {
             tags: &mut all_tags,
         };
 
+        load_mod_packs(&self.mod_packs, &mut acc, &mut loaded_packs_vec);
         load_enabled_packs(
             &datapacks_dir,
             enabled_packs,
@@ -2065,6 +2075,30 @@ fn load_enabled_packs(
     }
 }
 
+fn load_mod_packs(
+    packs: &[ModPack],
+    acc: &mut PackContentAccumulators<'_>,
+    loaded: &mut Vec<LoadedDatapack>,
+) {
+    for pack in packs {
+        let counts = load_pack_contents(&pack.root, acc);
+        info!(
+            "Loaded the data of the mod '{}': {} recipe(s), {} function(s), {} loot table(s), {} tag(s)",
+            pack.id, counts.recipes, counts.functions, counts.loot_tables, counts.tags
+        );
+        loaded.push(LoadedDatapack {
+            id: format!("mod/{}", pack.id),
+            name: pack.id.clone(),
+            description: String::new(),
+            pack_format: pumpkin_data::game_version::DATA_PACK_FORMAT_MAJOR as u32,
+            root_path: pack.root.clone(),
+            recipe_count: counts.recipes,
+            function_count: counts.functions,
+            known_packs: Vec::new(),
+        });
+    }
+}
+
 /// Loads recipes, functions, function tags, test instances, damage types, context number providers,
 /// and loot tables from a single datapack directory, returning per-pack counts as [`PackContentCounts`].
 #[allow(clippy::too_many_lines)]
@@ -3439,6 +3473,39 @@ mod tests {
             dimensions["minecraft:overworld"]["generator"]["settings"]["features"].as_bool(),
             Some(true)
         );
+    }
+
+    #[test]
+    fn mod_data_is_loaded_in_order_and_stays_after_a_reload() {
+        let folder = tempfile::tempdir().unwrap();
+        let pack = |id: &str, name: &str| {
+            let root = folder.path().join(id);
+            for kind in ["predicate", "recipe"] {
+                std::fs::create_dir_all(root.join("data/lamps").join(kind)).unwrap();
+            }
+            let predicate = format!(r#"{{"condition":"minecraft:{name}"}}"#);
+            std::fs::write(root.join("data/lamps/predicate/same.json"), predicate).unwrap();
+            let recipe = r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt"],"result":{"id":"minecraft:bowl"}}"#;
+            std::fs::write(root.join(format!("data/lamps/recipe/{id}.json")), recipe).unwrap();
+            let id = id.to_owned();
+            crate::mods::ModPack { id, root }
+        };
+        let packs = vec![
+            pack("lamps", "killed_by_player"),
+            pack("wires", "survives_explosion"),
+        ];
+        let manager = DatapackManager::with_mod_packs(packs);
+        let recipes = super::RecipeManager::new();
+        for _ in ["start", "reload"] {
+            manager.load_all(folder.path(), &[], &recipes);
+            // The mod that is loaded later wins.
+            let same = manager.get_predicate("lamps:same").unwrap();
+            assert_eq!(same["condition"], "minecraft:survives_explosion");
+            assert_eq!(recipes.get_dynamic_recipes_internal().len(), 2);
+            let loaded = manager.get_loaded_packs();
+            let ids: Vec<_> = loaded.iter().map(|pack| pack.id.as_str()).collect();
+            assert_eq!(ids, ["mod/lamps", "mod/wires"]);
+        }
     }
 
     #[test]

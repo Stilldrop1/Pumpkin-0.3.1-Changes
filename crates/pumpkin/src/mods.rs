@@ -1,13 +1,13 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
 use pumpkin_config::ModsConfig;
-use pumpkin_core::mods::{Answer, EVENTS, Mods};
+use pumpkin_core::mods::{Answer, EVENTS, ModPack, Mods};
 use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError};
 use pumpkin_mod_loader::server_plan::HostProfile;
-use pumpkin_mod_loader::startup::load_folder;
+use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{error, info, warn};
 
@@ -16,6 +16,7 @@ const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
 
 struct LoadedMods {
     host: ModHost,
+    data: Vec<(String, PathBuf)>,
     operations: Arc<dyn HostOperations>,
 }
 
@@ -25,21 +26,22 @@ pub fn load(
     world: &Path,
     config: &ModsConfig,
 ) -> Result<Option<Arc<dyn Mods>>, String> {
-    let host = start(directory, config)?;
-    let content = host.as_ref().map_or(&[][..], ModHost::content);
+    let loaded = start(directory, config)?;
+    let content = loaded.as_ref().map_or(&[][..], |mods| mods.host.content());
     publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
-    let Some(host) = host else {
+    let Some(LoadedFolder { host, data }) = loaded else {
         return Ok(None);
     };
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
     Ok(Some(Arc::new(LoadedMods {
         host,
+        data,
         operations: Arc::new(()),
     })))
 }
 
-fn start(directory: &Path, config: &ModsConfig) -> Result<Option<ModHost>, String> {
+fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, String> {
     if !config.enabled {
         return Ok(None);
     }
@@ -57,12 +59,12 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<ModHost>, Strin
         require_signatures: config.require_signatures,
         ..HostProfile::default()
     };
-    let host = load_folder(&directory.join("mods"), &profile, EVENTS, |problem| {
+    let loaded = load_folder(&directory.join("mods"), &profile, EVENTS, |problem| {
         warn!("{problem}");
     })
     .map_err(|error| format!("The mods could not be loaded: {error}"))?;
-    let any = host.ids().next().is_some();
-    Ok(any.then_some(host))
+    let any = loaded.host.ids().next().is_some();
+    Ok(any.then_some(loaded))
 }
 
 fn read_key(digits: &str) -> Option<[u8; 32]> {
@@ -83,6 +85,14 @@ fn report(failed: &[RunError]) {
 }
 
 impl Mods for LoadedMods {
+    fn data_packs(&self) -> Vec<ModPack> {
+        let pack = |(id, root): &(String, PathBuf)| ModPack {
+            id: id.clone(),
+            root: root.clone(),
+        };
+        self.data.iter().map(pack).collect()
+    }
+
     fn listens(&self, event: &str) -> bool {
         self.host.listens(event)
     }
