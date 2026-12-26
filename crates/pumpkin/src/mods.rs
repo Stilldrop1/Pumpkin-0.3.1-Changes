@@ -1,4 +1,5 @@
 //! Loads the mods and connects them to the game.
+use crate::mod_content::publish;
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::{Answer, EVENTS, Mods};
 use pumpkin_mod_loader::host::{self, ModHost};
@@ -18,8 +19,27 @@ struct LoadedMods {
     operations: Arc<dyn HostOperations>,
 }
 
-/// The mods in the `mods` folder, or nothing if there are none.
-pub fn load(directory: &Path, config: &ModsConfig) -> Result<Option<Arc<dyn Mods>>, String> {
+/// The mods in the `mods` folder, or nothing if there are none. Call it before `world` is opened.
+pub fn load(
+    directory: &Path,
+    world: &Path,
+    config: &ModsConfig,
+) -> Result<Option<Arc<dyn Mods>>, String> {
+    let host = start(directory, config)?;
+    let content = host.as_ref().map_or(&[][..], ModHost::content);
+    publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    let Some(host) = host else {
+        return Ok(None);
+    };
+    let ids: Vec<_> = host.ids().collect();
+    info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
+    Ok(Some(Arc::new(LoadedMods {
+        host,
+        operations: Arc::new(()),
+    })))
+}
+
+fn start(directory: &Path, config: &ModsConfig) -> Result<Option<ModHost>, String> {
     if !config.enabled {
         return Ok(None);
     }
@@ -39,15 +59,8 @@ pub fn load(directory: &Path, config: &ModsConfig) -> Result<Option<Arc<dyn Mods
     };
     let host = load_folder(&directory.join("mods"), &profile, EVENTS)
         .map_err(|error| format!("The mods could not be loaded: {error}"))?;
-    let ids: Vec<_> = host.ids().collect();
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
-    Ok(Some(Arc::new(LoadedMods {
-        host,
-        operations: Arc::new(()),
-    })))
+    let any = host.ids().next().is_some();
+    Ok(any.then_some(host))
 }
 
 fn read_key(digits: &str) -> Option<[u8; 32]> {
@@ -90,7 +103,7 @@ impl Mods for LoadedMods {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, read_key};
+    use super::read_key;
     use pumpkin_config::ModsConfig;
 
     #[test]
@@ -104,7 +117,7 @@ mod tests {
     fn a_server_without_mods_has_none() {
         let directory = tempfile::tempdir().unwrap();
         assert!(matches!(
-            load(directory.path(), &ModsConfig::default()),
+            super::start(directory.path(), &ModsConfig::default()),
             Ok(None)
         ));
     }

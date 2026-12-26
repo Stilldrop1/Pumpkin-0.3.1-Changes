@@ -56,6 +56,7 @@ struct Entry {
 /// The mods of a server. One mod handles one event at a time.
 pub struct ModHost {
     ids: Vec<String>,
+    content: Vec<Declaration>,
     mods: Vec<Mutex<RunningMod>>,
     /// By event, in the order that they run in.
     listeners: BTreeMap<String, Vec<Entry>>,
@@ -68,19 +69,22 @@ impl ModHost {
         let mut by_event: BTreeMap<String, Vec<(usize, Listener)>> = BTreeMap::new();
         let ids = mods.iter().map(|declared| declared.running.id().to_owned());
         let ids = ids.collect();
+        let mut content = Vec::new();
         let mut running = Vec::with_capacity(mods.len());
         for (slot, declared) in mods.into_iter().enumerate() {
             for declaration in declared.declarations {
-                if let Declaration::Listener(listener) = declaration {
-                    if !events.contains(&listener.event.as_str()) {
-                        return Err(ListenError::Unknown {
-                            listener: listener.name,
-                            event: listener.event,
-                        });
-                    }
-                    let same = by_event.entry(listener.event.clone()).or_default();
-                    same.push((slot, listener));
+                let Declaration::Listener(listener) = declaration else {
+                    content.push(declaration);
+                    continue;
+                };
+                if !events.contains(&listener.event.as_str()) {
+                    return Err(ListenError::Unknown {
+                        listener: listener.name,
+                        event: listener.event,
+                    });
                 }
+                let same = by_event.entry(listener.event.clone()).or_default();
+                same.push((slot, listener));
             }
             running.push(Mutex::new(declared.running));
         }
@@ -90,6 +94,7 @@ impl ModHost {
         }
         Ok(Self {
             ids,
+            content,
             mods: running,
             listeners,
         })
@@ -98,6 +103,12 @@ impl ModHost {
     /// The mods in the order that they were loaded in.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.ids.iter().map(String::as_str)
+    }
+
+    /// What the mods add to the game.
+    #[must_use]
+    pub fn content(&self) -> &[Declaration] {
+        &self.content
     }
 
     /// Whether a mod listens to `event`, so that its data is needed.
