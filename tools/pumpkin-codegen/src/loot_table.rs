@@ -281,6 +281,10 @@ impl Generator {
                     LootFunctionKind::DiscardWithoutMapId => {
                         quote! { LootFunctionKind::DiscardWithoutMapId }
                     }
+                    LootFunctionKind::Data(ref function) => {
+                        let function = self.predicate(function);
+                        quote! { LootFunctionKind::Data(LootFunctionData::Static(#function)) }
+                    }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();
                         quote! { LootFunctionKind::SetPotion(std::borrow::Cow::Borrowed(#potion)) }

@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::{
     DynamicLootCondition as Condition, DynamicLootEntry as Entry,
     DynamicLootEntryKind as EntryKind, DynamicLootFunction as Function, DynamicLootPool as Pool,
-    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionKind,
-    LootNumberProvider, LootStewEffect,
+    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionData,
+    LootFunctionKind, LootNumberProvider, LootStewEffect,
 };
 
 const MAX_PREDICATE_DEPTH: usize = 128;
@@ -608,6 +608,22 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         } else {
                             return None;
                         }
+                    }
+                    "set_item"
+                    | "set_components"
+                    | "set_custom_data"
+                    | "set_lore"
+                    | "set_loot_table"
+                    | "copy_name"
+                    | "fill_player_head"
+                    | "set_banner_pattern"
+                    | "toggle_tooltips"
+                    | "set_fireworks"
+                    | "set_firework_explosion"
+                    | "set_book_cover"
+                    | "set_written_book_pages"
+                    | "set_writable_book_pages" => {
+                        LootFunctionKind::Data(LootFunctionData::Dynamic(function.clone().into()))
                     }
                     "set_potion" => {
                         let id = function.get("id").and_then(Value::as_str)?.to_owned();

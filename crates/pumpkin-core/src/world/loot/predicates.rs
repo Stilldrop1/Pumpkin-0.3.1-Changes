@@ -641,7 +641,7 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
     )
 }
 
-fn get_item_data_component(
+pub(super) fn get_item_data_component(
     item: &ItemStack,
     to_get_id: DataComponent,
 ) -> Option<&dyn DataComponentImpl> {

@@ -102,6 +102,30 @@ pub struct LootStewEffect {
     pub duration: LootNumberProvider,
 }
 
+/// The JSON of a loot function, from the built-in tables or a data pack.
+#[derive(Clone, Debug)]
+pub enum LootFunctionData {
+    Static(&'static std::sync::LazyLock<serde_json::Value>),
+    Dynamic(std::sync::Arc<serde_json::Value>),
+}
+
+impl std::ops::Deref for LootFunctionData {
+    type Target = serde_json::Value;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Static(value) => value,
+            Self::Dynamic(value) => value,
+        }
+    }
+}
+
+impl PartialEq for LootFunctionData {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum LootFunctionKind {
     SetCount {
@@ -128,6 +152,8 @@ pub enum LootFunctionKind {
         skip_existing_chunks: bool,
     },
     DiscardWithoutMapId,
+    /// A function that is kept as it is written and read when the loot is rolled.
+    Data(LootFunctionData),
     SetPotion(Cow<'static, str>),
     SetDamage {
         damage: LootNumberProvider,

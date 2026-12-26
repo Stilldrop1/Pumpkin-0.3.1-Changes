@@ -559,6 +559,15 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                     continue;
                 }
                 match kind.clone() {
+                    LootFunctionKind::Data(function) => {
+                        let mut item = ItemStack::new(1, stack.item);
+                        item.patch = std::mem::take(&mut stack.patch);
+                        if stack.count > 0 {
+                            super::functions::set_data(&function, self.params, &mut item);
+                        }
+                        stack.item = item.item;
+                        stack.patch = item.patch;
+                    }
                     LootFunctionKind::SetCount { count, add } => {
                         let count = self.number_int(count);
                         stack.count = if add {

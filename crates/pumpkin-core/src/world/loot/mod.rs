@@ -14,6 +14,8 @@ pub use pumpkin_util::loot_table::{
 };
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
+mod components;
+mod functions;
 mod generation;
 mod predicates;
 
@@ -788,5 +790,7 @@ pub(crate) fn add_stew_effect(
     }
 }
 
+#[cfg(test)]
+mod function_tests;
 #[cfg(test)]
 mod tests;
