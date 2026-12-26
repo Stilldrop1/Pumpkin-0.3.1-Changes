@@ -25,9 +25,10 @@ use crate::plugin::api::events::block::block_physics::BlockPhysicsEvent;
 use crate::plugin::api::events::{
     block::entity_block_form::EntityBlockFormEvent,
     entity::{
-        EntityBreedEvent, EntityChangeBlockEvent, EntityMountEvent, EntityPoseChangeEvent,
-        EntityRemoveEvent, EntitySpawnEvent, EntityTargetEvent, EntityTargetLivingEntityEvent,
-        EntityToggleSitEvent, PigZombieAngerEvent, StriderTemperatureChangeEvent,
+        EntityBreedEvent, EntityChangeBlockEvent, EntityMountEvent, EntityPortalEnterEvent,
+        EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent, EntityTargetEvent,
+        EntityTargetLivingEntityEvent, EntityToggleSitEvent, PigZombieAngerEvent,
+        StriderTemperatureChangeEvent,
     },
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
@@ -148,6 +149,7 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<EntityPortalEnterEvent>()
         || plugins.has_handlers::<EntityTargetLivingEntityEvent>()
         || plugins.has_handlers::<GenericGameEvent>()
         || plugins.has_handlers::<PacketSentEvent>()

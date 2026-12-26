@@ -1,7 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::{
-    entity_remove::EntityRemoveEvent, entity_teleport::EntityTeleportEvent,
+    entity_portal_enter::EntityPortalEnterEvent, entity_remove::EntityRemoveEvent,
+    entity_teleport::EntityTeleportEvent,
 };
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::{
@@ -4485,7 +4486,12 @@ impl Entity {
         pos: BlockPos,
         portal_type: PortalType,
     ) -> bool {
-        if !caller.can_use_portal() {
+        if !caller.can_use_portal()
+            || self
+                .world
+                .load()
+                .cancelled_by_plugin(|| EntityPortalEnterEvent::new(self.entity_id, pos))
+        {
             return false;
         }
         let mut portal_event =
@@ -8780,5 +8786,59 @@ mod cross_dimension_teleport_tests {
         overworld.level.shutdown().await;
         end_world.level.shutdown().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod portal_event_tests {
+    use super::*;
+    use crate::{
+        entity::r#type::from_type,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        test_support::TestServer,
+    };
+
+    const PORTAL: BlockPos = BlockPos::new(8, 64, 8);
+
+    /// Keeps the entity with this id out of the portal.
+    struct Barrier(i32);
+
+    impl EventRwHandler<EntityPortalEnterEvent> for Barrier {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityPortalEnterEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.location == PORTAL && event.entity_id == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_keep_an_entity_out_of_a_portal() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let cow = || {
+            let pos = PORTAL.to_centered_f64();
+            from_type(&EntityType::COW, pos, &world, uuid::Uuid::new_v4())
+        };
+        let (kept_out, other) = (cow(), cow());
+        server.plugin_manager.register_blocking(
+            Arc::new(Barrier(kept_out.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        for (cow, enters) in [(&kept_out, false), (&other, true)] {
+            let entity = cow.get_entity();
+            let entered =
+                entity.try_use_portal(cow.as_ref(), world.clone(), PORTAL, PortalType::Nether);
+            assert_eq!(entered, enters);
+            let manager = entity
+                .portal_manager
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(manager.is_some(), enters);
+        }
     }
 }
