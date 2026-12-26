@@ -579,7 +579,11 @@ impl EntityBase for ItemFrameEntity {
         let fixed = self.is_fixed();
         if self.entity.is_invulnerable_to(&damage_type, cause)
             || (fixed
-                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY)
+                && !self
+                    .get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability")
                 && !cause
                     .and_then(EntityBase::get_player)
                     .is_some_and(Player::is_creative))
@@ -587,7 +591,11 @@ impl EntityBase for ItemFrameEntity {
             return false;
         }
         let remove_item = !fixed
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION)
+            && !self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_explosion")
             && !self.get_item().is_empty();
         if remove_item {
             self.drop_item(cause, false);
