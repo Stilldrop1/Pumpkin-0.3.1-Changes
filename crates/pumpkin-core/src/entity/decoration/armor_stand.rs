@@ -1,13 +1,16 @@
 use pumpkin_data::block_state::PistonBehavior;
 use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, Ordering};
 
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{
+    Entity, EntityBase,
+    living::{LivingEntity, prevents_equipment_drop},
+};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::{
     Block,
     damage::DamageType,
-    data_component_impl::{EquipmentSlot, EquipmentType},
+    data_component_impl::{CustomNameImpl, EquipmentSlot, EquipmentType},
     entity::{EntityStatus, EntityType},
     item::Item,
     sound::{Sound, SoundCategory},
@@ -208,19 +211,21 @@ impl ArmorStandEntity {
 
     fn break_and_drop_items(&self) {
         let entity = self.get_entity();
-        //let name = entity.custom_name.unwrap_or(entity.get_name());
-
-        //TODO: i am stupid! let armor_stand_item = ItemStack::new_with_component(1, &Item::ARMOR_STAND, vec![(DataComponent::CustomName, self.get_custom_name())]);
-        let armor_stand_item = ItemStack::new(1, &Item::ARMOR_STAND);
+        let mut armor_stand_item = ItemStack::new(1, &Item::ARMOR_STAND);
+        if let Some(name) = entity.custom_name.load().as_ref().clone() {
+            armor_stand_item.set_data_component(CustomNameImpl { name });
+        }
         entity
             .world
             .load()
             .drop_stack(&entity.block_pos.load(), armor_stand_item);
 
-        Self::on_break(entity);
+        self.on_break();
     }
 
-    fn on_break(entity: &Entity) {
+    /// Vanilla `ArmorStand.brokenByAnything`: the sound, and what it wore and held.
+    fn on_break(&self) {
+        let entity = self.get_entity();
         let world = entity.world.load();
         world.play_sound(
             Sound::EntityArmorStandBreak,
@@ -228,7 +233,19 @@ impl ArmorStandEntity {
             &entity.pos.load(),
         );
 
-        // TODO: Implement equipment slots and make them drop all of their stored items.
+        let equipment = std::mem::take(
+            &mut self
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .equipment,
+        );
+        for stack in equipment.into_values() {
+            if !stack.is_empty() && !prevents_equipment_drop(&stack) {
+                world.drop_stack(&entity.block_pos.load().up(), stack);
+            }
+        }
     }
 
     /// Spawns break particles at the armor stand's position.
@@ -395,7 +412,7 @@ impl EntityBase for ArmorStandEntity {
         }
 
         if damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION) {
-            Self::on_break(entity);
+            self.on_break();
             super::kill_with_damage(self, &self.last_damage, cause);
             return false;
         }
@@ -509,5 +526,58 @@ mod tests {
             loaded.write_custom_nbt(&mut saved);
             assert_eq!(saved.get_bool("NoBasePlate"), Some(!shown), "{tag:?}");
         }
+    use pumpkin_util::text::TextComponent;
+    use pumpkin_world::chunk::ChunkData;
+
+    #[tokio::test]
+    async fn a_broken_stand_drops_its_name_and_everything_it_wore() {
+        let world = TestWorld::new();
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        world.level.loaded_chunks.insert(
+            pos.to_block_pos().chunk_position(),
+            ChunkData::empty_sync(0, 0),
+        );
+        let stand =
+            ArmorStandEntity::new(Entity::new(world.clone(), pos, &EntityType::ARMOR_STAND));
+        stand
+            .get_entity()
+            .set_custom_name(TextComponent::text("Guard"));
+        for (slot, item) in [
+            (EquipmentSlot::HEAD, &Item::IRON_HELMET),
+            (EquipmentSlot::MAIN_HAND, &Item::STICK),
+        ] {
+            stand
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap()
+                .put(&slot, ItemStack::new(1, item));
+        }
+
+        stand.break_and_drop_items();
+        let mut dropped: Vec<_> = world
+            .entities
+            .load()
+            .iter()
+            .filter_map(|entity| {
+                let stack = entity
+                    .clone()
+                    .get_item_entity()?
+                    .get_item_stack()
+                    .lock()
+                    .unwrap()
+                    .clone();
+                Some((stack.item.registry_key, stack.get_custom_name().is_some()))
+            })
+            .collect();
+        dropped.sort_unstable();
+        assert_eq!(
+            dropped,
+            [
+                ("armor_stand", true),
+                ("iron_helmet", false),
+                ("stick", false)
+            ]
+        );
     }
 }
