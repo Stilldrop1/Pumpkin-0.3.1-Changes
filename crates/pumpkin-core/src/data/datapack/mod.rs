@@ -8,6 +8,7 @@ pub mod function_loader;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
 pub mod predicate_loader;
+mod problems;
 pub mod recipe_loader;
 pub mod slot_source_loader;
 pub mod structure_loader;
@@ -27,7 +28,7 @@ use pumpkin_world::world_info::{
     feature_flags,
 };
 use std::sync::{Arc, RwLock};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::registry::RegistryEntryData;
@@ -2032,6 +2033,9 @@ fn load_enabled_packs(
         };
 
         let (description, pack_format, known_packs) = read_pack_mcmeta(&pack_path);
+        for problem in problems::find_problems(&pack_path) {
+            error!("Failed to load data pack file {problem}");
+        }
         let counts = load_pack_contents(&pack_path, acc);
         info!(
             "Loaded {kind} '{name}': {} recipe(s), {} function(s), {} test instance(s), {} damage type(s), {} int provider(s), {} float provider(s), {} loot table(s), {} structure(s), {} template pool(s), {} processor list(s), {} dynamic registry entry/entries, {} trade set(s), {} trade(s), {} advancement(s), {} predicate(s), {} tag(s)",
