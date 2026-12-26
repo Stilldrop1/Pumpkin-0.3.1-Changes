@@ -271,7 +271,7 @@ pub fn json_to_registry_nbt_bytes(val: &Value) -> Box<[u8]> {
 }
 
 /// Recursively reads registry entries and hands their JSON to the caller.
-fn load_registry_dir_recursive(
+pub(super) fn load_registry_dir_recursive(
     namespace: &str,
     base_dir: &Path,
     current_dir: &Path,

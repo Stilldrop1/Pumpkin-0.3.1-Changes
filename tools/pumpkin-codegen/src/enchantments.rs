@@ -1732,6 +1732,7 @@ pub fn build() -> TokenStream {
             Multiply(LevelBasedValue),
             Set(LevelBasedValue),
             RemoveBinomial(LevelBasedValue),
+            AllOf(&'static [Self]),
             Other,
         }
 
@@ -1750,6 +1751,9 @@ pub fn build() -> TokenStream {
                             current_value
                         }
                     }
+                    Self::AllOf(effects) => effects
+                        .iter()
+                        .fold(current_value, |value, effect| effect.process(level, value)),
                     Self::Other => current_value,
                 }
             }
@@ -1878,13 +1882,13 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #name_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_name(name),
                 }
             }
             pub fn from_id(id: u8) -> Option<&'static Self> {
                 match id {
                     #id_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_id(id),
                 }
             }
 

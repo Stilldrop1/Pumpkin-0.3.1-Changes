@@ -299,6 +299,7 @@ pub mod bedrock_voxel_shape;
 
 #[cfg(feature = "tag")]
 pub mod pack_damage;
+pub mod pack_enchantments;
 pub mod pack_tags;
 #[cfg(feature = "tag")]
 #[rustfmt::skip]

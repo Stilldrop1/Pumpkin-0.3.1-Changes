@@ -72,6 +72,8 @@ pub enum LootCondition {
         range: &'static std::sync::LazyLock<serde_json::Value>,
     },
     Reference(&'static str),
+    /// Read from a data pack.
+    Loaded(&'static DynamicLootCondition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,6 +372,7 @@ impl From<LootCondition> for DynamicLootCondition {
                 range: (**range).clone(),
             },
             LootCondition::Reference(name) => Self::Reference(name.to_string()),
+            LootCondition::Loaded(condition) => condition.clone(),
         }
     }
 }

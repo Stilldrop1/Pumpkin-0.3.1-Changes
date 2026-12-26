@@ -194,7 +194,7 @@ impl EnchantingTableScreenHandler {
         enchant_level = enchant_level.max(1);
 
         let mut available = Vec::new();
-        for enchant in Enchantment::all() {
+        for enchant in pumpkin_data::pack_enchantments::all() {
             if enchant.has_tag(&EnchantmentTag::MINECRAFT_IN_ENCHANTING_TABLE)
                 && enchant.can_enchant(item.item)
             {
@@ -202,7 +202,7 @@ impl EnchantingTableScreenHandler {
                     if enchant_level >= enchant.min_cost.calculate(l)
                         && enchant_level <= enchant.max_cost.calculate(l)
                     {
-                        available.push((*enchant, l));
+                        available.push((enchant, l));
                         break;
                     }
                 }

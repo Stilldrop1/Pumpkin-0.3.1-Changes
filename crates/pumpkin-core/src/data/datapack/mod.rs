@@ -4,6 +4,7 @@ pub mod damage_type_loader;
 mod dimension_type;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
+mod enchantment_loader;
 pub mod function_loader;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
@@ -287,6 +288,7 @@ impl DatapackManager {
         let mut all_context_float_providers: ContextProviderRegistry = HashMap::new();
         let mut all_damage_type_defs: HashMap<String, DamageTypeDefinition> = HashMap::new();
         let mut all_loot_tables: HashMap<String, Arc<DynamicLootTable>> = HashMap::new();
+        let mut all_enchantments: HashMap<String, serde_json::Value> = HashMap::new();
 
         // Embedded test instances are compile-time constants and always load,
         // so on-disk packs can override them by id.
@@ -334,6 +336,7 @@ impl DatapackManager {
             context_int_providers: &mut all_context_int_providers,
             context_float_providers: &mut all_context_float_providers,
             loot_tables: &mut all_loot_tables,
+            enchantments: &mut all_enchantments,
             dynamic_registries: &mut all_dynamic_registries,
             dimension_definitions,
             trade_registry: &mut all_trade_registry,
@@ -389,6 +392,7 @@ impl DatapackManager {
                 .or_default()
                 .insert(id.clone(), entry.to_registry_entry());
         }
+        let mut registries_changed = false;
         if let Err(err) = self.dynamic_registry_manager.apply_custom_registries(
             all_dynamic_registries,
             |registries| {
@@ -405,9 +409,14 @@ impl DatapackManager {
                     .dynamic_registries
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = registries;
+                registries_changed = true;
             },
         ) {
             tracing::error!("Failed to load dynamic registries (biome limit is 256): {err:?}");
+        }
+        // All servers of a process share these, and many tests run in one.
+        if registries_changed && !cfg!(test) {
+            self.publish_enchantments(all_enchantments, &all_tags);
         }
         *self
             .loot_tables
@@ -958,6 +967,38 @@ impl DatapackManager {
             test_instances.registry_entries = self.get_test_instance_registry_entries();
         }
         registries
+    }
+
+    /// Makes the enchantments of packs do what their files say. Those of vanilla stay as they are.
+    fn publish_enchantments(
+        &self,
+        files: HashMap<String, serde_json::Value>,
+        tags: &HashMap<String, HashMap<String, tag_loader::DynamicTagEntry>>,
+    ) {
+        let names = self
+            .dynamic_registry_manager
+            .get_all_entry_ids("minecraft:enchantment");
+        let numbers = names.into_iter().zip(0..).map(|(name, number)| {
+            let name = name.strip_prefix("minecraft:").unwrap_or(&name).to_owned();
+            (name, number)
+        });
+        let numbers: HashMap<String, u16> = numbers.collect();
+        let reader = enchantment_loader::Reader {
+            tags,
+            numbers: &numbers,
+        };
+        let vanilla = pumpkin_data::Enchantment::ALL;
+        let own = files
+            .into_iter()
+            .filter(|(name, _)| !vanilla.iter().any(|known| known.name == name));
+        let own = own.filter_map(|(name, json)| match reader.read(&name, json) {
+            Ok(enchantment) => Some(enchantment),
+            Err(error) => {
+                tracing::error!("The enchantment {name} does nothing: {error}");
+                None
+            }
+        });
+        pumpkin_data::pack_enchantments::publish(own.collect());
     }
 
     /// Whether `entry_id` is in the tag as the built-in data and the loaded packs define it.
@@ -1951,6 +1992,8 @@ struct PackContentAccumulators<'a> {
     context_float_providers: &'a mut ContextProviderRegistry,
     loot_tables: &'a mut HashMap<String, Arc<DynamicLootTable>>,
     dynamic_registries: &'a mut HashMap<String, HashMap<String, RegistryEntryData>>,
+    /// The files of enchantments, by name.
+    enchantments: &'a mut HashMap<String, serde_json::Value>,
     dimension_definitions: Option<&'a mut HashMap<String, serde_json::Value>>,
     trade_registry: &'a mut TradeRegistry,
     advancements: &'a mut HashMap<String, advancement_loader::DynamicAdvancementDefinition>,
@@ -2322,6 +2365,18 @@ fn load_pack_contents(
                 acc.dynamic_registries,
                 acc.dimension_definitions.as_deref_mut(),
             );
+
+            for folder in ["enchantment", "enchantments"] {
+                let folder = ns_path.join(folder);
+                dynamic_registry_loader::load_registry_dir_recursive(
+                    &namespace,
+                    &folder,
+                    &folder,
+                    &mut |name, json| {
+                        acc.enchantments.insert(name, json);
+                    },
+                );
+            }
 
             // Load trade sets
             for ts_sub in ["trade_set", "trade_sets"] {
@@ -3481,6 +3536,7 @@ mod tests {
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
+            enchantments: &mut std::collections::HashMap::new(),
             dynamic_registries: &mut dynamic_registries,
             dimension_definitions: Some(&mut dimensions),
             trade_registry: &mut trade_registry,
@@ -3608,6 +3664,7 @@ mod tests {
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
+            enchantments: &mut std::collections::HashMap::new(),
             dynamic_registries: &mut dynamic_registries,
             dimension_definitions: None,
             trade_registry: &mut trade_registry,
@@ -3693,6 +3750,7 @@ mod tests {
                 context_int_providers: &mut context_int_providers,
                 context_float_providers: &mut context_float_providers,
                 loot_tables: &mut loot_tables,
+                enchantments: &mut std::collections::HashMap::new(),
                 dynamic_registries: &mut dynamic_registries,
                 dimension_definitions: None,
                 trade_registry: &mut trade_registry,

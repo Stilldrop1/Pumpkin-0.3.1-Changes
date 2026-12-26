@@ -337,6 +337,9 @@ fn check_condition(
             predicates::matches_value(value, range, params, rng)
         }
         LootCondition::Reference(name) => evaluate_predicate(name, params),
+        LootCondition::Loaded(condition) => {
+            check_dynamic_condition(condition, has_silk_touch, has_shears, params, rng)
+        }
     }
 }
 
