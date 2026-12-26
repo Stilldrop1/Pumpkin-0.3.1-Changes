@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::{BlockEntity, spawn_data::SpawnData};
 use crate::block::blocks::redstone::dispenser::DispenserBlock;
 use crate::entity::{EntityBase, living::LivingEntity};
+use crate::plugin::api::events::block::block_dispense_loot::BlockDispenseLootEvent;
 use crate::world::{World, game_event::GameEventContext};
 
 /// Flame particle type used by trial spawners for world events.
@@ -1267,6 +1268,13 @@ impl TrialSpawner {
                     ..Default::default()
                 },
             );
+            if !items.is_empty()
+                && world.cancelled_by_plugin(|| {
+                    BlockDispenseLootEvent::new(spawner_pos, world.clone(), items.clone())
+                })
+            {
+                return;
+            }
             for stack in items {
                 dropped_any |= DispenserBlock::spawn_item(
                     world,
@@ -1855,6 +1863,46 @@ mod tests {
 
         server.shutdown().await;
         Ok(())
+    }
+
+    struct NoLoot(BlockPos);
+
+    impl crate::plugin::EventRwHandler<BlockDispenseLootEvent> for NoLoot {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<crate::server::Server>,
+            event: &'a mut BlockDispenseLootEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.items.len(), 1);
+                event.cancelled = event.block_pos == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_trial_spawner_loot() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        server.plugin_manager.register_blocking(
+            Arc::new(NoLoot(pos)),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        let trial = TrialSpawner::default();
+        for (spawner, items) in [(pos, 0), (pos.up(), 1)] {
+            trial.eject_reward(
+                &world,
+                spawner,
+                Some("minecraft:spawners/trial_chamber/key"),
+            );
+            assert_eq!(world.entities.load().len(), items);
+        }
     }
 
     #[tokio::test]
