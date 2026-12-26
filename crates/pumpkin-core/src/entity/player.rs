@@ -11028,6 +11028,15 @@ impl InventoryPlayer for Player {
         }
     }
 
+    fn enchantment_power(&self) -> i32 {
+        self.open_container_pos.load().map_or(0, |pos| {
+            crate::block::blocks::enchanting_table::EnchantingTableBlock::count_bookshelves(
+                &self.world(),
+                &pos,
+            )
+        })
+    }
+
     fn fire_prepare_item_enchant_event(
         &self,
         item: &ItemStack,
