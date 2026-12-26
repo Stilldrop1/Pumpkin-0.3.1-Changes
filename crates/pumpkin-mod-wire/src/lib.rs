@@ -916,6 +916,9 @@ pub mod channels {
 pub mod readiness;
 pub mod registry_sync;
 
+pub mod machine;
+
 pub mod configuration;
 pub mod payload;
 pub mod settings;
+pub mod transaction;
