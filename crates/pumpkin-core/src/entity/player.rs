@@ -1736,6 +1736,8 @@ impl Player {
             .compare_exchange(None, Some(RemovalReason::UnloadedWithPlayer))
             .is_ok()
         {
+            // The connection is gone, so this one cannot be cancelled.
+            entity.removal_cancelled(RemovalReason::UnloadedWithPlayer);
             entity.removed.store(true, Ordering::Release);
         }
 

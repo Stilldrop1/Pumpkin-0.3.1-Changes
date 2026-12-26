@@ -1,6 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
-use crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent;
+use crate::plugin::api::events::entity::{
+    entity_remove::EntityRemoveEvent, entity_teleport::EntityTeleportEvent,
+};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::{
     entity::{
@@ -1626,6 +1628,17 @@ pub enum RemovalReason {
 }
 
 impl RemovalReason {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Killed => "killed",
+            Self::Discarded => "discarded",
+            Self::UnloadedToChunk => "unloaded_to_chunk",
+            Self::UnloadedWithPlayer => "unloaded_with_player",
+            Self::ChangedDimension => "changed_dimension",
+        }
+    }
+
     #[must_use]
     pub const fn should_destroy(&self) -> bool {
         match self {
@@ -4696,6 +4709,13 @@ impl Entity {
         self.pitch.store(pitch.clamp(-90.0, 90.0) % 360.0);
     }
 
+    /// Tells plugins that the entity leaves its world. Returns whether one cancelled it.
+    pub(crate) fn removal_cancelled(&self, reason: RemovalReason) -> bool {
+        self.world.load().cancelled_by_plugin(|| {
+            EntityRemoveEvent::new(self.entity_id, reason.name().to_string())
+        })
+    }
+
     /// Removes the `Entity` from their current `World`
     pub(crate) fn kill_and_emit_event(&self, caller: &dyn EntityBase) {
         if self
@@ -5745,6 +5765,10 @@ impl Entity {
             .compare_exchange(None, Some(RemovalReason::ChangedDimension))
             .is_err()
         {
+            return None;
+        }
+        if self.removal_cancelled(RemovalReason::ChangedDimension) {
+            self.removal_reason.store(None);
             return None;
         }
         self.removed.store(true, Ordering::Release);

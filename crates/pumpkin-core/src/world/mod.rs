@@ -4754,6 +4754,15 @@ impl World {
         {
             return false;
         }
+        // A dead entity is discarded at the end of its death animation.
+        let dead = entity
+            .get_living_entity()
+            .is_some_and(|living| living.health.load() <= 0.0);
+        let cause = if dead { RemovalReason::Killed } else { reason };
+        if base_entity.removal_cancelled(cause) {
+            base_entity.removal_reason.store(None);
+            return false;
+        }
         entity.on_remove(reason);
         base_entity.removed.store(true, Ordering::Release);
 
@@ -4869,6 +4878,8 @@ impl World {
                 .compare_exchange(None, Some(RemovalReason::UnloadedToChunk))
                 .is_ok()
             {
+                // The chunk is going, so this one cannot be cancelled.
+                base.removal_cancelled(RemovalReason::UnloadedToChunk);
                 base.removed.store(true, Ordering::Release);
             }
             self.entity_tracker.remove_entity(entity.as_ref(), self);
