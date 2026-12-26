@@ -5,7 +5,8 @@ pub fn text(value: &str) -> Vec<u8> {
     [&(value.len() as u32).to_be_bytes(), value.as_bytes()].concat()
 }
 
-/// A mod that declares these things. `on_event` is the code of its function with that name.
+/// A mod that declares these things. `on_event` is what it does when it is told or asked
+/// something.
 pub fn guest(things: &[(u32, Vec<u8>)], on_event: &str) -> Vec<u8> {
     let mut calls = String::new();
     for (operation, data) in things {
@@ -54,7 +55,8 @@ pub fn guest(things: &[(u32, Vec<u8>)], on_event: &str) -> Vec<u8> {
     (export "request" (func $request)) (export "begin-reply" (func $begin_reply))
     (export "push-reply" (func $push_reply)) (export "end-reply" (func $end_reply))))))
   (func (export "declare") (result u32) (canon lift (core func $run "declare")))
-  (func (export "on-event") (result u32) (canon lift (core func $run "on-event"))))"#
+  (func (export "on-event") (result u32) (canon lift (core func $run "on-event")))
+  (func (export "on-question") (result u32) (canon lift (core func $run "on-event"))))"#
     ))
     .unwrap()
 }

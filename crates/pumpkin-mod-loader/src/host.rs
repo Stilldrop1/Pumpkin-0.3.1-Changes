@@ -12,6 +12,33 @@ const NOTICE: Phase = Phase {
     replies: false,
 };
 
+const QUESTION: Phase = Phase {
+    export: "on-question",
+    operations: &[],
+    replies: true,
+};
+
+/// What mods want to happen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Answer {
+    /// The game decides as it does without mods.
+    #[default]
+    Usual = 0,
+    /// It happens, even if the game would not allow it.
+    Yes = 1,
+    No = 2,
+}
+
+/// What came out of a question.
+pub struct Asked {
+    pub answer: Answer,
+    /// The data of the event, with the changes that mods made to it.
+    pub data: Vec<u8>,
+    /// The mods that failed and were stopped.
+    pub failed: Vec<RunError>,
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ListenError {
     #[error("{listener} listens to {event}, which this server does not have")]
@@ -23,6 +50,7 @@ pub enum ListenError {
 struct Entry {
     slot: usize,
     name: String,
+    hears_refused: bool,
 }
 
 /// The mods of a server. One mod handles one event at a time.
@@ -86,6 +114,58 @@ impl ModHost {
         failed
     }
 
+    /// Asks the listeners of `event` one after another. Each gets the answer so far and the data
+    /// as the ones before it left it. The last yes or "as usual" counts, but a no stays.
+    /// `valid` checks changed data. A mod whose reply makes no sense is stopped, and its reply is
+    /// not used.
+    pub fn ask(
+        &self,
+        event: &str,
+        data: Vec<u8>,
+        valid: impl Fn(&[u8]) -> bool,
+        operations: &Arc<dyn HostOperations>,
+    ) -> Asked {
+        let mut asked = Asked {
+            answer: Answer::Usual,
+            data,
+            failed: Vec::new(),
+        };
+        for entry in self.listeners.get(event).into_iter().flatten() {
+            let refused = asked.answer == Answer::No;
+            if refused && !entry.hears_refused {
+                continue;
+            }
+            let question = [&[asked.answer as u8], asked.data.as_slice()].concat();
+            match self.call(entry, QUESTION, &question, operations) {
+                None => {}
+                Some(Err(error)) => asked.failed.push(error),
+                Some(Ok(reply)) => match read_reply(reply.as_deref(), &valid) {
+                    Some(_) if refused => {}
+                    Some((answer, changed)) => {
+                        asked.answer = answer;
+                        if let Some(changed) = changed {
+                            asked.data = changed;
+                        }
+                    }
+                    None => asked.failed.push(self.stop(entry)),
+                },
+            }
+        }
+        asked
+    }
+
+    fn stop(&self, entry: &Entry) -> RunError {
+        let mut running = self.mods[entry.slot]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        running.stop();
+        RunError::Stopped {
+            id: running.id().to_owned(),
+            export: QUESTION.export,
+            reason: format!("the reply of {} makes no sense", entry.name),
+        }
+    }
+
     /// Nothing if the mod was stopped earlier.
     fn call(
         &self,
@@ -107,6 +187,24 @@ impl ModHost {
         request.extend(data);
         Some(running.call(phase, request, CallLimits::default(), operations.clone()))
     }
+}
+
+/// A reply is the answer, and then the new data if the mod changes it.
+fn read_reply(
+    reply: Option<&[u8]>,
+    valid: impl Fn(&[u8]) -> bool,
+) -> Option<(Answer, Option<Vec<u8>>)> {
+    let (answer, data) = reply?.split_first()?;
+    let answer = match answer {
+        0 => Answer::Usual,
+        1 => Answer::Yes,
+        2 => Answer::No,
+        _ => return None,
+    };
+    if data.is_empty() {
+        return Some((answer, None));
+    }
+    valid(data).then(|| (answer, Some(data.to_vec())))
 }
 
 /// By priority, then in the order that the mods were loaded in, except where a listener asks to
@@ -146,6 +244,7 @@ fn order(mut listeners: Vec<(usize, Listener)>) -> Result<Vec<Entry>, ListenErro
         ordered.push(Entry {
             slot,
             name: listener.name,
+            hears_refused: listener.hears_refused,
         });
     }
     Ok(ordered)
@@ -153,7 +252,7 @@ fn order(mut listeners: Vec<(usize, Listener)>) -> Result<Vec<Entry>, ListenErro
 
 #[cfg(test)]
 mod tests {
-    use super::{ListenError, ModHost, order};
+    use super::{Answer, ListenError, ModHost, order};
     use crate::declarations::{DeclaredMod, LISTENER, Listener, declare};
     use crate::runtime::{HostOperations, RunLimits, Runtime};
     use crate::test_guest::{guest, text};
@@ -169,13 +268,14 @@ mod tests {
             priority,
             before: names(before),
             after: names(after),
+            hears_refused: false,
         };
         (0, listener)
     }
 
     fn started(runtime: &Runtime, id: &str, on_event: &str) -> DeclaredMod {
         let name = text(&format!("{id}:join"));
-        let listener = [name, text(JOIN), vec![0; 12]].concat();
+        let listener = [name, text(JOIN), vec![0; 13]].concat();
         let code = guest(&[(LISTENER, listener)], on_event);
         declare(runtime.start_component(id, &code).unwrap()).unwrap()
     }
@@ -227,5 +327,36 @@ mod tests {
             ModHost::new(start(), &[]),
             Err(ListenError::Unknown { .. })
         ));
+    }
+
+    #[test]
+    fn mods_answer_yes_no_or_as_usual() {
+        let runtime = Runtime::new(RunLimits::default()).unwrap();
+        // Replies with these bytes.
+        let reply = |bytes: &[u8]| {
+            let mut word = [0; 8];
+            word[..bytes.len()].copy_from_slice(bytes);
+            let (length, word) = (bytes.len(), i64::from_be_bytes(word));
+            format!(
+                "(drop (call $begin_reply (i32.const {length})))
+                (drop (call $push_reply (i64.const {word}) (i64.const 0) (i64.const 0) (i64.const 0)))
+                (return (call $end_reply))"
+            )
+        };
+        let ask = |replies: &[&[u8]]| {
+            let ids = ["aa", "bb", "cc"];
+            let mods = replies.iter().zip(ids);
+            let mods = mods.map(|(bytes, id)| started(&runtime, id, &reply(bytes)));
+            let host = ModHost::new(mods.collect(), &[JOIN]).unwrap();
+            let operations: Arc<dyn HostOperations> = Arc::new(());
+            let asked = host.ask(JOIN, vec![7], |data| data.len() == 1, &operations);
+            (asked.answer, asked.data[0], asked.failed.len())
+        };
+        assert_eq!(ask(&[&[0]]), (Answer::Usual, 7, 0));
+        assert_eq!(ask(&[&[1, 9], &[1]]), (Answer::Yes, 9, 0));
+        // The third one is not asked after a no.
+        assert_eq!(ask(&[&[1], &[2], &[1, 9]]), (Answer::No, 7, 0));
+        // An unknown answer and data of the wrong size are not used.
+        assert_eq!(ask(&[&[3], &[1, 9, 9], &[1, 8]]), (Answer::Yes, 8, 2));
     }
 }
