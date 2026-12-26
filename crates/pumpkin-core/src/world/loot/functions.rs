@@ -19,7 +19,7 @@ fn bare(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
-fn kind(value: &Value) -> &str {
+pub(super) fn kind(value: &Value) -> &str {
     bare(
         text(value, "type")
             .or_else(|| text(value, "function"))

@@ -191,3 +191,64 @@ fn trial_chamber_armor_has_its_trim() -> TestResult {
     }
     Ok(())
 }
+
+fn roll(function: &Value, params: &LootContextParameters<'_>) -> Vec<(&'static str, u8)> {
+    let table = json!({"pools": [{"rolls": 1, "entries": [
+        {"type": "item", "name": "stone", "modifier": function}
+    ]}]});
+    parse_loot_table(&table.to_string())
+        .map(|table| generate_dynamic_loot_with_context(&table, 1, params))
+        .unwrap_or_default()
+        .iter()
+        .map(|stack| (stack.item.registry_key, stack.item_count))
+        .collect()
+}
+
+#[test]
+fn functions_run_or_replace_other_functions() {
+    let count = |count: i32| json!({"type": "set_count", "count": count});
+    let filtered = |item: &str| {
+        json!({"type": "filtered", "item_filter": {"items": item},
+            "on_pass": count(2), "on_fail": [{"type": "discard"}, count(9)]})
+    };
+    let params = LootContextParameters::default();
+    let sequence = json!({"type": "sequence", "functions": [
+        count(3), {"type": "set_item", "item": "dirt"}
+    ]});
+    assert_eq!(roll(&sequence, &params), [("dirt", 3)]);
+    assert_eq!(roll(&filtered("minecraft:stone"), &params), [("stone", 2)]);
+    assert_eq!(roll(&filtered("minecraft:dirt"), &params), []);
+    let kept = json!({"type": "discard", "condition": {"type": "killed_by_player"}});
+    assert_eq!(roll(&kept, &params), [("stone", 1)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn named_item_modifiers_run_and_loops_stop() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = crate::entity::ai::test_support::server(&folder).await?;
+    let packs = tempfile::tempdir()?;
+    let pack = packs.path().join("datapacks/loot");
+    let modifiers = pack.join("data/test/item_modifier");
+    std::fs::create_dir_all(&modifiers)?;
+    let meta = json!({"pack": {"description": "", "pack_format": 100}});
+    std::fs::write(pack.join("pack.mcmeta"), meta.to_string())?;
+    let two = json!([{"type": "set_count", "count": 2}, "test:loop"]);
+    std::fs::write(modifiers.join("two.json"), two.to_string())?;
+    let endless = json!({"type": "reference", "name": "test:loop"});
+    std::fs::write(modifiers.join("loop.json"), endless.to_string())?;
+    server.datapack_manager.load_all(
+        packs.path(),
+        &["file/loot".to_owned()],
+        &server.recipe_manager,
+    );
+    let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+    let params = LootContextParameters {
+        world: Some(&world),
+        ..Default::default()
+    };
+    let by_name = json!({"type": "reference", "name": "test:two"});
+    assert_eq!(roll(&by_name, &params), [("stone", 2)]);
+    assert_eq!(roll(&json!("test:two"), &params), [("stone", 2)]);
+    server.shutdown().await;
+    Ok(())
+}

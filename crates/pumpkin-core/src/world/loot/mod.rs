@@ -17,6 +17,7 @@ use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 mod components;
 mod functions;
 mod generation;
+mod modifiers;
 mod predicates;
 
 #[derive(Default, Clone)]
