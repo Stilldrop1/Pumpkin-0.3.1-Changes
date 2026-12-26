@@ -6805,7 +6805,11 @@ impl Player {
             }),
         };
         let mut amount = amount;
-        if scales_with_difficulty {
+        let factors = pumpkin_data::pack_damage::rules(&damage_type)
+            .and_then(|rules| rules.difficulty_factors);
+        if let Some(factors) = factors {
+            amount *= factors[self.world().level_info.load().difficulty as usize];
+        } else if scales_with_difficulty {
             amount = match self.world().level_info.load().difficulty {
                 Difficulty::Peaceful => 0.0,
                 Difficulty::Easy => (amount / 2.0 + 1.0).min(amount),

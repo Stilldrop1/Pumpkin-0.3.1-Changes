@@ -175,7 +175,7 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     #type_from_name
-                    _ => None
+                    _ => crate::pack_damage::by_name(name).map(|own| own.kind),
                 }
             }
 

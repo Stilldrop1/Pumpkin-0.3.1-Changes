@@ -375,7 +375,10 @@ fixed! {
     // Only plugins know what this is.
     Arc<dyn Any + Send + Sync>: |_value, _out| {};
     std::net::SocketAddr: |address, out| write_part(address.to_string().as_bytes(), out);
-    pumpkin_data::damage::DamageType: |kind, out| write_part(kind.message_id.as_bytes(), out);
+    pumpkin_data::damage::DamageType: |kind, out| write_part(
+        pumpkin_data::data_component_impl::IDSetContent::to_string(kind).as_bytes(),
+        out,
+    );
     pumpkin_protocol::java::client::dialog::Dialog: |dialog, out| write_choice(dialog, out);
     BlockDirection: |choice, out| write_choice(choice, out);
     Option<BlockDirection>: |choice, out| write_optional(choice.as_ref(), out, write_choice);
