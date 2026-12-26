@@ -1071,9 +1071,19 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    pub fn reload_datapacks(&self, server: &Arc<Self>) {
+    /// Loads the enabled data packs again. If a file cannot be loaded, the old data stays and the
+    /// error names every such file.
+    pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
         let enabled_packs = self.level_info.load().data_packs.enabled.clone();
         let world_path = self.basic_config.get_world_path();
+        let problems = crate::data::datapack::find_enabled_problems(&world_path, &enabled_packs);
+        if !problems.is_empty() {
+            for problem in &problems {
+                error!("Failed to load data pack file {problem}");
+            }
+            error!("Failed to reload data packs, keeping the old data");
+            return Err(problems.join("\n"));
+        }
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
 
@@ -1094,6 +1104,7 @@ impl Server {
                 }
             }
         }
+        Ok(())
     }
 
     /// Releases the chunks held by plugins that are gone since the last start.

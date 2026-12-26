@@ -25,6 +25,11 @@ enum RawTagValue {
     Object { id: String },
 }
 
+/// Whether a tag file can be read.
+pub(super) fn check_tag(json: &str) -> serde_json::Result<()> {
+    serde_json::from_str::<RawTagFile>(json).map(drop)
+}
+
 pub fn load_tags_from_dir<S1: std::hash::BuildHasher + Default, S2: std::hash::BuildHasher>(
     namespace: &str,
     tags_dir: &Path,
