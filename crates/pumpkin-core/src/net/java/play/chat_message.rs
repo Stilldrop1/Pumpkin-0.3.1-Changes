@@ -59,11 +59,14 @@ impl JavaClient {
                     None => event.message.clone(),
                 };
 
-                let decorated_message = TextComponent::chat_decorated(
-                    &config.chat.format,
-                    &gameprofile.name,
-                    &message,
-                );
+                let decorate = |message: &str| {
+                    TextComponent::chat_decorated(&config.chat.format, &gameprofile.name, message)
+                };
+                let Some((message, decorated_message)) =
+                    crate::net::chat::chat_after_plugins(server, player, message, decorate).await
+                else {
+                    return;
+                };
 
                 if server.basic_config.allow_chat_reports {
                     player.world().broadcast_secure_player_chat(player, &chat_message, &decorated_message);
@@ -284,6 +287,91 @@ impl JavaClient {
             return Err(ChatError::InvalidPublicKey);
         }
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+    use pumpkin_protocol::{
+        codec::var_int::VarInt,
+        java::{
+            client::play::{CDisguisedChatMessage, CKeepAlive},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+
+    use super::*;
+    use crate::{
+        entity::ai::test_support::{java_sound_recipient, read_java_packets_through_marker},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            api::events::player::async_player_chat::AsyncPlayerChatEvent,
+        },
+        test_support::TestServer,
+    };
+
+    struct Moderator;
+
+    impl EventRwHandler<AsyncPlayerChatEvent> for Moderator {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut AsyncPlayerChatEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                match event.message.as_str() {
+                    "stop" => event.cancelled = true,
+                    "bad" => event.message = "good".into(),
+                    "plain" => event.format = TextComponent::text("shown instead"),
+                    _ => {}
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_and_change_chat() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, peer) = java_sound_recipient(&server, &world, "Talker")?;
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(Moderator), EventPriority::Normal, None);
+        let id = CDisguisedChatMessage::to_id(CURRENT_MC_VERSION);
+        let java = player.client.java().ok_or("a Java client")?;
+        for (message, shown) in [
+            ("hello", Some("hello")),
+            ("stop", None),
+            ("bad", Some("good")),
+            ("plain", Some("shown instead")),
+        ] {
+            let packet = SChatMessage {
+                message,
+                timestamp: 0,
+                salt: 0,
+                signature: None,
+                message_count: VarInt(0),
+                acknowledged: &[],
+                checksum: 0,
+            };
+            java.handle_chat_message(&server, &player, packet).await;
+            player.try_send_client_packet(&CKeepAlive::new(1));
+            let packets =
+                read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, 1).await?;
+            let lines: Vec<_> = packets
+                .iter()
+                .filter(|packet| packet.id == id)
+                .map(|packet| String::from_utf8_lossy(&packet.payload).into_owned())
+                .collect();
+            assert_eq!(lines.len(), usize::from(shown.is_some()), "{message}");
+            for (line, shown) in lines.iter().zip(shown) {
+                assert!(line.contains(shown), "{message}: {line}");
+            }
+        }
         Ok(())
     }
 }
