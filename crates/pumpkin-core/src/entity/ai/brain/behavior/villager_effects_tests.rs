@@ -22,7 +22,7 @@ use pumpkin_world::{chunk::ChunkData, cylindrical_chunk_iterator::Cylindrical, w
 use super::{
     OneShot,
     interact::villager_make_love::VillagerMakeLove,
-    job_site::{acquire_poi, assign_profession_from_job_site},
+    job_site::{acquire_poi, assign_profession_from_job_site, reset_profession},
     timed::Timed,
     work::harvest_farmland::HarvestFarmland,
 };
@@ -44,8 +44,12 @@ use crate::{
     plugin::{
         BoxFuture, EventRwHandler, Payload,
         api::events::{
-            EventPriority, block::block_break::BlockBreakEvent,
-            entity::entity_spawn::EntitySpawnEvent, world::generic_game::GenericGameEvent,
+            EventPriority,
+            block::block_break::BlockBreakEvent,
+            entity::{
+                entity_spawn::EntitySpawnEvent, villager_career_change::VillagerCareerChangeEvent,
+            },
+            world::generic_game::GenericGameEvent,
         },
         server::packet::PacketSentEvent,
     },
@@ -340,6 +344,86 @@ async fn villager_keeps_saved_job_site_on_first_tick() -> TestResult {
         };
         assert_eq!(profession(&loaded), expected);
     }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_can_stop_or_change_a_villager_career() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    prepare_world(&world);
+    let pos = BlockPos::new(8, 64, 8);
+    lock(&world.portal_poi).add(pos, "minecraft:farmer");
+    let site = GlobalPos::new(&Dimension::OVERWORLD, pos);
+    let (stopped, changed) = (villager(&world, 7, 8), villager(&world, 9, 8));
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    server.plugin_manager.register_blocking(
+        Arc::new(Listener({
+            let seen = seen.clone();
+            let bodies = [stopped.clone(), changed.clone()];
+            move |event: &mut VillagerCareerChangeEvent| {
+                let Some(body) = bodies
+                    .iter()
+                    .find(|body| body.get_entity().entity_id == event.entity_id)
+                else {
+                    return;
+                };
+                // Plugins must be able to look at the brain.
+                assert!(read_brain(body, |_| ()).is_some());
+                lock(&seen).push((event.profession.clone(), event.reason.clone()));
+                event.cancelled = event.entity_id == bodies[0].get_entity().entity_id;
+                event.profession = "cleric".to_owned();
+            }
+        })),
+        EventPriority::Normal,
+        None,
+    );
+
+    for (body, hired) in [
+        (&stopped, VillagerProfession::None),
+        (&changed, VillagerProfession::Cleric),
+    ] {
+        let mut brain = Brain::default();
+        brain.add_activity(ActivityData::with_priority_start(
+            Activity::Core,
+            0,
+            vec![Box::new(assign_profession_from_job_site::create())],
+        ));
+        brain.set(types::POTENTIAL_JOB_SITE, site);
+        body.get_mob_entity().set_brain(brain);
+        tick(&world, body, 100);
+        assert_eq!(profession(body), hired);
+    }
+    let others = villager(&world, 8, 9);
+    for (body, kept) in [
+        (&stopped, VillagerProfession::Farmer),
+        (&changed, VillagerProfession::Cleric),
+        (&others, VillagerProfession::None),
+    ] {
+        body.set_villager_data(VillagerData::new(
+            VillagerType::Plains,
+            VillagerProfession::Farmer,
+            1,
+        ));
+        let mut brain = Brain::default();
+        brain.add_activity(ActivityData::with_priority_start(
+            Activity::Core,
+            0,
+            vec![Box::new(reset_profession::create())],
+        ));
+        body.get_mob_entity().set_brain(brain);
+        tick(&world, body, 101);
+        assert_eq!(profession(body), kept);
+    }
+    let employed = ("farmer".to_owned(), "employed".to_owned());
+    let fired = ("none".to_owned(), "losing_job".to_owned());
+    assert_eq!(
+        *lock(&seen),
+        [employed.clone(), employed, fired.clone(), fired]
+    );
     server.shutdown().await;
     Ok(())
 }

@@ -30,6 +30,5 @@ SculkBloomEvent
 SheepDyeWoolEvent
 VaultDisplayItemEvent
 VillagerAcquireTradeEvent
-VillagerCareerChangeEvent
 VillagerReplenishTradeEvent
 VillagerReputationChangeEvent
