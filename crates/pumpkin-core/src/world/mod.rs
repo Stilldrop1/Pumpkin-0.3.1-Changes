@@ -1672,11 +1672,7 @@ impl World {
     pub fn has_live_tag<T: Taggable>(&self, entry: &T, tag: &str) -> bool {
         self.server.upgrade().map_or_else(
             || entry.is_tagged_with(tag).unwrap_or(false),
-            |server| {
-                server
-                    .datapack_manager
-                    .is_in_tag(T::tag_key(), tag, entry.registry_key())
-            },
+            |server| server.datapack_manager.has_tag(entry, tag),
         )
     }
 

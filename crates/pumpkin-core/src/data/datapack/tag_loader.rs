@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use pumpkin_data::tag::{RegistryKey, get_tag_values};
+use pumpkin_data::tag::{RegistryKey, get_tag_references, get_tag_values};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -160,7 +160,19 @@ pub(super) fn is_in_tag<S: std::hash::BuildHasher>(
             Cow::Owned(format!("minecraft:{tag}"))
         };
         let pack_tag = category_tags.and_then(|tags| tags.get(full_tag.as_ref()));
-        for value in pack_tag.into_iter().flat_map(|tag| &tag.values) {
+        // The built-in tags name other tags too, and a pack may have added to one of those.
+        let built_in = if pack_tag.is_some_and(|tag| tag.replace) {
+            &[]
+        } else {
+            get_tag_references(registry, &full_tag)
+                .or_else(|| get_tag_values(registry, &full_tag))
+                .unwrap_or_default()
+        };
+        let pack_values = pack_tag.into_iter().flat_map(|tag| &tag.values);
+        for value in pack_values
+            .map(String::as_str)
+            .chain(built_in.iter().copied())
+        {
             if let Some(nested) = value.strip_prefix('#') {
                 if !pending.contains(&nested) {
                     pending.push(nested);
@@ -168,15 +180,6 @@ pub(super) fn is_in_tag<S: std::hash::BuildHasher>(
             } else if strip_default_namespace(value) == strip_default_namespace(entry) {
                 return true;
             }
-        }
-        if pack_tag.is_none_or(|tag| !tag.replace)
-            && get_tag_values(registry, &full_tag).is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| strip_default_namespace(value) == strip_default_namespace(entry))
-            })
-        {
-            return true;
         }
     }
     false
@@ -235,6 +238,58 @@ mod tests {
             "minecraft:gaze_disguise_equipment",
             "carved_pumpkin"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn built_in_tags_follow_the_tags_they_include() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let block_tags = temp.path().join("block");
+        fs::create_dir_all(&block_tags)?;
+        fs::write(
+            block_tags.join("oak_logs.json"),
+            r#"{"values": ["minecraft:stone"]}"#,
+        )?;
+        fs::write(
+            block_tags.join("birch_logs.json"),
+            r#"{"replace": true, "values": []}"#,
+        )?;
+        let mut tags: HashMap<String, HashMap<String, DynamicTagEntry>> = HashMap::new();
+        load_tags_from_dir("minecraft", temp.path(), &mut tags);
+        // `mineable/axe` includes `logs`, which includes the logs of every wood.
+        let axe = |entry| {
+            is_in_tag(
+                tags.get("block"),
+                RegistryKey::Block,
+                "minecraft:mineable/axe",
+                entry,
+            )
+        };
+
+        assert!(axe("minecraft:stone"));
+        assert!(axe("minecraft:oak_log"));
+        assert!(!axe("minecraft:birch_log"));
+        assert!(!axe("minecraft:dirt"));
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worlds_see_the_tags_of_loaded_packs() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_tag_pack, server};
+        use pumpkin_data::{Block, dimension::Dimension};
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let axe = |block| world.has_live_tag(block, "#minecraft:mineable/axe");
+        assert!(axe(&Block::OAK_LOG));
+        assert!(!axe(&Block::STONE));
+
+        load_tag_pack(&server, "block/oak_logs", &["minecraft:stone"])?;
+        assert!(axe(&Block::OAK_LOG));
+        assert!(axe(&Block::STONE));
+
+        server.shutdown().await;
         Ok(())
     }
 }
