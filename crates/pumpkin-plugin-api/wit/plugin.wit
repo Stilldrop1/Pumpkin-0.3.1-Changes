@@ -14919,7 +14919,12 @@ interface player {
         /// Performs a raycast from the player's eyes to find the exact block and face being targeted.
         get-target-block-exact: func(max-distance: f64, include-fluids: bool) -> option<ray-trace-block-result>;
         /// Launches a projectile from the player's eyes in their line of sight.
-        launch-projectile: func(%type: projectile-type) -> option<entity>;
+        /// Returns nothing if a plugin cancelled it.
+        launch-projectile: async func(%type: projectile-type) -> option<entity>;
+        /// Launches a firework rocket from the player's eyes in their line of sight.
+        /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+        @since(version = 0.2.1)
+        launch-firework: async func(rocket: item-stack) -> option<entity>;
         /// Returns the progress of the specified advancement for this player, if the advancement exists.
         get-advancement-progress: func(advancement-id: string) -> option<advancement-progress>;
         /// Awards a specific criterion of an advancement to the player.

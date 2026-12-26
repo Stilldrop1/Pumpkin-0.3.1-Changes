@@ -11,6 +11,7 @@ use crate::{
     world_living::EquipmentSlot,
 };
 use bytes::Bytes;
+use pumpkin_core::entity::projectile::launch::ProjectileKind;
 use pumpkin_core::{
     entity::{
         EntityBase,
@@ -2858,10 +2859,34 @@ impl Player {
     }
 
     /// Launches a projectile from the player's eyes in their line of sight.
+    /// Returns nothing if a plugin cancelled it.
+    #[api(blocking)]
     #[must_use]
-    pub const fn launch_projectile(&self, r#type: ProjectileType) -> Option<Entity> {
-        let _ = r#type;
-        None
+    pub fn launch_projectile(&self, r#type: ProjectileType) -> Option<Entity> {
+        self.0.launch_projectile(match r#type {
+            ProjectileType::Arrow => ProjectileKind::Arrow,
+            ProjectileType::Snowball => ProjectileKind::Snowball,
+            ProjectileType::Egg => ProjectileKind::Egg,
+            ProjectileType::EnderPearl => ProjectileKind::EnderPearl,
+            ProjectileType::SplashPotion => ProjectileKind::SplashPotion,
+            ProjectileType::Fireball => ProjectileKind::Fireball,
+            ProjectileType::SmallFireball => ProjectileKind::SmallFireball,
+            ProjectileType::Trident => ProjectileKind::Trident,
+            ProjectileType::WindCharge => ProjectileKind::WindCharge,
+        })
+    }
+
+    /// Launches a firework rocket from the player's eyes in their line of sight.
+    /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned item-stack handle"
+    )]
+    #[must_use]
+    pub fn launch_firework(&self, rocket: ItemStack) -> Option<Entity> {
+        let rocket = rocket.blocking_lock().clone();
+        self.0.launch_firework(&rocket)
     }
 
     /// Returns the progress of the specified advancement for this player, if the advancement exists.
