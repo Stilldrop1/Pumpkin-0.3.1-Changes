@@ -155,6 +155,14 @@ pub struct SysInfo {
     pub pumpkin_version: String,
 }
 
+/// A command of the server with its other names.
+#[api(since = "0.2.1")]
+pub struct CommandInfo {
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub description: String,
+}
+
 /// Snapshot of server tick timing and tick-rate state.
 #[api]
 pub struct ServerTickInfo {
@@ -726,6 +734,28 @@ impl Server {
         };
         let dispatcher = self.0.command_dispatcher.load();
         dispatcher.handle_command(&native_sender.into_source(&self.0), command);
+    }
+
+    /// Lists the commands of the server, or only those a player may use.
+    #[api(since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the WIT signature takes ownership"
+    )]
+    #[must_use]
+    pub fn get_commands(&self, for_player: Option<Player>) -> Vec<CommandInfo> {
+        let source =
+            for_player.map(|player| CoreCommandSender::Player(player).into_source(&self.0));
+        let dispatcher = self.0.command_dispatcher.load();
+        let commands = dispatcher.list_commands(source.as_ref());
+        commands
+            .into_iter()
+            .map(|command| CommandInfo {
+                name: command.name,
+                aliases: command.aliases,
+                description: command.description,
+            })
+            .collect()
     }
 
     /// Creates or loads a world by its name and dimension.
