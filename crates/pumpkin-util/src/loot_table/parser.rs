@@ -101,6 +101,15 @@ fn all(conditions: Vec<Condition>) -> Condition {
     }
 }
 
+fn entity_target(value: &Value) -> Option<LootEntityTarget> {
+    match value.get("entity")?.as_str()? {
+        "this" => Some(LootEntityTarget::This),
+        "attacker" | "killer" => Some(LootEntityTarget::Attacker),
+        "direct_attacker" | "direct_killer" => Some(LootEntityTarget::DirectAttacker),
+        _ => None,
+    }
+}
+
 fn number(value: &Value) -> Option<i32> {
     value.as_f64().map(|number| number as i32)
 }
@@ -318,9 +327,11 @@ impl<'a, R: Fn(&str) -> Option<Value>> Parser<'a, R> {
                         per_level_above_first,
                     }
                 }
-                // Other number providers can't be rolled here, so the condition is rejected.
-                Some(chance) => Condition::RandomChance {
-                    chance: scalar(chance)? as f32,
+                Some(chance) => match provider(chance)? {
+                    LootNumberProvider::Constant(chance) => Condition::RandomChance {
+                        chance: chance as f32,
+                    },
+                    chance => Condition::RolledChance(chance),
                 },
                 None => return None,
             },
@@ -402,6 +413,19 @@ impl<'a, R: Fn(&str) -> Option<Value>> Parser<'a, R> {
                     .cloned()
                     .unwrap_or_else(|| serde_json::json!({})),
             ),
+            "entity_scores" => Condition::EntityScores {
+                target: entity_target(value)?,
+                scores: value
+                    .get("scores")?
+                    .as_object()?
+                    .iter()
+                    .map(|(objective, range)| (objective.clone(), range.clone()))
+                    .collect(),
+            },
+            "environment_attribute_check" => Condition::EnvironmentAttributeCheck {
+                attribute: value.get("attribute")?.as_str()?.to_owned(),
+                value: value.get("value")?.clone(),
+            },
             "enchantment_active_check" => Condition::EnchantmentActiveCheck {
                 active: value.get("active").and_then(Value::as_bool)?,
             },
@@ -445,12 +469,7 @@ impl<'a, R: Fn(&str) -> Option<Value>> Parser<'a, R> {
     }
 
     fn entity_properties(value: &Value) -> Option<Condition> {
-        let target = match value.get("entity").and_then(Value::as_str) {
-            Some("this") => LootEntityTarget::This,
-            Some("attacker" | "killer") => LootEntityTarget::Attacker,
-            Some("direct_attacker" | "direct_killer") => LootEntityTarget::DirectAttacker,
-            _ => return None,
-        };
+        let target = entity_target(value)?;
         let mut predicate = value.get("predicate")?.as_object()?.clone();
         let mut conditions = Vec::new();
         if target == LootEntityTarget::This {

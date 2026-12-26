@@ -1188,3 +1188,59 @@ fn loot_modifiers_apply_potion_damage_name_bottle_instrument_and_enchantments() 
             .any(|(k, v)| k.as_ref() == "honey_level" && v.as_ref() == "0")
     );
 }
+
+#[tokio::test]
+async fn conditions_read_scores_attributes_and_rolled_chances() {
+    use serde_json::json;
+
+    let world = TestWorld::new();
+    let sheep = SheepEntity::new(Entity::new(
+        world.clone(),
+        Vector3::new(0.5, 64.0, 0.5),
+        &EntityType::SHEEP,
+    ));
+    let name = sheep.get_scoreboard_name();
+    assert!(world.scoreboard.lock().unwrap().create_score(&name, "luck"));
+    let params = LootContextParameters {
+        world: Some(&world),
+        this_entity: Some(sheep.as_ref()),
+        position: Some(Vector3::new(0.5, 64.0, 0.5)),
+        ..Default::default()
+    };
+    for (condition, expected) in [
+        (
+            json!({"type": "entity_scores", "entity": "this", "scores": {"luck": 0}}),
+            true,
+        ),
+        (
+            json!({"type": "entity_scores", "entity": "this", "scores": {"luck": {"min": 1}}}),
+            false,
+        ),
+        (
+            json!({"type": "entity_scores", "entity": "this", "scores": {"other": {}}}),
+            false,
+        ),
+        (
+            json!({"type": "environment_attribute_check", "attribute": "minecraft:gameplay/water_evaporates", "value": false}),
+            true,
+        ),
+        (
+            json!({"type": "environment_attribute_check", "attribute": "minecraft:gameplay/water_evaporates", "value": true}),
+            false,
+        ),
+        (
+            json!({"type": "random_chance", "chance": {"type": "uniform", "min": 1, "max": 2}}),
+            true,
+        ),
+        (
+            json!({"type": "random_chance", "chance": {"type": "uniform", "min": -1, "max": 0}}),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            evaluate_predicate_value(&condition, &params),
+            expected,
+            "{condition}"
+        );
+    }
+}
