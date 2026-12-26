@@ -174,6 +174,13 @@ impl CommandNode {
         Ok(())
     }
 
+    /// Only lets senders with a permission use this node and the nodes below it.
+    /// Others don't see it. Takes the full name, such as `my-plugin:warp`.
+    #[api(since = "0.2.1")]
+    pub fn require_permission(&mut self, permission: String) {
+        self.0 = self.take().requires(permission);
+    }
+
     pub const fn require_with_handler_id(&mut self, handler_id: u32) -> HostResult<()> {
         let _ = handler_id;
         Err("require_with_handler_id not implemented")
@@ -197,6 +204,14 @@ impl Node {
         match self {
             Self::Literal(b) => Self::Literal(b.then(child.into_detached_node())),
             Self::Argument(b) => Self::Argument(b.then(child.into_detached_node())),
+        }
+    }
+
+    #[must_use]
+    fn requires(self, permission: String) -> Self {
+        match self {
+            Self::Literal(b) => Self::Literal(b.requires(permission)),
+            Self::Argument(b) => Self::Argument(b.requires(permission)),
         }
     }
 
