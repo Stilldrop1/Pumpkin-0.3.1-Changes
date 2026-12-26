@@ -5914,7 +5914,7 @@ impl Player {
 
                 // Fired before anything moves, so a cancel leaves the player where they are.
                 let Some((position, yaw, pitch)) =
-                    self.fire_teleport_event(position, yaw, pitch, cause)
+                    self.fire_teleport_event(&new_world, position, yaw, pitch, cause)
                 else {
                     return false;
                 };
@@ -6240,6 +6240,7 @@ impl Player {
     /// when a plugin cancelled the teleport.
     fn fire_teleport_event(
         &self,
+        to_world: &Arc<World>,
         position: Vector3<f64>,
         yaw: Option<f32>,
         pitch: Option<f32>,
@@ -6257,6 +6258,8 @@ impl Player {
                 yaw,
                 pitch,
                 cause,
+                from_world: world.clone(),
+                to_world: to_world.clone(),
                 cancelled: false,
             };
             event = server.plugin_manager.fire_blocking(&server, event);
@@ -6290,7 +6293,8 @@ impl Player {
         pitch: Option<f32>,
         cause: TeleportCause,
     ) -> bool {
-        let Some((position, yaw, pitch)) = self.fire_teleport_event(position, yaw, pitch, cause)
+        let Some((position, yaw, pitch)) =
+            self.fire_teleport_event(&self.world(), position, yaw, pitch, cause)
         else {
             return false;
         };
@@ -9652,7 +9656,8 @@ impl EntityBase for Player {
     ) -> Option<Vector3<f64>> {
         if Arc::ptr_eq(&world, &self.world()) {
             // Same world
-            let (position, yaw, pitch) = self.fire_teleport_event(position, yaw, pitch, cause)?;
+            let (position, yaw, pitch) =
+                self.fire_teleport_event(&world, position, yaw, pitch, cause)?;
             // Vanilla `ServerPlayer.teleportTo`.
             if self.is_sleeping() {
                 self.stop_sleep_in_bed(true, true);
