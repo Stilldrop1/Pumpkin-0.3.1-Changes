@@ -200,6 +200,10 @@ impl EnchantmentHelper {
         let world = projectile_entity.world.load_full();
         Self::run_iteration_on_item(weapon, |enchantment, level| {
             for conditional_effect in enchantment.effects.projectile_spawned {
+                let params = Self::user_context(&world, projectile_entity);
+                if !Self::requirements_match(conditional_effect.requirements, &params, level) {
+                    continue;
+                }
                 conditional_effect.effect.apply(
                     &world,
                     level,
@@ -1162,6 +1166,11 @@ impl EnchantmentHelper {
                 .clamp(bz + CLAMP_EPSILON, bz + 1.0 - CLAMP_EPSILON),
         );
         let clamped_block_pos = BlockPos::floored_v(compensated_pos);
+        let params = LootContextParameters {
+            position: Some(compensated_pos),
+            block_state: Some(world.get_block_state(&clamped_block_pos)),
+            ..Self::user_context(world, projectile_entity)
+        };
 
         Self::run_iteration_on_item(weapon, |enchantment, level| {
             for conditional_effect in enchantment.effects.hit_block {
@@ -1183,7 +1192,8 @@ impl EnchantmentHelper {
                             compensated_pos,
                         );
                     }
-                } else {
+                } else if Self::requirements_match(conditional_effect.requirements, &params, level)
+                {
                     conditional_effect.effect.apply(
                         world,
                         level,
@@ -1279,5 +1289,64 @@ mod tests {
         let other = ItemStack::new(1, &Item::TIPPED_ARROW);
         assert_eq!(EnchantmentHelper::process_ammo_use(&bow, &arrow, 1), 2);
         assert_eq!(EnchantmentHelper::process_ammo_use(&bow, &other, 1), 1);
+    }
+
+    #[test]
+    fn a_hit_block_changes_only_when_the_requirements_are_met() {
+        use pumpkin_data::Block;
+        use pumpkin_world::chunk::ChunkData;
+        use pumpkin_world::world::BlockFlags;
+
+        let world = TestWorld::new();
+        let (lamp, beside) = (BlockPos::new(2, 64, 2), BlockPos::new(3, 64, 2));
+        world
+            .level
+            .loaded_chunks
+            .insert(lamp.chunk_position(), ChunkData::empty_sync(0, 0));
+        let condition = r#"{"condition": "minecraft:block_state_property",
+            "block": "minecraft:redstone_lamp"}"#;
+        let condition = parse_condition(&serde_json::from_str(condition).unwrap()).unwrap();
+        let requirements = Some(LootCondition::Loaded(Box::leak(Box::new(condition))));
+        let own = [
+            EnchantmentEntityEffect::SetBlockProperties {
+                properties: &[("lit", "true"), ("unknown", "1")],
+                offset_x: 0,
+                offset_y: 0,
+                offset_z: 0,
+                trigger_game_event: None,
+            },
+            EnchantmentEntityEffect::ReplaceBlock {
+                offset_x: 1,
+                offset_y: 0,
+                offset_z: 0,
+                predicate: None,
+                block_state: Block::STONE.default_state,
+                trigger_game_event: None,
+            },
+        ];
+        let own = own.map(|effect| ConditionalEffect {
+            effect,
+            requirements,
+        });
+        let effects = EnchantmentEffects {
+            hit_block: Box::leak(Box::new(own)),
+            ..Enchantment::SHARPNESS.effects.clone()
+        };
+        let mut bow = ItemStack::new(1, &Item::BOW);
+        bow.enchant(super::tests::own(202, effects), 1);
+        let at = lamp.to_centered_f64();
+        let arrow = Entity::new(world.clone(), at, &EntityType::ARROW);
+        let hit = |block: &Block| {
+            world.set_block_state(&lamp, block.default_state.id, BlockFlags::FORCE_STATE);
+            EnchantmentHelper::on_hit_block(&world, &arrow, None, &lamp, at, &bow);
+        };
+
+        hit(&Block::DIRT);
+        assert_eq!(world.get_block(&beside), &Block::AIR);
+        hit(&Block::REDSTONE_LAMP);
+        assert_eq!(world.get_block(&beside), &Block::STONE);
+        let state = world.get_block_state_id(&lamp);
+        let mut lit = Block::REDSTONE_LAMP.property_values(state);
+        assert!(lit.any(|property| property.value_str() == "true"));
     }
 }

@@ -344,6 +344,39 @@ fn strings(names: Vec<String>) -> &'static [&'static str] {
 }
 
 #[derive(Deserialize)]
+struct BlockForm {
+    #[serde(default)]
+    offset: [i32; 3],
+    predicate: Option<PredicateForm>,
+    block_state: StateForm,
+    trigger_game_event: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PropertiesForm {
+    properties: HashMap<String, String>,
+    #[serde(default)]
+    offset: [i32; 3],
+    trigger_game_event: Option<String>,
+}
+
+impl PropertiesForm {
+    fn read(self) -> Read<EnchantmentEntityEffect> {
+        let [offset_x, offset_y, offset_z] = self.offset;
+        let properties = self.properties.into_iter();
+        let properties = properties.map(|(key, value)| (keep_text(key), keep_text(value)));
+        let properties: Vec<(&str, &str)> = properties.collect();
+        Ok(EnchantmentEntityEffect::SetBlockProperties {
+            properties: Box::leak(properties.into_boxed_slice()),
+            offset_x,
+            offset_y,
+            offset_z,
+            trigger_game_event: event(self.trigger_game_event.as_ref())?,
+        })
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum EffectForm {
     AllOf {
@@ -396,9 +429,11 @@ enum EffectForm {
         block_state: StateForm,
         trigger_game_event: Option<String>,
     },
+    ReplaceBlock(BlockForm),
     RunFunction {
         function: String,
     },
+    SetBlockProperties(PropertiesForm),
     SpawnParticles(Box<ParticlesForm>),
     SummonEntity {
         entity: Names,
@@ -682,6 +717,19 @@ impl Reader<'_> {
         }))
     }
 
+    fn replace_block(&self, form: BlockForm) -> Read<EnchantmentEntityEffect> {
+        let [offset_x, offset_y, offset_z] = form.offset;
+        let predicate = form.predicate.map(|form| self.predicate(form));
+        Ok(EnchantmentEntityEffect::ReplaceBlock {
+            offset_x,
+            offset_y,
+            offset_z,
+            predicate: predicate.transpose()?,
+            block_state: form.block_state.read()?,
+            trigger_game_event: event(form.trigger_game_event.as_ref())?,
+        })
+    }
+
     fn effect(&self, form: EffectForm) -> Read<EnchantmentEntityEffect> {
         Ok(match form {
             EffectForm::AllOf { effects } => {
@@ -766,6 +814,8 @@ impl Reader<'_> {
                 block_state: block_state.read()?,
                 trigger_game_event: event(trigger_game_event.as_ref())?,
             },
+            EffectForm::ReplaceBlock(form) => self.replace_block(form)?,
+            EffectForm::SetBlockProperties(form) => form.read()?,
             EffectForm::RunFunction { function } => EnchantmentEntityEffect::RunFunction {
                 function: keep_text(function),
             },

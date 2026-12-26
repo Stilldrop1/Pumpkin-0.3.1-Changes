@@ -644,6 +644,8 @@ pub enum EnchantmentEntityEffect {
         offset_x: i32,
         offset_y: i32,
         offset_z: i32,
+        predicate: Option<ReplaceDiskPredicate>,
+        block_state: &'static crate::block_state::BlockState,
         trigger_game_event: Option<crate::game_event::GameEvent>,
     },
     SetBlockProperties {

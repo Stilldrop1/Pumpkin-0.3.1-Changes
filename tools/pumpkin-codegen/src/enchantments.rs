@@ -467,11 +467,20 @@ pub(crate) fn parse_entity_effect(val: &serde_json::Value) -> TokenStream {
                     }
                     None => quote! { None },
                 };
+                let block_state = obj.get("block_state").map_or_else(
+                    || panic!("replace_block without block_state"),
+                    parse_block_state,
+                );
+                let predicate = obj
+                    .get("predicate")
+                    .map_or_else(|| quote! { None }, parse_replace_disk_predicate);
                 quote! {
                     EnchantmentEntityEffect::ReplaceBlock {
                         offset_x: #offset_x,
                         offset_y: #offset_y,
                         offset_z: #offset_z,
+                        predicate: #predicate,
+                        block_state: #block_state,
                         trigger_game_event: #event_token,
                     }
                 }
@@ -1535,6 +1544,8 @@ pub fn build() -> TokenStream {
                 offset_x: i32,
                 offset_y: i32,
                 offset_z: i32,
+                predicate: Option<ReplaceDiskPredicate>,
+                block_state: &'static crate::block_state::BlockState,
                 trigger_game_event: Option<crate::game_event::GameEvent>,
             },
             SetBlockProperties {
