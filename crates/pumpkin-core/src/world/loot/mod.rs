@@ -14,14 +14,22 @@ pub use pumpkin_util::loot_table::{
 };
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
+mod components;
+mod copied_functions;
+mod functions;
 mod generation;
+mod modifiers;
+mod numbers;
 mod predicates;
+mod rolled_functions;
 
 #[derive(Default, Clone)]
 pub struct LootContextParameters<'a> {
     pub world: Option<&'a World>,
     pub explosion_radius: Option<f32>,
     pub block_state: Option<&'static BlockState>,
+    /// The entity of the broken block, still readable once the block is gone.
+    pub block_entity: Option<std::sync::Arc<dyn crate::block::entities::BlockEntity>>,
     pub killed_by_player: Option<bool>,
     pub luck: f32,
     pub this_entity: Option<&'a dyn EntityBase>,
@@ -175,6 +183,10 @@ fn check_dynamic_condition(
             .explosion_radius
             .is_none_or(|radius| radius <= 1.0 || rng.next_f32() <= 1.0 / radius),
         DynamicLootCondition::RandomChance { chance } => rng.next_f32() < *chance,
+        DynamicLootCondition::RandomChanceOf(chance) => {
+            let chance = numbers::Roll::new(params, rng).provider_float(chance);
+            rng.next_f32() < chance
+        }
         DynamicLootCondition::RandomChanceWithEnchantmentLevel {
             base,
             per_level_above_first,
@@ -233,7 +245,7 @@ fn check_dynamic_condition(
             predicates::matches_time(value, *period, params)
         }
         DynamicLootCondition::ValueCheck { value, range } => {
-            predicates::matches_value(*value, range, params, rng)
+            predicates::matches_value(value, range, params, rng)
         }
         DynamicLootCondition::Reference(name) => evaluate_predicate(name, params),
     }
@@ -280,6 +292,10 @@ fn check_condition(
             .explosion_radius
             .is_none_or(|radius| radius <= 1.0 || rng.next_f32() <= 1.0 / radius),
         LootCondition::RandomChance { chance } => rng.next_f32() < chance,
+        LootCondition::RandomChanceOf(chance) => {
+            let chance = numbers::Roll::new(params, rng).provider_float(chance);
+            rng.next_f32() < chance
+        }
         LootCondition::RandomChanceWithEnchantmentLevel {
             base,
             per_level_above_first,
@@ -786,5 +802,9 @@ pub(crate) fn add_stew_effect(
     }
 }
 
+#[cfg(test)]
+mod function_tests;
+#[cfg(test)]
+mod number_tests;
 #[cfg(test)]
 mod tests;
