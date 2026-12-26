@@ -1555,8 +1555,10 @@ impl WorldHandle {
         create_fire: bool,
         interaction: ExplosionInteraction,
     ) {
-        let _ = create_fire;
-        self.0.explode(pos.into(), power, interaction.into());
+        let interaction = self.0.get_block_interaction(interaction.into());
+        let explosion = pumpkin_core::world::Explosion::new(power, pos.into(), interaction)
+            .with_fire(create_fire);
+        self.0.run_explosion(&explosion);
     }
 
     /// Returns the sea level of this world.

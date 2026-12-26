@@ -16,6 +16,7 @@ use crate::{
         projectile::{HurtingProjectile, ProjectileHit, ThrownItemEntity},
     },
     server::Server,
+    world::{Explosion, ExplosionInteraction},
 };
 
 pub const DEFAULT_EXPLOSION_POWER: f32 = 1.0;
@@ -27,13 +28,16 @@ pub struct FireballEntity {
 }
 
 impl FireballEntity {
-    fn explode(&self) {
-        self.get_entity().world.load().explode_from(
-            self,
-            self.get_entity().pos.load(),
+    pub(crate) fn explode(&self) {
+        let world = self.get_entity().world.load();
+        let explosion = Explosion::new(
             self.get_explosion_power(),
-            crate::world::ExplosionInteraction::Mob,
-        );
+            self.get_entity().pos.load(),
+            world.get_block_interaction(ExplosionInteraction::Mob),
+        )
+        .with_source(self)
+        .with_fire(world.level_info.load().game_rules.mob_griefing);
+        world.run_explosion(&explosion);
     }
 
     #[must_use]
