@@ -1851,8 +1851,14 @@ impl DataComponentCodec<Self> for CanBreakImpl {
 
 impl DataComponentCodec<Self> for AttributeModifiersImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.attribute_modifiers.len() as i32))?;
-        for modifier in self.attribute_modifiers.iter() {
+        // A client without mods can't read an attribute it doesn't know.
+        let known = || {
+            self.attribute_modifiers
+                .iter()
+                .filter(|modifier| pumpkin_data::mod_attributes::is_vanilla(modifier.r#type))
+        };
+        seq.write_var_int(&VarInt::from(known().count() as i32))?;
+        for modifier in known() {
             seq.write_var_int(&VarInt::from(modifier.r#type.id as i32))?;
             seq.write_string(&modifier.id)?;
             seq.write_f64(modifier.amount)?;
