@@ -1,4 +1,5 @@
 //! How the game talks to mods. The code that runs them is in `pumpkin-mod-loader`.
+pub mod commands;
 pub mod fields;
 mod names;
 pub mod operations;
@@ -51,6 +52,12 @@ pub trait Mods: Send + Sync {
     /// Runs what mods planned for this tick. `time` is the age of the world in ticks.
     fn tick(&self, time: i64);
 
+    /// The commands of the mods.
+    fn commands(&self) -> Vec<commands::ModCommand>;
+
+    /// Runs the command `name`. Nothing comes back if its mod failed.
+    fn run_command(&self, name: &str, data: &[u8]) -> Option<Vec<u8>>;
+
     /// Whether a mod listens to `event`. Ask this before collecting the data of an event.
     fn listens(&self, event: &str) -> bool;
 
@@ -84,6 +91,12 @@ mod tests {
         }
         fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
         fn tick(&self, _time: i64) {}
+        fn commands(&self) -> Vec<super::commands::ModCommand> {
+            Vec::new()
+        }
+        fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
         fn listens(&self, event: &str) -> bool {
             event == "pumpkin:block_break"
         }

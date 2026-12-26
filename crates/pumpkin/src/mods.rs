@@ -2,13 +2,16 @@
 use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
+use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
 use pumpkin_core::server::Server;
+use pumpkin_mod_loader::declarations::{ArgumentKind, Command, CommandPart, Declaration};
 use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
+use pumpkin_util::PermissionLvl;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
@@ -143,6 +146,38 @@ fn read_key(digits: &str) -> Option<[u8; 32]> {
     Some(key)
 }
 
+fn read_command(command: &Command) -> ModCommand {
+    let part = |part: &CommandPart| match part {
+        CommandPart::Fixed(word) => Part::Fixed(word.clone()),
+        CommandPart::Argument { name, kind } => Part::Argument {
+            name: name.clone(),
+            kind: match *kind {
+                ArgumentKind::Word => Kind::Word,
+                ArgumentKind::Text => Kind::Text,
+                ArgumentKind::Flag => Kind::Flag,
+                ArgumentKind::Integer { min, max } => Kind::Integer { min, max },
+                ArgumentKind::Number { min, max } => Kind::Number { min, max },
+                ArgumentKind::Block => Kind::Block,
+                ArgumentKind::Entities => Kind::Entities,
+                ArgumentKind::Players => Kind::Players,
+            },
+        },
+    };
+    let forms = command.forms.iter();
+    ModCommand {
+        name: command.name.clone(),
+        description: command.description.clone(),
+        level: match command.level {
+            0 => PermissionLvl::Zero,
+            1 => PermissionLvl::One,
+            2 => PermissionLvl::Two,
+            3 => PermissionLvl::Three,
+            _ => PermissionLvl::Four,
+        },
+        forms: forms.map(|form| form.iter().map(part).collect()).collect(),
+    }
+}
+
 fn report(failed: &[RunError]) {
     for error in failed {
         error!("{error}. It does not run until the server starts again.");
@@ -172,6 +207,21 @@ impl Mods for LoadedMods {
             );
         }
         self.game.tasks.save();
+    }
+
+    fn commands(&self) -> Vec<ModCommand> {
+        let content = self.host.content().iter();
+        let commands = content.filter_map(|declaration| match declaration {
+            Declaration::Command(command) => Some(read_command(command)),
+            _ => None,
+        });
+        commands.collect()
+    }
+
+    fn run_command(&self, name: &str, data: &[u8]) -> Option<Vec<u8>> {
+        let (reply, failed) = self.host.run_command(name, data, &self.operations);
+        report(&failed);
+        reply
     }
 
     fn listens(&self, event: &str) -> bool {

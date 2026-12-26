@@ -4,6 +4,7 @@ mod reader;
 use crate::package::valid_id;
 use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Runtime, Status};
 use crate::server_plan::PlannedMod;
+use CommandPart::{Argument, Fixed};
 use reader::Reader;
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
@@ -22,6 +23,7 @@ pub(crate) const FUNCTION: u32 = FIRST_OPERATION + 35;
 pub(crate) const SETTING: u32 = FIRST_OPERATION + 36;
 pub(crate) const LIST: u32 = FIRST_OPERATION + 37;
 pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
+pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -40,6 +42,8 @@ const MAX_DECLARATIONS: usize = 4096;
 const MAX_POTION_EFFECTS: usize = 16;
 const MAX_LISTENER_LINKS: usize = 64;
 const MAX_CHOICES: usize = 256;
+const MAX_COMMAND_FORMS: usize = 64;
+const MAX_COMMAND_PARTS: usize = 16;
 
 /// Something that a mod adds. The names are `mod:path`.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +85,110 @@ pub enum Declaration {
         list: String,
         data: Vec<u8>,
     },
+    Command(Command),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub description: String,
+    /// The operator level that is needed, from 0 for everyone to 4.
+    pub level: u8,
+    /// The ways to write what comes after the name.
+    pub forms: Vec<Vec<CommandPart>>,
+}
+
+/// A word that is always the same, or something to fill in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommandPart {
+    Fixed(String),
+    Argument { name: String, kind: ArgumentKind },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArgumentKind {
+    Word,
+    /// Everything up to the end.
+    Text,
+    Flag,
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    Number {
+        min: f64,
+        max: f64,
+    },
+    Block,
+    Entities,
+    Players,
+}
+
+impl CommandPart {
+    fn read(data: &mut Reader<'_>) -> Result<Self, Status> {
+        let kind = data.byte()?;
+        let name = data.text()?;
+        let kind = match kind {
+            0 => return Ok(Self::Fixed(name)),
+            1 => ArgumentKind::Word,
+            2 => ArgumentKind::Text,
+            3 => ArgumentKind::Flag,
+            4 => ArgumentKind::Integer {
+                min: data.i64()?,
+                max: data.i64()?,
+            },
+            5 => ArgumentKind::Number {
+                min: data.f64()?,
+                max: data.f64()?,
+            },
+            6 => ArgumentKind::Block,
+            7 => ArgumentKind::Entities,
+            8 => ArgumentKind::Players,
+            _ => return Err(Status::Malformed),
+        };
+        Ok(Self::Argument { name, kind })
+    }
+}
+
+impl Command {
+    fn problem(&self) -> Option<&'static str> {
+        if self.level > 4 {
+            return Some("there is no such operator level");
+        }
+        for form in &self.forms {
+            let mut names = BTreeSet::new();
+            for (index, part) in form.iter().enumerate() {
+                let (Fixed(name) | Argument { name, .. }) = part;
+                if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
+                    return Some("a part of it has no good name");
+                }
+                let Argument { name, kind } = part else {
+                    continue;
+                };
+                if !names.insert(name) {
+                    return Some("two arguments have the same name");
+                }
+                match kind {
+                    ArgumentKind::Text if index + 1 < form.len() => {
+                        return Some("something comes after the text");
+                    }
+                    ArgumentKind::Integer { min, max } if min > max => {
+                        return Some("the smallest number is larger than the largest");
+                    }
+                    ArgumentKind::Number { min, max } if min > max => {
+                        return Some("the smallest number is larger than the largest");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // The same words can not mean two things.
+        let twice = |form| self.forms.iter().filter(|other| *other == form).count() > 1;
+        if self.forms.is_empty() || self.forms.iter().any(twice) {
+            return Some("it has no form, or one twice");
+        }
+        None
+    }
 }
 
 /// What a setting can be, and what it is if the file does not say.
@@ -198,6 +306,14 @@ impl Declaration {
                 list: data.text()?,
                 data: data.rest(),
             },
+            COMMAND => Self::Command(Command {
+                name,
+                description: data.text()?,
+                level: data.byte()?,
+                forms: data.list(MAX_COMMAND_FORMS, |data| {
+                    data.list(MAX_COMMAND_PARTS, CommandPart::read)
+                })?,
+            }),
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -214,7 +330,8 @@ impl Declaration {
             | Self::Function { name }
             | Self::Setting { name, .. }
             | Self::List { name }
-            | Self::ListEntry { name, .. } => name,
+            | Self::ListEntry { name, .. }
+            | Self::Command(Command { name, .. }) => name,
         }
     }
 
@@ -228,6 +345,7 @@ impl Declaration {
             Self::Setting { .. } => "setting",
             Self::List { .. } => "list",
             Self::ListEntry { .. } => "list entry",
+            Self::Command(_) => "command",
         }
     }
 
@@ -239,6 +357,7 @@ impl Declaration {
             | Self::Function { .. }
             | Self::List { .. }
             | Self::ListEntry { .. } => None,
+            Self::Command(command) => command.problem(),
             Self::Setting { kind, .. } => match kind {
                 SettingKind::Number { default, min, max } if min > default || default > max => {
                     Some("the default is not between the smallest and largest value")
@@ -472,5 +591,35 @@ mod tests {
         assert!(longer.ends_with("malformed data"), "{longer}");
         let unknown = declared("kit", &[(1024 + 63, text("kit:a"))]).unwrap_err();
         assert!(unknown.ends_with("not supported"), "{unknown}");
+    }
+
+    #[test]
+    fn a_command_has_clear_forms() {
+        use super::{ArgumentKind, Command, CommandPart};
+        let argument = |name: &str, kind| CommandPart::Argument {
+            name: name.into(),
+            kind,
+        };
+        let problem = |forms: Vec<Vec<CommandPart>>| {
+            let command = Command {
+                name: "kit:give".into(),
+                description: String::new(),
+                level: 2,
+                forms,
+            };
+            command.problem()
+        };
+        let count = argument("count", ArgumentKind::Integer { min: 1, max: 9 });
+        let text = argument("why", ArgumentKind::Text);
+        assert_eq!(
+            problem(vec![vec![], vec![count.clone(), text.clone()]]),
+            None
+        );
+        assert!(problem(Vec::new()).is_some());
+        assert!(problem(vec![vec![count.clone()], vec![count.clone()]]).is_some());
+        assert!(problem(vec![vec![count.clone(), count.clone()]]).is_some());
+        assert!(problem(vec![vec![text, count]]).is_some());
+        let wrong = argument("count", ArgumentKind::Integer { min: 9, max: 1 });
+        assert!(problem(vec![vec![wrong]]).is_some());
     }
 }
