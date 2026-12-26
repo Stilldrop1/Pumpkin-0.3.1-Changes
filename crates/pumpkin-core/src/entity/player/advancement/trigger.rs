@@ -54,7 +54,10 @@ pub enum AdvancementTrigger {
         damage: f64,
         direct_entity_type: Option<String>,
     },
-    Bullseye,
+    TargetHit {
+        signal_strength: u8,
+        horizontal_distance: f64,
+    },
     CuredZombieVillager,
     TradedWithVillager,
     AllayDropItemOnBlock {
@@ -584,9 +587,14 @@ impl Player {
                 });
             }
 
-            AdvancementTrigger::Bullseye => {
+            AdvancementTrigger::TargetHit {
+                signal_strength,
+                horizontal_distance,
+            } => {
                 self.trigger_criterion_event("minecraft:target_hit", |cond| match cond {
-                    CriterionConditions::TargetHit(pred) => pred.matches(15, Some(30.0)),
+                    CriterionConditions::TargetHit(pred) => {
+                        pred.matches(i32::from(signal_strength), Some(horizontal_distance))
+                    }
                     CriterionConditions::Custom { .. } => true,
                     _ => false,
                 });

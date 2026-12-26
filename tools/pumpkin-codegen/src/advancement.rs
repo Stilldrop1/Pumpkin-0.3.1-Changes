@@ -1570,7 +1570,8 @@ fn generate_condition_tokens(trigger: &str, val: &serde_json::Value) -> TokenStr
                 .map(|v| v as i32);
             let dist = val
                 .get("projectile")
-                .and_then(|p| p.get("distance"))
+                .map(|p| p.get("predicate").unwrap_or(p))
+                .and_then(|p| p.get("minecraft:distance").or_else(|| p.get("distance")))
                 .and_then(|d| d.get("horizontal"))
                 .and_then(|h| h.get("min"))
                 .and_then(|v| v.as_f64());
