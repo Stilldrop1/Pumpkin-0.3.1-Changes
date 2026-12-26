@@ -31,6 +31,7 @@ use tracing::{info, warn};
 
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::registry::RegistryEntryData;
+use pumpkin_data::tag::{RegistryKey, Taggable};
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_nbt::{NbtCompound, nbt_compress::read_gzip_compound_tag};
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
@@ -429,6 +430,10 @@ impl DatapackManager {
             .slot_sources
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
+        // All servers of a process share these, and many tests run in one.
+        if !cfg!(test) {
+            pumpkin_data::pack_tags::replace(tag_loader::changed_tags(&all_tags));
+        }
         *self
             .tags
             .write()
@@ -951,33 +956,38 @@ impl DatapackManager {
         registries
     }
 
+    /// Whether `entry_id` is in the tag as the built-in data and the loaded packs define it.
     #[must_use]
-    pub fn is_in_tag(&self, category: &str, tag_id: &str, entry_id: &str) -> bool {
+    pub fn is_in_tag(&self, registry: RegistryKey, tag_id: &str, entry_id: &str) -> bool {
         let guard = self
             .tags
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let category = category.strip_prefix("minecraft:").unwrap_or(category);
-        if let Some(cat_tags) = guard.get(category) {
-            let tag_id = tag_id.strip_prefix('#').unwrap_or(tag_id);
-            let full_tag = if tag_id.contains(':') {
-                tag_id.to_string()
-            } else {
-                format!("minecraft:{tag_id}")
-            };
-            if let Some(tag_entry) = cat_tags.get(&full_tag).or_else(|| cat_tags.get(tag_id)) {
-                let full_entry = if entry_id.contains(':') {
-                    entry_id.to_string()
-                } else {
-                    format!("minecraft:{entry_id}")
-                };
-                return tag_entry
-                    .values
-                    .iter()
-                    .any(|v| v == &full_entry || v == entry_id);
-            }
+        tag_loader::is_in_tag(
+            guard.get(registry.identifier_string()),
+            registry,
+            tag_id.strip_prefix('#').unwrap_or(tag_id),
+            entry_id,
+        )
+    }
+
+    /// Whether `entry` is in the tag as the built-in data and the loaded packs define it.
+    /// Without pack tags in that registry this only reads the built-in table.
+    #[must_use]
+    pub fn has_tag<T: Taggable>(&self, entry: &T, tag: &str) -> bool {
+        let registry = T::tag_key();
+        let guard = self
+            .tags
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pack_tags = guard
+            .get(registry.identifier_string())
+            .filter(|tags| !tags.is_empty());
+        if pack_tags.is_none() {
+            return entry.is_tagged_with(tag).unwrap_or(false);
         }
-        false
+        let tag = tag.strip_prefix('#').unwrap_or(tag);
+        tag_loader::is_in_tag(pack_tags, registry, tag, entry.registry_key())
     }
 
     #[must_use]

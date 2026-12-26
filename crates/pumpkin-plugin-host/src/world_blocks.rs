@@ -616,8 +616,8 @@ pub fn get_block_tags(block_name: &str) -> Vec<String> {
         return Vec::new();
     };
     let block_id = block.id.as_u16();
-    pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Block)
-        .entries()
+    pumpkin_data::pack_tags::all(pumpkin_data::tag::RegistryKey::Block)
+        .into_iter()
         .filter(|(_, tag)| tag.1.contains(&block_id))
         .map(|(name, _)| (*name).to_string())
         .collect()
@@ -656,8 +656,8 @@ pub fn get_entity_type_tags(entity_type_name: &str) -> Vec<String> {
         return Vec::new();
     };
     let entity_id = entity_type.id;
-    pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::EntityType)
-        .entries()
+    pumpkin_data::pack_tags::all(pumpkin_data::tag::RegistryKey::EntityType)
+        .into_iter()
         .filter(|(_, tag)| tag.1.contains(&entity_id))
         .map(|(tag_name, _)| (*tag_name).to_string())
         .collect()

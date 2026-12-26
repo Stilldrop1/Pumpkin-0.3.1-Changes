@@ -68,7 +68,9 @@ fn enchanted_book_offer_items(
     use rand::{RngExt, seq::IndexedRandom};
     use std::borrow::Cow;
 
-    let enchantment_id = *EnchantmentTag::MINECRAFT_TRADEABLE.1.choose(rng)? as u8;
+    let enchantment_id = *pumpkin_data::pack_tags::current(&EnchantmentTag::MINECRAFT_TRADEABLE)
+        .1
+        .choose(rng)? as u8;
     let enchantment = Enchantment::from_id(enchantment_id)?;
     let level = rng.random_range(1..=enchantment.max_level);
     let mut emeralds = 2 + rng.random_range(0..5 + level * 10) + 3 * level;
