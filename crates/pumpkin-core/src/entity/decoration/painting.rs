@@ -259,7 +259,7 @@ impl PaintingEntity {
             if let Some(name) = entity.custom_name.load().as_ref().clone() {
                 stack.set_data_component(CustomNameImpl { name });
             }
-            world.drop_stack(&entity.block_pos.load(), stack);
+            super::drop_in_front(entity, stack, self.facing(), 0.0);
         }
     }
 }
@@ -529,6 +529,8 @@ mod tests {
                 pos,
                 &EntityType::PAINTING,
             )));
+            let south = i32::from(BlockDirection::South.to_index());
+            painting.entity.data.store(south, Ordering::Relaxed);
             let name = TextComponent::text("Sunset").color_named(NamedColor::Gold);
             painting.set_custom_name(name.clone());
             assert!(world.add_entity_silent(painting.clone()));
@@ -557,6 +559,9 @@ mod tests {
                 .clone();
             assert_eq!(stack.item, &Item::PAINTING);
             assert_eq!(stack.get_custom_name(), Some(&name));
+            let dropped = item.get_entity().pos.load();
+            assert_eq!((dropped.x, dropped.y), (pos.x, pos.y));
+            assert!((dropped.z - pos.z - 0.15).abs() < 1.0e-6);
             world.entities.store(Arc::new(Vec::new()));
         }
         Ok(())
