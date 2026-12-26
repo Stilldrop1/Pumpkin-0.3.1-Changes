@@ -40,6 +40,7 @@ use crate::entity::{
 use crate::plugin::api::events::entity::{
     villager_acquire_trade::VillagerAcquireTradeEvent,
     villager_career_change::VillagerCareerChangeEvent,
+    villager_replenish_trade::VillagerReplenishTradeEvent,
 };
 use crate::world::World;
 use rand::RngExt;
@@ -992,13 +993,37 @@ impl VillagerEntity {
     }
 
     pub fn restock(&self, game_time: i64) {
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerReplenishTradeEvent {
+                entity_id: entity.entity_id,
+                restock_quantity: self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .filter(|offer| offer.needs_restock())
+                    .count() as i32,
+                cancelled: false,
+            });
+        let quantity = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.restock_quantity).unwrap_or(0),
+            None => usize::MAX,
+        };
         self.update_demand();
         {
             let mut offers = self
                 .offers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for offer in offers.iter_mut() {
+            for offer in offers
+                .iter_mut()
+                .filter(|offer| offer.needs_restock())
+                .take(quantity)
+            {
                 offer.reset_uses();
             }
         }
