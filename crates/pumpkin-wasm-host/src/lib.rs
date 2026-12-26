@@ -539,6 +539,58 @@ impl Plugin {
         }
     }
 
+    pub async fn call_handle_ai_goal_can_start(
+        &self,
+        guest: &mut LegacyGuestScope<'_, PluginHostState>,
+        goal_id: u32,
+        server: Resource<pumpkin::plugin::server::Server>,
+        entity: Resource<pumpkin::plugin::world::Entity>,
+    ) -> wasmtime::Result<bool> {
+        match self {
+            Self::Wasm(plugin) => guest
+                .call(
+                    plugin.func_handle_ai_goal_can_start(),
+                    (goal_id, server, entity),
+                )
+                .await
+                .map(|(result,)| result),
+            Self::Native(plugin) => {
+                let plugin = Arc::clone(plugin);
+                guest
+                    .call_native_concurrent(move || {
+                        plugin.call_handle_ai_goal_can_start(goal_id, server, entity)
+                    })
+                    .await
+            }
+        }
+    }
+
+    pub async fn call_handle_ai_goal_should_continue(
+        &self,
+        guest: &mut LegacyGuestScope<'_, PluginHostState>,
+        goal_id: u32,
+        server: Resource<pumpkin::plugin::server::Server>,
+        entity: Resource<pumpkin::plugin::world::Entity>,
+    ) -> wasmtime::Result<bool> {
+        match self {
+            Self::Wasm(plugin) => guest
+                .call(
+                    plugin.func_handle_ai_goal_should_continue(),
+                    (goal_id, server, entity),
+                )
+                .await
+                .map(|(result,)| result),
+            Self::Native(plugin) => {
+                let plugin = Arc::clone(plugin);
+                guest
+                    .call_native_concurrent(move || {
+                        plugin.call_handle_ai_goal_should_continue(goal_id, server, entity)
+                    })
+                    .await
+            }
+        }
+    }
+
     pub async fn call_handle_ai_goal_start(
         &self,
         guest: &mut LegacyGuestScope<'_, PluginHostState>,
