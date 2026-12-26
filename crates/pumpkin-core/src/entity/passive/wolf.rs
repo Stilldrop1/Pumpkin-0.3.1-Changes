@@ -245,7 +245,9 @@ impl WolfEntity {
         };
         if !self.is_in_sitting_pose()
             || armor.get_damage() <= 0
-            || !armor.is_valid_repair_item(stack)
+            || !armor.is_valid_repair_item_by(stack, |tag| {
+                self.get_entity().world.load().has_live_tag(stack.item, tag)
+            })
         {
             return false;
         }
