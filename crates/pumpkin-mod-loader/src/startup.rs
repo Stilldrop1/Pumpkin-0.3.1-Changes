@@ -4,6 +4,7 @@ use crate::host::{ListenError, ModHost};
 use crate::package::{PackageError, verify_zip};
 use crate::runtime::{RunError, RunLimits, Runtime};
 use crate::server_plan::{HostProfile, PackageInput, PlanError, plan_server};
+use crate::settings::Settings;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -29,12 +30,15 @@ pub enum LoadError {
 
 /// Starts the mods in `folder`, which are the files that end with `.zip`.
 ///
-/// The signature of `lamps.zip` is in `lamps.zip.sig`. If one mod can not be loaded, none are, because a world
-/// that is opened without one of its mods can lose what belongs to it.
+/// The signature of `lamps.zip` is in `lamps.zip.sig`. If one mod can not be loaded, none are,
+/// because a world that is opened without one of its mods can lose what belongs to it.
+/// The settings are in the folder `settings` next to the mods. What is wrong in those files is
+/// given to `warn`.
 pub fn load_folder(
     folder: &Path,
     profile: &HostProfile,
     events: &[&str],
+    warn: impl FnMut(String),
 ) -> Result<ModHost, LoadError> {
     let mut paths = Vec::new();
     match fs::read_dir(folder) {
@@ -66,7 +70,14 @@ pub fn load_folder(
     let runtime = Runtime::new(RunLimits::default())?;
     let declared =
         declare_all(&runtime, &plan).map_err(|error| LoadError::Declare(Box::new(error)))?;
-    Ok(ModHost::new(declared, events)?)
+    let all: Vec<_> = declared
+        .iter()
+        .flat_map(|declared| declared.declarations.iter().cloned())
+        .collect();
+    let (settings, problems) = Settings::read(&folder.join("settings"), &all)
+        .map_err(|(path, error)| LoadError::Io(path, error))?;
+    problems.into_iter().for_each(warn);
+    Ok(ModHost::new(declared, events, settings)?)
 }
 
 fn signature(package: &Path) -> Result<Option<[u8; 64]>, LoadError> {
@@ -99,7 +110,7 @@ mod tests {
             abi_versions: BTreeSet::from([Version::new(1, 0, 0)]),
             ..HostProfile::default()
         };
-        let load = || load_folder(folder.path(), &profile, &["pumpkin:start"]);
+        let load = || load_folder(folder.path(), &profile, &["pumpkin:start"], |_| {});
         assert_eq!(load().unwrap().ids().count(), 0);
 
         let listener = [text("lamps:start"), text("pumpkin:start"), vec![0; 13]].concat();
