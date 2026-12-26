@@ -6758,8 +6758,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .invulnerable
-            && !damage_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY)
+            && !self
+                .world()
+                .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability")
         {
             return false;
         }

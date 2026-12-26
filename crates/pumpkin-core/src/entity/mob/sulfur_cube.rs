@@ -1002,20 +1002,37 @@ impl Mob for SulfurCubeEntity {
             let burning_arrow = source
                 .and_then(|source| source.cast_any().downcast_ref::<ArrowEntity>())
                 .is_some_and(ArrowEntity::is_on_fire);
-            if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FIRE)
+            if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_fire")
                 || burning_arrow
             {
                 self.prime_time(false);
-            } else if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+            } else if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_explosion")
+            {
                 self.prime_time(true);
             }
         }
-        if !damage_type
-            .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:sulfur_cube_with_block_immune_to")
         {
             return None;
         }
-        if !damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:no_knockback")
+        {
             self.mob_entity
                 .living_entity
                 .deal_default_knockback(self, position, source, cause, amount);

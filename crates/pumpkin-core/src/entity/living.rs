@@ -646,7 +646,11 @@ impl LivingEntity {
     ) {
         if let Some(attacker) = attacker
             && attacker.get_living_entity().is_some()
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_NO_ANGER)
+            && !self
+                .entity
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:no_anger")
             && (damage_type != DamageType::WIND_CHARGE
                 || !self
                     .entity
@@ -3256,7 +3260,11 @@ impl LivingEntity {
                 .combat_tracker
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            return tracker.get_death_message(dyn_self.get_display_name(), kill_credit_name);
+            return tracker.get_death_message(
+                &living.entity.world.load(),
+                dyn_self.get_display_name(),
+                kill_credit_name,
+            );
         }
 
         if let Some(cause) = cause
@@ -3830,7 +3838,12 @@ impl LivingEntity {
         caller: &dyn EntityBase,
         damage_type: &DamageType,
     ) -> bool {
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY) {
+        if self
+            .entity
+            .world
+            .load()
+            .has_live_tag(damage_type, "minecraft:bypasses_invulnerability")
+        {
             return false;
         }
 
@@ -4063,7 +4076,11 @@ impl LivingEntity {
                 }
             }
 
-            if !damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_PROJECTILE)
+            if !self
+                .entity
+                .world
+                .load()
+                .has_live_tag(damage_type, "minecraft:is_projectile")
                 && let Some(direct_attacker) = source
                 && direct_attacker.get_living_entity().is_some()
             {
@@ -4676,7 +4693,12 @@ impl LivingEntity {
         damage_type: &DamageType,
         source: Option<&dyn EntityBase>,
     ) -> f32 {
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_ARMOR) {
+        if self
+            .entity
+            .world
+            .load()
+            .has_live_tag(damage_type, "minecraft:bypasses_armor")
+        {
             return damage;
         }
 
@@ -4701,12 +4723,21 @@ impl LivingEntity {
         caller: &dyn EntityBase,
         cause: Option<&dyn EntityBase>,
     ) -> f32 {
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_EFFECTS) {
+        if self
+            .entity
+            .world
+            .load()
+            .has_live_tag(damage_type, "minecraft:bypasses_effects")
+        {
             return damage;
         }
 
         // 1. Resistance Effect (evaluated before enchantments)
-        if !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_RESISTANCE)
+        if !self
+            .entity
+            .world
+            .load()
+            .has_live_tag(damage_type, "minecraft:bypasses_resistance")
             && let Some(effect) = self.get_effect(&StatusEffect::RESISTANCE)
         {
             let absorb_value = (i32::from(effect.amplifier) + 1) * 5;
@@ -4737,7 +4768,12 @@ impl LivingEntity {
         }
 
         // 2. Enchantment Protection
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_ENCHANTMENTS) {
+        if self
+            .entity
+            .world
+            .load()
+            .has_live_tag(damage_type, "minecraft:bypasses_enchantments")
+        {
             return damage;
         }
 
@@ -4888,7 +4924,11 @@ impl LivingEntity {
         }
 
         let world = self.entity.world.load();
-        let is_fire_damage = damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE);
+        let is_fire_damage = self
+            .entity
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:is_fire");
 
         // Fire damage can be prevented by either game rules or fire resistance
         if is_fire_damage {
@@ -4901,7 +4941,11 @@ impl LivingEntity {
 
             // Check for fire resistance effect
             if self.has_effect(&StatusEffect::FIRE_RESISTANCE)
-                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_EFFECTS)
+                && !self
+                    .entity
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:bypasses_effects")
             {
                 return false;
             }
@@ -4937,8 +4981,8 @@ impl LivingEntity {
                     attacker_player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerHurtEntity {
                             is_blocked: true,
-                            is_projectile: damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_PROJECTILE),
-                            is_mace_smash: damage_type.has_tag(&tag::DamageType::MINECRAFT_MACE_SMASH),
+                            is_projectile: self.entity.world.load().has_live_tag(&damage_type, "minecraft:is_projectile"),
+                            is_mace_smash: self.entity.world.load().has_live_tag(&damage_type, "minecraft:mace_smash"),
                             damage: f64::from(pre_block_amount),
                             direct_entity_type: source
                                 .map(|s| s.get_entity().entity_type.resource_name.to_string()),
@@ -4949,7 +4993,11 @@ impl LivingEntity {
             }
         }
 
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_DAMAGES_HELMET)
+        if self
+            .entity
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:damages_helmet")
             && !self
                 .entity_equipment
                 .lock()
@@ -4969,7 +5017,11 @@ impl LivingEntity {
         // the part above the last hit lands
         let last_damage = self.last_damage_taken.load();
         let (incoming, took_full_damage) = if self.hurt_cooldown.load(Relaxed) > 10
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_COOLDOWN)
+            && !self
+                .entity
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:bypasses_cooldown")
         {
             if amount <= last_damage {
                 return false;
@@ -5046,7 +5098,12 @@ impl LivingEntity {
             if let Some(mob) = caller.get_mob() {
                 mob.reset_ambient_sound_time();
             }
-            if !damage_type.has_tag(&tag::DamageType::MINECRAFT_NO_HURT_SOUND) {
+            if !self
+                .entity
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:no_hurt_sound")
+            {
                 self.make_voice_sound(caller, self.hurt_sound(caller, damage_type));
             }
             self.play_secondary_hurt_sound(caller, damage_type);
@@ -5054,13 +5111,24 @@ impl LivingEntity {
 
         // Full blocks returned early, so `!blocked || damage > 0` always holds here
         if took_full_damage {
-            if !damage_type.has_tag(&tag::DamageType::MINECRAFT_NO_IMPACT) {
+            if !self
+                .entity
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:no_impact")
+            {
                 self.entity.mark_hurt();
             }
             // Vanilla knocks back lethal hits too -> `pvp.knockback` turns it off for player hits
             let knockback_allowed =
                 config.knockback || cause.or(source).and_then(EntityBase::get_player).is_none();
-            if knockback_allowed && !damage_type.has_tag(&tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
+            if knockback_allowed
+                && !self
+                    .entity
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:no_knockback")
+            {
                 self.deal_default_knockback(caller, position, source, cause, amount);
             }
         }
@@ -5089,8 +5157,16 @@ impl LivingEntity {
             attacker_player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerHurtEntity {
                     is_blocked: was_blocked,
-                    is_projectile: damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_PROJECTILE),
-                    is_mace_smash: damage_type.has_tag(&tag::DamageType::MINECRAFT_MACE_SMASH),
+                    is_projectile: self
+                        .entity
+                        .world
+                        .load()
+                        .has_live_tag(&damage_type, "minecraft:is_projectile"),
+                    is_mace_smash: self
+                        .entity
+                        .world
+                        .load()
+                        .has_live_tag(&damage_type, "minecraft:mace_smash"),
                     damage: f64::from(amount),
                     direct_entity_type: source
                         .map(|s| s.get_entity().entity_type.resource_name.to_string()),
