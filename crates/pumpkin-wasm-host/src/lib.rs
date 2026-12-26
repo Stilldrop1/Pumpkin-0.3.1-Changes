@@ -48,6 +48,7 @@ pub mod entity;
 pub mod events;
 pub mod gametest;
 pub mod generated_packets;
+mod goal_budget;
 pub mod item_stack;
 pub mod living_entity;
 pub use pumpkin_plugin_host::logging;
@@ -533,6 +534,58 @@ impl Plugin {
                 guest
                     .call_native_concurrent(move || {
                         plugin.call_handle_command_suggestion(handler_id, sender, server, &request)
+                    })
+                    .await
+            }
+        }
+    }
+
+    pub async fn call_handle_ai_goal_can_start(
+        &self,
+        guest: &mut LegacyGuestScope<'_, PluginHostState>,
+        goal_id: u32,
+        server: Resource<pumpkin::plugin::server::Server>,
+        entity: Resource<pumpkin::plugin::world::Entity>,
+    ) -> wasmtime::Result<bool> {
+        match self {
+            Self::Wasm(plugin) => guest
+                .call(
+                    plugin.func_handle_ai_goal_can_start(),
+                    (goal_id, server, entity),
+                )
+                .await
+                .map(|(result,)| result),
+            Self::Native(plugin) => {
+                let plugin = Arc::clone(plugin);
+                guest
+                    .call_native_concurrent(move || {
+                        plugin.call_handle_ai_goal_can_start(goal_id, server, entity)
+                    })
+                    .await
+            }
+        }
+    }
+
+    pub async fn call_handle_ai_goal_should_continue(
+        &self,
+        guest: &mut LegacyGuestScope<'_, PluginHostState>,
+        goal_id: u32,
+        server: Resource<pumpkin::plugin::server::Server>,
+        entity: Resource<pumpkin::plugin::world::Entity>,
+    ) -> wasmtime::Result<bool> {
+        match self {
+            Self::Wasm(plugin) => guest
+                .call(
+                    plugin.func_handle_ai_goal_should_continue(),
+                    (goal_id, server, entity),
+                )
+                .await
+                .map(|(result,)| result),
+            Self::Native(plugin) => {
+                let plugin = Arc::clone(plugin);
+                guest
+                    .call_native_concurrent(move || {
+                        plugin.call_handle_ai_goal_should_continue(goal_id, server, entity)
                     })
                     .await
             }
