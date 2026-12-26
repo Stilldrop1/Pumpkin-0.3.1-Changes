@@ -95,6 +95,14 @@ interface event {
         unknown,
     }
 
+    /// What the server decided about a login.
+    enum login-result {
+        allowed,
+        banned,
+        not-whitelisted,
+        server-full,
+    }
+
     /// Why a player is teleported.
     enum teleport-cause {
         ender-pearl,
@@ -2586,6 +2594,9 @@ interface event {
     }
 
     /// An asynchronous event that occurs when a connection attempts to pre-login.
+    ///
+    /// `result` and `kick_message` start with what the server decided. A plugin that sets the
+    /// result to `Allowed` lets the player in anyway. Cancelling always refuses the login.
     record async-player-pre-login-event {
         /// The player username.
         player-name: string,
@@ -2596,6 +2607,11 @@ interface event {
         /// The kick message if the connection is rejected.
         kick-message: text-component,
         cancelled: bool
+    }
+
+    record login-details {
+        /// What the server decided.
+        %result: login-result
     }
 
     /// An event that occurs when a player completes an advancement.
@@ -4073,6 +4089,9 @@ interface event {
 
         get-async-player-pre-login: func() -> result<async-player-pre-login-event>;
         set-async-player-pre-login: func(data: async-player-pre-login-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        login-details: func() -> result<login-details>;
+        set-login-details: func(data: login-details) -> result;
 
         get-player-advancement-done: func() -> result<player-advancement-done-event>;
         set-player-advancement-done: func(data: player-advancement-done-event) -> result;

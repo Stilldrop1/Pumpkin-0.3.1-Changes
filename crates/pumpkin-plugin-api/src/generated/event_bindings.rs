@@ -290,5 +290,6 @@ event_kinds! {
     }
     extensions {
         PlayerTeleportEvent => teleport_details, set_teleport_details, TeleportDetails;
+        AsyncPlayerPreLoginEvent => login_details, set_login_details, LoginDetails;
     }
 }
