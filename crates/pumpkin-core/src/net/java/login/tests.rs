@@ -12,7 +12,15 @@ use rsa::{Pkcs1v15Encrypt, RsaPublicKey, pkcs8::DecodePublicKey};
 use tokio::io::DuplexStream;
 
 use super::*;
-use crate::{data::VanillaData, net::PacketRateLimiter};
+use crate::{
+    data::VanillaData,
+    net::PacketRateLimiter,
+    plugin::{
+        BoxFuture, EventPriority, EventRwHandler,
+        api::events::player::player_pre_login::PlayerPreLoginEvent,
+    },
+    test_support::TestServer,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -210,6 +218,45 @@ async fn current_clients_get_the_key_exchange() -> TestResult {
 
     for world in server.worlds.load().iter() {
         world.level.shutdown().await;
+    }
+    Ok(())
+}
+
+struct Doorman;
+
+impl EventRwHandler<PlayerPreLoginEvent> for Doorman {
+    fn handle<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut PlayerPreLoginEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            event.cancelled = event.player_name == "Banned";
+            event.kick_message = TextComponent::text("Not today");
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_can_refuse_a_login() -> TestResult {
+    let server = TestServer::new();
+    server
+        .plugin_manager
+        .register_blocking(Arc::new(Doorman), EventPriority::Normal, None);
+    for (name, allowed) in [("Banned", false), ("Friend", true)] {
+        let (mut connection, mut client) = login_connection(&server, CURRENT_MC_VERSION);
+        let profile = GameProfile {
+            id: Uuid::from_u128(1),
+            name: name.into(),
+            properties: arc_swap::ArcSwap::default(),
+            profile_actions: None,
+        };
+        let result = connection.finish_login(&server, &profile).await;
+        assert_eq!(matches!(result, Some(PacketHandlerResult::Stop)), !allowed);
+        assert_eq!(connection.login_success_sent, allowed);
+        let packet = receive(&mut client).await?;
+        let kicked = packet.payload.windows(9).any(|bytes| bytes == b"Not today");
+        assert_eq!(kicked, !allowed);
     }
     Ok(())
 }
