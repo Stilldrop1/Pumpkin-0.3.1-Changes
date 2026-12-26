@@ -290,5 +290,8 @@ event_kinds! {
     }
     extensions {
         PlayerTeleportEvent => teleport_details, set_teleport_details, TeleportDetails;
+        PlayerRespawnEvent => respawn_details, set_respawn_details, RespawnDetails;
+        PlayerBucketEmptyEvent => bucket_empty_details, set_bucket_empty_details, BucketEmptyDetails;
+        PlayerBucketFillEvent => bucket_fill_details, set_bucket_fill_details, BucketFillDetails;
     }
 }

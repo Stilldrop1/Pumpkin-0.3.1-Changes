@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pumpkin_macros::{Event, cancellable};
-use pumpkin_util::math::position::BlockPos;
+use pumpkin_util::{Hand, math::position::BlockPos};
 
 use crate::{entity::player::Player, world::World};
 
@@ -19,6 +19,10 @@ pub struct PlayerBucketEmptyEvent {
 
     /// The bucket item used.
     pub bucket: String,
+
+    /// The hand holding the bucket.
+    #[event(extension = "bucket-empty-details")]
+    pub hand: Hand,
 }
 
 impl PlayerBucketEmptyEvent {
@@ -28,12 +32,14 @@ impl PlayerBucketEmptyEvent {
         player: Arc<Player>,
         block_pos: BlockPos,
         bucket: String,
+        hand: Hand,
     ) -> Self {
         Self {
             world,
             player,
             block_pos,
             bucket,
+            hand,
             cancelled: false,
         }
     }
@@ -53,6 +59,10 @@ pub struct PlayerBucketFillEvent {
 
     /// The bucket item used.
     pub bucket: String,
+
+    /// The hand holding the bucket.
+    #[event(extension = "bucket-fill-details")]
+    pub hand: Hand,
 }
 
 impl PlayerBucketFillEvent {
@@ -62,12 +72,14 @@ impl PlayerBucketFillEvent {
         player: Arc<Player>,
         block_pos: BlockPos,
         bucket: String,
+        hand: Hand,
     ) -> Self {
         Self {
             world,
             player,
             block_pos,
             bucket,
+            hand,
             cancelled: false,
         }
     }

@@ -111,6 +111,15 @@ interface event {
         unknown,
     }
 
+    /// What decided where a player respawns.
+    enum respawn-place {
+        bed,
+        anchor,
+        forced,
+        world-spawn,
+        missing-block,
+    }
+
     record enchantment-offer {
         cost: s32,
         enchantment-id: s32,
@@ -295,6 +304,11 @@ interface event {
         /// Whether the player kept their data (`true` when respawning while still
         /// alive, e.g. when leaving the End).
         alive: bool
+    }
+
+    record respawn-details {
+        /// What decided the position.
+        place: respawn-place
     }
 
     /// An event that occurs when a player gains experience points.
@@ -1149,6 +1163,11 @@ interface event {
         cancelled: bool
     }
 
+    record bucket-empty-details {
+        /// The hand holding the bucket.
+        hand: hand
+    }
+
     /// An event that occurs when a player fills a bucket.
     record player-bucket-fill-event {
         target-world: %world,
@@ -1159,6 +1178,11 @@ interface event {
         /// The bucket item used.
         bucket: string,
         cancelled: bool
+    }
+
+    record bucket-fill-details {
+        /// The hand holding the bucket.
+        hand: hand
     }
 
     /// An event that occurs when a player damages / breaks a block.
@@ -3392,6 +3416,9 @@ interface event {
 
         get-player-respawn: func() -> result<player-respawn-event>;
         set-player-respawn: func(data: player-respawn-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        respawn-details: func() -> result<respawn-details>;
+        set-respawn-details: func(data: respawn-details) -> result;
 
         get-player-exp-change: func() -> result<player-exp-change-event>;
         set-player-exp-change: func(data: player-exp-change-event) -> result;
@@ -3617,9 +3644,15 @@ interface event {
 
         get-player-bucket-empty: func() -> result<player-bucket-empty-event>;
         set-player-bucket-empty: func(data: player-bucket-empty-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-empty-details: func() -> result<bucket-empty-details>;
+        set-bucket-empty-details: func(data: bucket-empty-details) -> result;
 
         get-player-bucket-fill: func() -> result<player-bucket-fill-event>;
         set-player-bucket-fill: func(data: player-bucket-fill-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-fill-details: func() -> result<bucket-fill-details>;
+        set-bucket-fill-details: func(data: bucket-fill-details) -> result;
 
         get-block-damage: func() -> result<block-damage-event>;
         set-block-damage: func(data: block-damage-event) -> result;

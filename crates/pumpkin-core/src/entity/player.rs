@@ -378,6 +378,7 @@ use crate::plugin::player::item_held::PlayerItemHeldEvent;
 use crate::plugin::player::player_change_world::PlayerChangeWorldEvent;
 use crate::plugin::player::player_gamemode_change::PlayerGamemodeChangeEvent;
 use crate::plugin::player::player_permission_check::PlayerPermissionCheckEvent;
+use crate::plugin::player::player_respawn::RespawnPlace;
 use crate::plugin::player::player_teleport::{PlayerTeleportEvent, TeleportCause};
 use crate::plugin::player::player_transfer::PlayerTransferEvent;
 use crate::plugin::server::packet::PacketSentEvent;
@@ -2618,6 +2619,7 @@ impl Player {
     }
 
     /// Resolves the personal spawn, consuming an anchor charge only on death.
+    #[allow(clippy::too_many_lines)]
     pub async fn calculate_respawn_point(&self, consume: bool) -> Option<CalculatedRespawnPoint> {
         type BedProperties = pumpkin_data::block_properties::WhiteBedLikeProperties;
         type AnchorProperties = pumpkin_data::block_properties::RespawnAnchorLikeProperties;
@@ -2654,7 +2656,7 @@ impl Player {
 
         let (block, state_id) = world.get_block_and_state_id(pos);
 
-        let (position, yaw, pitch) = if block == &Block::RESPAWN_ANCHOR
+        let (position, yaw, pitch, place) = if block == &Block::RESPAWN_ANCHOR
             && world.dimension.respawn_anchor_works
             && (respawn_point.force || AnchorProperties::from_state_id(state_id).charges > 0)
         {
@@ -2672,6 +2674,7 @@ impl Player {
                 position,
                 super::dismount_helper::look_at_yaw(position, pos),
                 0.0,
+                RespawnPlace::Anchor,
             )
         } else if block.has_tag(&tag::Block::MINECRAFT_BEDS)
             && world
@@ -2693,6 +2696,7 @@ impl Player {
                 position,
                 super::dismount_helper::look_at_yaw(position, pos),
                 0.0,
+                RespawnPlace::Bed,
             )
         } else if respawn_point.force
             && [*pos, pos.up()].into_iter().all(|at| {
@@ -2709,6 +2713,7 @@ impl Player {
                 pos.to_f64() + Vector3::new(0.0, 0.1, 0.0),
                 respawn_point.yaw,
                 respawn_point.pitch,
+                RespawnPlace::Forced,
             )
         } else {
             return None;
@@ -2717,6 +2722,7 @@ impl Player {
             position,
             yaw,
             pitch,
+            place,
             dimension: respawn_point.dimension,
         })
     }
@@ -10298,6 +10304,8 @@ pub struct CalculatedRespawnPoint {
     pub pitch: f32,
     /// The dimension to spawn in.
     pub dimension: Dimension,
+    /// What decided the position.
+    pub place: RespawnPlace,
 }
 
 /// Represents the player's chat mode settings.
