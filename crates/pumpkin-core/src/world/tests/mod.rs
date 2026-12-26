@@ -3698,12 +3698,22 @@ async fn a_mount_leaves_and_returns_with_its_only_rider() -> Result<(), Box<dyn 
     assert!(in_world().is_empty());
     let data = saved(rider.as_ref());
 
-    let (rejoined, _peer) = java_sound_recipient(&server, &world, "Rider")?;
+    let (rejoined, mut peer) = java_sound_recipient(&server, &world, "Rider")?;
+    tokio::spawn(async move { tokio::io::copy(&mut peer, &mut tokio::io::sink()).await });
     rejoined.read_nbt_non_mut(&data);
-    world.spawn_saved_vehicle(&rejoined);
+    rejoined
+        .has_played_before
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        world
+            .spawn_java_player(&server.basic_config, &rejoined, &server)
+            .await
+    );
+    world
+        .entity_tracker
+        .update_player_chunks(&rejoined, &world, &[chunk_pos]);
     let donkeys = in_world();
     assert_eq!(donkeys.len(), 1);
-    rejoined.try_restore_vehicle(&donkeys[0]);
     assert!(
         rejoined
             .get_entity()
