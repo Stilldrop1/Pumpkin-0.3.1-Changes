@@ -105,9 +105,11 @@ fn number(value: &Value) -> Option<i32> {
 }
 
 fn scalar(value: &Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.get("value").and_then(Value::as_f64))
+    value.as_f64().or_else(|| {
+        matches!(kind(value), "constant" | "")
+            .then(|| value.get("value").and_then(Value::as_f64))
+            .flatten()
+    })
 }
 
 fn level_based_chance(value: &Value) -> Option<(f32, f32)> {
@@ -123,7 +125,8 @@ fn level_based_chance(value: &Value) -> Option<(f32, f32)> {
     None
 }
 
-fn provider(value: &Value) -> Option<LootNumberProvider> {
+/// The providers that need no context to roll.
+fn plain_provider(value: &Value) -> Option<LootNumberProvider> {
     if let Some(value) = scalar(value) {
         return Some(LootNumberProvider::Constant(value));
     }
@@ -138,6 +141,50 @@ fn provider(value: &Value) -> Option<LootNumberProvider> {
         }),
         _ => None,
     }
+}
+
+fn provider(value: &Value) -> Option<LootNumberProvider> {
+    plain_provider(value).or_else(|| {
+        is_provider(value, 0)
+            .then(|| LootNumberProvider::Data(LootFunctionData::Dynamic(value.clone().into())))
+    })
+}
+
+/// Whether this and every provider inside it has a known type and all it needs.
+fn is_provider(value: &Value, depth: usize) -> bool {
+    if depth >= MAX_PREDICATE_DEPTH {
+        return false;
+    }
+    if value.is_number() || value.is_string() {
+        return true;
+    }
+    let needed: &[&str] = match kind(value) {
+        "constant" => return value.get("value").is_some_and(Value::is_number),
+        "uniform" | "" => &["min", "max"],
+        "binomial" => &["n", "p"],
+        "abs" | "negate" | "from_float" | "from_int" | "ceil" | "cos" | "floor" | "round"
+        | "sin" | "sqrt" | "truncate" => &["input"],
+        "sub" | "mod" | "div" | "floor_mod" | "floor_div" => &["left", "right"],
+        "pow" => &["base", "exponent"],
+        "add" | "sum" | "mul" | "min" | "max" | "avg" | "length" => {
+            return value
+                .get("inputs")
+                .and_then(Value::as_array)
+                .is_some_and(|inputs| inputs.iter().all(|input| is_provider(input, depth + 1)));
+        }
+        "conditional" => &["on_true"],
+        "number_dispatcher" | "score" | "storage" => &[],
+        "weighted_list" => return value.get("distribution").is_some_and(Value::is_array),
+        "enchantment_level" => return value.get("amount").is_some(),
+        "environment_attribute" => return value.get("attribute").is_some_and(Value::is_string),
+        _ => return false,
+    };
+    needed.iter().all(|key| value.get(key).is_some())
+        && needed
+            .iter()
+            .chain(&["on_false", "default", "fallback"])
+            .filter_map(|key| value.get(key))
+            .all(|value| is_provider(value, depth + 1))
 }
 
 impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
@@ -274,10 +321,14 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                         per_level_above_first,
                     }
                 }
-                // Other number providers can't be rolled here, so the condition is rejected.
-                Some(chance) => Condition::RandomChance {
-                    chance: scalar(chance)? as f32,
-                },
+                Some(chance) => scalar(chance).map_or_else(
+                    || provider(chance).map(Condition::RandomChanceOf),
+                    |chance| {
+                        Some(Condition::RandomChance {
+                            chance: chance as f32,
+                        })
+                    },
+                )?,
                 None => return None,
             },
             "random_chance_with_enchanted_bonus" => {
