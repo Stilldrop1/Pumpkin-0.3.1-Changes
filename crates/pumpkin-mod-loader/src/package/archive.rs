@@ -1,6 +1,7 @@
 //! Reads a package without unpacking it, and checks it before anything uses it.
 use super::digest::digest_text;
 use super::{MAX_MANIFEST, Manifest, PackageError, Role, invalid, path_ok};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -37,6 +38,36 @@ impl VerifiedPackage {
     #[must_use]
     pub fn module(&self, role: Role) -> Option<&[u8]> {
         self.file(&self.manifest.modules.get(&role)?.path)
+    }
+
+    /// The files that clients need: the client half and the assets. The server half and the data
+    /// are not for them.
+    pub fn client_files(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        let module = self.manifest.modules.get(&Role::Client);
+        let module = module.map(|module| module.path.as_str());
+        let roots = &self.manifest.content.asset_roots;
+        self.files().filter(move |(path, _)| {
+            let inside = |root: &String| {
+                let rest = path.strip_prefix(root.as_str());
+                rest.is_some_and(|rest| rest.starts_with('/'))
+            };
+            module == Some(*path) || roots.iter().any(inside)
+        })
+    }
+
+    /// The checksum of [`Self::client_files`], or nothing if there are none.
+    #[must_use]
+    pub fn client_digest(&self) -> Option<[u8; 32]> {
+        let mut hash = Sha256::new();
+        let mut any = false;
+        for (path, bytes) in self.client_files() {
+            any = true;
+            for part in [path.as_bytes(), bytes] {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part);
+            }
+        }
+        any.then(|| hash.finalize().into())
     }
 
     /// What the author of a mod signs.

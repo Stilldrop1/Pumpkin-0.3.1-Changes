@@ -1,4 +1,5 @@
 //! How the game talks to mods. The code that runs them is in `pumpkin-mod-loader`.
+pub mod clients;
 pub mod commands;
 pub mod data;
 pub mod fields;
@@ -48,6 +49,9 @@ pub trait Mods: Send + Sync {
     /// The data of the mods, in the order that they were loaded in.
     fn data_packs(&self) -> Vec<ModPack>;
 
+    /// What clients need to join. This stays the same while the server runs.
+    fn client_needs(&self) -> &clients::ClientNeeds;
+
     /// Gives the mods the server that they can ask things of.
     fn connect(&self, server: Weak<Server>);
 
@@ -74,8 +78,8 @@ pub trait Mods: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Answer, ModPack, Mods};
+pub mod tests {
+    use super::{Answer, ModPack, Mods, clients};
     use crate::plugin::PluginManager;
     use crate::plugin::api::events::Payload;
     use crate::plugin::api::events::block::block_break::BlockBreakEvent;
@@ -91,9 +95,17 @@ mod tests {
         broken: bool,
     }
 
+    pub static NO_NEEDS: clients::ClientNeeds = clients::ClientNeeds {
+        content: false,
+        mods: Vec::new(),
+    };
+
     impl Mods for Test {
         fn data_packs(&self) -> Vec<ModPack> {
             Vec::new()
+        }
+        fn client_needs(&self) -> &clients::ClientNeeds {
+            &NO_NEEDS
         }
         fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
         fn tick(&self, _time: i64) {}

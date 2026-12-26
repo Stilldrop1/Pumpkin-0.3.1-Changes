@@ -252,6 +252,14 @@ pub struct StatusResponse {
     /// Contact details for the server operator. (Optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
+    /// The mods that clients need. Vanilla clients do not read this.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<ModVersion>,
+}
+#[derive(Clone, serde::Serialize)]
+pub struct ModVersion {
+    pub id: String,
+    pub version: String,
 }
 #[derive(Clone, serde::Serialize)]
 pub struct Version {

@@ -2,6 +2,7 @@
 use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
+use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
@@ -88,6 +89,7 @@ const fn status(refusal: Refusal) -> Status {
 struct LoadedMods {
     host: ModHost,
     data: Vec<(String, PathBuf)>,
+    needs: ClientNeeds,
     game: Arc<GameOperations>,
     operations: Arc<dyn HostOperations>,
 }
@@ -101,9 +103,13 @@ pub fn load(
     let loaded = start(directory, config)?;
     let content = loaded.as_ref().map_or(&[][..], |mods| mods.host.content());
     publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
-    let Some(LoadedFolder { host, data, grants }) = loaded else {
+    let Some(loaded) = loaded else {
         return Ok(None);
     };
+    let needs = client_needs(&loaded);
+    let LoadedFolder {
+        host, data, grants, ..
+    } = loaded;
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
     let tasks = Tasks::open(world)
@@ -117,6 +123,7 @@ pub fn load(
     Ok(Some(Arc::new(LoadedMods {
         host,
         data,
+        needs,
         operations: game.clone(),
         game,
     })))
@@ -146,6 +153,25 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, 
     .map_err(|error| format!("The mods could not be loaded: {error}"))?;
     let any = loaded.host.ids().next().is_some();
     Ok(any.then_some(loaded))
+}
+
+fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
+    let hexadecimal = |bytes: &[u8; 32]| {
+        let digits = bytes.iter().map(|byte| format!("{byte:02x}"));
+        digits.collect::<String>()
+    };
+    let mods = loaded.for_clients.iter().map(|needed| ClientMod {
+        id: needed.id.clone(),
+        version: needed.version.to_string(),
+        files: needed.files.as_ref().map(hexadecimal),
+    });
+    let content = loaded.host.content().iter();
+    ClientNeeds {
+        content: content
+            .into_iter()
+            .any(|declaration| matches!(declaration, Declaration::Content { .. })),
+        mods: mods.collect(),
+    }
 }
 
 fn read_key(digits: &str) -> Option<[u8; 32]> {
@@ -220,6 +246,10 @@ impl Mods for LoadedMods {
             root: root.clone(),
         };
         self.data.iter().map(pack).collect()
+    }
+
+    fn client_needs(&self) -> &ClientNeeds {
+        &self.needs
     }
 
     fn tick(&self, time: i64) {

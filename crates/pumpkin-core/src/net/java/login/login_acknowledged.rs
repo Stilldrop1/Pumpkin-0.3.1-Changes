@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use pumpkin_protocol::java::client::config::CPluginMessage;
 use pumpkin_util::version::JavaMinecraftVersion;
 
 impl PendingConnection {
@@ -112,6 +113,14 @@ impl PendingConnection {
         if std::mem::replace(&mut self.known_packs_started, true) {
             return;
         }
+        if let Some(mods) = &server.mods
+            && mods.client_needs().any()
+        {
+            let question = mods.client_needs().question();
+            let channel = crate::mods::clients::CHANNEL;
+            self.send_packet_now(&CPluginMessage::new(channel, &question))
+                .await;
+        }
         if self.version.load() >= JavaMinecraftVersion::V_1_20_5 {
             self.send_known_packs(server).await;
         } else {
@@ -119,6 +128,17 @@ impl PendingConnection {
             self.send_packet_now(&CFeatureFlags::new(&features)).await;
             self.handle_known_packs(server).await;
         }
+    }
+
+    /// Disconnects the client if it does not have the mods that it needs.
+    pub async fn check_mods(&mut self, server: &Server, answer: Option<&[u8]>) -> bool {
+        let needs = server.mods.as_ref().map(|mods| mods.client_needs());
+        if let Some(Err(reason)) = needs.map(|needs| needs.check(answer)) {
+            self.kick(reason).await;
+            return false;
+        }
+        self.mods_checked = true;
+        true
     }
 
     pub async fn send_known_packs(&mut self, server: &Server) {

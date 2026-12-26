@@ -4,7 +4,10 @@ use bytes::Bytes;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_protocol::{
     ClientPacket, RawPacket, ServerPacket,
-    java::{client::login::CSetCompression, packet_decoder::TCPNetworkDecoder},
+    java::{
+        client::login::CSetCompression, packet_decoder::TCPNetworkDecoder,
+        server::config::SPluginMessage,
+    },
     packet::MultiVersionJavaPacket,
 };
 use pumpkin_util::version::JavaMinecraftVersion;
@@ -211,5 +214,89 @@ async fn current_clients_get_the_key_exchange() -> TestResult {
     for world in server.worlds.load().iter() {
         world.level.shutdown().await;
     }
+    Ok(())
+}
+
+/// A server that needs mods, and nothing else.
+struct NeedsMods(crate::mods::clients::ClientNeeds);
+
+impl crate::mods::Mods for NeedsMods {
+    fn data_packs(&self) -> Vec<crate::mods::ModPack> {
+        Vec::new()
+    }
+    fn client_needs(&self) -> &crate::mods::clients::ClientNeeds {
+        &self.0
+    }
+    fn connect(&self, _server: std::sync::Weak<Server>) {}
+    fn tick(&self, _time: i64) {}
+    fn commands(&self) -> Vec<crate::mods::commands::ModCommand> {
+        Vec::new()
+    }
+    fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn listens(&self, _event: &str) -> bool {
+        false
+    }
+    fn notify(&self, _event: &str, _data: &[u8]) {}
+    fn ask(
+        &self,
+        _event: &str,
+        data: Vec<u8>,
+        _valid: &dyn Fn(&[u8]) -> bool,
+    ) -> (crate::mods::Answer, Vec<u8>) {
+        (crate::mods::Answer::Usual, data)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_player_without_the_mods_gets_the_list() -> TestResult {
+    use crate::mods::clients::{CHANNEL, tests::needs};
+    use pumpkin_protocol::java::client::config::{CConfigDisconnect, CPluginMessage};
+    use pumpkin_protocol::java::server::config::SKnownPacks;
+
+    let folder = tempfile::tempdir()?;
+    let needs = needs();
+    let answer = needs.question();
+    let mods = Arc::new(NeedsMods(needs));
+    let server = crate::entity::ai::test_support::server_with_mods(&folder, mods).await?;
+    let packs = RawPacket {
+        id: SKnownPacks::to_id(CURRENT_MC_VERSION),
+        payload: Bytes::from_static(&[0]),
+    };
+
+    for has_mods in [false, true] {
+        let (mut connection, mut client) = login_connection(&server, CURRENT_MC_VERSION);
+        connection.connection_state.store(ConnectionState::Config);
+        connection.start_known_packs(&server).await;
+        let question = receive(&mut client).await?;
+        assert_eq!(question.id, CPluginMessage::to_id(CURRENT_MC_VERSION));
+        if has_mods {
+            let mut payload = Vec::new();
+            CPluginMessage::new(CHANNEL, &answer)
+                .write_packet_data(&mut payload, &CURRENT_MC_VERSION)?;
+            let answer = RawPacket {
+                id: SPluginMessage::to_id(CURRENT_MC_VERSION),
+                payload: Bytes::from(payload),
+            };
+            assert!(connection.handle_packet(&server, &answer).await?.is_none());
+            assert!(connection.mods_checked);
+            continue;
+        }
+        let stopped = connection.handle_packet(&server, &packs).await?;
+        assert!(matches!(stopped, Some(PacketHandlerResult::Stop)));
+        let refusal = loop {
+            let packet = receive(&mut client).await?;
+            if packet.id == CConfigDisconnect::to_id(CURRENT_MC_VERSION) {
+                break packet;
+            }
+        };
+        let refusal = String::from_utf8_lossy(&refusal.payload).into_owned();
+        assert!(refusal.contains("lamps 1.2.0") && refusal.contains("gears 1.2.0"));
+    }
+    server.shutdown().await;
     Ok(())
 }

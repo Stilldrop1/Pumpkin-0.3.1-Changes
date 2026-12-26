@@ -229,6 +229,14 @@ impl BedrockClient {
             return false;
         }
 
+        // Bedrock clients can not load mods.
+        let needs = server.mods.as_ref().map(|mods| mods.client_needs());
+        if let Some(Err(reason)) = needs.map(|needs| needs.check(None)) {
+            self.kick(DisconnectReason::NotAllowed, reason.get_text())
+                .await;
+            return false;
+        }
+
         if let Some(reason) = crate::net::can_not_join(profile, &self.address, server).await {
             self.kick(DisconnectReason::NotAllowed, reason.get_text())
                 .await;

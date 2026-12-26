@@ -222,7 +222,8 @@ impl Call {
 #[cfg(test)]
 pub mod tests {
     use super::{BlockHook, Use, Value};
-    use crate::mods::{Answer, ModPack, Mods, commands::ModCommand};
+    use crate::mods::tests::NO_NEEDS;
+    use crate::mods::{Answer, ModPack, Mods, clients::ClientNeeds, commands::ModCommand};
     use crate::server::Server;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
@@ -235,6 +236,9 @@ pub mod tests {
     impl Mods for HookMods {
         fn data_packs(&self) -> Vec<ModPack> {
             Vec::new()
+        }
+        fn client_needs(&self) -> &ClientNeeds {
+            &NO_NEEDS
         }
         fn connect(&self, _server: Weak<Server>) {}
         fn tick(&self, _time: i64) {}
