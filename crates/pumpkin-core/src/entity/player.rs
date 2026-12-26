@@ -402,7 +402,7 @@ const MAX_PREVIOUS_MESSAGES: u8 = 20; // Vanilla: 20
 /// Upper bound of Bedrock's `minecraft:player.level` attribute.
 const BEDROCK_MAX_LEVEL: i32 = 24_791;
 
-fn write_root_vehicle(nbt: &mut NbtCompound, uuid: Uuid) {
+fn write_root_vehicle(nbt: &mut NbtCompound, uuid: Uuid, entity: Option<NbtCompound>) {
     let value = uuid.as_u128();
     let mut root_vehicle = NbtCompound::new();
     root_vehicle.put(
@@ -414,7 +414,16 @@ fn write_root_vehicle(nbt: &mut NbtCompound, uuid: Uuid) {
             value as i32,
         ]),
     );
+    if let Some(entity) = entity {
+        root_vehicle.put_compound("Entity", entity);
+    }
     nbt.put("RootVehicle", NbtTag::Compound(root_vehicle));
+}
+
+fn vehicle_nbt(vehicle: &dyn EntityBase) -> NbtCompound {
+    let mut nbt = NbtCompound::new();
+    vehicle.write_nbt(&mut nbt);
+    nbt
 }
 
 fn read_root_vehicle(nbt: &NbtCompound) -> Option<Uuid> {
@@ -823,6 +832,9 @@ pub struct Player {
     pub chunk_send_epoch: AtomicU32,
     pub has_played_before: AtomicBool,
     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
+    /// Vanilla `RootVehicle.Entity`: the vehicle while it is not in the world, that is before
+    /// this player has joined and after they left.
+    saved_vehicle: Mutex<Option<NbtCompound>>,
     pub chat_session: Arc<Mutex<ChatSession>>,
     pub signature_cache: Mutex<MessageCache>,
     pending_item_refunds: Mutex<Vec<ItemStack>>,
@@ -1184,6 +1196,7 @@ impl Player {
             subscribed_debug_sample: AtomicBool::new(false),
             has_played_before: AtomicBool::new(false),
             root_vehicle_uuid: AtomicCell::new(None),
+            saved_vehicle: Mutex::new(None),
             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
             signature_cache: Mutex::new(MessageCache::default()),
             pending_item_refunds: Mutex::default(),
@@ -1715,9 +1728,18 @@ impl Player {
         if let Some(vehicle) = vehicle {
             self.root_vehicle_uuid
                 .store(Some(vehicle.get_entity().entity_uuid));
+            let root = self.vehicle_to_save();
+            *self
+                .saved_vehicle
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                root.as_deref().map(vehicle_nbt);
             vehicle
                 .get_entity()
                 .remove_passenger_on_disconnect(self.entity_id());
+            if let Some(root) = &root {
+                self.world().unload_vehicle_with_player(root);
+            }
         }
 
         self.record_stat_increments(
@@ -1782,6 +1804,34 @@ impl Player {
         );
 
         //self.world().level.list_cached();
+    }
+
+    /// The vehicle that belongs in this player's data: its only player is this one, and the
+    /// data will be written.
+    fn vehicle_to_save(&self) -> Option<Arc<dyn EntityBase>> {
+        self.get_entity().get_root_vehicle().filter(|root| {
+            self.saves_vehicle()
+                && root.get_player().is_none()
+                && !root.get_entity().is_removed()
+                && root.get_entity().has_exactly_one_player_passenger()
+        })
+    }
+
+    /// Whether this player's data will be written, and so can hold their vehicle.
+    pub(crate) fn saves_vehicle(&self) -> bool {
+        self.client.should_persist_player_data()
+            && self
+                .world()
+                .server
+                .upgrade()
+                .is_some_and(|server| server.player_data_storage.is_save_enabled())
+    }
+
+    pub(crate) fn take_saved_vehicle(&self) -> Option<NbtCompound> {
+        self.saved_vehicle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     pub(crate) fn try_restore_vehicle(self: &Arc<Self>, vehicle: &Arc<dyn EntityBase>) {
@@ -9954,7 +10004,16 @@ impl EntityBase for Player {
             .map(|vehicle| vehicle.get_entity().entity_uuid)
             .or_else(|| self.root_vehicle_uuid.load());
         if let Some(vehicle_uuid) = vehicle_uuid {
-            write_root_vehicle(nbt, vehicle_uuid);
+            let entity = self.vehicle_to_save().map_or_else(
+                || {
+                    self.saved_vehicle
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                },
+                |root| Some(vehicle_nbt(root.as_ref())),
+            );
+            write_root_vehicle(nbt, vehicle_uuid, entity);
         }
         self.stats
             .lock()
@@ -10153,6 +10212,13 @@ impl EntityBase for Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = read_last_death_location(nbt);
         self.root_vehicle_uuid.store(read_root_vehicle(nbt));
+        *self
+            .saved_vehicle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = nbt
+            .get_compound("RootVehicle")
+            .and_then(|root| root.get_compound("Entity"))
+            .cloned();
         self.stats
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -11442,7 +11508,7 @@ mod tests {
         let expected = Uuid::from_u128(0xFEDC_BA98_7654_3210_89AB_CDEF_0123_4567);
         let mut nbt = NbtCompound::new();
 
-        write_root_vehicle(&mut nbt, expected);
+        write_root_vehicle(&mut nbt, expected, None);
 
         assert_eq!(read_root_vehicle(&nbt), Some(expected));
         assert!(

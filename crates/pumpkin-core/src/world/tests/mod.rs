@@ -3623,3 +3623,110 @@ async fn generated_shape_removal_respects_cancellation_and_retries_replacements(
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mount_leaves_and_returns_with_its_only_rider() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::entity::{
+        EntityBase, ai::test_support::java_sound_recipient, r#type::load_entity_from_nbt,
+    };
+    use crate::test_support::TestServer;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::Arc;
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let mut apples = NbtCompound::new();
+    apples.put_byte("Slot", 1);
+    apples.put_string("id", "minecraft:apple".to_string());
+    apples.put_int("count", 5);
+    let mut donkey = NbtCompound::new();
+    donkey.put_string("id", "minecraft:donkey".to_string());
+    donkey.put_bool("Tame", true);
+    donkey.put_bool("ChestedHorse", true);
+    donkey.put_list("Items", vec![apples.into()]);
+    let donkey =
+        load_entity_from_nbt(&donkey, Vector3::new(8.5, 64.0, 8.5), &world).ok_or("no donkey")?;
+    let uuid = donkey.get_entity().entity_uuid;
+    assert!(world.add_entity_silent(donkey.clone()));
+    let chunk_pos = donkey.get_entity().chunk_pos.load();
+    // Each leaving player takes one watch away, and one has to remain.
+    world.level.mark_chunks_as_newly_watched(&[chunk_pos; 3]);
+    let in_world = || {
+        world
+            .entities
+            .load()
+            .iter()
+            .filter(|entity| entity.get_entity().entity_uuid == uuid)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let saved = |entity: &dyn EntityBase| {
+        let mut nbt = NbtCompound::new();
+        entity.write_nbt(&mut nbt);
+        nbt
+    };
+    let (rider, _rider_peer) = java_sound_recipient(&server, &world, "Rider")?;
+    let (friend, _friend_peer) = java_sound_recipient(&server, &world, "Friend")?;
+    for player in [&rider, &friend] {
+        assert!(
+            donkey
+                .get_entity()
+                .add_passenger_forced(donkey.clone(), player.clone())
+        );
+    }
+
+    // With a second rider the donkey stays.
+    friend.remove().await;
+    assert_eq!(in_world().len(), 1);
+    let friend_data = saved(friend.as_ref());
+    let root = friend_data
+        .get_compound("RootVehicle")
+        .ok_or("no vehicle")?;
+    assert!(root.get_compound("Entity").is_none());
+
+    // The chunk leaves it to the player who rides it.
+    world
+        .save_entities_by_chunk(&in_world(), [chunk_pos], false)
+        .await;
+    let chunk = world.level.get_entity_chunk(chunk_pos).await;
+    assert!(chunk.data.lock().map_err(|e| e.to_string())?.is_empty());
+
+    rider.remove().await;
+    assert!(in_world().is_empty());
+    let data = saved(rider.as_ref());
+
+    let (rejoined, mut peer) = java_sound_recipient(&server, &world, "Rider")?;
+    tokio::spawn(async move { tokio::io::copy(&mut peer, &mut tokio::io::sink()).await });
+    rejoined.read_nbt_non_mut(&data);
+    rejoined
+        .has_played_before
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        world
+            .spawn_java_player(&server.basic_config, &rejoined, &server)
+            .await
+    );
+    world
+        .entity_tracker
+        .update_player_chunks(&rejoined, &world, &[chunk_pos]);
+    let donkeys = in_world();
+    assert_eq!(donkeys.len(), 1);
+    assert!(
+        rejoined
+            .get_entity()
+            .get_vehicle()
+            .is_some_and(|vehicle| Arc::ptr_eq(&vehicle, &donkeys[0]))
+    );
+    let items = saved(donkeys[0].as_ref());
+    let items = items.get_list("Items").ok_or("no chest")?;
+    let apples = items
+        .first()
+        .and_then(|item| item.extract_compound())
+        .ok_or("the chest is empty")?;
+    assert_eq!(apples.get_string("id"), Some("minecraft:apple"));
+    assert_eq!(apples.get_int("count"), Some(5));
+    Ok(())
+}
