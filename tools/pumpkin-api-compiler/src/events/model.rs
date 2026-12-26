@@ -146,10 +146,7 @@ impl<'a> ResolvedEvent<'a> {
         ty: Wit,
         conversion: Conversion,
         sources: Vec<&'a str>,
-    ) -> Result<(), String> {
-        if !matches!(self.core.writeback, Writeback::Replace) {
-            return Err(format!("{name}: extensions need replace writeback"));
-        }
+    ) {
         let field = self.wire_field(name, ty, conversion, sources);
         match self.extensions.iter_mut().find(|e| e.name == extension) {
             Some(group) => group.fields.push(field),
@@ -158,7 +155,6 @@ impl<'a> ResolvedEvent<'a> {
                 fields: vec![field],
             }),
         }
-        Ok(())
     }
 
     fn wire_field(

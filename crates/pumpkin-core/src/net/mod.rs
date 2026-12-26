@@ -1,3 +1,6 @@
+use crate::plugin::api::events::player::async_player_pre_login::{
+    AsyncPlayerPreLoginEvent, LoginResult,
+};
 use crate::{
     entity::player::{ChatMode, Player},
     net::{
@@ -498,11 +501,16 @@ impl ClientPlatform {
     }
 }
 
-pub async fn can_not_join(
+/// Vanilla `PlayerList.canPlayerLogin`: the first reason to refuse a player.
+///
+/// `max_players` of 0 means no limit. `overruled` is a refusal that a plugin lifted before.
+pub fn can_not_join(
     profile: &GameProfile,
     address: &SocketAddr,
     server: &Server,
-) -> Option<TextComponent> {
+    max_players: u32,
+    overruled: LoginResult,
+) -> Option<(LoginResult, TextComponent)> {
     const FORMAT_DESCRIPTION: &[time::format_description::FormatItem<'static>] = time::macros::format_description!(
         "[year]-[month]-[day] at [hour]:[minute]:[second] [offset_hour sign:mandatory]:[offset_minute]"
     );
@@ -512,13 +520,15 @@ pub async fn can_not_join(
         .banned_player_list
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(entry) = banned_players.get_entry(profile) {
+    if overruled != LoginResult::Banned
+        && let Some(entry) = banned_players.get_entry(profile)
+    {
         let text = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON,
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON,
             [TextComponent::text(entry.reason.clone())],
         );
-        return Some(match entry.expires {
+        let text = match entry.expires {
             Some(expires) => text.add_child(TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
                 translation::java::MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
@@ -527,11 +537,12 @@ pub async fn can_not_join(
                 )],
             )),
             None => text,
-        });
+        };
+        return Some((LoginResult::Banned, text));
     }
     drop(banned_players);
 
-    if server.white_list.load(Ordering::Relaxed) {
+    if overruled != LoginResult::NotWhitelisted && server.white_list.load(Ordering::Relaxed) {
         let ops = server
             .data
             .operator_config
@@ -544,27 +555,31 @@ pub async fn can_not_join(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         if ops.get_entry(&profile.id).is_none() && !whitelist.is_whitelisted(profile) {
-            return Some(TextComponent::translate_cross(
-                translation::java::MULTIPLAYER_DISCONNECT_NOT_WHITELISTED,
-                translation::java::MULTIPLAYER_DISCONNECT_NOT_WHITELISTED,
-                &[],
+            return Some((
+                LoginResult::NotWhitelisted,
+                TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_NOT_WHITELISTED,
+                    translation::java::MULTIPLAYER_DISCONNECT_NOT_WHITELISTED,
+                    &[],
+                ),
             ));
         }
     }
 
-    if let Some(entry) = server
-        .data
-        .banned_ip_list
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get_entry(&address.ip())
+    if overruled != LoginResult::Banned
+        && let Some(entry) = server
+            .data
+            .banned_ip_list
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_entry(&address.ip())
     {
         let text = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
             [TextComponent::text(entry.reason.clone())],
         );
-        return Some(match entry.expires {
+        let text = match entry.expires {
             Some(expires) => text.add_child(TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION,
                 translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION,
@@ -573,10 +588,71 @@ pub async fn can_not_join(
                 )],
             )),
             None => text,
-        });
+        };
+        return Some((LoginResult::Banned, text));
+    }
+
+    if overruled != LoginResult::ServerFull
+        && max_players > 0
+        && server.get_player_count() >= max_players as usize
+        && !can_bypass_player_limit(server, profile)
+    {
+        return Some((
+            LoginResult::ServerFull,
+            TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_SERVER_FULL,
+                translation::bedrock::DISCONNECTIONSCREEN_SERVERFULL,
+                [],
+            ),
+        ));
     }
 
     None
+}
+
+/// Vanilla `DedicatedPlayerList.canBypassPlayerLimit`.
+fn can_bypass_player_limit(server: &Server, profile: &GameProfile) -> bool {
+    server
+        .data
+        .operator_config
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_entry(&profile.id)
+        .is_some_and(|op| op.bypasses_player_limit)
+}
+
+/// Checks a login, first by the rules of the server and then by the plugins.
+///
+/// # Errors
+/// Returns the reason and the message of a refused login. Otherwise the result is the refusal
+/// that a plugin overruled, for later checks of the same connection.
+pub async fn verify_login(
+    profile: &GameProfile,
+    address: &SocketAddr,
+    server: &Arc<Server>,
+    max_players: u32,
+) -> Result<LoginResult, (LoginResult, TextComponent)> {
+    let (decision, kick_message) =
+        can_not_join(profile, address, server, max_players, LoginResult::Allowed)
+            .unwrap_or_else(|| (LoginResult::Allowed, TextComponent::text("Disconnected")));
+    let event = server
+        .plugin_manager
+        .fire(
+            server,
+            AsyncPlayerPreLoginEvent {
+                player_name: profile.name.clone(),
+                player_uuid: profile.id,
+                ip_address: *address,
+                kick_message,
+                result: decision,
+                cancelled: false,
+            },
+        )
+        .await;
+    if event.cancelled || event.result != LoginResult::Allowed {
+        return Err((event.result, event.kick_message));
+    }
+    Ok(decision)
 }
 
 #[derive(Error, Debug)]
@@ -913,5 +989,55 @@ mod tests {
         // Underflow protection: decrementing more than current value should clamp to 0
         decrement_pending_bytes(&counter, 100);
         assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    use crate::plugin::{EventPriority, EventRwHandler};
+    use crate::test_support::TestServer;
+    use std::pin::Pin;
+
+    struct LetIn;
+
+    impl EventRwHandler<AsyncPlayerPreLoginEvent> for LetIn {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut AsyncPlayerPreLoginEvent,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+            Box::pin(async move { event.result = LoginResult::Allowed })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plugin_lets_in_who_the_server_refuses() {
+        let server = TestServer::new();
+        let profile = GameProfile {
+            id: uuid::Uuid::from_u128(7),
+            name: "Guest".into(),
+            properties: arc_swap::ArcSwap::default(),
+            profile_actions: None,
+        };
+        let address = SocketAddr::from(([127, 0, 0, 1], 25565));
+        server.white_list.store(true, Ordering::Relaxed);
+
+        let refused = verify_login(&profile, &address, &server, 0).await;
+        assert!(matches!(refused, Err((LoginResult::NotWhitelisted, _))));
+
+        server
+            .plugin_manager
+            .register_blocking::<AsyncPlayerPreLoginEvent, _>(
+                Arc::new(LetIn),
+                EventPriority::Normal,
+                None,
+            );
+        let allowed = verify_login(&profile, &address, &server, 0).await;
+        assert!(matches!(allowed, Ok(LoginResult::NotWhitelisted)));
+        // The check before the player enters the world remembers that decision.
+        assert!(
+            can_not_join(&profile, &address, &server, 0, LoginResult::NotWhitelisted).is_none()
+        );
     }
 }

@@ -13,7 +13,7 @@ pub type EntityInteractionAction = pumpkin_protocol::java::server::play::ActionT
 #[api(import = "event", generate_from)]
 pub type ServerLoadType = pumpkin_core::plugin::api::events::server::server_load::LoadType;
 #[api(import = "event", generate_from)]
-pub type RespawnPlace = pumpkin_core::plugin::api::events::player::player_respawn::RespawnPlace;
+    LoginResult, RespawnPlace, api, async_player_pre_login, events, player, player_respawn, plugin, pumpkin_core, type,
 #[api(import = "event", generate_from)]
 pub type TeleportCause = pumpkin_core::plugin::api::events::player::player_teleport::TeleportCause;
 #[api(import = "event")]

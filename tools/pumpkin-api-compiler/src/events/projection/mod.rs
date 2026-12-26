@@ -112,7 +112,7 @@ pub(super) fn resolve_event<'a>(name: &str, core: &'a Event) -> Result<ResolvedE
                         ty,
                         conversion,
                         vec![source],
-                    )?;
+                    );
                     continue;
                 }
                 if source == "entity"
