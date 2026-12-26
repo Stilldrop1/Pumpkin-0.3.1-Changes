@@ -4799,6 +4799,8 @@ impl World {
             .compare_exchange(None, Some(reason))
             .is_ok()
         {
+            // The entity is leaving anyway, so plugins can only watch.
+            base.removal_cancelled(reason);
             base.removed.store(true, Ordering::Release);
         }
         self.entity_tracker.remove_entity(entity, self);
@@ -4886,6 +4888,15 @@ impl World {
             .compare_exchange(None, Some(reason))
             .is_err()
         {
+            return false;
+        }
+        // A dead entity is discarded at the end of its death animation.
+        let dead = entity
+            .get_living_entity()
+            .is_some_and(|living| living.health.load() <= 0.0);
+        let cause = if dead { RemovalReason::Killed } else { reason };
+        if base_entity.removal_cancelled(cause) {
+            base_entity.removal_reason.store(None);
             return false;
         }
         entity.on_remove(reason);

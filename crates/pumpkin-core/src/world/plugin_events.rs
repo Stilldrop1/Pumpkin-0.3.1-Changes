@@ -127,3 +127,93 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        entity::{EntityBase, r#type::from_type},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            api::events::entity::entity_remove::EntityRemoveEvent,
+        },
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    /// Notes every removal and keeps `kept` in the world.
+    struct Watch {
+        kept: i32,
+        seen: Mutex<Vec<(i32, String)>>,
+    }
+
+    impl EventRwHandler<EntityRemoveEvent> for Watch {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityRemoveEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.entity_id == self.kept;
+                self.seen
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((event.entity_id, event.cause.clone()));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_see_and_stop_an_entity_removal() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        let spawn = || {
+            let cow = from_type(&EntityType::COW, pos, &world, uuid::Uuid::new_v4());
+            assert!(world.add_entity_silent(cow.clone()));
+            cow
+        };
+        let [kept, discarded, dead, unloaded] = [spawn(), spawn(), spawn(), spawn()];
+        let id = |entity: &Arc<dyn EntityBase>| entity.get_entity().entity_id;
+        let watch = Arc::new(Watch {
+            kept: id(&kept),
+            seen: Mutex::default(),
+        });
+        server
+            .plugin_manager
+            .register_blocking(watch.clone(), EventPriority::Normal, None);
+
+        kept.get_entity().remove();
+        assert!(!kept.get_entity().is_removed());
+        assert!(world.get_entity_by_id(id(&kept)).is_some());
+
+        discarded.get_entity().remove();
+        dead.get_living_entity()
+            .ok_or("not alive")?
+            .health
+            .store(0.0);
+        dead.get_entity().remove();
+        assert!(world.get_entity_by_id(id(&discarded)).is_none());
+        assert!(world.get_entity_by_id(id(&dead)).is_none());
+
+        // An unload only tells plugins, so `kept` leaves too.
+        let chunk = unloaded.get_entity().block_pos.load().chunk_position();
+        world.remove_entities_in_chunks([chunk]).await;
+        assert!(world.entities.load().is_empty());
+
+        let seen = watch.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let expected = [
+            (&kept, "discarded"),
+            (&discarded, "discarded"),
+            (&dead, "killed"),
+            (&kept, "unloaded_to_chunk"),
+            (&unloaded, "unloaded_to_chunk"),
+        ]
+        .map(|(entity, cause)| (id(entity), cause.to_string()));
+        assert_eq!(*seen, expected);
+        drop(seen);
+        Ok(())
+    }
+}

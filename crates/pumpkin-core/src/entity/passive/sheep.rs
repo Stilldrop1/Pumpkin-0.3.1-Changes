@@ -24,6 +24,7 @@ use crate::entity::{
     player::Player,
     shearable::{Shearable, shear_by_player},
 };
+use crate::plugin::api::events::entity::sheep_regrow_wool::SheepRegrowWoolEvent;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
@@ -343,7 +344,18 @@ impl Mob for SheepEntity {
     }
 
     fn on_eating_grass(&self) {
-        self.set_sheared(false);
+        let entity = self.get_entity();
+        let stays_sheared = self.is_sheared()
+            && entity
+                .world
+                .load()
+                .cancelled_by_plugin(|| SheepRegrowWoolEvent {
+                    entity_id: entity.entity_id,
+                    cancelled: false,
+                });
+        if !stays_sheared {
+            self.set_sheared(false);
+        }
         if self.can_age_up() {
             self.age_up(60, false);
         }
@@ -371,5 +383,55 @@ impl Mob for SheepEntity {
         }
 
         self.animal_interact(player, item_stack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::vector3::Vector3;
+
+    /// Keeps the sheep with this id bare.
+    struct StayBare(i32);
+
+    impl EventRwHandler<SheepRegrowWoolEvent> for StayBare {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut SheepRegrowWoolEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.cancelled = event.entity_id == self.0 })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_wool_from_regrowing() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let sheared_lamb = || {
+            let pos = Vector3::new(8.5, 64.0, 8.5);
+            let sheep = SheepEntity::new(Entity::new(world.clone(), pos, &EntityType::SHEEP));
+            sheep.set_age(-24000);
+            sheep.set_sheared(true);
+            sheep
+        };
+        let (bare, other) = (sheared_lamb(), sheared_lamb());
+        server.plugin_manager.register_blocking(
+            Arc::new(StayBare(bare.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        for sheep in [&bare, &other] {
+            sheep.on_eating_grass();
+            assert!(sheep.get_age() > -24000, "the grass still helps it grow");
+        }
+        assert!(bare.is_sheared());
+        assert!(!other.is_sheared());
     }
 }
