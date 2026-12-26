@@ -26,7 +26,6 @@ InventoryBlockStartEvent
 MapInitializeEvent
 PigZapEvent
 PlayerArmorStandManipulateEvent
-PlayerExpCooldownChangeEvent
 PlayerHideEntityEvent
 PlayerNameEntityEvent
 PlayerPortalEvent
