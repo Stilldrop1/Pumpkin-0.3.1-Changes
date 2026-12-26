@@ -290,5 +290,6 @@ event_kinds! {
     }
     extensions {
         PlayerTeleportEvent => teleport_details, set_teleport_details, TeleportDetails;
+        EntityDeathEvent => entity_death_details, set_entity_death_details, EntityDeathDetails;
     }
 }

@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_death::EntityDeathEvent;
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::particle::Particle;
@@ -3382,27 +3383,36 @@ impl LivingEntity {
             }
 
             let should_drop_loot = perished && dyn_self.should_drop_loot();
-            if should_drop_loot {
-                self.drop_loot(&*dyn_self, &params);
-            }
+            let mut drops = if should_drop_loot {
+                self.generate_loot(&*dyn_self, &params)
+            } else {
+                Vec::new()
+            };
 
-            // Award experience
-            if perished
+            let experience = if perished
                 && params.killed_by_player.unwrap_or(false)
                 && world.level_info.load().game_rules.mob_drops
                 && dyn_self.should_drop_experience()
             {
-                let amount = dyn_self.get_experience_reward(killer);
-                if amount > 0 {
-                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
-                }
-            }
+                dyn_self.get_experience_reward(killer)
+            } else {
+                0
+            };
             if !emit_death_game_event {
                 self.entity.pose.store(EntityPose::Dying);
             }
 
             if should_drop_loot && dyn_self.get_player().is_none() {
-                self.drop_equipment(looting_level);
+                drops.extend(self.take_dropped_equipment(looting_level));
+            }
+            let (drops, experience) =
+                self.change_drops(&world, damage_type, source, cause, drops, experience);
+            for stack in drops {
+                self.entity.spawn_at_location(stack);
+            }
+            // A player drops it after their own death event.
+            if experience > 0 && dyn_self.get_player().is_none() {
+                ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), experience);
             }
             if perished && let Some(mob) = dyn_self.get_mob() {
                 mob.drop_inventory();
@@ -3413,7 +3423,7 @@ impl LivingEntity {
             }
 
             // Broadcast death message if it's a player and the gamerule is enabled
-            self.broadcast_death_message(&*dyn_self, damage_type, source, cause);
+            self.broadcast_death_message(&*dyn_self, damage_type, source, cause, experience);
 
             self.trigger_on_death_mob_effects(damage_type);
 
@@ -3445,9 +3455,43 @@ impl LivingEntity {
         }
     }
 
-    fn drop_equipment(&self, looting_level: u32) {
-        let world = self.entity.world.load();
-        let block_pos = self.entity.block_pos.load();
+    /// Lets plugins change what an entity leaves behind.
+    fn change_drops(
+        &self,
+        world: &Arc<crate::world::World>,
+        damage_type: DamageType,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
+        drops: Vec<ItemStack>,
+        experience: u32,
+    ) -> (Vec<ItemStack>, u32) {
+        let Some(server) = world
+            .server
+            .upgrade()
+            .filter(|server| server.plugin_manager.has_handlers::<EntityDeathEvent>())
+        else {
+            return (drops, experience);
+        };
+        let find = |entity: Option<&dyn EntityBase>| {
+            entity.and_then(|entity| world.get_entity_by_id(entity.get_entity().entity_id))
+        };
+        let event = server.plugin_manager.fire_blocking(
+            &server,
+            EntityDeathEvent {
+                entity_id: self.entity.entity_id,
+                dropped_exp: experience.try_into().unwrap_or(i32::MAX),
+                drops,
+                damage_type,
+                killer: find(cause),
+                direct_killer: find(source),
+            },
+        );
+        (event.drops, event.dropped_exp.max(0).unsigned_abs())
+    }
+
+    /// Takes the worn and held items that this death drops.
+    fn take_dropped_equipment(&self, looting_level: u32) -> Vec<ItemStack> {
+        let mut dropped = Vec::new();
 
         let drop_chances = self
             .equipment_drop_chances
@@ -3503,8 +3547,9 @@ impl LivingEntity {
                 let outer = rng.random_range(0..=inner);
                 item.set_damage((max_damage - outer).max(0));
             }
-            world.drop_stack(&block_pos, item);
+            dropped.push(item);
         }
+        dropped
     }
 
     fn broadcast_death_message(
@@ -3513,6 +3558,7 @@ impl LivingEntity {
         damage_type: DamageType,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
+        mut experience: u32,
     ) {
         let world = self.entity.world.load();
         let show_death_messages = { world.level_info.load().game_rules.show_death_messages };
@@ -3520,6 +3566,7 @@ impl LivingEntity {
             let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
             let mut final_death_message = death_message;
             if let Some(player) = dyn_self.get_player() {
+                let mut keep_inventory = world.level_info.load().game_rules.keep_inventory;
                 if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id)
                     && let Some(server) = world.server.upgrade()
                 {
@@ -3527,16 +3574,22 @@ impl LivingEntity {
                         crate::plugin::api::events::entity::entity_death::PlayerDeathEvent::new(
                             player_arc,
                             final_death_message.clone(),
-                            0,
+                            experience.try_into().unwrap_or(i32::MAX),
                         );
+                    event.keep_inventory = keep_inventory;
                     event = server.plugin_manager.fire_blocking(&server, event);
                     if event.cancelled {
                         return;
                     }
                     final_death_message = event.death_message;
+                    experience = event.dropped_exp.max(0).unsigned_abs();
+                    keep_inventory = event.keep_inventory;
                 }
 
-                player.handle_killed(&final_death_message);
+                if experience > 0 {
+                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), experience);
+                }
+                player.handle_killed(&final_death_message, keep_inventory);
             }
 
             if show_death_messages && let Some(server) = world.server.upgrade() {
@@ -3675,7 +3728,11 @@ impl LivingEntity {
         }
     }
 
-    fn drop_loot(&self, dyn_self: &dyn EntityBase, params: &LootContextParameters) {
+    fn generate_loot(
+        &self,
+        dyn_self: &dyn EntityBase,
+        params: &LootContextParameters,
+    ) -> Vec<ItemStack> {
         let mob = dyn_self
             .get_mob()
             .map(crate::entity::mob::Mob::get_mob_entity);
@@ -3693,15 +3750,14 @@ impl LivingEntity {
                 )
             });
         let world = self.entity.world.load();
-        if let Some(loot_table) = world.get_loot_table(&key) {
-            let seed = mob
-                .map(|mob| mob.death_loot_table_seed.load(Relaxed))
-                .filter(|seed| *seed != 0)
-                .unwrap_or_else(rand::random);
-            for stack in crate::world::loot::generate_loot_from_handle(&loot_table, seed, params) {
-                self.entity.spawn_at_location(stack);
-            }
-        }
+        let Some(loot_table) = world.get_loot_table(&key) else {
+            return Vec::new();
+        };
+        let seed = mob
+            .map(|mob| mob.death_loot_table_seed.load(Relaxed))
+            .filter(|seed| *seed != 0)
+            .unwrap_or_else(rand::random);
+        crate::world::loot::generate_loot_from_handle(&loot_table, seed, params)
     }
 
     fn tick_effects(&self) {
@@ -5054,14 +5110,6 @@ impl LivingEntity {
                 player.set_health(0.0);
             } else {
                 self.set_health(0.0);
-            }
-            let death_event =
-                crate::plugin::api::events::entity::entity_death::EntityDeathEvent::new(
-                    self.entity.entity_id,
-                    0,
-                );
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, death_event);
             }
             if took_full_damage {
                 self.play_secondary_hurt_sound(caller, damage_type);

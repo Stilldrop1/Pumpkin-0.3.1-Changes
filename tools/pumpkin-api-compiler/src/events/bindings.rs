@@ -97,9 +97,10 @@ pub(crate) fn generate(
                 .get(&extension.name)
                 .ok_or_else(|| format!("missing extension record {}", extension.name))?;
             let info = types.get(*id);
-            if info.has_borrow_handle || info.has_list || info.has_own_handle {
+            // The SDK passes these records by value, like events with an owned handle.
+            if info.has_borrow_handle || (info.has_list && !info.has_own_handle) {
                 return Err(format!(
-                    "{}: extension records hold plain values",
+                    "{}: extension records hold plain values or owned handles",
                     extension.name
                 ));
             }
