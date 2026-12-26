@@ -275,6 +275,17 @@ pub enum DynamicLootCondition {
         value: LootNumberProvider,
         range: serde_json::Value,
     },
+    /// A random chance that is itself rolled.
+    RolledChance(LootNumberProvider),
+    /// Every named scoreboard objective of the entity is within its range.
+    EntityScores {
+        target: LootEntityTarget,
+        scores: Vec<(String, serde_json::Value)>,
+    },
+    EnvironmentAttributeCheck {
+        attribute: String,
+        value: serde_json::Value,
+    },
     Reference(String),
 }
 

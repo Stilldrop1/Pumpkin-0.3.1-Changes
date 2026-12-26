@@ -217,6 +217,11 @@ impl Generator {
                 let period = period.map_or_else(|| quote! {None}, |p| quote! {Some(#p)});
                 quote! { LootCondition::TimeCheck { value: #v, period: #period } }
             }
+            DynamicLootCondition::RolledChance(_)
+            | DynamicLootCondition::EntityScores { .. }
+            | DynamicLootCondition::EnvironmentAttributeCheck { .. } => {
+                panic!("vanilla has a loot condition without a static form: {condition:?}")
+            }
             DynamicLootCondition::ValueCheck { value, range } => {
                 let val = number_tokens(*value);
                 let r = self.predicate(range);
