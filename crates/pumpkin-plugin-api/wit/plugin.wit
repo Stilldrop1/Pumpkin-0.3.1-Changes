@@ -15565,6 +15565,14 @@ interface server {
         pumpkin-version: string,
     }
 
+    /// A command of the server with its other names.
+    @since(version = 0.2.1)
+    record command-info {
+        name: string,
+        aliases: list<string>,
+        description: string,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -15658,6 +15666,9 @@ interface server {
         /// Checks if a world exists by name or dimension.
         has-world: func(name: string) -> bool;
         execute-command: async func(command: string, sender: command-sender);
+        /// Lists the commands of the server, or only those a player may use.
+        @since(version = 0.2.1)
+        get-commands: func(for-player: option<player>) -> list<command-info>;
         /// Creates or loads a world by its name and dimension.
         /// If a world with the given name already exists, it will be returned.
         create-world: async func(name: string, dimension: dimension) -> %world;
