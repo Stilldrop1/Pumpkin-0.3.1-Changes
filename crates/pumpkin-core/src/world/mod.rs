@@ -75,8 +75,10 @@ use crate::{
     plugin::{
         block::block_break::BlockBreakEvent,
         player::{
-            player_change_world::PlayerChangeWorldEvent, player_join::PlayerJoinEvent,
-            player_leave::PlayerLeaveEvent, player_respawn::PlayerRespawnEvent,
+            player_change_world::PlayerChangeWorldEvent,
+            player_join::PlayerJoinEvent,
+            player_leave::PlayerLeaveEvent,
+            player_respawn::{PlayerRespawnEvent, RespawnPlace},
         },
     },
     server::Server,
@@ -3629,7 +3631,7 @@ impl World {
         };
 
         // Get respawn position and dimension
-        let (position, yaw, pitch, respawn_dimension) = if let Some(respawn) =
+        let (position, yaw, pitch, respawn_dimension, place) = if let Some(respawn) =
             player.calculate_respawn_point(true).await
         {
             (
@@ -3637,15 +3639,21 @@ impl World {
                 respawn.yaw,
                 respawn.pitch,
                 respawn.dimension,
+                respawn.place,
             )
         } else {
             // No valid respawn point - send notification if player had one set
-            if player
+            let had_respawn_point = player
                 .respawn_point
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_some()
-            {
+                .is_some();
+            let place = if had_respawn_point {
+                RespawnPlace::MissingBlock
+            } else {
+                RespawnPlace::WorldSpawn
+            };
+            if had_respawn_point {
                 player
                     .send_client_packet(&CGameEvent::new(GameEvent::NoRespawnBlockAvailable, 0.0))
                     .await;
@@ -3679,6 +3687,7 @@ impl World {
                 spawn_yaw,
                 spawn_pitch,
                 default_world.dimension.clone(),
+                place,
             )
         };
 
@@ -3800,6 +3809,7 @@ impl World {
                         yaw,
                         pitch,
                         alive,
+                        place,
                     ),
                 )
                 .await;
