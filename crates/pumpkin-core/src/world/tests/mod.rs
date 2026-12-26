@@ -3729,6 +3729,10 @@ async fn a_mount_leaves_and_returns_with_its_only_rider() -> Result<(), Box<dyn 
         .ok_or("the chest is empty")?;
     assert_eq!(apples.get_string("id"), Some("minecraft:apple"));
     assert_eq!(apples.get_int("count"), Some(5));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_effects_are_sent_again_after_a_change_of_world()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::entity::ai::test_support;

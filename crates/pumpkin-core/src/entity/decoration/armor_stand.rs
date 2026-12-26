@@ -2,12 +2,11 @@ use pumpkin_data::block_state::PistonBehavior;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, Ordering};
 
+use crate::entity::player::Player;
 use crate::entity::{
     Entity, EntityBase,
     living::{LivingEntity, prevents_equipment_drop},
 };
-use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::plugin::api::events::player::player_armor_stand_manipulate::PlayerArmorStandManipulateEvent;
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::item_stack::ItemStack;
@@ -15,8 +14,7 @@ use pumpkin_data::{
     Block,
     attributes::Attributes,
     damage::DamageType,
-    data_component_impl::{CustomNameImpl, EquipmentSlot, EquipmentType},
-    data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
+    data_component_impl::{CustomNameImpl, EquipmentSlot, EquipmentType, EquippableImpl},
     entity::{EntityStatus, EntityType},
     game_event::GameEvent,
     item::Item,
@@ -664,6 +662,15 @@ pub enum ArmorStandFlags {
 mod tests {
     use super::*;
     use crate::test_support::TestWorld;
+    use crate::{
+        entity::ai::test_support::java_sound_recipient,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::{Hand, text::TextComponent};
+    use pumpkin_world::chunk::ChunkData;
 
     #[tokio::test]
     async fn base_plate_survives_saving_and_loading() {
@@ -688,8 +695,7 @@ mod tests {
             loaded.write_custom_nbt(&mut saved);
             assert_eq!(saved.get_bool("NoBasePlate"), Some(!shown), "{tag:?}");
         }
-    use pumpkin_util::text::TextComponent;
-    use pumpkin_world::chunk::ChunkData;
+    }
 
     #[tokio::test]
     async fn a_broken_stand_drops_its_name_and_everything_it_wore() {
@@ -741,14 +747,7 @@ mod tests {
                 ("stick", false)
             ]
         );
-    use crate::{
-        entity::ai::test_support::java_sound_recipient,
-        plugin::{BoxFuture, EventPriority, EventRwHandler},
-        server::Server,
-        test_support::TestServer,
-    };
-    use pumpkin_data::dimension::Dimension;
-    use pumpkin_util::Hand;
+    }
 
     /// Each slot has its own lock bits: vanilla `EquipmentSlot.getFilterBit`.
     #[tokio::test]
