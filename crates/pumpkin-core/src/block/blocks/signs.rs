@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 
 use crate::block::entities::sign::{SignEntityRef, Text, display_line};
 use crate::block::{
@@ -6,6 +6,7 @@ use crate::block::{
 };
 use crate::command::CommandSender;
 use crate::command::context::command_source::CommandSource;
+use crate::plugin::api::events::dialog::dialog_cancelled_by_plugin;
 use crate::world::game_event::GameEventContext;
 use bytes::Bytes;
 use pumpkin_data::Block;
@@ -22,8 +23,9 @@ use pumpkin_data::translation;
 use pumpkin_data::{BlockState, game_event::GameEvent};
 use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_macros::pumpkin_block_from_tag;
+use pumpkin_nbt::deserializer::NbtReadHelperJava;
 use pumpkin_nbt::serializer::{NbtWriteHelper, NbtWriteHelperJava};
-use pumpkin_nbt::tag::NbtTag;
+use pumpkin_nbt::{Nbt, tag::NbtTag};
 use pumpkin_protocol::IdOr;
 use pumpkin_protocol::java::client::dialog::DialogNBT;
 use pumpkin_util::math::vector2::Vector2;
@@ -464,19 +466,29 @@ fn click_payload_bytes(payload: &ClickPayload) -> Bytes {
     bytes.into()
 }
 
-fn show_dialog(server: &crate::server::Server, player: &Player, dialog: &ClickPayload) {
+fn show_dialog(server: &crate::server::Server, player: &Arc<Player>, dialog: &ClickPayload) {
     if let Some(name) = dialog.0.as_str() {
         if let Some(id) = server
             .datapack_manager
             .get_dynamic_registry_raw_id("minecraft:dialog", name)
             .and_then(|id| u16::try_from(id).ok())
         {
+            let nbt = server
+                .datapack_manager
+                .get_dynamic_registry_entry_data("minecraft:dialog", name)
+                .and_then(|data| {
+                    Nbt::read_unnamed(&mut NbtReadHelperJava::new(Cursor::new(&*data))).ok()
+                });
+            if nbt.is_some_and(|nbt| dialog_cancelled_by_plugin(player, &nbt.root_tag)) {
+                return;
+            }
             player.try_send_client_packet(&CPlayShowDialog::new(IdOr::Id(id)));
         }
         return;
     }
     if let NbtTag::Compound(compound) = dialog.to_nbt()
         && !compound.is_empty()
+        && !dialog_cancelled_by_plugin(player, &compound)
     {
         let packet = CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(&compound)));
         player.try_send_client_packet(&packet);
