@@ -11,6 +11,7 @@ use pumpkin_core::{
         experience_orb::ExperienceOrbEntity,
         item::ItemEntity,
         mob::spawn::{EntitySpawnReason, finalize_spawn},
+        passive::tamable::change_owner,
         saved_data,
     },
     plugin::player::player_teleport::TeleportCause,
@@ -861,6 +862,22 @@ impl EntityHandle {
         } else {
             Ok(Err("The data of players cannot be changed".to_string()))
         }
+    }
+
+    /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_owner(&self) -> Option<Uuid> {
+        let pet = self.0.get_mob()?.as_tamable()?;
+        pet.get_owner().map(Into::into)
+    }
+
+    /// Gives a pet to a player, which tames it, or sets it free.
+    /// Returns false for entities that can't be tamed this way.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_owner(&self, owner: Option<Uuid>) -> bool {
+        change_owner(self.0.as_ref(), owner.map(Into::into))
     }
 
     pub fn remove(&self) {
