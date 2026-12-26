@@ -18749,6 +18749,26 @@ interface %world {
         get-scoreboard-tags: func() -> list<string>;
         /// Returns whether this entity carries the specified scoreboard tag.
         has-scoreboard-tag: func(tag: string) -> bool;
+        /// Returns the saved data of this entity, as `/data get entity` shows it.
+        @since(version = 0.2.1)
+        get-nbt: func() -> nbt-tree;
+        /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+        @since(version = 0.2.1)
+        merge-nbt: async func(data: nbt-tree) -> result<_, string>;
+        /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+        @since(version = 0.2.1)
+        get-owner: func() -> option<uuid>;
+        /// Gives a pet to a player, which tames it, or sets it free.
+        /// Returns false for entities that can't be tamed this way.
+        @since(version = 0.2.1)
+        set-owner: async func(owner: option<uuid>) -> bool;
+        /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+        /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+        @since(version = 0.2.1)
+        get-variant: func() -> option<string>;
+        /// Changes the kind of an animal. Returns false if it has no such kind.
+        @since(version = 0.2.1)
+        set-variant: async func(%variant: string) -> bool;
         remove: func();
         /// Performs a raycast from the entity's eye position in its looking direction.
         raycast: func(max-distance: f64, fluid-handling: bool) -> option<raycast-result>;
@@ -18926,6 +18946,9 @@ interface %world {
         set-biome: func(pos: block-pos, biome: biome);
         /// Spawns an entity of the specified type at the given position.
         spawn-entity: async func(entity-type: entity-type, pos: position) -> entity;
+        /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+        @since(version = 0.2.1)
+        spawn-entity-with-data: async func(entity-type: entity-type, pos: position, data: nbt-tree) -> result<entity, string>;
         /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
         drop-item: async func(pos: position, item: item-stack) -> entity;
         /// Spawns a dropped item entity with natural random block-drop velocity and offset around the given position.

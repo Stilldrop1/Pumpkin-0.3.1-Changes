@@ -11,6 +11,8 @@ use pumpkin_core::{
         experience_orb::ExperienceOrbEntity,
         item::ItemEntity,
         mob::spawn::{EntitySpawnReason, finalize_spawn},
+        passive::tamable::change_owner,
+        saved_data,
     },
     plugin::player::player_teleport::TeleportCause,
     server::Server,
@@ -842,6 +844,57 @@ impl EntityHandle {
         tags.contains(tag)
     }
 
+    /// Returns the saved data of this entity, as `/data get entity` shows it.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_nbt(&self) -> NbtOutput {
+        pumpkin_nbt::tag::NbtTag::Compound(saved_data::read(self.0.as_ref()))
+    }
+
+    /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+    #[api(blocking, since = "0.2.1")]
+    pub fn merge_nbt(&self, data: NbtInput) -> HostResult<Result<(), String>, String> {
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        if saved_data::merge(self.0.as_ref(), &data) {
+            Ok(Ok(()))
+        } else {
+            Ok(Err("The data of players cannot be changed".to_string()))
+        }
+    }
+
+    /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_owner(&self) -> Option<Uuid> {
+        let pet = self.0.get_mob()?.as_tamable()?;
+        pet.get_owner().map(Into::into)
+    }
+
+    /// Gives a pet to a player, which tames it, or sets it free.
+    /// Returns false for entities that can't be tamed this way.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_owner(&self, owner: Option<Uuid>) -> bool {
+        change_owner(self.0.as_ref(), owner.map(Into::into))
+    }
+
+    /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+    /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_variant(&self) -> Option<String> {
+        saved_data::variant(self.0.as_ref())
+    }
+
+    /// Changes the kind of an animal. Returns false if it has no such kind.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_variant(&self, variant: &str) -> bool {
+        saved_data::set_variant(self.0.as_ref(), variant)
+    }
+
     pub fn remove(&self) {
         self.0.get_entity().remove();
     }
@@ -1660,6 +1713,24 @@ impl WorldHandle {
         size_cube_mob(&entity, &self.0);
         self.0.spawn_entity(Arc::clone(&entity));
         Ok(entity)
+    }
+
+    /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+    #[api(blocking, since = "0.2.1")]
+    pub fn spawn_entity_with_data(
+        &self,
+        entity_type: EntityType,
+        pos: Position,
+        data: NbtInput,
+    ) -> HostResult<Result<Entity, String>, String> {
+        let entity_type = entity_type.try_into()?;
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        Ok(
+            saved_data::summon(&self.0, entity_type, pos.into(), Some(&data))
+                .map_err(|error| error.to_string()),
+        )
     }
 
     /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
