@@ -9,6 +9,7 @@ use crate::{
     block::{UseWithItemArgs, registry::BlockActionResult},
     entity::player::Player,
     item::{ItemBehaviour, ItemMetadata},
+    plugin::api::events::entity::sheep_dye_wool::SheepDyeWoolEvent,
 };
 
 use crate::entity::EntityBase;
@@ -43,7 +44,18 @@ impl ItemBehaviour for DyeItem {
                 return true;
             }
             let ent = entity.get_entity();
-            ent.world.load().play_sound_expect(
+            let world = ent.world.load();
+            let event = world.plugin_event(|| SheepDyeWoolEvent {
+                entity_id: ent.entity_id,
+                dye_color: color,
+                player_id: Some(player.entity_id()),
+                cancelled: false,
+            });
+            if event.as_ref().is_some_and(|event| event.cancelled) {
+                return true;
+            }
+            let color = event.map_or(color, |event| event.dye_color & 0x0F);
+            world.play_sound_expect(
                 player,
                 pumpkin_data::sound::Sound::ItemDyeUse,
                 pumpkin_data::sound::SoundCategory::Players,
@@ -88,5 +100,65 @@ impl DyeItem {
             *args.position,
         );
         BlockActionResult::Success
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        entity::{Entity, ai::test_support::java_sound_recipient, passive::sheep::SheepEntity},
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::{dimension::Dimension, entity::EntityType, item::Item};
+    use pumpkin_util::math::vector3::Vector3;
+
+    const WHITE: u8 = 0;
+    const RED: u8 = 14;
+    const BLACK: u8 = 15;
+
+    /// Keeps the sheep with this id as it is and turns every other one black.
+    struct Repaint(i32);
+
+    impl EventRwHandler<SheepDyeWoolEvent> for Repaint {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut SheepDyeWoolEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.dye_color, RED);
+                assert!(event.player_id.is_some());
+                event.cancelled = event.entity_id == self.0;
+                event.dye_color = BLACK;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_a_sheep_dye() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Shepherd")?;
+        let sheep = || {
+            let pos = Vector3::new(8.5, 64.0, 8.5);
+            let sheep = SheepEntity::new(Entity::new(world.clone(), pos, &EntityType::SHEEP));
+            sheep.set_color(WHITE);
+            sheep
+        };
+        let (kept, repainted) = (sheep(), sheep());
+        server.plugin_manager.register_blocking(
+            Arc::new(Repaint(kept.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        let mut dye = ItemStack::new(2, &Item::RED_DYE);
+        assert!(DyeItem.use_on_entity(&mut dye, &player, kept.clone()));
+        assert_eq!((kept.get_color(), dye.item_count), (WHITE, 2));
+        assert!(DyeItem.use_on_entity(&mut dye, &player, repainted.clone()));
+        assert_eq!((repainted.get_color(), dye.item_count), (BLACK, 1));
+        Ok(())
     }
 }
