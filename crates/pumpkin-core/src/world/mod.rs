@@ -179,6 +179,7 @@ pub use bossbar::custom_bossbar;
 pub mod end;
 pub use end::{dragon_fight, end_podium};
 pub mod environment;
+pub mod mod_requests;
 mod players;
 pub(crate) use players::player_touch::pickup_area;
 pub mod scoreboard;
@@ -397,6 +398,7 @@ pub struct World {
     block_ticks_this_tick: std::sync::Mutex<BlockTicksThisTick>,
     /// A map of unsent block changes, keyed by block position.
     unsent_block_changes: std::sync::Mutex<FxHashMap<BlockPos, BlockStateId>>,
+    mod_requests: mod_requests::ModRequests,
     spawning_chunks: std::sync::Mutex<Vec<(Vector2<i32>, Arc<ChunkData>)>>,
     block_change_buffer: std::sync::Mutex<Vec<(BlockPos, BlockStateId)>>,
     /// Persisted vanilla POI storage for portals, test controllers, and other block POIs.
@@ -609,6 +611,7 @@ impl World {
             handling_tick: std::sync::atomic::AtomicBool::new(false),
             block_ticks_this_tick: std::sync::Mutex::default(),
             unsent_block_changes: std::sync::Mutex::new(FxHashMap::default()),
+            mod_requests: mod_requests::ModRequests::default(),
             block_change_buffer: std::sync::Mutex::new(Vec::new()),
             spawning_chunks: std::sync::Mutex::new(Vec::new()),
             portal_poi: std::sync::Mutex::new(portal_poi),
@@ -1724,6 +1727,7 @@ impl World {
         let chunk_elapsed = t_chunks.elapsed();
         // After player packets and scheduled ticks, before entities, like vanilla: a block
         // placed by a packet is already there when an event queued last tick runs.
+        self.run_mod_requests();
         self.flush_block_updates();
         self.flush_synced_block_events();
         self.handling_tick.store(false, Ordering::Relaxed);
