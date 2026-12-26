@@ -1,6 +1,5 @@
 ArrowBodyCountChangeEvent
 AsyncPlayerChatEvent
-BatToggleSleepEvent
 BlockDispenseArmorEvent
 BlockDispenseLootEvent
 BlockFadeEvent
