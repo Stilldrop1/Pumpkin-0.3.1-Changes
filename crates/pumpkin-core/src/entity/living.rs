@@ -1498,7 +1498,7 @@ impl LivingEntity {
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
         if health > 0.0 {
-            self.set_health(health + additional_health);
+            self.set_health(health + event.amount);
         }
     }
 
@@ -7753,5 +7753,50 @@ mod equipment_enchantment_tests {
         bow.enchant(&Enchantment::PUNCH, 2);
         assert_eq!(EnchantmentHelper::modify_melee_knockback(&bow, 0.0), 0.0);
         assert!(EnchantmentHelper::modify_knockback(&bow, 0.0) > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod heal_event_tests {
+    use std::sync::Arc;
+
+    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use pumpkin_util::math::vector3::Vector3;
+
+    use super::LivingEntity;
+    use crate::entity::Entity;
+    use crate::plugin::api::events::entity::entity_regain_health::EntityRegainHealthEvent;
+    use crate::plugin::{BoxFuture, EventRwHandler, api::events::EventPriority};
+    use crate::server::Server;
+
+    struct SetAmount;
+
+    impl EventRwHandler<EntityRegainHealthEvent> for SetAmount {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut EntityRegainHealthEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.amount = 3.0 })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_changed_heal_amount_counts() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(SetAmount), EventPriority::Highest, None);
+        let living = LivingEntity::new(Entity::new(
+            server.get_world_from_dimension(&Dimension::OVERWORLD),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::ZOMBIE,
+        ));
+        living.set_health(5.0);
+        living.heal(1.0);
+        assert_eq!(living.health.load(), 8.0);
+        server.shutdown().await;
+        Ok(())
     }
 }
