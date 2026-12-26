@@ -1,10 +1,12 @@
 //! Loads the mods of a server from a folder.
+use crate::conditions::apply;
 use crate::declarations::{DeclareError, declare_all};
 use crate::host::{ListenError, ModHost};
 use crate::package::{PackageError, verify_zip};
 use crate::runtime::{RunError, RunLimits, Runtime};
 use crate::server_plan::{HostProfile, PackageInput, PlanError, PlannedMod, plan_server};
 use crate::settings::Settings;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader};
@@ -19,6 +21,12 @@ pub enum LoadError {
     Package(PathBuf, Box<PackageError>),
     #[error("{0} is not a signature of 64 bytes")]
     Signature(PathBuf),
+    #[error("the file {file} of {id} can not be read: {error}")]
+    Data {
+        id: String,
+        file: String,
+        error: serde_json::Error,
+    },
     #[error(transparent)]
     Plan(Box<PlanError>),
     #[error(transparent)]
@@ -87,8 +95,8 @@ pub fn load_folder(
     let (settings, problems) = Settings::read(&folder.join("settings"), &all)
         .map_err(|(path, error)| LoadError::Io(path, error))?;
     problems.into_iter().for_each(warn);
+    let data = unpack(&plan, &settings, &folder.join(".data"))?;
     let host = ModHost::new(declared, events, settings)?;
-    let data = unpack(&plan, &folder.join(".data"))?;
     let grants = plan
         .iter()
         .map(|planned| (planned.manifest().id.clone(), planned.grants().clone()));
@@ -97,7 +105,13 @@ pub fn load_folder(
 }
 
 /// Replaces `folder` with the data of the mods.
-fn unpack(plan: &[PlannedMod], folder: &Path) -> Result<Vec<(String, PathBuf)>, LoadError> {
+fn unpack(
+    plan: &[PlannedMod],
+    settings: &Settings,
+    folder: &Path,
+) -> Result<Vec<(String, PathBuf)>, LoadError> {
+    let mods = plan.iter().map(|planned| planned.manifest().id.as_str());
+    let mods = mods.collect();
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             return Err(LoadError::Io(folder.to_owned(), error));
@@ -112,6 +126,18 @@ fn unpack(plan: &[PlannedMod], folder: &Path) -> Result<Vec<(String, PathBuf)>, 
             for (name, bytes) in planned.package().files() {
                 let inside = name.strip_prefix(data_root.as_str());
                 let Some(name) = inside.and_then(|name| name.strip_prefix('/')) else {
+                    continue;
+                };
+                let bytes = if Path::new(name).extension().is_some_and(|end| end == "json") {
+                    apply(bytes, &mods, settings).map_err(|error| LoadError::Data {
+                        id: manifest.id.clone(),
+                        file: name.to_owned(),
+                        error,
+                    })?
+                } else {
+                    Some(Cow::Borrowed(bytes))
+                };
+                let Some(bytes) = bytes else {
                     continue;
                 };
                 let path = root.join("data").join(name);
@@ -166,6 +192,10 @@ mod tests {
         let files = [
             ("server.wasm", code.as_slice()),
             ("data/a.json", &b"{}"[..]),
+            (
+                "data/b.json",
+                br#"{"pumpkin:load_if": {"mods": ["bells"]}}"#,
+            ),
         ];
         let zip = package(&manifest_of("lamps", "", &files), &files).into_inner();
         fs::write(folder.path().join("lamps.zip"), zip).unwrap();
@@ -174,6 +204,7 @@ mod tests {
         let LoadedFolder { host, data, .. } = load().unwrap();
         let root = folder.path().join(".data/lamps");
         assert_eq!(fs::read(root.join("data/a.json")).unwrap(), b"{}");
+        assert!(!root.join("data/b.json").exists());
         assert_eq!(data, [("lamps".to_owned(), root)]);
         assert!(!folder.path().join(".data/gone").exists());
         assert_eq!(host.ids().collect::<Vec<_>>(), ["lamps"]);
