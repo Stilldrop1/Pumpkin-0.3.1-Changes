@@ -1,5 +1,4 @@
 AsyncPlayerChatEvent
-BlockDispenseArmorEvent
 BlockDispenseLootEvent
 BlockFadeEvent
 BlockMultiPlaceEvent
