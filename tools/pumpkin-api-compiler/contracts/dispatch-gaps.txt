@@ -19,7 +19,6 @@ HangingBreakEvent
 HangingPlaceEvent
 InventoryBlockStartEvent
 MapInitializeEvent
-PigZapEvent
 PlayerArmorStandManipulateEvent
 PlayerExpCooldownChangeEvent
 PlayerHideEntityEvent

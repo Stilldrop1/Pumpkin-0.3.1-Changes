@@ -33,6 +33,19 @@ pub fn convert_to(
     params: ConversionParams,
     after_conversion: impl FnOnce(&dyn Mob),
 ) -> Option<Arc<dyn EntityBase>> {
+    convert_to_if(from, entity_type, params, |to| {
+        after_conversion(to);
+        true
+    })
+}
+
+/// [`convert_to`] that stops when `after_conversion` returns `false`. Nothing changes then.
+pub fn convert_to_if(
+    from: &dyn Mob,
+    entity_type: &'static EntityType,
+    params: ConversionParams,
+    after_conversion: impl FnOnce(&dyn Mob) -> bool,
+) -> Option<Arc<dyn EntityBase>> {
     let from_entity = from.get_entity();
     if from_entity.is_removed() {
         return None;
@@ -46,7 +59,9 @@ pub fn convert_to(
     );
     let to = converted.get_mob()?;
     convert_single(from, to, params);
-    after_conversion(to);
+    if !after_conversion(to) {
+        return None;
+    }
     let leash_holder = from_entity.get_leash_holder();
     world.spawn_entity(converted.clone());
     if let Some(holder) = leash_holder {
