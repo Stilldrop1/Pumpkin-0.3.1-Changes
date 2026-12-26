@@ -112,6 +112,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
             replace: self.replace,
             dynamic_recipes: self.dynamic_recipes,
             shown: &|_| true,
+            highlighted: &|_| !self.replace,
         }
         .write_packet_data(write, version)
     }
@@ -124,6 +125,8 @@ pub struct ChosenRecipes<'a> {
     pub dynamic_recipes: &'a [DynamicRecipe],
     /// Whether to send the recipe with this name.
     pub shown: &'a (dyn Fn(&str) -> bool + Sync),
+    /// Whether the client marks the recipe with this name as new.
+    pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
 impl MultiVersionJavaPacket for ChosenRecipes<'_> {
@@ -355,11 +358,7 @@ fn write_optional_var_int(write: &mut impl Write, value: Option<i32>) -> Result<
     Ok(())
 }
 const fn entry_flags(replace: bool, notification: bool, highlight: bool) -> u8 {
-    if replace {
-        return 0;
-    }
-
-    (if notification {
+    (if notification && !replace {
         ENTRY_FLAG_NOTIFICATION
     } else {
         0
@@ -578,7 +577,6 @@ impl ClientPacket for ChosenRecipes<'_> {
         let mut display_id: i32 = 0;
         let mut group_ids: HashMap<Cow<'_, str>, i32> = HashMap::new();
         let mut next_group_id: i32 = 0;
-        let highlight = !self.replace;
 
         // Write crafting recipes
         for (recipe, name) in RECIPES_CRAFTING.iter().zip(RECIPES_CRAFTING_IDS) {
@@ -603,7 +601,7 @@ impl ClientPacket for ChosenRecipes<'_> {
                 display_id += 1;
                 continue;
             }
-            let flags = entry_flags(self.replace, notification, highlight);
+            let flags = entry_flags(self.replace, notification, (self.highlighted)(name));
             write_entry(
                 &mut write,
                 display_id,
@@ -651,7 +649,11 @@ impl ClientPacket for ChosenRecipes<'_> {
                 display_id += 1;
                 continue;
             }
-            let flags = entry_flags(self.replace, true, highlight);
+            let flags = entry_flags(
+                self.replace,
+                true,
+                (self.highlighted)(cooking_recipe_id(recipe)),
+            );
             write_entry(
                 &mut write,
                 display_id,
@@ -672,6 +674,7 @@ impl ClientPacket for ChosenRecipes<'_> {
         // Write dynamic recipes
         for recipe in self.dynamic_recipes {
             let shown = (self.shown)(recipe.name());
+            let highlight = (self.highlighted)(recipe.name());
             match recipe {
                 DynamicRecipe::Crafting(crafting) => {
                     let (group, flags) = match crafting {
@@ -1055,6 +1058,7 @@ mod tests {
             replace: false,
             dynamic_recipes: &[],
             shown: &|recipe| recipe == name,
+            highlighted: &|_| true,
         };
         let mut bytes = Vec::new();
         packet
