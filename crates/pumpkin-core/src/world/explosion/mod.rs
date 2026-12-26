@@ -15,7 +15,7 @@ use rustc_hash::FxHashSet;
 use crate::{
     block::{
         ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, drop_explosion_experience,
-        finish_loot, roll_loot,
+        fire_block_drop_event, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
@@ -791,7 +791,7 @@ impl<'a> Explosion<'a> {
                             position: Some(pos.to_centered_f64()),
                             ..base_params.clone()
                         };
-                        roll_loot(world, block, &params)
+                        roll_loot(world, block, pos, &params)
                     });
                     let infested = block.id.host_by_infested().is_some();
                     let args = ExplodeArgs {
@@ -815,7 +815,7 @@ impl<'a> Explosion<'a> {
                     }
                     if let Some(items) = items {
                         self.drop_experience(world, block, pos);
-                        for stack in finish_loot(world, block, pos, None, items) {
+                        for stack in fire_block_drop_event(world, pos, items) {
                             add_or_append_stack(&mut drops, stack, *pos);
                         }
                     }

@@ -831,6 +831,26 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             );
                         }
                     }
+                    LootFunctionKind::CopyBlockEntityComponents { include, exclude } => {
+                        let Some(block_entity) = &self.params.block_entity else {
+                            continue;
+                        };
+                        let mut source = ItemStack::new(1, stack.item);
+                        block_entity.collect_pick_item_components(&mut source);
+                        for (id, value) in source.patch {
+                            let listed = |names: &[std::borrow::Cow<'static, str>]| {
+                                names
+                                    .iter()
+                                    .any(|name| DataComponent::try_from_name(name) == Some(id))
+                            };
+                            if let Some(value) = value
+                                && include.as_deref().is_none_or(listed)
+                                && !listed(&exclude)
+                            {
+                                set_patch_component(&mut stack.patch, id, value);
+                            }
+                        }
+                    }
                     LootFunctionKind::CopyState { block, properties } => {
                         use pumpkin_data::data_component::DataComponent;
                         use pumpkin_data::data_component_impl::{

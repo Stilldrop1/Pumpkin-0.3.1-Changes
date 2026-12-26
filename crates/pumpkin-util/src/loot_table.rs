@@ -140,6 +140,11 @@ pub enum LootFunctionKind {
         is_translate: bool,
         target_item_name: bool,
     },
+    /// Copies the listed components of the broken block's entity, or all of them without a list.
+    CopyBlockEntityComponents {
+        include: Option<Cow<'static, [Cow<'static, str>]>>,
+        exclude: Cow<'static, [Cow<'static, str>]>,
+    },
     CopyState {
         block: Cow<'static, str>,
         properties: Cow<'static, [Cow<'static, str>]>,

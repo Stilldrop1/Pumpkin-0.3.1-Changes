@@ -649,6 +649,18 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             target_item_name,
                         }
                     }
+                    "copy_components" => {
+                        // TODO: vanilla can also copy from the tool or an entity.
+                        if function.get("source").and_then(Value::as_str)? != "block_entity" {
+                            return None;
+                        }
+                        LootFunctionKind::CopyBlockEntityComponents {
+                            include: function
+                                .get("include")
+                                .map(|include| parse_string_list(Some(include)).into()),
+                            exclude: parse_string_list(function.get("exclude")).into(),
+                        }
+                    }
                     "copy_state" => {
                         let block = function.get("block").and_then(Value::as_str)?.to_owned();
                         let properties: Vec<std::borrow::Cow<'static, str>> = function

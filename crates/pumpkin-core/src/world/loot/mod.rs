@@ -22,6 +22,8 @@ pub struct LootContextParameters<'a> {
     pub world: Option<&'a World>,
     pub explosion_radius: Option<f32>,
     pub block_state: Option<&'static BlockState>,
+    /// The entity of the broken block, still readable once the block is gone.
+    pub block_entity: Option<std::sync::Arc<dyn crate::block::entities::BlockEntity>>,
     pub killed_by_player: Option<bool>,
     pub luck: f32,
     pub this_entity: Option<&'a dyn EntityBase>,
