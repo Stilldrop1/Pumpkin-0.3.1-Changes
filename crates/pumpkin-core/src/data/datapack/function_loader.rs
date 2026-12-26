@@ -26,6 +26,14 @@ pub fn load_test_functions<S: std::hash::BuildHasher>(
 
 const MAX_COMMAND_LENGTH: usize = 2_000_000;
 
+/// Splits a function like Java's `BufferedReader`, which also ends a line at a lone `\r`.
+fn java_lines(content: &str) -> impl Iterator<Item = &str> {
+    content.split_inclusive('\n').flat_map(|line| {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.strip_suffix('\r').unwrap_or(line).split('\r')
+    })
+}
+
 /// The commands of a function, or why vanilla `CommandFunction.fromLines` refuses it.
 fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
     let mut commands = Vec::new();
@@ -34,7 +42,7 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
     let mut joining = false;
     // Vanilla names the first physical line of a continued command.
     let mut command_line = 1;
-    for (index, raw) in content.lines().enumerate() {
+    for (index, raw) in java_lines(content).enumerate() {
         if !joining {
             command_line = index + 1;
         }
@@ -336,6 +344,15 @@ mod tests {
                 "Unknown or invalid command '// note' on line 2 (if you intended to make a comment, use '#' not '//')"
             )
         );
+    }
+
+    #[test]
+    fn lines_and_spaces_split_like_in_java() -> Result<(), String> {
+        assert_eq!(
+            super::parse_function_content("say a\rsay b\r\nsay c \\  \t\r\n  d\n")?,
+            ["say a", "say b", "say c d"]
+        );
+        Ok(())
     }
 
     #[test]
