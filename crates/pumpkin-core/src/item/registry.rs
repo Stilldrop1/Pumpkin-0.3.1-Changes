@@ -9,8 +9,10 @@ use crate::item::items::ink_sac::InkSacItem;
 use crate::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
+use pumpkin_data::block_state::SoundType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::sound::Sound;
 use pumpkin_util::Hand;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -262,6 +264,13 @@ impl ItemRegistry {
             return pumpkin_item.use_on_entity(stack, player, entity);
         }
         false
+    }
+
+    pub(crate) fn get_place_sound(&self, item: &Item, sound_type: &SoundType) -> Option<Sound> {
+        self.get_pumpkin_item(item.id)
+            .map_or(sound_type.place_sound, |pumpkin_item| {
+                pumpkin_item.get_place_sound(item, sound_type)
+            })
     }
 
     pub fn can_mine(&self, item: &Item, player: &Player) -> bool {

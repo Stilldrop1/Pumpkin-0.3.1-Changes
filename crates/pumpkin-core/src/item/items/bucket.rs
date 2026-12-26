@@ -7,6 +7,7 @@ use crate::{
 };
 use pumpkin_data::{
     Block, BlockDirection, BlockState, BlockStateId,
+    block_state::SoundType,
     data_component_impl::{
         BucketEntityDataImpl, CustomNameImpl, EquipmentSlot, SulfurCubeContentImpl,
     },
@@ -807,6 +808,10 @@ impl ItemBehaviour for EmptyBucketItem {
 }
 
 impl ItemBehaviour for FilledBucketItem {
+    fn get_place_sound(&self, item: &Item, _sound_type: &SoundType) -> Option<Sound> {
+        Some(get_empty_sound(item))
+    }
+
     fn normal_use(&self, item: &Item, player: &Player) {
         let (yaw, pitch) = player.rotation();
         self.normal_use_with_hand(item, player, yaw, pitch, Hand::Right);

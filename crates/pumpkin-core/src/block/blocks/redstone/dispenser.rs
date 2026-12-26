@@ -1386,6 +1386,9 @@ impl DispenserBlock {
         if let Some(block_entity) = ctx.world.get_block_entity(&target) {
             block_entity.apply_item_components(&placed);
         }
+        let sound_type = ctx.world.get_block_state(&target).get_sound_type();
+        ctx.world
+            .play_block_place_sound(None, sound_type.place_sound, sound_type, target);
 
         true
     }

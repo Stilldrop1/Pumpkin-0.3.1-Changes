@@ -11,8 +11,10 @@ use crate::entity::player::Player;
 use crate::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
+use pumpkin_data::block_state::SoundType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::sound::Sound;
 use pumpkin_util::Hand;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -114,6 +116,11 @@ pub trait ItemBehaviour: Send + Sync {
     /// Return 0 if the item does not have a behaviour-driven use duration.
     fn get_use_duration(&self) -> i32 {
         0
+    }
+
+    /// The sound of placing this item's block, vanilla `BlockItem.getPlaceSound`.
+    fn get_place_sound(&self, _item: &Item, sound_type: &SoundType) -> Option<Sound> {
+        sound_type.place_sound
     }
 
     fn can_mine(&self, _player: &Player) -> bool {
