@@ -89,6 +89,61 @@ async fn gateway_result_only_completes_the_original_use() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kept_experience_is_sent_again_after_a_respawn() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CRespawn, CSetExperience},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    world.level_info.rcu(|info| {
+        let mut info = (**info).clone();
+        info.game_rules.keep_inventory = true;
+        info
+    });
+    force_test_chunk(&world);
+    let (player, peer) = test_support::java_sound_recipient(&server, &world, "Keeper")?;
+    player.set_client_loaded(true);
+    player.set_experience(5, 0.5, 8);
+
+    let marker = 47;
+    let respawn = async {
+        player.living_entity.set_health(0.0);
+        world.respawn_player(&player, false).await;
+        player.set_client_loaded(true);
+        player.tick_experience();
+        let client = player.client.java().ok_or("missing Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let (sent, packets) = tokio::join!(
+        respawn,
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+    );
+    sent?;
+    let packets = packets?;
+    let respawn = packets
+        .iter()
+        .position(|packet| packet.id == CRespawn::to_id(CURRENT_MC_VERSION))
+        .ok_or("missing respawn")?;
+    let experience: Vec<_> = packets[respawn..]
+        .iter()
+        .filter(|packet| packet.id == CSetExperience::to_id(CURRENT_MC_VERSION))
+        .collect();
+    assert_eq!(experience.len(), 1);
+    // Progress as a big-endian float, then level and total points as one-byte VarInts.
+    assert_eq!(experience[0].payload.as_ref(), [0x3f, 0, 0, 0, 5, 8]);
+    Ok(())
+}
+
 #[test]
 fn will_tick_this_tick_sees_only_ticks_not_run_yet() {
     // Vanilla `willTickThisTick`: ticks of this tick that haven't run, not the ones that
