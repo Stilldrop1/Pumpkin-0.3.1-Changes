@@ -394,7 +394,7 @@ impl BlockRegistry {
         );
 
         player.trigger_advancement(AdvancementTrigger::PlacedBlock {
-            block_id: format!("minecraft:{}", placed_block.name),
+            block_id: placed_block.key(),
         });
 
         world.emit_game_event_with_context(

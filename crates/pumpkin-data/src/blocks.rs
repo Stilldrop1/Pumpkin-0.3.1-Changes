@@ -164,7 +164,7 @@ impl Taggable for Block {
 
 impl ToResourceLocation for &'static Block {
     fn to_resource_location(&self) -> ResourceLocation {
-        format!("minecraft:{}", self.name)
+        self.key()
     }
 }
 
@@ -182,6 +182,16 @@ impl Block {
     #[must_use]
     pub const fn has_block_entity(&self) -> bool {
         self.block_entity_type != u16::MAX
+    }
+
+    /// The full name, such as `minecraft:stone` or `mod:path`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        if self.name.contains(':') {
+            self.name.to_owned()
+        } else {
+            format!("minecraft:{}", self.name)
+        }
     }
 
     #[must_use]

@@ -370,7 +370,7 @@ fn trigger_item_used_on_block_advancement(
 
     player.trigger_advancement(
         crate::entity::player::advancement::trigger::AdvancementTrigger::ItemUsedOnBlock {
-            block_id: format!("minecraft:{}", block.name),
+            block_id: block.key(),
             item_id: used_item.item.registry_key.to_string(),
             state,
             smokey: Some(is_smokey),

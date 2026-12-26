@@ -278,7 +278,7 @@ impl Value for BlockStateId {
         Value::write(&self.as_u16(), out);
     }
     fn read(input: &mut Input<'_>) -> Option<Self> {
-        Self::new(u16::read(input)?)
+        Self::from_number(u16::read(input)?)
     }
 }
 

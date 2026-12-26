@@ -1157,7 +1157,8 @@ impl BlockRegistry {
     #[inline]
     #[must_use]
     pub fn get_pumpkin_block(&self, block: BlockId) -> Option<&Arc<dyn BlockBehaviour>> {
-        let idx = self.block_indices[block.as_u16() as usize];
+        // Blocks of mods are not in the list.
+        let idx = *self.block_indices.get(block.as_u16() as usize)?;
         if idx == NO_BEHAVIOUR {
             None
         } else {

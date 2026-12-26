@@ -3202,9 +3202,9 @@ impl Player {
         let je_packet = CBlockUpdate::new(location, (state_id as i32).into());
         let be_packet = pumpkin_protocol::bedrock::client::update_block::CUpdateBlock::new(
             location,
-            pumpkin_data::BlockState::to_be_network_id(pumpkin_data::BlockStateId::new_or_air(
-                state_id,
-            )),
+            pumpkin_data::BlockState::to_be_network_id(
+                pumpkin_data::BlockStateId::from_number(state_id).unwrap_or_default(),
+            ),
         );
         self.try_enqueue_packet_editioned(&je_packet, &be_packet);
     }
@@ -5724,7 +5724,7 @@ impl Player {
 
     pub(crate) fn on_inside_end_portal(&self, block: &Block) {
         self.trigger_advancement(advancement::trigger::AdvancementTrigger::EnterBlock {
-            block_id: format!("minecraft:{}", block.name),
+            block_id: block.key(),
         });
         self.living_entity.entity.fall_distance.store(0.0);
     }
