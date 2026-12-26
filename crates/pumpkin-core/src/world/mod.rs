@@ -13,6 +13,7 @@ use pumpkin_data::chunk::Biome;
 use pumpkin_data::item::{BedrockItem, BedrockItemVersion};
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::poi_type::PoiType;
+use pumpkin_data::tag::Taggable;
 use pumpkin_protocol::bedrock::client::item_registry::{CItemRegistry, ItemData};
 use pumpkin_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use pumpkin_protocol::bedrock::client::{
@@ -1664,6 +1665,19 @@ impl World {
             });
         }
         block_entities
+    }
+
+    /// Like [`Taggable::is_tagged_with`], but with the tags of the loaded data packs.
+    #[must_use]
+    pub fn has_live_tag<T: Taggable>(&self, entry: &T, tag: &str) -> bool {
+        self.server.upgrade().map_or_else(
+            || entry.is_tagged_with(tag).unwrap_or(false),
+            |server| {
+                server
+                    .datapack_manager
+                    .is_in_tag(T::tag_key(), tag, entry.registry_key())
+            },
+        )
     }
 
     #[expect(clippy::too_many_lines)]
@@ -6046,7 +6060,6 @@ impl World {
         position: &BlockPos,
         tag: &'static pumpkin_data::tag::Tag,
     ) -> bool {
-        use pumpkin_data::tag::Taggable;
         let (fluid, state) = self.get_fluid_and_fluid_state(position);
         let fluid = if !state.is_source {
             fluid
