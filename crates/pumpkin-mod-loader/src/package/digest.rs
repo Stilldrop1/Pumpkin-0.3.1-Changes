@@ -46,6 +46,20 @@ impl Manifest {
             text(&mut out, &module.path);
             text(&mut out, &module.world);
         }
+        count(&mut out, self.dependencies.len());
+        for (id, dependency) in &self.dependencies {
+            text(&mut out, id);
+            range(&mut out, &dependency.version)?;
+            let sides = unique_sorted(&dependency.sides)?;
+            count(&mut out, sides.len());
+            for side in sides {
+                number(&mut out, role_tag(side));
+            }
+            number(&mut out, dependency.kind as u32);
+            number(&mut out, dependency.ordering as u32);
+            text(&mut out, dependency.reason.as_deref().unwrap_or(""));
+            text(&mut out, dependency.feature.as_deref().unwrap_or(""));
+        }
         ranges(&mut out, &self.host_features)?;
         count(&mut out, self.permissions.len());
         for (key, permission) in &self.permissions {

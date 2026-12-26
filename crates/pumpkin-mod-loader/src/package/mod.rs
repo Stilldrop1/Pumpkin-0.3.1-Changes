@@ -1,5 +1,6 @@
 //! The format of a mod package: a ZIP file with a `mod.toml`, the code and the data of a mod.
 mod archive;
+pub mod dependencies;
 mod digest;
 
 use semver::{Version, VersionReq};
@@ -48,6 +49,8 @@ pub struct Manifest {
     #[serde(deserialize_with = "deserialize_range")]
     pub host_api: VersionReq,
     pub modules: BTreeMap<Role, Module>,
+    #[serde(default)]
+    pub dependencies: BTreeMap<String, dependencies::Dependency>,
     #[serde(default, deserialize_with = "deserialize_ranges")]
     pub host_features: BTreeMap<String, VersionReq>,
     #[serde(default)]
@@ -188,6 +191,7 @@ impl Manifest {
             return Err(invalid("invalid or reserved mod ID"));
         }
         self.validate_modules()?;
+        self.validate_dependencies()?;
         for roots in [&self.content.data_roots, &self.content.asset_roots] {
             unique_sorted(roots)?;
             if roots.iter().any(|path| !path_ok(path)) {
