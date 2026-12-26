@@ -1,6 +1,6 @@
 use core::f32;
 use std::sync::{
-    Arc,
+    Arc, PoisonError,
     atomic::{AtomicI32, AtomicU32, Ordering},
 };
 
@@ -13,6 +13,7 @@ use pumpkin_util::math::{
 
 use crate::{
     block::blocks::bubble_column::SURFACE_UPWARD_ACCELERATION,
+    plugin::api::events::player::player_exp_cooldown_change::PlayerExpCooldownChangeEvent,
     server::Server,
     world::{
         World,
@@ -408,6 +409,26 @@ impl EntityBase for ExperienceOrbEntity {
             false
         };
         if can_pickup {
+            let event = self
+                .entity
+                .world
+                .load()
+                .plugin_event(|| PlayerExpCooldownChangeEvent {
+                    player: player.clone(),
+                    new_cooldown: 2,
+                    cancelled: false,
+                });
+            if let Some(event) = event {
+                let cooldown = if event.cancelled {
+                    0
+                } else {
+                    event.new_cooldown.max(0) as u32
+                };
+                *player
+                    .experience_pick_up_delay
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = cooldown;
+            }
             player.living_entity.pickup(&self.entity, 1);
             self.entity.remove();
             let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
@@ -433,6 +454,58 @@ impl EntityBase for ExperienceOrbEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        entity::ai::test_support::java_sound_recipient,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+
+    /// The cooldown to set, below zero cancels.
+    struct Cooldown(AtomicI32);
+
+    impl EventRwHandler<PlayerExpCooldownChangeEvent> for Cooldown {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerExpCooldownChangeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.player.gameprofile.name, "Collector");
+                assert_eq!(event.new_cooldown, 2);
+                event.new_cooldown = self.0.load(Ordering::Relaxed);
+                event.cancelled = event.new_cooldown < 0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_the_experience_cooldown()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Collector")?;
+        let cooldown = Arc::new(Cooldown(AtomicI32::new(-1)));
+        server
+            .plugin_manager
+            .register_blocking(cooldown.clone(), EventPriority::Normal, None);
+        // The third orb has to wait for the cooldown the second one started.
+        for (wanted, delay, points) in [(-1, 0, 1), (7, 7, 2), (7, 7, 2)] {
+            cooldown.0.store(wanted, Ordering::Relaxed);
+            let pos = Vector3::new(8.5, 64.0, 8.5);
+            let orb = Entity::new(world.clone(), pos, &EntityType::EXPERIENCE_ORB);
+            ExperienceOrbEntity::new(orb, 1).on_player_collision(&player);
+            assert_eq!(
+                *player
+                    .experience_pick_up_delay
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+                delay
+            );
+            assert_eq!(player.experience_points.load(Ordering::Relaxed), points);
+        }
+        Ok(())
+    }
 
     #[test]
     fn unstuck_selects_nearest_free_center_and_leaves_enclosed_orbs_in_place() {

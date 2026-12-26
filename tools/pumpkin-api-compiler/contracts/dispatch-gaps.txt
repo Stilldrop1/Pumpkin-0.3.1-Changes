@@ -13,7 +13,6 @@ HangingBreakEvent
 HangingPlaceEvent
 InventoryBlockStartEvent
 PlayerArmorStandManipulateEvent
-PlayerExpCooldownChangeEvent
 PlayerHideEntityEvent
 PlayerNameEntityEvent
 PlayerPortalEvent
