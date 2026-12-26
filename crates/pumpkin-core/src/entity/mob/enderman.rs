@@ -13,7 +13,6 @@ use pumpkin_data::{BlockStateId, attributes::Attributes};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::{
     damage::DamageType,
-    data_component_impl::EquipmentSlot,
     enchantment_provider::EnchantmentProvider,
     entity::EntityType,
     game_event::GameEvent,
@@ -357,14 +356,7 @@ impl EndermanEntity {
     }
 
     pub fn is_player_staring(&self, player: &Player) -> bool {
-        let equipment = player.living_entity.entity_equipment.try_lock();
-        if let Ok(equipment) = equipment
-            && let Some(head_stack) = equipment.equipment.get(&EquipmentSlot::HEAD)
-            && !head_stack.is_empty()
-            && head_stack
-                .item
-                .has_tag(&tag::Item::MINECRAFT_GAZE_DISGUISE_EQUIPMENT)
-        {
+        if player.living_entity.is_wearing_gaze_disguise() {
             return false;
         }
 
@@ -625,4 +617,64 @@ fn thrown_potion_hurts_water_sensitive(entity: &dyn EntityBase) -> Option<bool> 
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     Some(hurts_water_sensitive_entities(&stack))
+}
+
+#[cfg(test)]
+mod gaze_disguise_tests {
+    use pumpkin_data::{
+        data_component_impl::EquipmentSlot, dimension::Dimension, item_stack::ItemStack,
+    };
+
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_helmet_hides_the_gaze() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "GazeTester")?;
+        player.get_entity().set_pos(Vector3::new(0.5, 200.0, 0.5));
+        player.get_entity().set_rotation(0.0, -10.5);
+        let enderman = EndermanEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 200.0, 5.5),
+            &EntityType::ENDERMAN,
+        ));
+        let stares_with = |item| {
+            player
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(&EquipmentSlot::HEAD, ItemStack::new(1, item));
+            enderman.is_player_staring(&player)
+        };
+        assert!(stares_with(&Item::IRON_HELMET));
+        assert!(!stares_with(&Item::CARVED_PUMPKIN));
+
+        let packs = tempfile::tempdir()?;
+        let pack = packs.path().join("datapacks/gear");
+        let tags = pack.join("data/minecraft/tags/item");
+        std::fs::create_dir_all(&tags)?;
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack": {"description": "", "pack_format": 100}}"#,
+        )?;
+        std::fs::write(
+            tags.join("gaze_disguise_equipment.json"),
+            r#"{"values": ["minecraft:iron_helmet"]}"#,
+        )?;
+        server.datapack_manager.load_all(
+            packs.path(),
+            &["file/gear".to_owned()],
+            &server.recipe_manager,
+        );
+        assert!(!stares_with(&Item::IRON_HELMET));
+        assert!(!stares_with(&Item::CARVED_PUMPKIN));
+        assert!(stares_with(&Item::GOLDEN_HELMET));
+
+        server.shutdown().await;
+        Ok(())
+    }
 }

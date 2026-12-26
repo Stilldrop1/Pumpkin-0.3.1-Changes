@@ -1517,6 +1517,22 @@ impl LivingEntity {
         health > 0.0 && health < self.get_max_health()
     }
 
+    /// Whether the worn headgear hides the gaze from endermen and creakings.
+    #[must_use]
+    pub fn is_wearing_gaze_disguise(&self) -> bool {
+        let head = self
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&EquipmentSlot::HEAD);
+        !head.is_empty()
+            && self
+                .entity
+                .world
+                .load()
+                .has_live_tag(head.item, "minecraft:gaze_disguise_equipment")
+    }
+
     #[must_use]
     pub fn is_wearing_freeze_immune_wearables(&self) -> bool {
         self.entity_equipment.try_lock().is_ok_and(|equipment| {
