@@ -3623,3 +3623,69 @@ async fn generated_shape_removal_respects_cancellation_and_retries_replacements(
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_effects_are_sent_again_after_a_change_of_world()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::{
+        dimension::Dimension, effect::StatusEffect, packet::CURRENT_MC_VERSION, potion::Effect,
+    };
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CRespawn, CUpdateMobEffect},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::chunk::ChunkData;
+
+    let server = TestServer::new();
+    let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    let pos = BlockPos::new(2, 64, 2);
+    nether
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+    let (player, peer) = test_support::java_sound_recipient(&server, &overworld, "Traveller")?;
+    player.living_entity.add_effect(Effect {
+        effect_type: &StatusEffect::SPEED,
+        duration: 600,
+        amplifier: 1,
+        ambient: false,
+        show_particles: true,
+        show_icon: true,
+        blend: false,
+    });
+
+    let marker = 46;
+    let travel = async {
+        player
+            .teleport_world(nether.clone(), pos.to_f64(), None, None)
+            .await;
+        let client = player.client.java().ok_or("missing Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let (sent, packets) = tokio::join!(
+        travel,
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+    );
+    sent?;
+    let packets = packets?;
+    assert!(std::sync::Arc::ptr_eq(&player.world(), &nether));
+
+    let respawn = packets
+        .iter()
+        .position(|packet| packet.id == CRespawn::to_id(CURRENT_MC_VERSION))
+        .ok_or("missing respawn")?;
+    let effects = packets[respawn..]
+        .iter()
+        .filter(|packet| packet.id == CUpdateMobEffect::to_id(CURRENT_MC_VERSION))
+        .count();
+    assert_eq!(effects, 1);
+    Ok(())
+}
