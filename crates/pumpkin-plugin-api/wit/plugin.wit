@@ -15654,6 +15654,9 @@ interface server {
         get-player-by-name: func(name: string) -> option<player>;
         /// Searches for a player by their UUID string.
         get-player-by-uuid: func(id: uuid) -> option<player>;
+        /// Searches for a player by entity ID, for events that give only the number.
+        @since(version = 0.2.1)
+        get-player-by-entity-id: func(id: s32) -> option<player>;
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
         /// Gets a world by its dimension name (e.g., `"minecraft:overworld"`) or custom world name (e.g., `"world"`, `"arena_1"`).
