@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::arrow_body_count_change::ArrowBodyCountChangeEvent;
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::particle::Particle;
@@ -1637,7 +1638,22 @@ impl LivingEntity {
         self.arrow_count.load(Relaxed)
     }
 
-    pub fn set_arrow_count(&self, count: i32) {
+    pub fn set_arrow_count(&self, mut count: i32) {
+        let old = self.get_arrow_count();
+        if old != count
+            && let Some(event) = self.entity.world.load().plugin_event(|| {
+                ArrowBodyCountChangeEvent::new(
+                    self.entity.entity_id,
+                    old.max(0) as u32,
+                    count.max(0) as u32,
+                )
+            })
+        {
+            if event.cancelled {
+                return;
+            }
+            count = i32::try_from(event.new_amount).unwrap_or(i32::MAX);
+        }
         self.arrow_count.store(count, Relaxed);
         self.entity.set_synced_data(
             tracked_data::living_entity::DATA_ARROW_COUNT_ID,
@@ -6175,6 +6191,62 @@ const fn tick_down_duration(effect: &mut Effect) {
 /// Mirrors vanilla's strict `random < probability` consume-effect gate.
 const fn consume_effect_probability_applies(probability: f32, random: f32) -> bool {
     random < probability
+}
+
+#[cfg(test)]
+mod arrow_count_tests {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::*;
+    use crate::entity::r#type::from_type;
+    use crate::plugin::{BoxFuture, EventPriority, EventRwHandler};
+    use crate::test_support::TestServer;
+    use pumpkin_data::dimension::Dimension;
+
+    /// Keeps a third arrow out and turns one arrow into two.
+    struct Arrows(Mutex<Vec<(i32, u32, u32)>>);
+
+    impl EventRwHandler<ArrowBodyCountChangeEvent> for Arrows {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut ArrowBodyCountChangeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.0.lock().unwrap_or_else(PoisonError::into_inner).push((
+                    event.entity_id,
+                    event.old_amount,
+                    event.new_amount,
+                ));
+                event.cancelled = event.new_amount == 3;
+                if event.new_amount == 1 {
+                    event.new_amount = 2;
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_the_number_of_stuck_arrows()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let arrows = Arc::new(Arrows(Mutex::default()));
+        server
+            .plugin_manager
+            .register_blocking(arrows.clone(), EventPriority::Normal, None);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        let cow = from_type(&EntityType::COW, pos, &world, Uuid::new_v4());
+        let living = cow.get_living_entity().ok_or("a cow is alive")?;
+        for (count, result) in [(1, 2), (3, 2), (2, 2), (0, 0)] {
+            living.set_arrow_count(count);
+            assert_eq!(living.get_arrow_count(), result);
+        }
+        let id = cow.get_entity().entity_id;
+        let seen = arrows.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*seen, [(id, 0, 1), (id, 2, 3), (id, 2, 0)]);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
