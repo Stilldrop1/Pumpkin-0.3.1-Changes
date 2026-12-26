@@ -38,6 +38,7 @@ mod banner;
 mod dedicated_server;
 mod game_test_server;
 mod mod_content;
+mod mod_tasks;
 mod mods;
 
 static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();

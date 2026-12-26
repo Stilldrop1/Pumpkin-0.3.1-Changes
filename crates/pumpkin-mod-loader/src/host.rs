@@ -35,6 +35,12 @@ const FUNCTION: Phase = Phase {
     replies: true,
 };
 
+const TASK: Phase = Phase {
+    export: "on-task",
+    operations: OPERATIONS,
+    replies: false,
+};
+
 /// What mods want to happen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -267,6 +273,29 @@ impl ModHost {
             if let Some(Err(error)) = self.call(entry, NOTICE, data, operations, &mut failed) {
                 failed.push(error);
             }
+        }
+        failed
+    }
+
+    /// Runs a task that the mod `id` planned. Returns the mods that failed.
+    pub fn run_task(
+        &self,
+        id: &str,
+        name: &str,
+        data: &[u8],
+        operations: &Arc<dyn HostOperations>,
+    ) -> Vec<RunError> {
+        let Some(slot) = self.ids().position(|other| other == id) else {
+            return Vec::new();
+        };
+        let entry = Entry {
+            slot,
+            name: name.to_owned(),
+            hears_refused: false,
+        };
+        let mut failed = Vec::new();
+        if let Some(Err(error)) = self.call(&entry, TASK, data, operations, &mut failed) {
+            failed.push(error);
         }
         failed
     }

@@ -3047,6 +3047,8 @@ dependencies = [
  "rayon",
  "rustls",
  "semver",
+ "serde",
+ "serde_json",
  "tempfile",
  "terminal_size",
  "tokio",

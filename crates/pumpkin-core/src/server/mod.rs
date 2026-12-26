@@ -2107,6 +2107,11 @@ impl Server {
             .execute_function(self, &source, "#minecraft:tick");
 
         self.plugin_manager.tick_loaders(self);
+        if let Some(mods) = &self.mods
+            && let Some(time) = self.overworld_time()
+        {
+            mods.tick(time);
+        }
         self.scheduled_functions.tick(
             self,
             self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,
@@ -2121,6 +2126,18 @@ impl Server {
 
         // Global tasks
         self.player_data_storage.tick(self);
+    }
+
+    fn overworld_time(&self) -> Option<i64> {
+        let worlds = self.worlds.load();
+        let overworld = worlds
+            .iter()
+            .find(|world| world.dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name)?;
+        let time = overworld
+            .level_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Some(time.world_age)
     }
 
     /// Vanilla `tickChildren` "timeSync": every 20 ticks, also while frozen.
