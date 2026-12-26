@@ -5486,15 +5486,16 @@ impl Entity {
         damage_type: &DamageType,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        let bypasses = damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY);
+        let world = self.world.load();
+        let bypasses = world.has_live_tag(damage_type, "minecraft:bypasses_invulnerability");
         let creative_cause = cause
             .and_then(EntityBase::get_player)
             .is_some_and(Player::is_creative);
 
         self.removed.load(Ordering::SeqCst)
             || (self.invulnerable.load(Ordering::Relaxed) && !bypasses && !creative_cause)
-            || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE) && self.is_fire_immune())
-            || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FALL)
+            || (world.has_live_tag(damage_type, "minecraft:is_fire") && self.is_fire_immune())
+            || (world.has_live_tag(damage_type, "minecraft:is_fall")
                 && self
                     .entity_type
                     .has_tag(&tag::EntityType::MINECRAFT_FALL_DAMAGE_IMMUNE))

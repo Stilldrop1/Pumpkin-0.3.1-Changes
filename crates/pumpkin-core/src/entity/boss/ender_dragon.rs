@@ -488,7 +488,11 @@ impl EnderDragonEntity {
             return false;
         }
         if phase.is_perching()
-            && damage_type.has_tag(&tag::DamageType::MINECRAFT_CANNOT_HURT_PERCHING_ENDER_DRAGON)
+            && self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:cannot_hurt_perching_ender_dragon")
         {
             if let Some(direct) = source {
                 direct.set_on_fire_for(1.0);
@@ -502,7 +506,11 @@ impl EnderDragonEntity {
             return false;
         }
         if cause.and_then(EntityBase::get_player).is_some()
-            || damage_type.has_tag(&tag::DamageType::MINECRAFT_ALWAYS_HURTS_ENDER_DRAGONS)
+            || self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:always_hurts_ender_dragons")
         {
             let living = &self.mob_entity.living_entity;
             let before = living.health.load();

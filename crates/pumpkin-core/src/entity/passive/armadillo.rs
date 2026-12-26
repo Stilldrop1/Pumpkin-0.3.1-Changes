@@ -435,7 +435,12 @@ impl Mob for ArmadilloEntity {
             if self.can_stay_rolled_up() {
                 self.roll_up();
             }
-        } else if damage_type.has_tag(&tag::DamageType::MINECRAFT_PANIC_ENVIRONMENTAL_CAUSES) {
+        } else if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:panic_environmental_causes")
+        {
             self.roll_out();
         }
     }

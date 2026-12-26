@@ -4,7 +4,6 @@ use std::sync::{Arc, Weak};
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_data::world::WorldEvent;
 use pumpkin_nbt::compound::NbtCompound;
@@ -203,7 +202,10 @@ impl Mob for GhastEntity {
     ) -> bool {
         let entity = self.get_entity();
         (entity.invulnerable.load(Ordering::Relaxed)
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY))
+            && !entity
+                .world
+                .load()
+                .has_live_tag(damage_type, "minecraft:bypasses_invulnerability"))
             || (!is_reflected_fireball(source, cause)
                 && entity.is_invulnerable_to(damage_type, cause))
     }
