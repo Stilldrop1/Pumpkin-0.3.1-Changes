@@ -703,7 +703,11 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     | "set_firework_explosion"
                     | "set_book_cover"
                     | "set_written_book_pages"
-                    | "set_writable_book_pages" => data(function),
+                    | "set_writable_book_pages"
+                    | "set_random_dyes"
+                    | "set_random_potion"
+                    | "set_attributes"
+                    | "set_custom_model_data" => data(function),
                     "set_potion" => {
                         let id = function.get("id").and_then(Value::as_str)?.to_owned();
                         LootFunctionKind::SetPotion(id.into())
