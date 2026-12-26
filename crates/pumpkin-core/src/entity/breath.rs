@@ -2,7 +2,6 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_util::GameMode;
 use pumpkin_util::random::xoroshiro128::Xoroshiro;
@@ -51,18 +50,16 @@ impl BreathManager {
             return;
         }
 
-        if player
-            .living_entity
-            .has_effect(&StatusEffect::WATER_BREATHING)
+        let submerged = player.get_entity().is_submerged_in_water();
+        let has_water_breathing = player.living_entity.has_water_breathing();
+        if submerged
+            && has_water_breathing
+            && !player.living_entity.should_effects_refill_air_supply()
         {
-            if self.air_supply.swap(MAX_AIR, Ordering::Relaxed) != MAX_AIR {
-                self.send_air_supply(player);
-            }
-            self.drowning_tick.store(0, Ordering::Relaxed);
             return;
         }
 
-        let in_water = player.get_entity().is_submerged_in_water();
+        let in_water = submerged && !has_water_breathing;
         let prev = self.air_supply.load(Ordering::Relaxed);
 
         if in_water {
@@ -147,5 +144,72 @@ impl BreathManager {
         self.air_supply.store(MAX_AIR, Ordering::Relaxed);
         self.send_air_supply(player);
         self.drowning_tick.store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::effect::StatusEffect;
+    use pumpkin_data::potion::Effect;
+    use pumpkin_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+    use pumpkin_world::world::BlockFlags;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn conduit_power_refills_air_and_the_nautilus_keeps_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world.level.loaded_chunks.insert(
+            Vector2::new(0, 0),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        for y in 64..67 {
+            world.set_block_state(
+                &BlockPos::new(0, y, 0),
+                pumpkin_data::Block::WATER.default_state.id,
+                BlockFlags::FORCE_STATE,
+            );
+        }
+        let (player, _peer) = java_sound_recipient(&server, &world, "Diver")?;
+        player.get_entity().set_pos(Vector3::new(0.5, 64.0, 0.5));
+        let breath = &player.breath_manager;
+
+        for (effects, expected) in [
+            (vec![], 99),
+            (vec![&StatusEffect::CONDUIT_POWER], 104),
+            (vec![&StatusEffect::BREATH_OF_THE_NAUTILUS], 100),
+            (
+                vec![
+                    &StatusEffect::BREATH_OF_THE_NAUTILUS,
+                    &StatusEffect::CONDUIT_POWER,
+                ],
+                104,
+            ),
+        ] {
+            for effect in &effects {
+                player.living_entity.add_effect(Effect {
+                    effect_type: effect,
+                    duration: 200,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: false,
+                    show_icon: false,
+                    blend: false,
+                });
+            }
+            breath.air_supply.store(100, Ordering::Relaxed);
+            breath.tick(&player);
+            assert_eq!(breath.air_supply.load(Ordering::Relaxed), expected);
+            for effect in effects {
+                player.living_entity.remove_effect(effect);
+            }
+        }
+
+        server.shutdown().await;
+        Ok(())
     }
 }

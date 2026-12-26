@@ -4313,6 +4313,21 @@ impl LivingEntity {
         self.entity.air_supply.load(Relaxed) <= -DROWNING_INTERVAL
     }
 
+    /// Vanilla `MobEffectUtil.hasWaterBreathing`.
+    pub(crate) fn has_water_breathing(&self) -> bool {
+        self.has_effect(&StatusEffect::WATER_BREATHING)
+            || self.has_effect(&StatusEffect::CONDUIT_POWER)
+            || self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS)
+    }
+
+    /// Vanilla `MobEffectUtil.shouldEffectsRefillAirsupply`: the nautilus effect alone only
+    /// keeps the air.
+    pub(crate) fn should_effects_refill_air_supply(&self) -> bool {
+        !self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS)
+            || self.has_effect(&StatusEffect::WATER_BREATHING)
+            || self.has_effect(&StatusEffect::CONDUIT_POWER)
+    }
+
     pub(crate) fn tick_air_supply(&self, caller: &dyn crate::entity::mob::Mob) {
         if !self.is_alive() {
             return;
@@ -4320,9 +4335,6 @@ impl LivingEntity {
         let entity = &self.entity;
         let current = entity.air_supply.load(Relaxed);
         let max_air = caller.get_max_air_supply();
-        let water_breathing = self.has_effect(&StatusEffect::WATER_BREATHING)
-            || self.has_effect(&StatusEffect::CONDUIT_POWER);
-        let nautilus_breathing = self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
         if entity.is_submerged_in_water()
             && entity
                 .world
@@ -4330,7 +4342,7 @@ impl LivingEntity {
                 .get_block(&entity.get_eye_pos().to_block_pos())
                 != &Block::BUBBLE_COLUMN
         {
-            if !caller.can_breathe_underwater() && !water_breathing && !nautilus_breathing {
+            if !caller.can_breathe_underwater() && !self.has_water_breathing() {
                 entity.set_air_supply(caller.mob_decrease_air_supply(current));
                 if self.should_take_drowning_damage() {
                     entity.set_air_supply(0);
@@ -4345,7 +4357,7 @@ impl LivingEntity {
                         DamageType::DROWN,
                     );
                 }
-            } else if current < max_air && (!nautilus_breathing || water_breathing) {
+            } else if current < max_air && self.should_effects_refill_air_supply() {
                 entity.set_air_supply(caller.increase_air_supply(current));
             }
         } else if current < max_air {
