@@ -1,9 +1,10 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::server::Server;
 use crate::world::{World, map::MapData};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::BlockDirection;
@@ -45,6 +46,7 @@ pub struct ItemFrameEntity {
     item_drop_chance: AtomicCell<f32>,
     invisible: AtomicBool,
     fixed: AtomicBool,
+    ticks_since_last_check: AtomicI32,
 }
 
 impl ItemFrameEntity {
@@ -68,6 +70,7 @@ impl ItemFrameEntity {
             item_drop_chance: AtomicCell::new(1.0),
             invisible: AtomicBool::new(false),
             fixed: AtomicBool::new(false),
+            ticks_since_last_check: AtomicI32::new(0),
         }
     }
 
@@ -344,6 +347,36 @@ impl ItemFrameEntity {
         }
     }
 
+    /// Vanilla `ItemFrame.survives`.
+    pub fn survives(&self) -> bool {
+        if self.is_fixed() {
+            return true;
+        }
+        let world = self.entity.world.load();
+        let facing = self.get_facing();
+        let center = self.entity.pos.load();
+        let support =
+            super::hanging_block(center, facing, 1, 1).offset(facing.opposite().to_offset());
+        // Nothing breaks while the wall is not loaded.
+        if !world.is_loaded(&support) {
+            return true;
+        }
+        let (block, state) = world.get_block_and_state(&support);
+        (state.is_solid() || (facing.is_horizontal() && super::is_diode(block)))
+            && world.no_block_collision(super::hanging_box(center, facing, 0.75, 0.75))
+    }
+
+    /// Vanilla `ItemFrame.dropItem`.
+    fn break_frame(&self, cause: Option<&dyn EntityBase>) {
+        self.entity.play_sound(self.get_break_sound());
+        self.drop_item(cause, true);
+        self.entity.world.load().emit_game_event_with_context(
+            pumpkin_data::game_event::GameEvent::BlockChange.name(),
+            self.entity.pos.load(),
+            &crate::world::game_event::GameEventContext::new(cause, None),
+        );
+    }
+
     pub fn drop_item(&self, caused_by: Option<&dyn EntityBase>, with_frame: bool) {
         if self.is_fixed() {
             return;
@@ -567,6 +600,17 @@ impl EntityBase for ItemFrameEntity {
         }
     }
 
+    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        self.entity.tick(caller, server);
+        if super::support_check_due(&self.ticks_since_last_check)
+            && !self.entity.is_removed()
+            && !self.survives()
+        {
+            self.entity.remove();
+            self.break_frame(None);
+        }
+    }
+
     fn damage_with_context(
         &self,
         _caller: &dyn EntityBase,
@@ -589,25 +633,22 @@ impl EntityBase for ItemFrameEntity {
         let remove_item = !fixed
             && !damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION)
             && !self.get_item().is_empty();
-        if remove_item {
-            self.drop_item(cause, false);
-        } else {
+        if !remove_item {
             if super::mob_damage_blocked(&self.entity, cause)
                 || !super::kill_with_damage(self, &self.last_damage, cause)
             {
                 return false;
             }
-            self.entity.play_sound(self.get_break_sound());
-            self.drop_item(cause, true);
+            self.break_frame(cause);
+            return true;
         }
+        self.drop_item(cause, false);
         self.entity.world.load().emit_game_event_with_context(
             pumpkin_data::game_event::GameEvent::BlockChange.name(),
             self.entity.pos.load(),
             &crate::world::game_event::GameEventContext::new(cause, None),
         );
-        if remove_item {
-            self.entity.play_sound(self.get_remove_item_sound());
-        }
+        self.entity.play_sound(self.get_remove_item_sound());
         true
     }
 
