@@ -224,9 +224,7 @@ pub fn apply_attributes(living: &LivingEntity, packed: &[NbtTag]) {
         let Some(id) = packed.get_string("id") else {
             continue;
         };
-        let Some(attribute) = Attributes::ALL.iter().find(|attribute| {
-            attribute.name == id || attribute.name.strip_prefix("minecraft:") == Some(id)
-        }) else {
+        let Some(attribute) = pumpkin_data::mod_attributes::by_name(id) else {
             continue;
         };
         if let Some(instance) = attributes.get_mut(&attribute.id) {
@@ -256,7 +254,8 @@ pub fn send_attribute_updates_for_living(
         let base_value = living.get_attribute_base(&attribute);
         let effective_value = living.get_attribute_value(&attribute);
 
-        if attribute.client_syncable {
+        // A client without mods can't read an attribute it doesn't know.
+        if attribute.client_syncable && pumpkin_data::mod_attributes::is_vanilla(&attribute) {
             // Pull modifiers for this attribute
             let mut modifiers = Vec::new();
             if let Some(inst) = living
