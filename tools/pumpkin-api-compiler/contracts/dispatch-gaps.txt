@@ -22,7 +22,6 @@ FluidLevelChangeEvent
 HangingBreakByEntityEvent
 HangingBreakEvent
 HangingPlaceEvent
-InventoryBlockStartEvent
 MapInitializeEvent
 PigZapEvent
 PlayerArmorStandManipulateEvent

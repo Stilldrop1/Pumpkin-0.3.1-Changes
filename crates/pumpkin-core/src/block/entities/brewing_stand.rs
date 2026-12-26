@@ -5,6 +5,7 @@ use std::sync::{
 };
 
 use crate::block::entities::PropertyDelegate;
+use crate::plugin::api::events::block::inventory_block_start::InventoryBlockStartEvent;
 use pumpkin_data::block_properties::BlockProperties;
 use pumpkin_data::data_component_impl::BrewingFuelImpl;
 use pumpkin_data::item::Item;
@@ -815,6 +816,8 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
             } else {
                 default_ticks
             };
+
+            world.plugin_event(|| InventoryBlockStartEvent::new(self.position, world.clone()));
 
             // Start new brewing cycle
             self.fuel.fetch_sub(1, Ordering::Relaxed);
