@@ -837,11 +837,9 @@ impl EnchantmentValueEffect {
             Self::Set(val) => val.calculate(level),
             Self::RemoveBinomial(val) => {
                 let prob = val.calculate(level);
-                if rand::random::<f32>() < prob {
-                    0.0
-                } else {
-                    current_value
-                }
+                let points = 0..current_value.ceil() as i32;
+                let removed = points.filter(|_| rand::random::<f32>() < prob).count();
+                current_value - removed as f32
             }
             Self::AllOf(effects) => effects
                 .iter()

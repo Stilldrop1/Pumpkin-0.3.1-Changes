@@ -1372,11 +1372,19 @@ impl MobEntity {
         }
 
         let weapon = self.living_entity.weapon_item(caller);
+        let world = target.get_entity().world.load_full();
+        let hit = crate::enchantment::EnchantmentHelper::hit_context(
+            &world,
+            target,
+            Some(caller),
+            Some(caller),
+            DamageType::MOB_ATTACK,
+        );
         let attack_damage = crate::enchantment::EnchantmentHelper::modify_damage_against(
             &weapon,
             self.living_entity
                 .get_attribute_value(&Attributes::ATTACK_DAMAGE),
-            Some(target.get_entity().entity_type),
+            &hit,
         ) as f32;
 
         let damaged = target.damage_with_context(
@@ -1394,6 +1402,7 @@ impl MobEntity {
                 &weapon,
                 self.living_entity
                     .get_attribute_value(&Attributes::ATTACK_KNOCKBACK) as f32,
+                &hit,
             );
             if knockback > 0.0 && target.get_living_entity().is_some() {
                 crate::entity::combat::handle_knockback(
@@ -4189,7 +4198,6 @@ impl<T: Mob + Send + 'static> EntityBase for T {
     }
 
     fn get_experience_reward(&self, _killer: Option<&dyn EntityBase>) -> u32 {
-        // TODO: apply enchantment processing like in vanilla
         Mob::get_base_experience_reward(self)
     }
 

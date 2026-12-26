@@ -999,6 +999,9 @@ impl DatapackManager {
             }
         });
         pumpkin_data::pack_enchantments::publish(own.collect());
+        pumpkin_data::pack_enchantments::set_item_check(
+            crate::enchantment::EnchantmentHelper::item_meets,
+        );
     }
 
     /// Whether `entry_id` is in the tag as the built-in data and the loaded packs define it.
