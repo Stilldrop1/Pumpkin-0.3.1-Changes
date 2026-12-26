@@ -1,3 +1,4 @@
+use crate::plugin::api::events::block::block_receive_game::BlockReceiveGameEvent;
 use crate::{
     block::{OnEntityStepArgs, blocks::note::NoteBlock, entities::sculk_sensor::Sensor},
     entity::EntityBase,
@@ -169,7 +170,7 @@ impl SculkSensorBlock {
         world: &Arc<World>,
         sensor: &Sensor<CALIBRATED>,
         power: u8,
-        frequency: u8,
+        event: GameEvent,
         source: Option<&Arc<dyn EntityBase>>,
     ) {
         let pos = &sensor.position;
@@ -182,6 +183,17 @@ impl SculkSensorBlock {
         if block.id != expected || sculk_sensor_phase(block, state) != SculkSensorPhase::Inactive {
             return;
         }
+        if world.cancelled_by_plugin(|| {
+            BlockReceiveGameEvent::new(
+                *pos,
+                world.clone(),
+                event.name().to_owned(),
+                source.cloned(),
+            )
+        }) {
+            return;
+        }
+        let frequency = event.vibration_frequency();
         let active = with_phase(state, SculkSensorPhase::Active, power);
         let installed = || {
             world.get_live_block_entity(pos).is_some_and(|be| {
