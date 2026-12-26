@@ -28,7 +28,7 @@ use crate::plugin::api::events::{
         EntityBreedEvent, EntityChangeBlockEvent, EntityMountEvent, EntityPortalEnterEvent,
         EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent, EntityTargetEvent,
         EntityTargetLivingEntityEvent, EntityToggleSitEvent, PigZombieAngerEvent,
-        StriderTemperatureChangeEvent,
+        SheepRegrowWoolEvent, StriderTemperatureChangeEvent,
     },
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
@@ -149,6 +149,7 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<SheepRegrowWoolEvent>()
         || plugins.has_handlers::<EntityPortalEnterEvent>()
         || plugins.has_handlers::<EntityTargetLivingEntityEvent>()
         || plugins.has_handlers::<GenericGameEvent>()

@@ -31,7 +31,6 @@ PlayerPreLoginEvent
 PlayerShowEntityEvent
 SculkBloomEvent
 SheepDyeWoolEvent
-SheepRegrowWoolEvent
 VaultDisplayItemEvent
 VillagerAcquireTradeEvent
 VillagerCareerChangeEvent
