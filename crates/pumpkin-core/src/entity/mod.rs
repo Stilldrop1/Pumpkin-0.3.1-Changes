@@ -4,7 +4,9 @@ use crate::plugin::api::events::entity::{
     entity_portal_enter::EntityPortalEnterEvent, entity_remove::EntityRemoveEvent,
     entity_teleport::EntityTeleportEvent,
 };
-use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::plugin::api::events::player::{
+    player_portal::PlayerPortalEvent, player_teleport::TeleportCause,
+};
 use crate::{
     entity::{
         ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag},
@@ -4319,7 +4321,7 @@ impl Entity {
         source_world: &Arc<World>,
         entity_arc: &Arc<dyn EntityBase>,
         cause: TeleportCause,
-        transition: crate::world::portal::TeleportTransition,
+        mut transition: crate::world::portal::TeleportTransition,
     ) {
         if !entity_arc.can_use_portal()
             || !Arc::ptr_eq(&entity_arc.get_entity().world.load(), source_world)
@@ -4327,6 +4329,7 @@ impl Entity {
             return;
         }
         let dest_world = transition.new_world;
+        let entity = entity_arc.get_entity();
         if source_world.dimension == Dimension::THE_END
             && dest_world.dimension == Dimension::OVERWORLD
         {
@@ -4335,7 +4338,6 @@ impl Entity {
                     .get_player()
                     .is_some_and(|player| !player.seen_credits.load(Ordering::Relaxed))
             };
-            let entity = entity_arc.get_entity();
             if entity
                 .passengers
                 .lock()
@@ -4351,11 +4353,11 @@ impl Entity {
                 return;
             }
         }
-        let entity = entity_arc.get_entity();
-        if cause == TeleportCause::EndPortal
+        if (cause == TeleportCause::EndPortal
             && source_world.dimension != Dimension::THE_END
             && !entity_arc.is_spectator()
-            && !entity.prepare_end_platform(&dest_world, transition.position)
+            && !entity.prepare_end_platform(&dest_world, transition.position))
+            || !entity.approve_portal(source_world, &mut transition.position)
         {
             return;
         }
@@ -4430,6 +4432,30 @@ impl Entity {
                 cause,
             );
         }
+    }
+
+    /// Asks plugins whether the entity travels. They may change where it arrives.
+    fn approve_portal(&self, world: &World, destination: &mut Vector3<f64>) -> bool {
+        let Some(player) = world.get_player_by_id(self.entity_id) else {
+            return true;
+        };
+        let from_pos = self.block_pos.load();
+        let to_pos = Some(BlockPos::floored_v(*destination));
+        let answer = world
+            .plugin_event(|| PlayerPortalEvent {
+                player,
+                from_pos,
+                to_pos,
+                cancelled: false,
+            })
+            .map(|event| (event.cancelled, event.to_pos));
+        let Some((cancelled, chosen)) = answer else {
+            return true;
+        };
+        if let Some(chosen) = chosen.filter(|chosen| Some(*chosen) != to_pos) {
+            *destination = chosen.to_f64();
+        }
+        !cancelled
     }
 
     /// Moves the passengers of a vehicle that teleported within its world from
@@ -8793,12 +8819,75 @@ mod cross_dimension_teleport_tests {
 mod portal_event_tests {
     use super::*;
     use crate::{
+        entity::ai::test_support::java_sound_recipient, world::portal::TeleportTransition,
+    };
+    use crate::{
         entity::r#type::from_type,
         plugin::{BoxFuture, EventPriority, EventRwHandler},
         test_support::TestServer,
     };
 
     const PORTAL: BlockPos = BlockPos::new(8, 64, 8);
+
+    fn enter_portal(world: &Arc<World>, entity: &Arc<dyn EntityBase>, position: Vector3<f64>) {
+        Entity::complete_portal_teleport(
+            world,
+            entity,
+            TeleportCause::NetherPortal,
+            TeleportTransition {
+                new_world: world.clone(),
+                position,
+                yaw: None,
+                pitch: None,
+                relative_rotation: false,
+                missing_respawn_block: false,
+            },
+        );
+    }
+
+    /// Stops travel to x 20 and sends other players to x 40.
+    struct Guide;
+
+    impl EventRwHandler<PlayerPortalEvent> for Guide {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerPortalEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.player.gameprofile.name, "Traveller");
+                assert_eq!(event.from_pos, PORTAL);
+                event.cancelled = event.to_pos == Some(BlockPos::new(20, 64, 0));
+                event.to_pos = Some(BlockPos::new(40, 70, 0));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_redirect_a_player_portal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Traveller")?;
+        let start = PORTAL.to_centered_f64();
+        player.get_entity().set_pos(start);
+        server
+            .plugin_manager
+            .register_blocking::<PlayerPortalEvent, _>(
+                Arc::new(Guide),
+                EventPriority::Normal,
+                None,
+            );
+        let traveller: Arc<dyn EntityBase> = player.clone();
+        enter_portal(&world, &traveller, Vector3::new(20.5, 64.0, 0.5));
+        assert_eq!(player.get_entity().pos.load(), start);
+        enter_portal(&world, &traveller, Vector3::new(30.5, 64.0, 0.5));
+        assert_eq!(
+            player.get_entity().pos.load(),
+            Vector3::new(40.5, 70.0, 0.5)
+        );
+        Ok(())
+    }
 
     /// Keeps the entity with this id out of the portal.
     struct Barrier(i32);
