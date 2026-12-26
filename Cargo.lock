@@ -3339,6 +3339,8 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "wasmparser 0.264.0",
+ "wasmtime",
+ "wat",
  "zip",
 ]
 
