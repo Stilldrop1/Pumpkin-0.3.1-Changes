@@ -298,7 +298,7 @@ fn read_custom_data(level: &Level) -> NbtCompound {
         .join("pumpkin_custom_data.nbt");
     if let Ok(bytes) = std::fs::read(path)
         && let Ok(nbt) =
-            pumpkin_nbt::Nbt::read_unnamed(&mut pumpkin_nbt::deserializer::NbtReadHelperJava::new(
+            pumpkin_nbt::Nbt::read(&mut pumpkin_nbt::deserializer::NbtReadHelperJava::new(
                 &mut std::io::Cursor::new(bytes),
             ))
     {
