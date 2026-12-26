@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Or
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use crate::data::recipe_book::{RecipeBook, RecipeBookSettings};
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
@@ -831,6 +832,8 @@ pub struct Player {
     pub held_chunk_tickets: Mutex<Option<HeldChunkTickets>>,
     pub chunk_send_epoch: AtomicU32,
     pub has_played_before: AtomicBool,
+    pub recipe_book_settings: AtomicCell<RecipeBookSettings>,
+    pub recipe_book: std::sync::Mutex<RecipeBook>,
     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
     /// Vanilla `RootVehicle.Entity`: the vehicle while it is not in the world, that is before
     /// this player has joined and after they left.
@@ -1195,6 +1198,8 @@ impl Player {
             last_food_saturation: AtomicBool::new(true),
             subscribed_debug_sample: AtomicBool::new(false),
             has_played_before: AtomicBool::new(false),
+            recipe_book_settings: AtomicCell::default(),
+            recipe_book: std::sync::Mutex::default(),
             root_vehicle_uuid: AtomicCell::new(None),
             saved_vehicle: Mutex::new(None),
             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
@@ -9933,6 +9938,13 @@ impl EntityBase for Player {
             "HasPlayedBefore",
             self.has_played_before.load(Ordering::Relaxed),
         );
+        let mut recipe_book = NbtCompound::new();
+        self.recipe_book_settings.load().write_nbt(&mut recipe_book);
+        self.recipe_book
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .write_nbt(&mut recipe_book);
+        nbt.put_compound("recipeBook", recipe_book);
 
         // Store food level, saturation, exhaustion, and tick timer
         self.hunger_manager.write_nbt(nbt);
@@ -10140,6 +10152,15 @@ impl EntityBase for Player {
             nbt.get_bool("HasPlayedBefore").unwrap_or(false),
             Ordering::Relaxed,
         );
+        if let Some(recipe_book) = nbt.get_compound("recipeBook") {
+            self.recipe_book_settings
+                .store(RecipeBookSettings::read_nbt(recipe_book));
+            *self
+                .recipe_book
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                RecipeBook::read_nbt(recipe_book);
+        }
 
         self.hunger_manager.read_nbt_non_mut(nbt);
 
