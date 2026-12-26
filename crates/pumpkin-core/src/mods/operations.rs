@@ -7,7 +7,9 @@ use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
+use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{Block, BlockStateId, Property};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
@@ -173,8 +175,35 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
         }
+        22 => (
+            CHANGE_ENTITIES,
+            ModRequest::GiveEffect {
+                target: value(input)?,
+                effect: Effect {
+                    effect_type: effect_kind(input)?,
+                    duration: value(input)?,
+                    amplifier: value(input)?,
+                    ambient: value(input)?,
+                    show_particles: value(input)?,
+                    show_icon: value(input)?,
+                    blend: false,
+                },
+            },
+        ),
+        23 => (
+            CHANGE_ENTITIES,
+            ModRequest::TakeEffect {
+                target: value(input)?,
+                effect: effect_kind(input)?,
+            },
+        ),
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
     })
+}
+
+fn effect_kind(input: &mut Input<'_>) -> Result<&'static StatusEffect, Refusal> {
+    let name: String = value(input)?;
+    StatusEffect::from_minecraft_name(&name).ok_or(Refusal::Malformed)
 }
 
 fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModAction), Refusal> {

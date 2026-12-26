@@ -1,9 +1,12 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
 use super::mod_things::ModAction;
+use crate::entity::living::INFINITE_DURATION;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
 use bytes::Bytes;
+use pumpkin_data::effect::StatusEffect;
+use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
 use pumpkin_protocol::java::client::play::CCustomPayload;
@@ -48,6 +51,14 @@ pub enum ModRequest {
     Heal {
         target: Uuid,
         amount: f32,
+    },
+    GiveEffect {
+        target: Uuid,
+        effect: Effect,
+    },
+    TakeEffect {
+        target: Uuid,
+        effect: &'static StatusEffect,
     },
     /// Adds to the movement of an entity.
     Push {
@@ -152,6 +163,8 @@ enum Checked {
         target: Arc<dyn EntityBase>,
         amount: f32,
     },
+    GiveEffect(Arc<dyn EntityBase>, Effect),
+    TakeEffect(Arc<dyn EntityBase>, &'static StatusEffect),
     Push {
         target: Arc<dyn EntityBase>,
         velocity: Vector3<f64>,
@@ -319,6 +332,15 @@ impl World {
                     amount,
                 }
             }
+            ModRequest::GiveEffect { target, ref effect } => {
+                if effect.duration < 1 && effect.duration != INFINITE_DURATION {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                Checked::GiveEffect(entity(target)?, effect.clone())
+            }
+            ModRequest::TakeEffect { target, effect } => {
+                Checked::TakeEffect(entity(target)?, effect)
+            }
             ModRequest::Push { target, velocity } => {
                 let parts = [velocity.x, velocity.y, velocity.z];
                 if parts.iter().any(|part| !part.is_finite()) {
@@ -407,6 +429,16 @@ impl World {
                     player.heal(amount);
                 } else if let Some(living) = target.get_living_entity() {
                     living.heal(amount);
+                }
+            }
+            Checked::GiveEffect(target, effect) => {
+                if let Some(living) = target.get_living_entity() {
+                    living.add_effect(effect);
+                }
+            }
+            Checked::TakeEffect(target, effect) => {
+                if let Some(living) = target.get_living_entity() {
+                    living.remove_effect(effect);
                 }
             }
             Checked::Push { target, velocity } => {

@@ -1,5 +1,6 @@
 //! Puts what mods add into the lists of the game, before the worlds are opened.
 mod blocks;
+mod effects;
 mod mobs;
 
 use blocks::Content;
@@ -20,6 +21,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     let mut potions = Vec::new();
     let mut blocks = Content::default();
     let mut mobs = Vec::new();
+    let mut effects = Vec::new();
     for declaration in content {
         match declaration {
             Declaration::Content {
@@ -27,6 +29,11 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
                 name,
                 description,
             } => mobs.push((name.as_str(), description.as_slice())),
+            Declaration::Content {
+                kind: ContentKind::Effect,
+                name,
+                description,
+            } => effects.push((name.as_str(), description.as_slice())),
             Declaration::Content {
                 kind,
                 name,
@@ -58,17 +65,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
                 name,
                 color,
                 effects,
-            } => {
-                let effects = effects.iter().map(|effect| {
-                    read_effect(effect)
-                        .ok_or_else(|| format!("{name} has the unknown effect {}", effect.effect))
-                });
-                potions.push((
-                    name.clone(),
-                    color.cast_signed(),
-                    effects.collect::<Result<_, _>>()?,
-                ));
-            }
+            } => potions.push((name, color.cast_signed(), effects)),
             // The mod host keeps these.
             Declaration::Listener(_)
             | Declaration::Function { .. }
@@ -80,14 +77,24 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::Channel { .. } => {}
         }
     }
+    // Effects can change the attributes of mods, items can use both, and potions have effects.
+    mod_attributes::publish(attributes)
+        .map_err(|refusal| format!("the attributes of mods were refused: {refusal:?}"))?;
+    effects::publish(&effects)?;
+    let potions = potions.into_iter().map(|(name, color, effects)| {
+        let effects = effects.iter().map(|effect| {
+            read_effect(effect)
+                .ok_or_else(|| format!("{name} has the unknown effect {}", effect.effect))
+        });
+        let effects = effects.collect::<Result<Vec<_>, _>>()?;
+        Ok::<_, String>((name.clone(), color, effects))
+    });
+    let mut potions = potions.collect::<Result<Vec<_>, _>>()?;
     blocks.publish(world)?;
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();
     let gone = remember(&world.join("mod_potions.txt"), &names)
         .map_err(|error| format!("the potions of mods could not be remembered: {error}"))?;
-    mod_attributes::publish(attributes)
-        .map_err(|refusal| format!("the attributes of mods were refused: {refusal:?}"))?;
     mod_stats::publish(statistics);
-    // Mobs can have the attributes of mods.
     mobs::publish(&mobs, world)?;
 
     potions.sort_by(|a, b| a.0.cmp(&b.0));

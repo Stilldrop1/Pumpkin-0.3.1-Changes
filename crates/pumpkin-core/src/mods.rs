@@ -15,12 +15,23 @@ use std::sync::Weak;
 pub const SERVER_STARTED: &str = "pumpkin:server_started";
 /// Told once, after the last player left and before the worlds are saved.
 pub const SERVER_STOPPING: &str = "pumpkin:server_stopping";
+/// Asked before an entity gets a status effect. The data is the world, the entity, the name of the
+/// effect, how many ticks it has and its level.
+pub const EFFECT_ADDING: &str = "pumpkin:effect_adding";
+/// Asked before a status effect ends. The data is like for [`EFFECT_ADDING`], and then why: 0 if
+/// something removes it, 1 if it ran out and 2 if the entity died. Only the first can be refused.
+pub const EFFECT_ENDING: &str = "pumpkin:effect_ending";
 /// Everything that mods can listen to. The events of plugins are named like their types, so
 /// `BlockBreakEvent` is `pumpkin:block_break`.
 #[must_use]
 pub fn events() -> Vec<&'static str> {
     let mut events = names::PLUGIN_EVENTS.to_vec();
-    events.extend([SERVER_STARTED, SERVER_STOPPING]);
+    events.extend([
+        SERVER_STARTED,
+        SERVER_STOPPING,
+        EFFECT_ADDING,
+        EFFECT_ENDING,
+    ]);
     events
 }
 

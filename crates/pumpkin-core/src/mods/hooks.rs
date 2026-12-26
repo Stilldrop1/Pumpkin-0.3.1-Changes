@@ -105,6 +105,18 @@ hooks! {
     }
 }
 
+hooks! {
+    /// What a status effect can have code for. All data starts with the world, who has it, how
+    /// many ticks are left and the level, which starts at 0. There are no replies.
+    EffectHook {
+        /// It was added, not when another one of its kind took over.
+        Start: "effect_start",
+        Tick: "effect_tick",
+        /// The last number is 0 if it was removed, 1 if it ran out and 2 if its owner died.
+        End: "effect_end",
+    }
+}
+
 /// What a mod did with a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
@@ -196,6 +208,12 @@ impl Call {
     #[must_use]
     pub fn new(hook: &str) -> Self {
         Self(Vec::new()).with(&hook.to_owned())
+    }
+
+    /// Without a hook, for events.
+    #[must_use]
+    pub const fn data_only() -> Self {
+        Self(Vec::new())
     }
 
     #[must_use]
