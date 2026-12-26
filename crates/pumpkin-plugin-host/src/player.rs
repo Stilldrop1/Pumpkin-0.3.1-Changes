@@ -36,6 +36,7 @@ use pumpkin_core::{
         bossbar::{Bossbar, BossbarColor, BossbarDivisions, BossbarFlags},
     },
 };
+use pumpkin_data::Block;
 use pumpkin_data::{
     data_component_impl::EquipmentSlot as InternalEquipmentSlot,
     effect::StatusEffect,
@@ -177,6 +178,20 @@ pub enum ProjectileType {
     SmallFireball,
     Trident,
     WindCharge,
+}
+
+/// Working stations that can be opened without a block.
+#[api(since = "0.2.1")]
+#[derive(Clone, Copy)]
+pub enum Station {
+    CraftingTable,
+    Anvil,
+    Grindstone,
+    Loom,
+    SmithingTable,
+    Stonecutter,
+    CartographyTable,
+    EnchantingTable,
 }
 
 /// Types of clientbound game events.
@@ -1959,6 +1974,35 @@ impl Player {
                 allow_put_items,
             )));
         self.0.open_handled_screen_direct(screen_handler, &title);
+    }
+
+    /// Opens a working station without a block. It works at the place of the player.
+    /// Returns whether it opened.
+    #[api(blocking, since = "0.2.1")]
+    pub fn open_station(&self, ctx: &HostContext<'_>, station: Station) -> HostResult<bool> {
+        let block = match station {
+            Station::CraftingTable => &Block::CRAFTING_TABLE,
+            Station::Anvil => &Block::ANVIL,
+            Station::Grindstone => &Block::GRINDSTONE,
+            Station::Loom => &Block::LOOM,
+            Station::SmithingTable => &Block::SMITHING_TABLE,
+            Station::Stonecutter => &Block::STONECUTTER,
+            Station::CartographyTable => &Block::CARTOGRAPHY_TABLE,
+            Station::EnchantingTable => &Block::ENCHANTING_TABLE,
+        };
+        Ok(self.0.open_station(ctx.require_server()?, block))
+    }
+
+    /// Shows this player the inventory of another one, with armor and off hand in the last row.
+    /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes owned handles"
+    )]
+    #[must_use]
+    pub fn open_inventory_of(&self, owner: Self, title: TextComponent, allow_edit: bool) -> bool {
+        self.0.open_inventory_of(&owner.0, allow_edit, &title)
     }
 
     /// Closes the player's currently open container or GUI screen.

@@ -53,6 +53,19 @@ interface player {
         wind-charge,
     }
 
+    /// Working stations that can be opened without a block.
+    @since(version = 0.2.1)
+    enum station {
+        crafting-table,
+        anvil,
+        grindstone,
+        loom,
+        smithing-table,
+        stonecutter,
+        cartography-table,
+        enchanting-table,
+    }
+
     /// Types of clientbound game events.
     enum client-game-event {
         no-respawn-block-available,
@@ -1164,6 +1177,14 @@ interface player {
         respawn: async func();
         /// Opens a GUI for the player.
         open-gui: async func(gui-ref: gui);
+        /// Opens a working station without a block. It works at the place of the player.
+        /// Returns whether it opened.
+        @since(version = 0.2.1)
+        open-station: async func(station: station) -> bool;
+        /// Shows this player the inventory of another one, with armor and off hand in the last row.
+        /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+        @since(version = 0.2.1)
+        open-inventory-of: async func(owner: player, title: text-component, allow-edit: bool) -> bool;
         /// Closes the player's currently open container or GUI screen.
         close-inventory: async func();
         /// Returns whether the player currently has an external container or GUI screen open.
