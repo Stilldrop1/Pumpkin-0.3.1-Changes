@@ -7099,14 +7099,15 @@ impl World {
                 .custom_data
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if custom_data.is_empty() {
+            let custom_data_path = self
+                .level
+                .level_folder
+                .root_folder
+                .join("pumpkin_custom_data.nbt");
+            // An emptied file must be written too, or the removed values come back.
+            if custom_data.is_empty() && !custom_data_path.exists() {
                 Ok(())
             } else {
-                let custom_data_path = self
-                    .level
-                    .level_folder
-                    .root_folder
-                    .join("pumpkin_custom_data.nbt");
                 pumpkin_nbt::Nbt::from(custom_data.clone())
                     .try_write()
                     .map_err(|e| format!("Failed to serialize world custom data: {e}"))
