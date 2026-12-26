@@ -2,6 +2,7 @@
 use super::remember;
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
+use pumpkin_core::mods::hooks::BlockHook;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
 use pumpkin_data::{Block, Flammable, Property, mod_blocks, mod_items};
@@ -34,6 +35,9 @@ struct BlockForm {
     #[serde(default)]
     needs_support: bool,
     enchanting_power: Option<f32>,
+    /// When code of the mod runs, such as `use`.
+    #[serde(default)]
+    hooks: Vec<String>,
     #[serde(default)]
     random_ticks: bool,
     /// Whether there is no item that places it.
@@ -138,6 +142,7 @@ impl Content {
                 push: None,
                 needs_support: false,
                 enchanting_power: None,
+                hooks: Vec::new(),
                 hardness: None,
                 blast_resistance: None,
                 slipperiness: None,
@@ -259,6 +264,11 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             shape: shape.transpose()?,
         })
     });
+    let mut hooks = 0;
+    for name in &form.hooks {
+        let hook = BlockHook::from_name(name).ok_or_else(|| format!("there is no hook {name}"))?;
+        hooks |= hook.bit();
+    }
     Ok(mod_blocks::Declaration {
         name: name.to_owned(),
         like,
@@ -279,10 +289,11 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             PushForm::PushOnly => PistonBehavior::PushOnly,
         }),
         rules: mod_blocks::Rules {
+            hooks,
             needs_support: form.needs_support,
             enchanting_power: form.enchanting_power,
         },
-        random_ticks: form.random_ticks,
+        random_ticks: form.random_ticks || hooks & BlockHook::RandomTick.bit() != 0,
         item_id: 0,
         retired: false,
     })
@@ -348,12 +359,15 @@ mod tests {
         assert!(refused(missing).contains("does not have"));
         let shape = r#"{"like": "stone", "states": [{"shape": [[8, 0, 0, 0, 16, 16]]}]}"#;
         assert!(refused(shape).contains("shape"));
+        let hook = r#"{"like": "stone", "hooks": ["dance"]}"#;
+        assert!(refused(hook).contains("hook dance"));
 
         let old = r#"{"kit:old": {"lit": ["false", "true"]}}"#;
         fs::write(world.path().join("mod_blocks.json"), old).unwrap();
         fs::write(world.path().join("mod_items.txt"), "kit:lost\n").unwrap();
         let lamp = r#"{
             "like": "minecraft:stone",
+            "hooks": ["use", "random_tick"],
             "properties": {"lit": ["false", "true"]},
             "states": [
                 {"shape": [[0, 0, 0, 16, 8, 16]]},

@@ -6,6 +6,7 @@ use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::text::TextComponent;
+use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
 use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
@@ -35,6 +36,11 @@ pub enum ModRequest {
     SetBlock {
         position: BlockPos,
         state: BlockStateId,
+    },
+    /// The block there gets a scheduled tick.
+    BlockTick {
+        position: BlockPos,
+        delay: u8,
     },
     Heal {
         target: Uuid,
@@ -125,6 +131,10 @@ enum Checked {
     SetBlock {
         position: BlockPos,
         state: BlockStateId,
+    },
+    BlockTick {
+        position: BlockPos,
+        delay: u8,
     },
     Heal {
         target: Arc<dyn EntityBase>,
@@ -272,6 +282,12 @@ impl World {
                 }
                 Checked::SetBlock { position, state }
             }
+            ModRequest::BlockTick { position, delay } => {
+                if !self.is_in_build_limit(position) || !self.is_loaded(&position) {
+                    return Err(RequestRefusal::NoPlace);
+                }
+                Checked::BlockTick { position, delay }
+            }
             ModRequest::Heal { target, amount } => {
                 if !amount.is_finite() || amount < 0.0 {
                     return Err(RequestRefusal::BadNumber);
@@ -353,6 +369,10 @@ impl World {
             } => target.teleport(position, yaw, pitch, self.clone()),
             Checked::SetBlock { position, state } => {
                 self.set_block_state(&position, state, BlockFlags::NOTIFY_ALL);
+            }
+            Checked::BlockTick { position, delay } => {
+                let block = self.get_block(&position);
+                self.schedule_block_tick(block, position, delay, TickPriority::Normal);
             }
             Checked::Heal { target, amount } => {
                 if let Some(player) = target.get_player() {

@@ -316,6 +316,24 @@ macro_rules! fixed {
     )*};
 }
 
+impl EventField for dyn EntityBase + '_ {
+    fn write(&self, out: &mut Vec<u8>) {
+        write_entity(self, out);
+    }
+}
+
+impl EventField for World {
+    fn write(&self, out: &mut Vec<u8>) {
+        write_part(self.dimension.minecraft_name.as_bytes(), out);
+    }
+}
+
+impl EventField for Player {
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend(self.gameprofile.id.as_bytes());
+    }
+}
+
 fn write_entity(entity: &dyn EntityBase, out: &mut Vec<u8>) {
     out.extend(entity.get_entity().entity_uuid.as_bytes());
 }
@@ -337,7 +355,7 @@ pub(super) fn write_choice(choice: &impl Debug, out: &mut Vec<u8>) {
 }
 
 fixed! {
-    Arc<Player>: |player, out| out.extend(player.gameprofile.id.as_bytes());
+    Arc<Player>: |player, out| EventField::write(player.as_ref(), out);
     Option<Arc<Player>>: |player, out| write_optional(player.as_ref(), out, EventField::write);
     Vec<Arc<Player>>: |players, out| {
         Value::write(&(players.len() as u32), out);
@@ -347,7 +365,7 @@ fixed! {
     };
     Arc<dyn EntityBase>: |entity, out| write_entity(entity.as_ref(), out);
     Option<Arc<dyn EntityBase>>: |entity, out| write_optional(entity.as_deref(), out, write_entity);
-    Arc<World>: |world, out| write_part(world.dimension.minecraft_name.as_bytes(), out);
+    Arc<World>: |world, out| EventField::write(world.as_ref(), out);
     Arc<ChunkData>: |chunk, out| Value::write(&(chunk.x, chunk.z), out);
     Arc<tokio::sync::RwLock<ChunkData>>: |chunk, out| {
         write_optional(chunk.try_read().ok(), out, |chunk, out| {

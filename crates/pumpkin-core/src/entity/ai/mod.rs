@@ -37,6 +37,22 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         configure: impl FnOnce(&mut AdvancedConfiguration),
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, configure, None).await
+    }
+
+    /// [`server`] with mods.
+    pub async fn server_with_mods(
+        folder: &tempfile::TempDir,
+        mods: Arc<dyn crate::mods::Mods>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, |_| {}, Some(mods)).await
+    }
+
+    async fn configured_server(
+        folder: &tempfile::TempDir,
+        configure: impl FnOnce(&mut AdvancedConfiguration),
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
         let basic_config = BasicConfiguration {
             default_level_name: folder.path().to_string_lossy().into_owned(),
             allow_nether: false,
@@ -50,12 +66,13 @@ pub(crate) mod test_support {
         advanced_config.networking.bedrock.enabled = false;
         advanced_config.networking.bedrock.authentication.enabled = false;
         configure(&mut advanced_config);
-        Server::new(
+        Server::with_mods(
             basic_config,
             advanced_config,
             TelemetryConfig::default(),
             VanillaData::default(),
             Vec::new(),
+            mods,
         )
         .await
     }

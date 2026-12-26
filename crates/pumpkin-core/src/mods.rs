@@ -2,6 +2,7 @@
 pub mod commands;
 pub mod data;
 pub mod fields;
+pub mod hooks;
 mod names;
 pub mod operations;
 
@@ -59,6 +60,10 @@ pub trait Mods: Send + Sync {
     /// Runs the command `name`. Nothing comes back if its mod failed.
     fn run_command(&self, name: &str, data: &[u8]) -> Option<Vec<u8>>;
 
+    /// Runs the code that a mod has for its block, item or other thing `name`. Nothing comes back
+    /// if the mod failed.
+    fn run_hook(&self, name: &str, data: &[u8]) -> Option<Vec<u8>>;
+
     /// Whether a mod listens to `event`. Ask this before collecting the data of an event.
     fn listens(&self, event: &str) -> bool;
 
@@ -96,6 +101,9 @@ mod tests {
             Vec::new()
         }
         fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
             None
         }
         fn listens(&self, event: &str) -> bool {
