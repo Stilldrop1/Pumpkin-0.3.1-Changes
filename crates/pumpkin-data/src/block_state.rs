@@ -535,7 +535,7 @@ pub(crate) const IS_SOLID_BLOCK: u16 = 1 << 8;
 pub(crate) const HAS_RANDOM_TICKS: u16 = 1 << 9;
 pub(crate) const IS_SOLID_RENDER: u16 = 1 << 10;
 pub(crate) const CAN_OCCLUDE: u16 = 1 << 11;
-const HAS_ANALOG_OUTPUT_SIGNAL: u16 = 1 << 12;
+pub(crate) const HAS_ANALOG_OUTPUT_SIGNAL: u16 = 1 << 12;
 pub(crate) const USE_SHAPE_FOR_LIGHT_OCCLUSION: u16 = 1 << 13;
 // codegen flag
 pub(crate) const IS_WATERLOGGED: u16 = 1 << 14;
