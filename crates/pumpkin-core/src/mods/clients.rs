@@ -5,6 +5,7 @@
 //! came later. So a client that does not know about mods is found without waiting for it.
 use super::fields::Value;
 use bytes::Bytes;
+use pumpkin_data::data_maps::DataMap;
 use pumpkin_protocol::ModVersion;
 use pumpkin_util::text::TextComponent;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,49 @@ const SETTINGS: &str = "pumpkin:mod_settings";
 /// One thing that a mod added: what it is, its name, its first number, the number of its first
 /// state and its description.
 const CONTENT: &str = "pumpkin:mod_content";
+
+/// Data maps, in several messages.
+///
+/// An empty one comes first and means that the client forgets the old maps. Each of the others has
+/// a registry, the name of a map, and pairs of an entry and its value as JSON. A big map takes
+/// more than one.
+pub const DATA_MAPS: &str = "pumpkin:data_maps";
+/// What clients take in one message is a little more.
+const MAX_MAP_BYTES: usize = 512 << 10;
+
+/// The messages for `DATA_MAPS`. Without maps for clients there are none, unless there were some.
+#[must_use]
+pub fn data_map_messages(maps: &[DataMap], had_some: bool) -> Vec<Vec<u8>> {
+    let maps: Vec<_> = maps.iter().filter(|map| map.for_clients).collect();
+    if maps.is_empty() && !had_some {
+        return Vec::new();
+    }
+    let mut messages = vec![Vec::new()];
+    for map in maps {
+        let mut part = Vec::new();
+        let mut bytes = 0;
+        for (entry, value) in map.values.values() {
+            let value = value.to_string();
+            let more = entry.len() + value.len();
+            if bytes + more > MAX_MAP_BYTES && !part.is_empty() {
+                messages.push(data_map_message(map, &std::mem::take(&mut part)));
+                bytes = 0;
+            }
+            bytes += more;
+            part.push((entry.clone(), value));
+        }
+        messages.push(data_map_message(map, &part));
+    }
+    messages
+}
+
+fn data_map_message(map: &DataMap, values: &Vec<(String, String)>) -> Vec<u8> {
+    let mut message = Vec::new();
+    Value::write(&map.registry.identifier_string().to_owned(), &mut message);
+    Value::write(&map.name, &mut message);
+    Value::write(values, &mut message);
+    message
+}
 
 /// How long mods can take before a player joins.
 pub const JOIN_TIME: Duration = Duration::from_secs(30);
@@ -216,8 +260,10 @@ impl ClientNeeds {
 pub mod tests {
     use super::{
         BTreeMap, ClientMod, ClientNeeds, Duration, Instant, JoinStep, List, MAX_BYTES,
-        MAX_MESSAGES, MessageLimit, TextComponent,
+        MAX_MESSAGES, MessageLimit, TextComponent, data_map_messages,
     };
+    use crate::mods::fields::{Input, Value};
+    use pumpkin_data::{data_maps::DataMap, tag::RegistryKey};
 
     #[must_use]
     pub fn needs() -> ClientNeeds {
@@ -264,6 +310,38 @@ pub mod tests {
         let none = needs.check(None).err().unwrap().get_text();
         assert!(none.contains("stones 1.2.0"));
         assert!(ClientNeeds::default().check(None).is_ok());
+    }
+
+    #[test]
+    fn data_maps_are_sent_in_parts() {
+        let map = |name: &str, for_clients, size| DataMap {
+            registry: RegistryKey::Item,
+            name: name.into(),
+            for_clients,
+            values: (0..3)
+                .map(|number| (number, (format!("item{number}"), "x".repeat(size).into())))
+                .collect(),
+        };
+        let own = [map("kit:own", false, 1)];
+        assert!(data_map_messages(&own, false).is_empty());
+        assert_eq!(data_map_messages(&own, true), [Vec::<u8>::new()]);
+
+        let maps = [map("kit:small", true, 1), map("kit:big", true, 300 << 10)];
+        let messages = data_map_messages(&maps, false);
+        assert!(messages[0].is_empty());
+        let read = |message: &Vec<u8>| {
+            let mut input = Input(message);
+            let registry: String = Value::read(&mut input).unwrap();
+            assert_eq!(registry, "item");
+            let name: String = Value::read(&mut input).unwrap();
+            let values: Vec<(String, String)> = Value::read(&mut input).unwrap();
+            assert!(input.0.is_empty());
+            (name, values.len())
+        };
+        let read: Vec<_> = messages[1..].iter().map(read).collect();
+        let part = |name: &str, entries| (name.to_owned(), entries);
+        let big = part("kit:big", 1);
+        assert_eq!(read, [part("kit:small", 3), big.clone(), big.clone(), big]);
     }
 
     #[test]

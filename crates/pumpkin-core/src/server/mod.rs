@@ -1103,8 +1103,14 @@ impl Server {
     }
 
     pub fn reload_datapacks(&self, server: &Arc<Self>) {
+        use crate::mods::clients::{DATA_MAPS, data_map_messages};
+        use pumpkin_protocol::java::client::play::CCustomPayload;
+
         let enabled_packs = self.level_info.load().data_packs.enabled.clone();
         let world_path = self.basic_config.get_world_path();
+        let had_maps = pumpkin_data::data_maps::all()
+            .iter()
+            .any(|map| map.for_clients);
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
 
@@ -1117,7 +1123,20 @@ impl Server {
         let tags = pumpkin_protocol::java::client::play::CUpdateTagsPlay::new(
             pumpkin_data::tag::RegistryKey::NETWORK_KEYS,
         );
+        // Everyone here showed their mods, if the server has mods for clients.
+        let has_mods = self
+            .mods
+            .as_ref()
+            .is_some_and(|mods| mods.client_needs().any());
+        let maps = if has_mods {
+            data_map_messages(&pumpkin_data::data_maps::all(), had_maps)
+        } else {
+            Vec::new()
+        };
         for player in self.get_all_players() {
+            for message in &maps {
+                player.try_send_client_packet(&CCustomPayload::new(DATA_MAPS, message));
+            }
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
                 if let Ok(data) = java_client.serialize_packet(&tags) {
                     java_client.try_enqueue_packet(data);

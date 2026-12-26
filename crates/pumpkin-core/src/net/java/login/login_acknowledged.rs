@@ -1,7 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::mods::Mods;
-use crate::mods::clients::{JOIN_TIME, JoinStep};
+use crate::mods::clients::{DATA_MAPS, JOIN_TIME, JoinStep, data_map_messages};
 use crate::mods::hooks::Call;
 use bytes::Bytes;
 use pumpkin_protocol::java::client::config::CPluginMessage;
@@ -156,6 +156,10 @@ impl PendingConnection {
         let needs = mods.client_needs();
         for (channel, message) in &needs.messages {
             self.send_packet_now(&CPluginMessage::new(channel, message))
+                .await;
+        }
+        for message in data_map_messages(&pumpkin_data::data_maps::all(), false) {
+            self.send_packet_now(&CPluginMessage::new(DATA_MAPS, &message))
                 .await;
         }
         self.mod_deadline = Some(tokio::time::Instant::now() + JOIN_TIME);
