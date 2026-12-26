@@ -15,7 +15,7 @@ use crate::entity::EntityBase;
 const MAX_LORE: usize = 256;
 const MAX_WRITABLE_PAGES: usize = 100;
 
-fn bare(name: &str) -> &str {
+pub(super) fn bare(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
@@ -49,7 +49,10 @@ fn parse_snbt(text: &str) -> Option<NbtTag> {
     SnbtParser::parse_for_commands(&mut StringReader::new(text)).ok()
 }
 
-fn entity<'b>(params: &LootContextParameters<'b>, name: &str) -> Option<&'b dyn EntityBase> {
+pub(super) fn entity<'b>(
+    params: &LootContextParameters<'b>,
+    name: &str,
+) -> Option<&'b dyn EntityBase> {
     match name {
         "this" => params.this_entity,
         "attacker" | "killer" => params.killer_entity,
