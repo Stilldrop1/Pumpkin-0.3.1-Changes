@@ -35,23 +35,9 @@ impl TridentItem {
 
     /// Mirrors `EnchantmentHelper.pickHighestLevel(itemStack, EnchantmentEffectComponents.TRIDENT_SOUND)`.
     fn trident_sound(stack: &ItemStack) -> Sound {
-        let riptide_level = stack
-            .active_enchantments()
-            .and_then(|enchantments| {
-                enchantments
-                    .enchantment
-                    .iter()
-                    .filter(|(e, _)| **e == pumpkin_data::Enchantment::RIPTIDE)
-                    .map(|(_, level)| *level)
-                    .max()
-            })
-            .unwrap_or(0);
-        match riptide_level {
-            i32::MIN..=0 => Sound::ItemTridentThrow,
-            1 => Sound::ItemTridentRiptide1,
-            2 => Sound::ItemTridentRiptide2,
-            3..=i32::MAX => Sound::ItemTridentRiptide3,
-        }
+        EnchantmentHelper::pick_highest_level(stack, |own| own.effects.trident_sound)
+            .copied()
+            .unwrap_or(Sound::ItemTridentThrow)
     }
 
     fn throw_trident(

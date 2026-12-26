@@ -9,6 +9,7 @@ use crate::item::items::projectile_weapon::ProjectileWeaponItem;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EquipmentSlot};
+use pumpkin_data::enchantment::ChargingSounds;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
@@ -74,7 +75,7 @@ impl ItemBehaviour for CrossbowItem {
             && !Self::is_charged(&stack)
             && Self::try_load_projectiles_for_living(user, hand, &slot, &mut stack)
         {
-            Self::play_loading_end_sound(&world, &pos, user.sound_source());
+            Self::play_loading_end_sound(&world, &pos, &stack, user.sound_source());
         }
         if user.get_player().is_none()
             && let Some(living) = user.get_living_entity()
@@ -97,6 +98,7 @@ impl ItemBehaviour for CrossbowItem {
             Self::play_loading_end_sound(
                 &player.world(),
                 &player.position(),
+                &stack,
                 player.sound_source(),
             );
         }
@@ -150,36 +152,34 @@ impl CrossbowItem {
         let charge_time = Self::get_charge_duration(stack) as f32;
         let prev_percent = (use_ticks - 1) as f32 / charge_time;
         let tick_percent = use_ticks as f32 / charge_time;
-        let quick_charge = Self::quick_charge_level(stack);
+        let sounds = Self::charging_sounds(stack);
 
-        if prev_percent < 0.2 && tick_percent >= 0.2 {
-            let start_sound = match quick_charge {
-                1 => Sound::ItemCrossbowQuickCharge1,
-                2 => Sound::ItemCrossbowQuickCharge2,
-                3.. => Sound::ItemCrossbowQuickCharge3,
-                _ => Sound::ItemCrossbowLoadingStart,
-            };
-            world.play_sound_fine(start_sound, SoundCategory::Players, pos, 0.5, 1.0);
+        if prev_percent < 0.2
+            && tick_percent >= 0.2
+            && let Some(sound) = sounds.start
+        {
+            world.play_sound_fine(sound, SoundCategory::Players, pos, 0.5, 1.0);
         }
 
-        if prev_percent < 0.5 && tick_percent >= 0.5 && quick_charge == 0 {
-            world.play_sound_fine(
-                Sound::ItemCrossbowLoadingMiddle,
-                SoundCategory::Players,
-                pos,
-                0.5,
-                1.0,
-            );
+        if prev_percent < 0.5
+            && tick_percent >= 0.5
+            && let Some(sound) = sounds.mid
+        {
+            world.play_sound_fine(sound, SoundCategory::Players, pos, 0.5, 1.0);
         }
     }
 
     pub fn play_loading_end_sound(
         world: &crate::world::World,
         pos: &Vector3<f64>,
+        stack: &ItemStack,
         category: SoundCategory,
     ) {
+        let Some(sound) = Self::charging_sounds(stack).end else {
+            return;
+        };
         world.play_sound_fine(
-            Sound::ItemCrossbowLoadingEnd,
+            sound,
             category,
             pos,
             1.0,
@@ -354,7 +354,7 @@ impl CrossbowItem {
                 && !Self::is_charged(&stack)
                 && Self::try_load_projectiles_for_living(user, hand, &slot, &mut stack)
             {
-                Self::play_loading_end_sound(&world, &pos, user.sound_source());
+                Self::play_loading_end_sound(&world, &pos, &stack, user.sound_source());
             }
         }
         living.clear_active_hand();
@@ -627,17 +627,17 @@ impl CrossbowItem {
             .is_some_and(|charged| !charged.projectiles.is_empty())
     }
 
-    fn quick_charge_level(stack: &ItemStack) -> i32 {
-        stack
-            .active_enchantments()
-            .and_then(|enchantments| {
-                enchantments
-                    .enchantment
-                    .iter()
-                    .find(|(e, _)| **e == pumpkin_data::Enchantment::QUICK_CHARGE)
-                    .map(|(_, level)| *level)
-            })
-            .unwrap_or(0)
+    /// The sounds of an enchantment (e.g. Quick Charge), or those of a plain crossbow.
+    fn charging_sounds(stack: &ItemStack) -> ChargingSounds {
+        crate::enchantment::EnchantmentHelper::pick_highest_level(stack, |own| {
+            own.effects.crossbow_charging_sounds
+        })
+        .copied()
+        .unwrap_or(ChargingSounds {
+            start: Some(Sound::ItemCrossbowLoadingStart),
+            mid: Some(Sound::ItemCrossbowLoadingMiddle),
+            end: Some(Sound::ItemCrossbowLoadingEnd),
+        })
     }
 
     fn try_load_projectiles(player: &Player, hand: Hand, stack: &mut ItemStack) -> bool {

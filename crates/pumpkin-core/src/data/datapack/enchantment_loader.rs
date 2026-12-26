@@ -6,10 +6,10 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::Operation;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::enchantment::{
-    AttributeModifierSlot, ConditionalEffect, Cost, Enchantment, EnchantmentAttributeEffect,
-    EnchantmentEffects, EnchantmentEntityEffect, EnchantmentTarget, EnchantmentValueEffect,
-    LevelBasedValue, PositionSource, PositionSourceType, ReplaceDiskPredicate,
-    TargetedConditionalEffect, VelocitySource,
+    AttributeModifierSlot, ChargingSounds, ConditionalEffect, Cost, Enchantment,
+    EnchantmentAttributeEffect, EnchantmentEffects, EnchantmentEntityEffect, EnchantmentTarget,
+    EnchantmentValueEffect, LevelBasedValue, PositionSource, PositionSourceType,
+    ReplaceDiskPredicate, TargetedConditionalEffect, VelocitySource,
 };
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
@@ -871,7 +871,13 @@ impl Reader<'_> {
                 "crossbow_charge_time" => {
                     number(value).map(|value| own.crossbow_charge_time = Some(value))
                 }
-                "damage_immunity" | "crossbow_charging_sounds" | "trident_sound" => Ok(()),
+                "damage_immunity" => {
+                    immunities(value).map(|immunities| own.damage_immunity = immunities)
+                }
+                "trident_sound" => trident_sounds(value).map(|sounds| own.trident_sound = sounds),
+                "crossbow_charging_sounds" => {
+                    charging_sounds(value).map(|sounds| own.crossbow_charging_sounds = sounds)
+                }
                 other => number_list(&mut own, other)
                     .ok_or_else(|| "there is no such effect".to_owned())
                     .and_then(|list| numbers(value).map(|values| *list = values)),
@@ -918,6 +924,43 @@ fn numbers(value: Value) -> Read<Numbers> {
         Ok(ConditionalEffect {
             effect: form.effect.read()?,
             requirements: requirements(form.requirements.as_ref())?,
+        })
+    }))
+}
+
+fn immunities(value: Value) -> Read<&'static [ConditionalEffect<()>]> {
+    let forms: Vec<ConditionalForm<serde::de::IgnoredAny>> = form(value)?;
+    keep_all(forms.into_iter().map(|form| {
+        Ok(ConditionalEffect {
+            effect: (),
+            requirements: requirements(form.requirements.as_ref())?,
+        })
+    }))
+}
+
+fn sound(name: &str) -> Read<Sound> {
+    known("sound", name, Sound::from_name(plain(name)))
+}
+
+fn trident_sounds(value: Value) -> Read<&'static [Sound]> {
+    let names: Vec<String> = form(value)?;
+    keep_all(names.iter().map(|name| sound(name)))
+}
+
+#[derive(Deserialize)]
+struct ChargingForm {
+    start: Option<String>,
+    mid: Option<String>,
+    end: Option<String>,
+}
+
+fn charging_sounds(value: Value) -> Read<&'static [ChargingSounds]> {
+    let forms: Vec<ChargingForm> = form(value)?;
+    keep_all(forms.into_iter().map(|form| {
+        Ok(ChargingSounds {
+            start: form.start.as_deref().map(sound).transpose()?,
+            mid: form.mid.as_deref().map(sound).transpose()?,
+            end: form.end.as_deref().map(sound).transpose()?,
         })
     }))
 }
@@ -998,6 +1041,9 @@ const NO_EFFECTS: EnchantmentEffects = EnchantmentEffects {
     attributes: &[],
     prevent_armor_change: false,
     prevent_equipment_drop: false,
+    damage_immunity: &[],
+    trident_sound: &[],
+    crossbow_charging_sounds: &[],
 };
 
 fn slot(name: &str) -> Read<AttributeModifierSlot> {
@@ -1055,7 +1101,8 @@ mod tests {
                     knockback armor_effectiveness damage_protection hit_block item_damage
                     equipment_drops fishing_time_reduction fishing_luck_bonus block_experience
                     mob_experience repair_with_xp smash_damage_per_fallen_block
-                    trident_return_acceleration location_changed tick),
+                    trident_return_acceleration location_changed tick damage_immunity),
+                (effects.trident_sound, effects.crossbow_charging_sounds),
                 (&effects.trident_spin_attack_strength, &effects.attributes),
                 (&effects.crossbow_charge_time, effects.prevent_armor_change),
             )

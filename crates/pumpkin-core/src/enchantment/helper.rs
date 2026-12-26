@@ -181,6 +181,42 @@ impl EnchantmentHelper {
         value
     }
 
+    /// The entry for the highest level of an effect that lists one value for each level.
+    #[must_use]
+    pub fn pick_highest_level<T>(
+        item: &ItemStack,
+        list: impl Fn(&'static Enchantment) -> &'static [T],
+    ) -> Option<&'static T> {
+        let mut best = None;
+        Self::run_iteration_on_item(item, |enchantment, level| {
+            let values = list(enchantment);
+            if !values.is_empty() && best.is_none_or(|(highest, _)| level > highest) {
+                best = Some((level, values));
+            }
+        });
+        let (level, values) = best?;
+        let index = usize::try_from(level).ok()?.min(values.len());
+        values.get(index.checked_sub(1)?)
+    }
+
+    /// Whether something that `victim` wears lets it ignore this damage (e.g. Frost Walker).
+    #[must_use]
+    pub fn is_immune_to_damage(
+        victim: &dyn EntityBase,
+        damage_type: DamageType,
+        direct_entity: Option<&dyn EntityBase>,
+        attacker: Option<&dyn EntityBase>,
+    ) -> bool {
+        let world = victim.get_entity().world.load_full();
+        let params = Self::hit_context(&world, victim, attacker, direct_entity, damage_type);
+        let mut immune = false;
+        Self::for_equipment(victim, |enchantment, level| {
+            let mut effects = enchantment.effects.damage_immunity.iter();
+            immune |= effects.any(|own| Self::requirements_match(own.requirements, &params, level));
+        });
+        immune
+    }
+
     /// Whether any enchantment on the item is in `tag`.
     #[must_use]
     pub fn has_tag(item_stack: &ItemStack, tag: &'static Tag) -> bool {
@@ -1348,5 +1384,41 @@ mod tests {
         let state = world.get_block_state_id(&lamp);
         let mut lit = Block::REDSTONE_LAMP.property_values(state);
         assert!(lit.any(|property| property.value_str() == "true"));
+    }
+
+    #[test]
+    fn frost_walker_stops_damage_from_hot_floors_only() {
+        use crate::entity::mob::bat::BatEntity;
+
+        let world = TestWorld::new();
+        let at = Vector3::new(0.0, 64.0, 0.0);
+        let bat = BatEntity::new(Entity::new(world.clone(), at, &EntityType::BAT));
+        let immune = |kind| EnchantmentHelper::is_immune_to_damage(bat.as_ref(), kind, None, None);
+        assert!(!immune(DamageType::HOT_FLOOR));
+        let mut boots = ItemStack::new(1, &Item::IRON_BOOTS);
+        boots.enchant(&Enchantment::FROST_WALKER, 1);
+        let mut equipment = bat
+            .mob_entity
+            .living_entity
+            .entity_equipment
+            .lock()
+            .unwrap();
+        equipment.put(&EquipmentSlot::FEET, boots);
+        drop(equipment);
+        assert!(immune(DamageType::HOT_FLOOR) && immune(DamageType::CAMPFIRE));
+        assert!(!immune(DamageType::LAVA));
+    }
+
+    #[test]
+    fn sounds_follow_the_level() {
+        use pumpkin_data::sound::Sound;
+
+        let sound = |level| {
+            let mut trident = ItemStack::new(1, &Item::TRIDENT);
+            trident.enchant(&Enchantment::RIPTIDE, level);
+            EnchantmentHelper::pick_highest_level(&trident, |own| own.effects.trident_sound)
+        };
+        assert_eq!(sound(2), Some(&Sound::ItemTridentRiptide2));
+        assert_eq!(sound(9), Some(&Sound::ItemTridentRiptide3));
     }
 }

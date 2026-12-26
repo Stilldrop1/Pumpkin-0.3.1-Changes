@@ -4877,6 +4877,7 @@ impl LivingEntity {
         cause: Option<&dyn EntityBase>,
     ) -> bool {
         if caller.is_invulnerable_to(&damage_type, source, cause)
+            || EnchantmentHelper::is_immune_to_damage(caller, damage_type, source, cause)
             || self.health.load() <= 0.0
             || self.dead.load(Relaxed)
         {
