@@ -448,7 +448,7 @@ fn write_last_death_location(nbt: &mut NbtCompound, dimension: &ResourceLocation
     nbt.put_compound("LastDeathLocation", death_compound);
 }
 
-fn read_last_death_location(nbt: &NbtCompound) -> Option<(ResourceLocation, BlockPos)> {
+pub(crate) fn read_last_death_location(nbt: &NbtCompound) -> Option<(ResourceLocation, BlockPos)> {
     let death = nbt.get_compound("LastDeathLocation")?;
     let dimension_str = death.get_string("dimension")?;
     Identifier::try_from(dimension_str).ok()?;

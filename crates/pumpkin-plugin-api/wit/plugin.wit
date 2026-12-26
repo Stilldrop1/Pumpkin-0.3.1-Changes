@@ -15463,7 +15463,10 @@ interface screens {
 @since(version = 0.1.0)
 interface server {
     use advancement.{advancement-info};
+    use common.{block-pos};
     use common.{game-mode};
+    use common.{nbt-tree};
+    use common.{position};
     use datapack.{datapack-info};
     use enchantments.{custom-enchantment};
     use permission.{permission};
@@ -15592,6 +15595,36 @@ interface server {
         uptime-seconds: option<u64>,
     }
 
+    /// The place where a player respawns.
+    @since(version = 0.2.1)
+    record saved-respawn {
+        /// The dimension, such as `minecraft:overworld`.
+        dimension: string,
+        pos: block-pos,
+        yaw: f32,
+        pitch: f32,
+        /// Set by a command, not by a bed or respawn anchor.
+        forced: bool,
+    }
+
+    /// What is saved about a player. For somebody online, it is the present state.
+    @since(version = 0.2.1)
+    record offline-player {
+        /// The last known name.
+        name: option<string>,
+        online: bool,
+        /// The dimension the player was last in, such as `minecraft:overworld`.
+        dimension: option<string>,
+        position: option<position>,
+        yaw: f32,
+        pitch: f32,
+        game-mode: option<game-mode>,
+        /// The saved respawn point. The bed or anchor may be gone by now.
+        respawn: option<saved-respawn>,
+        /// The dimension and place of the last death.
+        last-death: option<tuple<string, block-pos>>,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -15682,6 +15715,12 @@ interface server {
         get-player-by-name: func(name: string) -> option<player>;
         /// Searches for a player by their UUID string.
         get-player-by-uuid: func(id: uuid) -> option<player>;
+        /// Reads what is saved about a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player: async func(id: uuid) -> option<offline-player>;
+        /// Reads all saved data of a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player-data: async func(id: uuid) -> option<nbt-tree>;
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
         /// Gets a world by its dimension name (e.g., `"minecraft:overworld"`) or custom world name (e.g., `"world"`, `"arena_1"`).

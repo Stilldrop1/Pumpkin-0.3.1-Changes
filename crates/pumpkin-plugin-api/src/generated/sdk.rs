@@ -394,8 +394,8 @@ macro_rules! sdk_exports {
     (types server) => {
         pub use $crate::host::server:: { CustomBiomeConfig, OpEntry, BannedPlayerEntry,
         BannedIpEntry, WhitelistEntry, Difficulty, Dimension, SysInfo, CommandOutput,
-        CommandInfo, ProcessInfo, ServerTickInfo, SoundEntry, CommandSender, BanManager,
-        OpManager, Server, WhitelistManager };
+        CommandInfo, ProcessInfo, SavedRespawn, OfflinePlayer, ServerTickInfo,
+        SoundEntry, CommandSender, BanManager, OpManager, Server, WhitelistManager };
     };
     (server) => {
         sdk_exports!(types server);
