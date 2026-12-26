@@ -208,13 +208,7 @@ impl<const CALIBRATED: bool> BlockEntity for Sensor<CALIBRATED> {
                     .length() as f32;
                 let power = redstone_strength_for_distance(distance, Self::LISTENER_RANGE);
                 let source = event.source_entity(world);
-                SculkSensorBlock::activate(
-                    world,
-                    self,
-                    power,
-                    event.event.vibration_frequency(),
-                    source.as_ref(),
-                );
+                SculkSensorBlock::activate(world, self, power, event.event, source.as_ref());
             },
         );
     }
