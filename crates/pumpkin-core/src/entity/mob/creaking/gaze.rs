@@ -1,7 +1,6 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{data_component_impl::EquipmentSlot, game_event::GameEvent, sound::Sound};
+use pumpkin_data::{game_event::GameEvent, sound::Sound};
 use pumpkin_util::math::{cos, sin, vector3::Vector3};
 use pumpkin_world::clip::{ClipBlock, ClipContext, ClipFluid};
 
@@ -62,23 +61,6 @@ impl CreakingEntity {
         })
     }
 
-    fn is_player_disguised(player: &Player) -> bool {
-        let equipment = player
-            .living_entity
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        equipment
-            .equipment
-            .get(&EquipmentSlot::HEAD)
-            .is_some_and(|head| {
-                !head.is_empty()
-                    && head
-                        .item
-                        .has_tag(&tag::Item::MINECRAFT_GAZE_DISGUISE_EQUIPMENT)
-            })
-    }
-
     fn potential_targets(&self) -> impl Iterator<Item = Arc<Player>> {
         ai::nearest_players(self).into_iter().filter(|player| {
             self.can_attack(player.as_ref()) && !self.considers_entity_as_ally(player.as_ref())
@@ -87,7 +69,7 @@ impl CreakingEntity {
 
     fn is_watching(&self, player: &Player, active: bool) -> bool {
         let eligible = if active {
-            !Self::is_player_disguised(player)
+            !player.living_entity.is_wearing_gaze_disguise()
         } else {
             self.get_entity()
                 .pos
