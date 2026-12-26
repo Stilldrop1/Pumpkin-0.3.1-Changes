@@ -2,6 +2,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 pub mod acquisition;
 pub mod declarations;
+pub mod host;
 pub mod package;
 pub mod profile_store;
 pub mod runtime;
