@@ -270,13 +270,90 @@ impl BedrockClient {
             return false;
         }
 
+        let mut login_event =
+            crate::plugin::api::events::player::player_pre_login::PlayerPreLoginEvent {
+                player_name: profile.name.clone(),
+                player_uuid: profile.id,
+                ip_address: self.address,
+                kick_message: TextComponent::text("Disconnected"),
+                cancelled: false,
+            };
+        login_event = server.plugin_manager.fire(server, login_event).await;
+        if login_event.cancelled {
+            self.kick(
+                DisconnectReason::Kicked,
+                login_event.kick_message.get_text(),
+            )
+            .await;
+            return false;
+        }
+
         true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::build_username;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{
+        net::bedrock::nethernet::{test_client, test_packets},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            api::events::player::player_pre_login::PlayerPreLoginEvent,
+        },
+        test_support::TestServer,
+    };
+
+    struct Doorman;
+
+    impl EventRwHandler<PlayerPreLoginEvent> for Doorman {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerPreLoginEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.player_name == "Banned";
+                event.kick_message = TextComponent::text("Not today");
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_refuse_a_bedrock_login() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(Doorman), EventPriority::Normal, None);
+        for (name, allowed) in [("Banned", false), ("Friend", true)] {
+            let client = test_client(&server).await?;
+            let profile = GameProfile {
+                id: Uuid::new_v4(),
+                name: name.into(),
+                properties: ArcSwap::default(),
+                profile_actions: None,
+            };
+            let login = client.can_complete_login(&profile, &server);
+            tokio::pin!(login);
+            let mut kicked = false;
+            // A kick waits until its packet has been taken from the queue.
+            let result = loop {
+                tokio::select! {
+                    result = &mut login => break result,
+                    () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
+                        kicked |= test_packets(&client)
+                            .await
+                            .iter()
+                            .any(|packet| packet.windows(9).any(|bytes| bytes == b"Not today"));
+                    }
+                }
+            };
+            assert_eq!((result, kicked), (allowed, !allowed));
+        }
+        Ok(())
+    }
 
     #[test]
     fn spaces_become_underscores_by_default() {
