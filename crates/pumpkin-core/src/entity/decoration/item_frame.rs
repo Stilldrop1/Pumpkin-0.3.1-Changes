@@ -1,9 +1,10 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{Entity, EntityBase, MoverType, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::server::Server;
 use crate::world::{World, map::MapData};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::BlockDirection;
@@ -18,6 +19,7 @@ use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::{CMapItemData, CSetEntityMetadata, MapPatch, Metadata};
+use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 
@@ -45,6 +47,7 @@ pub struct ItemFrameEntity {
     item_drop_chance: AtomicCell<f32>,
     invisible: AtomicBool,
     fixed: AtomicBool,
+    ticks_since_last_check: AtomicI32,
 }
 
 impl ItemFrameEntity {
@@ -68,6 +71,7 @@ impl ItemFrameEntity {
             item_drop_chance: AtomicCell::new(1.0),
             invisible: AtomicBool::new(false),
             fixed: AtomicBool::new(false),
+            ticks_since_last_check: AtomicI32::new(0),
         }
     }
 
@@ -344,6 +348,56 @@ impl ItemFrameEntity {
         }
     }
 
+    /// The space the frame takes. A map in it fills the whole block.
+    pub(super) fn space(&self) -> BoundingBox {
+        let has_map = self
+            .displayed_item()
+            .stack
+            .get_data_component::<MapIdImpl>()
+            .is_some();
+        let size = if has_map { 1.0 } else { 0.75 };
+        super::hanging_box(self.entity.pos.load(), self.get_facing(), size, size)
+    }
+
+    /// Vanilla `ItemFrame.survives`.
+    pub fn survives(&self) -> bool {
+        if self.is_fixed() {
+            return true;
+        }
+        let world = self.entity.world.load();
+        let facing = self.get_facing();
+        let center = self.entity.pos.load();
+        let support =
+            super::hanging_block(center, facing, 1, 1).offset(facing.opposite().to_offset());
+        // Nothing breaks while the wall is not loaded.
+        if !world.is_loaded(&support) {
+            return true;
+        }
+        let (block, state) = world.get_block_and_state(&support);
+        let space = super::hanging_box(center, facing, 0.75, 0.75);
+        (state.is_solid() || (facing.is_horizontal() && super::is_diode(block)))
+            && world.no_block_collision(space)
+            && super::can_coexist(
+                &world,
+                Some(&self.entity),
+                self.entity.entity_type,
+                facing,
+                &space,
+                false,
+            )
+    }
+
+    /// Vanilla `ItemFrame.dropItem`.
+    fn break_frame(&self, cause: Option<&dyn EntityBase>) {
+        self.entity.play_sound(self.get_break_sound());
+        self.drop_item(cause, true);
+        self.entity.world.load().emit_game_event_with_context(
+            pumpkin_data::game_event::GameEvent::BlockChange.name(),
+            self.entity.pos.load(),
+            &crate::world::game_event::GameEventContext::new(cause, None),
+        );
+    }
+
     pub fn drop_item(&self, caused_by: Option<&dyn EntityBase>, with_frame: bool) {
         if self.is_fixed() {
             return;
@@ -567,6 +621,30 @@ impl EntityBase for ItemFrameEntity {
         }
     }
 
+    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        self.entity.tick(caller, server);
+        if super::support_check_due(&self.ticks_since_last_check)
+            && !self.entity.is_removed()
+            && !self.survives()
+            && super::may_break(&self.entity, None)
+        {
+            self.entity.remove();
+            self.break_frame(None);
+        }
+    }
+
+    /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
+    fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
+        if !self.is_fixed()
+            && motion.length_squared() > 0.0
+            && !self.entity.is_removed()
+            && super::may_break(&self.entity, None)
+            && super::kill_with_damage(self, &self.last_damage, None)
+        {
+            self.break_frame(None);
+        }
+    }
+
     fn damage_with_context(
         &self,
         _caller: &dyn EntityBase,
@@ -597,25 +675,24 @@ impl EntityBase for ItemFrameEntity {
                 .load()
                 .has_live_tag(&damage_type, "minecraft:is_explosion")
             && !self.get_item().is_empty();
-        if remove_item {
-            self.drop_item(cause, false);
-        } else {
+        if !remove_item {
             if super::mob_damage_blocked(&self.entity, cause)
+                || self.entity.is_removed()
+                || !super::may_break(&self.entity, cause)
                 || !super::kill_with_damage(self, &self.last_damage, cause)
             {
                 return false;
             }
-            self.entity.play_sound(self.get_break_sound());
-            self.drop_item(cause, true);
+            self.break_frame(cause);
+            return true;
         }
+        self.drop_item(cause, false);
         self.entity.world.load().emit_game_event_with_context(
             pumpkin_data::game_event::GameEvent::BlockChange.name(),
             self.entity.pos.load(),
             &crate::world::game_event::GameEventContext::new(cause, None),
         );
-        if remove_item {
-            self.entity.play_sound(self.get_remove_item_sound());
-        }
+        self.entity.play_sound(self.get_remove_item_sound());
         true
     }
 

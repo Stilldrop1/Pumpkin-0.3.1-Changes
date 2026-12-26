@@ -1,12 +1,14 @@
 use core::f32;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{Entity, EntityBase, MoverType, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::server::Server;
 use crate::world::World;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::painting_variant::PaintingVariant;
@@ -14,6 +16,7 @@ use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::Metadata;
+use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::version::JavaMinecraftVersion;
@@ -52,6 +55,7 @@ pub struct PaintingEntity {
     pub(crate) last_damage: std::sync::OnceLock<super::LastDamage>,
     pub entity: Entity,
     variant_id: AtomicU32,
+    ticks_since_last_check: AtomicI32,
 }
 
 impl PaintingEntity {
@@ -66,6 +70,7 @@ impl PaintingEntity {
             last_damage: std::sync::OnceLock::new(),
             entity,
             variant_id: AtomicU32::new(variant.id()),
+            ticks_since_last_check: AtomicI32::new(0),
         }
     }
 
@@ -108,7 +113,7 @@ impl PaintingEntity {
     }
 
     /// The direction the painting faces, from the spawn packet's data field.
-    fn facing(&self) -> BlockDirection {
+    pub(super) fn facing(&self) -> BlockDirection {
         BlockDirection::from_index(self.entity.data.load(Ordering::Relaxed) as u8)
             .unwrap_or(BlockDirection::South)
     }
@@ -119,11 +124,24 @@ impl PaintingEntity {
         super::hanging_block(position, self.facing(), variant.width(), variant.height())
     }
 
+    /// The space the painting takes.
+    pub(super) fn space(&self) -> BoundingBox {
+        let variant = self.variant();
+        super::hanging_box(
+            self.entity.pos.load(),
+            self.facing(),
+            f64::from(variant.width()),
+            f64::from(variant.height()),
+        )
+    }
+
     /// Checks if a painting of the specified variant fits on the wall at `location` facing `face`.
-    /// The wall blocks behind the painting must be solid, and the blocks in front must not be solid.
+    /// The wall blocks behind the painting must be solid or a diode, and nothing may be in its space.
+    /// `own` is the painting itself when it hangs already.
     #[must_use]
     pub fn painting_fits(
         world: &crate::world::World,
+        own: Option<&Entity>,
         location: BlockPos,
         face: BlockDirection,
         variant: PaintingVariant,
@@ -132,7 +150,6 @@ impl PaintingEntity {
         let height = variant.height();
         let face_ccw = face.rotate_counter_clockwise();
         let ccw_offset = face_ccw.to_offset();
-        let face_offset = face.to_offset();
 
         let k = -((width as i32 - 1) / 2);
         let l = -((height as i32 - 1) / 2);
@@ -144,20 +161,46 @@ impl PaintingEntity {
                     location.0.y + (y_idx as i32 + l),
                     location.0.z + ccw_offset.z * (x_idx as i32 + k),
                 ));
-                let front_pos = wall_pos.offset(face_offset);
-
-                let wall_state = world.get_block_state(&wall_pos);
-                if !wall_state.is_solid() {
-                    return false;
-                }
-
-                let front_state = world.get_block_state(&front_pos);
-                if front_state.is_solid() {
+                let (block, state) = world.get_block_and_state(&wall_pos);
+                if !state.is_solid() && !super::is_diode(block) {
                     return false;
                 }
             }
         }
-        true
+        let space = super::hanging_box(
+            Self::calculate_center_pos(location, face, width, height),
+            face,
+            f64::from(width),
+            f64::from(height),
+        );
+        world.no_block_collision(space)
+            && super::can_coexist(world, own, &EntityType::PAINTING, face, &space, true)
+    }
+
+    /// Vanilla `HangingEntity.survives`.
+    fn survives(&self) -> bool {
+        // The size of a variant from a data pack is not known here.
+        if self.variant_id.load(Ordering::Relaxed) as usize >= PaintingVariant::all().len() {
+            return true;
+        }
+        let variant = self.variant();
+        let face = self.facing();
+        let world = self.entity.world.load();
+        let block = self.hanging_block(self.entity.pos.load());
+        let reach = variant.width().max(variant.height()) as i32;
+        // Nothing breaks while part of the wall is not loaded.
+        !world.has_chunks_at(
+            block.0.x - reach,
+            block.0.z - reach,
+            block.0.x + reach,
+            block.0.z + reach,
+        ) || Self::painting_fits(
+            &world,
+            Some(&self.entity),
+            block.offset(face.opposite().to_offset()),
+            face,
+            variant,
+        )
     }
 
     /// Chooses a placeable painting variant that fits the wall at `location` facing `face`.
@@ -175,7 +218,7 @@ impl PaintingEntity {
         let mut max_area = 0;
 
         for &variant in PaintingVariant::all_placeable() {
-            if Self::painting_fits(world, location, face, variant) {
+            if Self::painting_fits(world, None, location, face, variant) {
                 let area = variant.width() * variant.height();
                 if area > max_area {
                     max_area = area;
@@ -318,6 +361,29 @@ impl EntityBase for PaintingEntity {
         }
     }
 
+    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        self.entity.tick(caller, server);
+        if super::support_check_due(&self.ticks_since_last_check)
+            && !self.entity.is_removed()
+            && !self.survives()
+            && super::may_break(&self.entity, None)
+        {
+            self.entity.remove();
+            self.drop_painting(None);
+        }
+    }
+
+    /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
+    fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
+        if motion.length_squared() > 0.0
+            && !self.entity.is_removed()
+            && super::may_break(&self.entity, None)
+            && super::kill_with_damage(self, &self.last_damage, None)
+        {
+            self.drop_painting(None);
+        }
+    }
+
     fn damage_with_context(
         &self,
         _caller: &dyn EntityBase,
@@ -329,6 +395,7 @@ impl EntityBase for PaintingEntity {
     ) -> bool {
         if self.entity.is_invulnerable_to(&damage_type, cause)
             || super::mob_damage_blocked(&self.entity, cause)
+            || (!self.entity.is_removed() && !super::may_break(&self.entity, cause))
         {
             return false;
         }
