@@ -3106,11 +3106,17 @@ impl World {
         player: &Arc<Player>,
         server: &Arc<Server>,
     ) -> bool {
+        let worlds = server.worlds.load();
+        let own = pumpkin_data::pack_dimensions::all().iter();
+        // A server without these shares its process with one that has them.
+        let own = own.filter(|own| worlds.iter().any(|world| world.dimension == **own));
         let dimensions: Vec<ResourceLocation> = server
             .dimensions
             .iter()
+            .chain(own)
             .map(|d| ResourceLocation::from(d.minecraft_name))
             .collect();
+        drop(worlds);
 
         // This code follows the vanilla packet order
         let entity_id = player.entity_id();

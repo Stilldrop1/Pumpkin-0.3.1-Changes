@@ -300,6 +300,7 @@ pub mod bedrock_voxel_shape;
 pub mod pack_biomes;
 #[cfg(feature = "tag")]
 pub mod pack_damage;
+pub mod pack_dimensions;
 pub mod pack_enchantments;
 pub mod pack_features;
 pub mod pack_tags;

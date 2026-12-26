@@ -575,14 +575,18 @@ impl Server {
             &server.recipe_manager,
             Some(&mut dimension_definitions),
         );
+        let mut generators = level_data.world_gen_settings.dimensions.clone();
+        let own = server
+            .datapack_manager
+            .own_dimensions(&mut dimension_definitions, &mut generators);
         let dimensions = DatapackManager::resolve_dimensions(
-            level_data.world_gen_settings.dimensions.clone(),
+            generators,
             dimension_definitions,
             &server.dimensions,
         )?;
 
         let mut worlds_vec = Vec::new();
-        for dim in &server.dimensions {
+        for dim in server.dimensions.iter().chain(&own) {
             info!(
                 "Loading {}",
                 TextComponent::text(dim.minecraft_name.to_string())
@@ -2414,6 +2418,89 @@ mod worldgen_tests {
         assert!(Arc::ptr_eq(&found, &top));
         assert!(!folder.path().join("bad").exists());
         server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dimensions_of_packs_come_back_with_their_blocks_and_players()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::{Block, dimension::Dimension};
+        use pumpkin_nbt::compound::NbtCompound;
+        use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
+        use pumpkin_world::{data::player_data::PlayerDataStorage, world::BlockFlags};
+
+        let folder = tempfile::tempdir()?;
+        let pack = folder.path().join("datapacks/kit");
+        let write = |name: &str, json: serde_json::Value| {
+            let file = pack.join(name);
+            std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+            std::fs::write(file, json.to_string())?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        write(
+            "pack.mcmeta",
+            serde_json::json!({"pack": {"description": "", "min_format": 1, "max_format": 9999}}),
+        )?;
+        write(
+            "data/kit/dimension_type/low.json",
+            serde_json::json!({
+                "ambient_light": 0.5, "coordinate_scale": 4.0, "has_ceiling": false,
+                "has_skylight": false, "height": 128, "logical_height": 128, "min_y": -32,
+                "infiniburn": "#minecraft:infiniburn_nether",
+                "monster_spawn_block_light_limit": 0, "monster_spawn_light_level": 7,
+                "attributes": {"minecraft:gameplay/water_evaporates": true}
+            }),
+        )?;
+        let flat = |kind: &str| {
+            serde_json::json!({"type": kind, "generator": {
+                "type": "minecraft:flat", "settings": {"biome": "minecraft:desert", "layers": []}
+            }})
+        };
+        write("data/kit/dimension/mine.json", flat("kit:low"))?;
+        write("data/kit/dimension/sky.json", flat("minecraft:overworld"))?;
+        write("data/kit/dimension/wrong.json", flat("kit:none"))?;
+
+        let place = BlockPos::new(3, -30, 5);
+        let player = uuid::Uuid::from_u128(7);
+        for restarted in [false, true] {
+            let server = crate::entity::ai::test_support::server(&folder).await?;
+            let find = |name: &str| {
+                let worlds = server.worlds.load();
+                let mut worlds = worlds.iter();
+                worlds
+                    .find(|world| world.dimension.minecraft_name == name)
+                    .cloned()
+            };
+            assert!(find("kit:wrong").is_none());
+            let sky = find("kit:sky").ok_or("no dimension with a type of vanilla")?;
+            assert_eq!(sky.dimension.id, Dimension::OVERWORLD.id);
+            assert!(sky.dimension != Dimension::OVERWORLD);
+            let mine = find("kit:mine").ok_or("no dimension with its own type")?;
+            let shape = &mine.dimension;
+            assert_eq!((shape.min_y, shape.height), (-32, 128));
+            assert!(shape.water_evaporates && !shape.has_skylight);
+
+            mine.level
+                .get_or_fetch_chunk(Vector2::new(0, 0), |_| ())
+                .await;
+            if restarted {
+                assert_eq!(mine.get_block(&place), &Block::GOLD_BLOCK);
+                let (world, _) = server.load_player_world(&player).ok_or("no world")?;
+                assert_eq!(world.dimension.minecraft_name, "kit:mine");
+            } else {
+                mine.set_block_state(
+                    &place,
+                    Block::GOLD_BLOCK.default_state.id,
+                    BlockFlags::FORCE_STATE,
+                );
+                let mut data = NbtCompound::new();
+                data.put_string("Dimension", "kit:mine".to_owned());
+                let players = folder.path().join("players/data");
+                let storage = PlayerDataStorage::new(players, true);
+                storage.save_player_data(&player, data)?;
+            }
+            server.shutdown().await;
+        }
         Ok(())
     }
 

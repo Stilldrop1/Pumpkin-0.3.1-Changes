@@ -2,6 +2,7 @@ pub mod advancement_loader;
 mod biome_loader;
 pub mod context_provider_loader;
 pub mod damage_type_loader;
+mod dimension_loader;
 mod dimension_type;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
