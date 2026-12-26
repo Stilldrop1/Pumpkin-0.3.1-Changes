@@ -13,6 +13,7 @@ use pumpkin_data::chunk::Biome;
 use pumpkin_data::item::{BedrockItem, BedrockItemVersion};
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::poi_type::PoiType;
+use pumpkin_data::tag::Taggable;
 use pumpkin_protocol::bedrock::client::item_registry::{CItemRegistry, ItemData};
 use pumpkin_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use pumpkin_protocol::bedrock::client::{
@@ -1664,6 +1665,21 @@ impl World {
             });
         }
         block_entities
+    }
+
+    /// Like [`Taggable::is_tagged_with`], but with the tags of the loaded data packs.
+    #[must_use]
+    pub fn has_live_tag<T: Taggable>(&self, entry: &T, tag: &str) -> bool {
+        self.server.upgrade().map_or_else(
+            || entry.is_tagged_with(tag).unwrap_or(false),
+            |server| server.datapack_manager.has_tag(entry, tag),
+        )
+    }
+
+    /// Whether `tool` makes `block` drop its items, with the block tags of the loaded data packs.
+    #[must_use]
+    pub fn is_correct_tool(&self, tool: &ItemStack, block: &'static Block) -> bool {
+        tool.is_correct_for_drops_by(block, |tag| self.has_live_tag(block, tag))
     }
 
     #[expect(clippy::too_many_lines)]
@@ -5774,7 +5790,7 @@ impl World {
         if state.tool_required()
             && !tool
                 .as_ref()
-                .is_some_and(|stack| stack.is_correct_for_drops(block))
+                .is_some_and(|stack| self.is_correct_tool(stack, block))
         {
             return Vec::new();
         }
@@ -5820,7 +5836,7 @@ impl World {
         let can_harvest = !broken_block_state.tool_required()
             || tool
                 .as_ref()
-                .is_none_or(|stack| stack.is_correct_for_drops(broken_block));
+                .is_none_or(|stack| self.is_correct_tool(stack, broken_block));
         let claims_drops = !flags.contains(BlockFlags::SKIP_DROPS) && can_harvest;
         // Copied first: the loot context below takes `tool`.
         let spawn_tool = (infested && claims_drops)
@@ -6057,7 +6073,6 @@ impl World {
         position: &BlockPos,
         tag: &'static pumpkin_data::tag::Tag,
     ) -> bool {
-        use pumpkin_data::tag::Taggable;
         let (fluid, state) = self.get_fluid_and_fluid_state(position);
         let fluid = if !state.is_source {
             fluid

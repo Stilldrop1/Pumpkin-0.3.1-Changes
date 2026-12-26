@@ -7483,7 +7483,10 @@ impl Player {
     }
 
     pub fn can_harvest(&self, state: &BlockState, block: &'static Block) -> bool {
-        !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block)
+        !state.tool_required()
+            || self
+                .world()
+                .is_correct_tool(&self.inventory().held_item(), block)
     }
 
     /// Vanilla `ServerPlayerGameMode.destroyBlock` plus the survival after-break effects.
@@ -7542,7 +7545,8 @@ impl Player {
 
     pub fn get_mining_speed(&self, block: &'static Block) -> f32 {
         let held_item = self.inventory.held_item();
-        let mut speed = held_item.get_speed(block);
+        let world = self.world();
+        let mut speed = held_item.get_speed_by(block, |tag| world.has_live_tag(block, tag));
         // Effi only gets applied if tool's break speed for block is alreadyabove 1 (meaning it's
         // the correct tool)
         if speed > 1.0 {
@@ -11748,5 +11752,39 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+}
+
+#[cfg(test)]
+mod mining_tag_tests {
+    use pumpkin_data::{Block, dimension::Dimension, item::Item, item_stack::ItemStack};
+
+    use crate::entity::ai::test_support::{java_sound_recipient, load_tag_pack, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_blocks_need_their_tool() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Miner")?;
+        player
+            .inventory()
+            .set_held_item(ItemStack::new(1, &Item::IRON_AXE));
+        player
+            .living_entity
+            .entity
+            .on_ground
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let stone = &Block::STONE;
+        assert_eq!(player.get_mining_speed(stone), 1.0);
+        assert!(!player.can_harvest(stone.default_state, stone));
+
+        // `mineable/axe` includes this one through `logs`.
+        load_tag_pack(&server, "block/oak_logs", &["minecraft:stone"])?;
+        assert_eq!(player.get_mining_speed(stone), 6.0);
+        assert!(player.can_harvest(stone.default_state, stone));
+
+        server.shutdown().await;
+        Ok(())
     }
 }
