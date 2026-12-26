@@ -1,4 +1,3 @@
-AsyncPlayerChatEvent
 ChunkLoad
 ChunkSave
 EntityPortalExitEvent
