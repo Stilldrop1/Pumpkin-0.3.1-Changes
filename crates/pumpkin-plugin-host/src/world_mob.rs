@@ -361,6 +361,26 @@ impl MobHandle {
         Arc::clone(&self.0)
     }
 
+    /// Returns whether the mob stays when no player is near, such as one with a name tag.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn is_persistent(&self) -> bool {
+        self.0.get_mob().is_some_and(|mob| {
+            let mob = mob.get_mob_entity();
+            mob.persistence_required.load(Ordering::Relaxed)
+        })
+    }
+
+    /// Sets whether the mob stays when no player is near.
+    #[api(since = "0.2.1")]
+    pub fn set_persistent(&self, persistent: bool) {
+        if let Some(mob) = self.0.get_mob() {
+            let mob = mob.get_mob_entity();
+            mob.persistence_required
+                .store(persistent, Ordering::Relaxed);
+        }
+    }
+
     pub fn add_ai_goal(&self, priority: u8, goal: BuiltinAiGoal) {
         if let Some(mob) = self.0.get_mob() {
             let mob_entity = mob.get_mob_entity();
