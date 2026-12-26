@@ -36,6 +36,12 @@ fn java_lines(content: &str) -> impl Iterator<Item = &str> {
 
 /// The commands of a function, or why vanilla `CommandFunction.fromLines` refuses it.
 fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
+    let commands = parse_function_lines(content)?;
+    Ok(commands.into_iter().map(|(_, command)| command).collect())
+}
+
+/// The commands of a function with the line each starts on.
+pub(super) fn parse_function_lines(content: &str) -> Result<Vec<(usize, String)>, String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
     let mut pending_utf16_len: usize = 0;
@@ -78,7 +84,7 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
             if let Some(rest) = command.strip_prefix('/') {
                 return Err(leading_slash_error(&command, rest, command_line));
             }
-            commands.push(command);
+            commands.push((command_line, command));
         }
     }
     if joining {

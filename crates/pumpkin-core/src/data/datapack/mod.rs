@@ -4,6 +4,7 @@ pub mod damage_type_loader;
 mod dimension_type;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
+mod function_check;
 pub mod function_loader;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
