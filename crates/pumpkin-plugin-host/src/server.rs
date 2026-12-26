@@ -682,6 +682,13 @@ impl Server {
         self.0.get_tps()
     }
 
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_tps_averages(&self) -> (f64, f64, f64) {
+        self.0.get_tps_averages().into()
+    }
+
     /// Returns a list of all online players across all worlds.
     #[must_use]
     pub fn get_all_players(&self) -> Vec<Player> {
