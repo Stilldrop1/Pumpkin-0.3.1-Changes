@@ -58,7 +58,7 @@ impl PlayerInteractEvent {
 }
 
 /// Enum representing possible player interaction actions.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InteractAction {
     /// Left-clicking a block
     LeftClickBlock,

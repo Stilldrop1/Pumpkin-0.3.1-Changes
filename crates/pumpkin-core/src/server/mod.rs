@@ -438,7 +438,7 @@ impl Server {
             telemetry_config,
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
-            plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
+            plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
             mods,
             permission_manager,
             container_id: 0.into(),

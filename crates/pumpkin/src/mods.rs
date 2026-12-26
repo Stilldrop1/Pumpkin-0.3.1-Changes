@@ -1,7 +1,7 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
 use pumpkin_config::ModsConfig;
-use pumpkin_core::mods::{Answer, EVENTS, ModPack, Mods};
+use pumpkin_core::mods::{Answer, ModPack, Mods, events};
 use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError};
 use pumpkin_mod_loader::server_plan::HostProfile;
@@ -59,7 +59,7 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, 
         require_signatures: config.require_signatures,
         ..HostProfile::default()
     };
-    let loaded = load_folder(&directory.join("mods"), &profile, EVENTS, |problem| {
+    let loaded = load_folder(&directory.join("mods"), &profile, &events(), |problem| {
         warn!("{problem}");
     })
     .map_err(|error| format!("The mods could not be loaded: {error}"))?;

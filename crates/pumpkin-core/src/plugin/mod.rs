@@ -36,6 +36,7 @@ mod unload;
 
 use unload::{UnloadGuard, release_library};
 
+use crate::mods::{Answer, fields::Input};
 use crate::{
     LOGGER_IMPL,
     net::{bedrock::BedrockVersions, java::JavaVersions},
@@ -581,6 +582,8 @@ pub struct PluginManager {
     main_thread_id: ThreadId,
     /// Tells this manager's plugins from same-named ones of another manager
     id: u64,
+    /// Asked after the plugins
+    mods: Option<Arc<dyn crate::mods::Mods>>,
 }
 
 /// Represents a successfully loaded plugin
@@ -664,7 +667,47 @@ impl PluginManager {
             hot_reload_enabled: AtomicBool::new(false),
             main_thread_id: std::thread::current().id(),
             id: NEXT_MANAGER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            mods: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_mods(mut self, mods: Option<Arc<dyn crate::mods::Mods>>) -> Self {
+        self.mods = mods;
+        self
+    }
+
+    pub(crate) fn mods_listen<E: Payload>(&self) -> bool {
+        self.mods
+            .as_ref()
+            .zip(E::mod_name())
+            .is_some_and(|(mods, name)| mods.listens(name))
+    }
+
+    /// Lets the mods change and answer an event that the plugins are done with.
+    pub(crate) fn ask_mods<E: Payload>(&self, mut event: E) -> E {
+        let Some((mods, name)) = self.mods.as_ref().zip(E::mod_name()) else {
+            return event;
+        };
+        if !mods.listens(name) {
+            return event;
+        }
+        let mut data = Vec::new();
+        event.write_fields(&mut data);
+        let valid = |data: &[u8]| {
+            let mut input = Input(data);
+            event.accepts_fields(&mut input).is_some() && input.0.is_empty()
+        };
+        let (answer, changed) = mods.ask(name, data.clone(), &valid);
+        if changed != data {
+            let _ = event.change_fields(&mut Input(&changed));
+        }
+        match answer {
+            Answer::Usual => {}
+            Answer::Yes => event.set_answer(true),
+            Answer::No => event.set_answer(false),
+        }
+        event
     }
 
     /// Add a new plugin loader implementation
@@ -2407,6 +2450,7 @@ impl PluginManager {
             .load()
             .get(E::get_name_static())
             .is_some_and(|handlers| !handlers.is_empty())
+            || self.mods_listen::<E>()
     }
 
     #[expect(
@@ -2461,9 +2505,9 @@ impl PluginManager {
             .get(E::get_name_static())
             .filter(|handlers| !handlers.is_empty())
         else {
-            return event;
+            return self.ask_mods(event);
         };
-        Self::dispatch_event(server, event, handlers).await
+        self.ask_mods(Self::dispatch_event(server, event, handlers).await)
     }
 
     /// Runs handlers synchronously, returning immediately when none are registered.
@@ -2477,7 +2521,7 @@ impl PluginManager {
             .get(E::get_name_static())
             .filter(|handlers| !handlers.is_empty())
         else {
-            return event;
+            return self.ask_mods(event);
         };
 
         let mut result = None;
@@ -2487,7 +2531,7 @@ impl PluginManager {
                 result = Some(Self::dispatch_event(server, event, handlers).await);
             }),
         );
-        result.expect("blocking dispatch returned the event")
+        self.ask_mods(result.expect("blocking dispatch returned the event"))
     }
 
     fn block_on_dispatch(server: &Arc<Server>, dispatch: Pin<&mut dyn Future<Output = ()>>) {
