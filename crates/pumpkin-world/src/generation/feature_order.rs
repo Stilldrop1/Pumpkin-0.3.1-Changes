@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use pumpkin_data::chunk::Biome;
+use pumpkin_data::pack_biomes;
 use pumpkin_data::placed_feature::PlacedFeature;
 
 // The order of biomes in this array is used by FeatureSorter to break ties between otherwise independent features.
@@ -104,20 +105,35 @@ const END_BIOMES: &[&Biome] = &[
     &Biome::END_BARRENS,
 ];
 
+/// The biomes of a dimension with those of data packs and mods. One that does not say where it
+/// generates counts as one of the overworld.
+fn with_packs(vanilla: &[&Biome]) -> Vec<&'static Biome> {
+    let own = pack_biomes::added().filter(|biome| {
+        let mut placements = pack_biomes::placements().iter();
+        let placement = placements.find(|placement| placement.biome == *biome);
+        let over = placement.map_or(Biome::PLAINS.id, |placement| placement.over[0]);
+        vanilla.iter().any(|biome| biome.id == over)
+    });
+    let vanilla = vanilla.iter().filter_map(|biome| Biome::from_id(biome.id));
+    vanilla.chain(own).collect()
+}
+
+fn biome_ids(vanilla: &[&Biome]) -> HashSet<u8> {
+    let all = with_packs(vanilla);
+    all.into_iter().map(|biome| biome.id).collect()
+}
+
 static OVERWORLD_FEATURES_PER_STEP: LazyLock<Vec<Vec<PlacedFeature>>> =
-    LazyLock::new(|| sort_features_per_step(OVERWORLD_BIOMES));
-static OVERWORLD_BIOME_IDS: LazyLock<HashSet<u8>> =
-    LazyLock::new(|| OVERWORLD_BIOMES.iter().map(|biome| biome.id).collect());
+    LazyLock::new(|| sort_features_per_step(&with_packs(OVERWORLD_BIOMES)));
+static OVERWORLD_BIOME_IDS: LazyLock<HashSet<u8>> = LazyLock::new(|| biome_ids(OVERWORLD_BIOMES));
 
 static NETHER_FEATURES_PER_STEP: LazyLock<Vec<Vec<PlacedFeature>>> =
-    LazyLock::new(|| sort_features_per_step(NETHER_BIOMES));
-static NETHER_BIOME_IDS: LazyLock<HashSet<u8>> =
-    LazyLock::new(|| NETHER_BIOMES.iter().map(|biome| biome.id).collect());
+    LazyLock::new(|| sort_features_per_step(&with_packs(NETHER_BIOMES)));
+static NETHER_BIOME_IDS: LazyLock<HashSet<u8>> = LazyLock::new(|| biome_ids(NETHER_BIOMES));
 
 static END_FEATURES_PER_STEP: LazyLock<Vec<Vec<PlacedFeature>>> =
-    LazyLock::new(|| sort_features_per_step(END_BIOMES));
-static END_BIOME_IDS: LazyLock<HashSet<u8>> =
-    LazyLock::new(|| END_BIOMES.iter().map(|biome| biome.id).collect());
+    LazyLock::new(|| sort_features_per_step(&with_packs(END_BIOMES)));
+static END_BIOME_IDS: LazyLock<HashSet<u8>> = LazyLock::new(|| biome_ids(END_BIOMES));
 
 pub fn select_features(biome_ids: &[u8], step: usize) -> Vec<(usize, PlacedFeature)> {
     if biome_ids.iter().any(|b| NETHER_BIOME_IDS.contains(b)) {

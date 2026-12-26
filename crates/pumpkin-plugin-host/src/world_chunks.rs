@@ -339,8 +339,10 @@ impl ChunkHandle {
             .section
             .get_rough_biome_absolute_y(pos.x as usize, pos.y, pos.z as usize)
             .unwrap_or(0);
-        let biome =
-            pumpkin_data::biome::Biome::from_id(id).unwrap_or(&pumpkin_data::biome::Biome::PLAINS);
+        let biome = pumpkin_data::biome::Biome::ALL.get(usize::from(id));
+        let biome = biome
+            .copied()
+            .unwrap_or(&pumpkin_data::biome::Biome::PLAINS);
         BiomeIndex::try_from(biome)
     }
 

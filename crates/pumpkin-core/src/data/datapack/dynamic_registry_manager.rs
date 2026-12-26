@@ -213,8 +213,7 @@ impl DynamicRegistryManager {
             pumpkin_world::biome::custom::replace(biomes.entries.iter().enumerate().filter_map(
                 |(index, entry)| {
                     let id = u8::try_from(index).ok()?;
-                    pumpkin_data::biome::Biome::from_id(id)
-                        .is_none()
+                    (index >= pumpkin_data::biome::Biome::ALL.len())
                         .then_some((id, entry.entry_id.as_str()))
                 },
             ));

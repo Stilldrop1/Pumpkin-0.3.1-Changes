@@ -479,7 +479,7 @@ pub fn build() -> TokenStream {
                 let cost_token = cost.to_tokens();
                 let entity_type = name.strip_prefix("minecraft:").unwrap();
                 quote! {
-                    #entity_type => #cost_token
+                    (#entity_type, #cost_token)
                 }
             })
             .collect();
@@ -506,9 +506,7 @@ pub fn build() -> TokenStream {
                 carvers: &[#(#carvers),*],
                 creature_spawn_probability: #creature_spawn_probability,
                 spawners: #spawners,
-                spawn_costs: phf::phf_map! {
-                    #(#spawn_costs),*
-                },
+                spawn_costs: &[#(#spawn_costs),*],
             };
         }]);
 
@@ -539,7 +537,7 @@ pub fn build() -> TokenStream {
             pub features: &'static [&'static [crate::placed_feature::PlacedFeature]],
             pub creature_spawn_probability: f32,
             pub spawners: SpawnGroups,
-            pub spawn_costs: phf::Map<&'static str, SpawnCosts>,
+            pub spawn_costs: &'static [(&'static str, SpawnCosts)],
         }
 
         impl PartialEq<u8> for Biome {
@@ -631,13 +629,19 @@ pub fn build() -> TokenStream {
             pub const ALL: &'static [&'static Self] = &[#all_variants];
 
             pub fn from_name(name: &str) -> Option<&'static Self> {
+                if let Some(biome) = crate::pack_biomes::by_name(name) {
+                    return Some(biome);
+                }
                 match name {
                     #name_to_type
                     _ => None
                 }
             }
 
-            pub const fn from_id(id: u8) -> Option<&'static Self> {
+            pub fn from_id(id: u8) -> Option<&'static Self> {
+                if let Some(biome) = crate::pack_biomes::by_id(id) {
+                    return Some(biome);
+                }
                 match id {
                     #id_to_type
                     _ => None

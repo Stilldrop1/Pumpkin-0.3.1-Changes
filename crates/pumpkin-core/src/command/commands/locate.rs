@@ -290,7 +290,7 @@ impl CommandExecutor for LocateBiomeExecutor {
         let searched = context.get_argument::<ResourceOrTag>(ARG_BIOME)?.clone();
 
         let targets: FxHashSet<u8> = match &searched {
-            ResourceOrTag::Resource(id) => Biome::from_name(id.path())
+            ResourceOrTag::Resource(id) => Biome::from_full_name(&id.to_string())
                 .map(|biome| biome.id)
                 .into_iter()
                 .collect(),
@@ -334,7 +334,7 @@ impl CommandExecutor for LocateBiomeExecutor {
             context,
             translation::java::COMMANDS_LOCATE_BIOME_SUCCESS,
             translation::bedrock::COMMANDS_LOCATE_BIOME_SUCCESS,
-            result_name(&searched, &format!("minecraft:{}", biome.registry_id)),
+            result_name(&searched, &biome.full_name()),
             &target,
             true,
             distance,

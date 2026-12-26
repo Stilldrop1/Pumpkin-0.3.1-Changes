@@ -297,6 +297,7 @@ pub mod bedrock_recipe;
 #[path = "generated/bedrock_voxel_shape.rs"]
 pub mod bedrock_voxel_shape;
 
+pub mod pack_biomes;
 #[cfg(feature = "tag")]
 pub mod pack_damage;
 pub mod pack_enchantments;

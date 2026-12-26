@@ -1055,13 +1055,8 @@ impl ChunkData {
                     if let Some(custom) = biome_name(val) {
                         return NbtTag::String(custom);
                     }
-                    let name = pumpkin_data::biome::Biome::from_id(val)
-                        .map_or("plains", |b| b.registry_id);
-                    let full_name = if name.starts_with("minecraft:") {
-                        name.to_string()
-                    } else {
-                        format!("minecraft:{name}")
-                    };
+                    let biome = Biome::from_id(val).unwrap_or(&Biome::PLAINS);
+                    let full_name = biome.full_name();
                     NbtTag::String(full_name.into())
                 })
                 .collect();
