@@ -29,5 +29,4 @@ PlayerShowEntityEvent
 SculkBloomEvent
 SheepDyeWoolEvent
 VaultDisplayItemEvent
-VillagerReplenishTradeEvent
 VillagerReputationChangeEvent
