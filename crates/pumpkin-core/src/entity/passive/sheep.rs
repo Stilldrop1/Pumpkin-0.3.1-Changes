@@ -31,7 +31,7 @@ use pumpkin_data::chunk::Biome;
 use pumpkin_data::dye_color::DyeColor;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable, WorldgenBiome};
+use pumpkin_data::tag::{Taggable, WorldgenBiome};
 
 /// The sheared flag in the synced wool byte.
 const SHEARED_BIT: u8 = 0x10;
@@ -97,11 +97,7 @@ impl SheepEntity {
             goal_selector.add_goal(2, BreedGoal::new(1.0));
             goal_selector.add_goal(
                 3,
-                Box::new(TemptGoal::with_tag(
-                    1.1,
-                    &tag::Item::MINECRAFT_SHEEP_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.1, "minecraft:sheep_food", false)),
             );
             goal_selector.add_goal(4, Box::new(FollowParentGoal::new(1.1)));
             goal_selector.add_goal(5, Box::new(EatGrassGoal::default()));
@@ -244,7 +240,10 @@ impl AgeableMob for SheepEntity {
 
 impl Animal for SheepEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_SHEEP_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:sheep_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {

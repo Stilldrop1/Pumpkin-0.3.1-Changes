@@ -279,9 +279,10 @@ impl AgeableMob for WolfEntity {
 
 impl Animal for WolfEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .get_item()
-            .has_tag(&tag::Item::MINECRAFT_WOLF_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.get_item(), "minecraft:wolf_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {

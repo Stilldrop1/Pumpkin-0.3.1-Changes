@@ -9,7 +9,6 @@ use crate::entity::mob::cube_mob::CubeMob;
 use crate::entity::{ai::pathfinder::NavigatorGoal, mob::Mob, player::Player};
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::item::Item;
-use pumpkin_data::tag::{Tag, Taggable};
 use pumpkin_util::math::vector3::Vector3;
 
 use rand::RngExt;
@@ -22,7 +21,7 @@ const SCARE_ROTATION: f32 = 5.0;
 
 enum TemptItems {
     Items(&'static [&'static Item]),
-    Tag(&'static Tag),
+    Tag(&'static str),
     Predicate(fn(&dyn Mob, &pumpkin_data::item_stack::ItemStack) -> bool),
 }
 
@@ -54,14 +53,14 @@ impl TemptGoal {
     }
 
     #[must_use]
-    pub fn with_tag(speed: f64, tag: &'static Tag, can_scare: bool) -> Self {
+    pub fn with_tag(speed: f64, tag: &'static str, can_scare: bool) -> Self {
         Self::with_tag_and_stop_distance(speed, tag, can_scare, DEFAULT_STOP_DISTANCE)
     }
 
     #[must_use]
     pub fn with_tag_and_stop_distance(
         speed: f64,
-        tag: &'static Tag,
+        tag: &'static str,
         can_scare: bool,
         stop_distance: f64,
     ) -> Self {
@@ -154,7 +153,7 @@ impl TemptGoal {
         stack.item_count > 0
             && match self.tempt_items {
                 TemptItems::Items(items) => items.iter().any(|i| i.id == stack.item.id),
-                TemptItems::Tag(tag) => stack.item.has_tag(tag),
+                TemptItems::Tag(tag) => mob.get_entity().world.load().has_live_tag(stack.item, tag),
                 TemptItems::Predicate(predicate) => predicate(mob, stack),
             }
     }

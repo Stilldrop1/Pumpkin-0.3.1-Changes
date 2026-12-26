@@ -13,7 +13,6 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::pig_sound_variant::PigSoundVariant;
 use pumpkin_data::pig_variant::PigVariant;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{entity::EntityType, item::Item};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -83,11 +82,7 @@ impl PigEntity {
             );
             goal_selector.add_goal(
                 4,
-                Box::new(TemptGoal::with_tag(
-                    1.2,
-                    &tag::Item::MINECRAFT_PIG_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.2, "minecraft:pig_food", false)),
             );
             goal_selector.add_goal(5, Box::new(FollowParentGoal::new(1.1)));
             goal_selector.add_goal(6, Box::new(WanderAroundGoal::water_avoiding(1.0)));
@@ -167,7 +162,10 @@ impl Animal for PigEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_PIG_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:pig_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -431,6 +429,36 @@ mod tests {
             PigSoundVariant::Big as u8
         );
         assert!(pig.get_entity().synched_data.is_dirty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod food_tag_tests {
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::item::Item;
+
+    use super::*;
+    use crate::entity::ai::test_support::{load_tag_pack, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_food_counts_for_pigs() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pig = PigEntity::new(Entity::new(
+            world.clone(),
+            pumpkin_util::math::vector3::Vector3::new(0.5, 64.0, 0.5),
+            &pumpkin_data::entity::EntityType::PIG,
+        ));
+        let apple = ItemStack::new(1, &Item::APPLE);
+        assert!(!pig.is_food(&apple));
+
+        load_tag_pack(&server, "item/pig_food", &["minecraft:apple"])?;
+        assert!(pig.is_food(&apple));
+        assert!(pig.is_food(&ItemStack::new(1, &Item::CARROT)));
+
+        server.shutdown().await;
         Ok(())
     }
 }

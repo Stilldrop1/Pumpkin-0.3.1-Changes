@@ -9,7 +9,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::entity_variant::ParrotVariant;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_util::math::position::BlockPos;
@@ -381,7 +380,13 @@ impl Mob for ParrotEntity {
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         use super::tamable::TamableAnimal;
-        if !self.is_tame() && item_stack.item.has_tag(&tag::Item::MINECRAFT_PARROT_FOOD) {
+        if !self.is_tame()
+            && self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(item_stack.item, "minecraft:parrot_food")
+        {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
             let pitch =
                 1.0 + (self.get_random().random::<f32>() - self.get_random().random::<f32>()) * 0.2;
@@ -405,9 +410,11 @@ impl Mob for ParrotEntity {
             );
             return true;
         }
-        if !item_stack
-            .get_item()
-            .has_tag(&tag::Item::MINECRAFT_PARROT_POISONOUS_FOOD)
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.get_item(), "minecraft:parrot_poisonous_food")
         {
             if self.get_entity().on_ground.load(Ordering::Relaxed)
                 && self.is_tame()

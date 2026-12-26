@@ -12,7 +12,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::entity_variant::{HorseMarkings, HorseVariant};
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
@@ -191,7 +190,10 @@ crate::impl_abstract_horse!(HorseEntity, {
 
 impl Animal for HorseEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_HORSE_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:horse_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {
