@@ -903,6 +903,7 @@ pub mod innate_enchantments;
 pub mod item_hooks;
 pub mod item_modifiers;
 pub mod mining;
+pub mod negotiation;
 pub mod particles;
 
 /// Versioned custom-payload channels shared by the server and the client.
@@ -912,4 +913,9 @@ pub mod channels {
     pub const SNAPSHOT: &str = "pumpkin:mod_snapshot_v1";
     pub const READY: &str = "pumpkin:mod_ready_v1";
 }
+pub mod readiness;
 pub mod registry_sync;
+
+pub mod configuration;
+pub mod payload;
+pub mod settings;
