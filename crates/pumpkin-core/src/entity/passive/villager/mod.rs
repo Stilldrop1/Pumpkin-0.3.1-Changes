@@ -519,7 +519,7 @@ impl VillagerEntity {
         if self.get_villager_data_finalized() {
             return;
         }
-        let biome_type = breeding::villager_type_for_biome(biome.registry_id);
+        let biome_type = breeding::villager_type_for_biome(biome);
         let data = *self
             .villager_data
             .lock()

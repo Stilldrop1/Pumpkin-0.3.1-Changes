@@ -141,7 +141,7 @@ impl ZombieVillagerEntity {
         let biome = world.get_biome(&self.get_entity().block_pos.load());
         let data = self.get_villager_data();
         self.set_villager_data(VillagerData::new(
-            villager_type_for_biome(biome.registry_id),
+            villager_type_for_biome(biome),
             data.profession_enum(),
             data.level.0,
         ));
