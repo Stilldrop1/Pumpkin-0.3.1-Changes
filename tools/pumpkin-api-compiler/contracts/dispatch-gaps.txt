@@ -13,7 +13,6 @@ EntityCombustByBlockEvent
 EntityCombustByEntityEvent
 EntityPortalEnterEvent
 EntityPortalExitEvent
-EntityRemoveEvent
 EntitySpellCastEvent
 EntityTargetBlockEvent
 EntityTargetLivingEntityEvent
