@@ -71210,6 +71210,10 @@ pub fn get_loot_table(key: &str) -> Option<&'static LootTable> {
         .ok()
         .map(|index| LOOT_TABLES_BY_KEY[index].1)
 }
+#[doc = r" The names of all tables, without `minecraft:`."]
+pub fn get_loot_table_names() -> impl Iterator<Item = &'static str> {
+    LOOT_TABLES_BY_KEY.iter().map(|&(key, _)| key)
+}
 #[must_use]
 pub fn get_loot_predicate(key: &str) -> Option<&'static LootPredicateValue> {
     match key {
