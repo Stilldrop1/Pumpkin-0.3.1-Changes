@@ -121,6 +121,16 @@ events! {
         entity: Fixed<Id>,
     }
 
+    /// A living entity wears or holds something else than a tick ago.
+    EquipmentChanged = "equipment_changed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `mainhand` or `chest`.
+        slot: Fixed<String>,
+        old: Fixed<Stack>,
+        new: Fixed<Stack>,
+    }
+
     /// An entity is in another section of 16 by 16 by 16 blocks than a tick ago. This is told for
     /// players and for kinds of entities with the tag `pumpkin:tells_sections`.
     SectionChanged = "section_changed" {
