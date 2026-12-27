@@ -111,6 +111,12 @@ pub enum ModRequest {
         group: String,
         ticks: i32,
     },
+    /// Something happened that advancements can ask for, under a name of the mod.
+    Trigger {
+        player: Uuid,
+        name: String,
+        fields: serde_json::Value,
+    },
     Action(ModAction),
 }
 
@@ -195,6 +201,7 @@ enum PlayerChange {
     ListTexts(TextComponent, TextComponent),
     Kick(TextComponent),
     Cooldown(String, i32),
+    Trigger(String, serde_json::Value),
     Message(String, Bytes),
 }
 
@@ -419,6 +426,11 @@ impl World {
                 group,
                 ticks,
             } => Checked::Player(player(id)?, PlayerChange::Cooldown(group, ticks)),
+            ModRequest::Trigger {
+                player: id,
+                name,
+                fields,
+            } => Checked::Player(player(id)?, PlayerChange::Trigger(name, fields)),
         })
     }
 
@@ -507,6 +519,7 @@ impl PlayerChange {
                 player.try_send_client_packet(&CCustomPayload::new(&channel, &data));
             }
             Self::Cooldown(group, ticks) => player.start_cooldown(group, ticks),
+            Self::Trigger(name, fields) => player.trigger_own_criterion(&name, &fields),
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }

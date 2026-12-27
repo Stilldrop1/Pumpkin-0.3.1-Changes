@@ -369,6 +369,20 @@ fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Ref
             group: value(input)?,
             ticks: value(input)?,
         },
+        27 => {
+            let name: String = value(input)?;
+            // Those of the game only come from the game.
+            if name.starts_with("minecraft:") || !name.contains(':') {
+                return Err(Refusal::Malformed);
+            }
+            let fields: String = value(input)?;
+            let fields = serde_json::from_str(&fields).map_err(|_| Refusal::Malformed)?;
+            ModRequest::Trigger {
+                player,
+                name,
+                fields,
+            }
+        }
         _ => return Err(Refusal::Malformed),
     })
 }
