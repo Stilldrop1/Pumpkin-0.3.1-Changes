@@ -84,7 +84,7 @@ fn event_mod_data(ast: &DeriveInput) -> proc_macro2::TokenStream {
             }
             writes.push(quote!(crate::mods::fields::EventField::write(&self.#member, out);));
             if cancelled || fixed || selective && !has(&field.attrs, "writable") {
-                let same = quote!(crate::mods::fields::same(&self.#member, input)?;);
+                let same = quote!(crate::mods::fields::EventField::same(&self.#member, input)?;);
                 accepts.push(same.clone());
                 changes.push(same);
             } else {
