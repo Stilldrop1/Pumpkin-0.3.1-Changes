@@ -5102,7 +5102,7 @@ impl Player {
                 (
                     CUpdateTime::new_clock(
                         l_world.world_age,
-                        0,
+                        world.clock_id(),
                         time_of_day,
                         l_world.partial_tick,
                         rate,
@@ -5112,7 +5112,13 @@ impl Player {
             } else {
                 let (total_ticks, partial_tick, rate) = l_world.pack_network_state(advance_time);
                 (
-                    CUpdateTime::new_clock(l_world.world_age, 0, total_ticks, partial_tick, rate),
+                    CUpdateTime::new_clock(
+                        l_world.world_age,
+                        world.clock_id(),
+                        total_ticks,
+                        partial_tick,
+                        rate,
+                    ),
                     CSetTime::new(l_world.query_daytime() as _),
                 )
             }
