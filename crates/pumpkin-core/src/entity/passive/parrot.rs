@@ -430,10 +430,11 @@ fn sound_of(value: &serde_json::Value) -> Option<Sound> {
     Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name))
 }
 
-fn imitation(kind: &EntityType) -> Option<Sound> {
+fn imitation(kind: &'static EntityType) -> Option<Sound> {
     if let Some(own) = data_maps::value(RegistryKey::EntityType, IMITATIONS_MAP, kind.id) {
         return sound_of(&own);
     }
+    let kind = kind.example();
     let mut all = IMITATIONS.iter();
     all.find(|(own, _)| *own == kind).map(|(_, sound)| *sound)
 }
