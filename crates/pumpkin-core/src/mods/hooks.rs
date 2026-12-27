@@ -102,6 +102,12 @@ hooks! {
         Ground: "ground",
         /// It wore out. There is no reply.
         Broken: "broken",
+        /// It wears because a player used it. More data: by how much. The reply is how much is left
+        /// to wear, and can end with the stack.
+        Wear: "wear",
+        /// It lies on the ground, and something such as fire destroys it. The reply is a list of the
+        /// stacks that stay.
+        Destroyed: "destroyed",
     }
 }
 
@@ -192,6 +198,35 @@ pub fn change_item(hook: ItemHook, holder: &dyn EntityBase, stack: &mut ItemStac
     if let Some(reply) = ask_item(hook, holder, stack, |call| call) {
         read_stack(&reply, stack);
     }
+}
+
+/// Lets the mod of an item take some of its wear, such as from a charge. Returns what is left.
+#[must_use]
+pub fn wear_item(player: &Player, stack: &mut ItemStack, amount: i32) -> i32 {
+    let reply = ask_item(ItemHook::Wear, player, stack, |call| call.with(&amount));
+    let Some(reply) = reply else {
+        return amount;
+    };
+    let mut input = Input(&reply);
+    let Some(left) = <i32 as Value>::read(&mut input) else {
+        return amount;
+    };
+    let item = stack.item;
+    let mut new = stack.clone();
+    read_stack(input.0, &mut new);
+    // The rest of the wear is for this item, so it can not become another one here.
+    if new.item == item && !new.is_empty() {
+        *stack = new;
+    }
+    left.max(0)
+}
+
+/// What stays of an item that is destroyed on the ground, if its mod has a say in it.
+#[must_use]
+pub fn destroy_item(entity: &dyn EntityBase, stack: &ItemStack) -> Vec<ItemStack> {
+    let reply = ask_item(ItemHook::Destroyed, entity, stack, |call| call);
+    let stays = reply.and_then(|reply| <Vec<ItemStack> as Value>::read(&mut Input(&reply)));
+    stays.unwrap_or_default()
 }
 
 /// Lets the mod of the used item change what is left of the stack.

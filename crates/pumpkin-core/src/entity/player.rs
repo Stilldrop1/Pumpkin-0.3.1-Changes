@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use crate::enchantment::EnchantmentHelper;
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
-use crate::mods::hooks::{ItemHook, Use, ask_item};
+use crate::mods::hooks::{ItemHook, Use, ask_item, wear_item};
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, criteria::ObjectiveCriterion};
 use advancement::PlayerAdvancement;
@@ -2439,6 +2439,7 @@ impl Player {
         } else {
             amount
         };
+        let amount = wear_item(self, stack, amount);
 
         let result = if allow_break {
             stack.damage_item(amount)
