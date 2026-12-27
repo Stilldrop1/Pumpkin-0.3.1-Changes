@@ -117,7 +117,8 @@ fn enchant_trade_item(
     let bonus = (rng.random::<f32>() + rng.random::<f32>() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * bonus).round() as i32).max(1);
 
-    let mut available = EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT
+    let offered = &EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT;
+    let mut available = pumpkin_data::pack_tags::current(offered)
         .1
         .iter()
         .filter_map(|id| Enchantment::from_id(*id as u8))
