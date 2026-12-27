@@ -13,6 +13,7 @@ mod game_event_loader;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
 mod mod_check;
+mod mod_texts;
 pub mod predicate_loader;
 pub mod recipe_loader;
 pub mod slot_source_loader;
@@ -238,6 +239,7 @@ impl DatapackManager {
 
     #[must_use]
     pub fn with_mod_packs(mod_packs: Vec<ModPack>) -> Self {
+        mod_texts::load(&mod_packs);
         Self {
             mod_packs,
             loaded_packs: RwLock::new(Vec::new()),
