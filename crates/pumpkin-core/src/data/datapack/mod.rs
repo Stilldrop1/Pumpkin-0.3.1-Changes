@@ -1,5 +1,6 @@
 pub mod advancement_loader;
 mod biome_loader;
+mod carver_loader;
 pub mod context_provider_loader;
 pub mod damage_type_loader;
 mod data_map_loader;
