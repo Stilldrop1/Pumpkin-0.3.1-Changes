@@ -1,6 +1,7 @@
 use crate::entity::living::{LivingEntity, attributes_by_id};
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use rustc_hash::FxHashMap;
@@ -191,6 +192,22 @@ impl AttributeInstance {
         }
         self.mark_dirty();
     }
+}
+
+/// The attributes that packs give a kind of entity, or change for it.
+///
+/// The data map `pumpkin:attributes` of entities has their names and values. Entities that are
+/// already there keep what they have.
+pub(super) fn own_attributes(kind: &EntityType) -> Vec<(Attributes, f64)> {
+    let own = data_maps::value(RegistryKey::EntityType, "pumpkin:attributes", kind.id);
+    let own = own.as_ref().and_then(serde_json::Value::as_object);
+    let own = own.into_iter().flatten().filter_map(|(name, base)| {
+        let attribute = pumpkin_data::mod_attributes::by_name(name)?;
+        let base = base.as_f64()?;
+        let base = base.clamp(attribute.min_value, attribute.max_value);
+        Some((attribute.clone(), base))
+    });
+    own.collect()
 }
 
 #[must_use]
@@ -528,5 +545,31 @@ mod tests {
         // NaN sanitizes to min_value (RangedAttribute::sanitizeValue)
         let nan_instance = AttributeInstance::new(f64::NAN);
         assert!((nan_instance.sanitized_value(&Attributes::MAX_HEALTH) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_give_entities_attributes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "panda": {
+            "minecraft:max_health": 30, "minecraft:attack_damage": 4, "kit:none": 1
+        } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/entity_type/attributes.json", values)],
+        )?;
+        let living = |kind| {
+            let place = pumpkin_util::math::vector3::Vector3::new(0.0, 70.0, 0.0);
+            LivingEntity::new(crate::entity::Entity::new(world.clone(), place, kind))
+        };
+        let pig = living(&EntityType::PANDA);
+        assert_eq!(pig.health.load(), 30.0);
+        assert_eq!(pig.get_attribute_value(&Attributes::ATTACK_DAMAGE), 4.0);
+        assert_eq!(living(&EntityType::COW).health.load(), 10.0);
+        server.shutdown().await;
+        Ok(())
     }
 }
