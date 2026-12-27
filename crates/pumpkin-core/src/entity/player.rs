@@ -7612,7 +7612,7 @@ impl Player {
             };
             speed *= fatigue_speed;
         }
-        if self.living_entity.entity.is_submerged_in_water() {
+        if self.living_entity.entity.is_slowed_by_fluid() {
             speed *= self
                 .living_entity
                 .get_attribute_value(&Attributes::SUBMERGED_MINING_SPEED)

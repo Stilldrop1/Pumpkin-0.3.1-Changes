@@ -171,10 +171,7 @@ fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
                     y: dy,
                     z: dz,
                 });
-                if world
-                    .get_fluid(&check_pos)
-                    .has_tag(&tag::Fluid::MINECRAFT_WATER)
-                {
+                if world.get_fluid(&check_pos).hydrates() {
                     return true;
                 }
             }

@@ -480,16 +480,17 @@ impl ItemEntity {
 
     fn apply_fluid_drag_or_gravity(&self, mut velo: Vector3<f64>) -> Vector3<f64> {
         let entity = &self.entity;
+        let own = entity.fluid_rules().item_friction;
 
         if entity.touching_water.load(Ordering::SeqCst) && entity.water_height.load() > 0.1 {
-            velo.x *= 0.99;
-            velo.z *= 0.99;
+            velo.x *= own.unwrap_or(0.99);
+            velo.z *= own.unwrap_or(0.99);
             if velo.y < 0.06 {
                 velo.y += 5.0e-4;
             }
         } else if entity.touching_lava.load(Ordering::SeqCst) && entity.lava_height.load() > 0.1 {
-            velo.x *= 0.95;
-            velo.z *= 0.95;
+            velo.x *= own.unwrap_or(0.95);
+            velo.z *= own.unwrap_or(0.95);
             if velo.y < 0.06 {
                 velo.y += 5.0e-4;
             }

@@ -5,6 +5,7 @@
 use crate::fluid::{Fluid, FluidFlow, FluidState};
 use crate::item::Item;
 use crate::mod_blocks;
+use crate::tag::{self, Taggable};
 use crate::{Block, BlockId, BlockStateId};
 
 /// The number of the first one.
@@ -20,6 +21,20 @@ pub struct Rules {
     pub extinguishes: Option<bool>,
     /// Whether those whose eyes are in it run out of air.
     pub drowns: Option<bool>,
+    /// How strongly a current pushes. Water has 0.014.
+    pub push: Option<f64>,
+    /// The part of the speed that is left after each tick.
+    pub friction: Option<f64>,
+    /// How fast one gets forward in it.
+    pub swim_speed: Option<f64>,
+    /// The part of gravity that pulls down in it. Things rise if it is below 0.
+    pub sink: Option<f64>,
+    /// The part of the speed that is left to items after each tick.
+    pub item_friction: Option<f64>,
+    /// Whether mining under it is slow.
+    pub slows_mining: Option<bool>,
+    /// Whether it keeps farmland, coral and animals of the sea wet.
+    pub hydrates: Option<bool>,
     /// The number of the item that holds a source of it, or 0.
     pub bucket: u16,
 }
@@ -85,8 +100,8 @@ pub fn all() -> impl Iterator<Item = &'static Fluid> {
 
 /// Nothing if this is not a mod fluid.
 #[must_use]
-pub fn rules(fluid: &Fluid) -> Option<Rules> {
-    entry(fluid).map(|entry| entry.rules)
+pub fn rules(fluid: &Fluid) -> Option<&'static Rules> {
+    entry(fluid).map(|entry| &entry.rules)
 }
 
 pub(crate) fn by_id(id: u16) -> Option<&'static Fluid> {
@@ -132,6 +147,13 @@ impl Fluid {
     #[must_use]
     pub fn example(&self) -> &Self {
         entry(self).map_or(self, |entry| entry.like)
+    }
+
+    /// Whether it keeps farmland and coral wet.
+    #[must_use]
+    pub fn hydrates(&self) -> bool {
+        let own = entry(self).and_then(|entry| entry.rules.hydrates);
+        own.unwrap_or_else(|| self.has_tag(&tag::Fluid::MINECRAFT_WATER))
     }
 
     /// Whether those whose eyes are in it run out of air.

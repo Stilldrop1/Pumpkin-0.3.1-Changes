@@ -23,7 +23,7 @@ impl ModFluid {
     pub fn new(fluid: &'static Fluid) -> Self {
         Self {
             fluid,
-            rules: mod_fluids::rules(fluid).unwrap_or_default(),
+            rules: mod_fluids::rules(fluid).copied().unwrap_or_default(),
             is_lava: *fluid.example() == Fluid::LAVA,
         }
     }
@@ -188,6 +188,15 @@ mod tests {
         entity.fire_ticks.store(100, Ordering::Relaxed);
         handler.on_entity_collision(pig.as_ref());
         assert!(entity.is_on_fire());
+
+        // It is as thick as the mod says.
+        entity.tick_fluids(pig.as_ref());
+        assert_eq!(entity.fluid_rules().friction, Some(0.25));
+        entity.velocity.store(Vector3::new(1.0, 0.0, 0.0));
+        let living = pig.get_living_entity().ok_or("no body")?;
+        living.travel_in_water(pig.as_ref(), 0.0, false);
+        assert!((entity.velocity.load().x - 0.25).abs() < 0.01);
+        assert!(!entity.is_kept_wet());
 
         assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket.item));
         assert!(world.get_block_state(&place).is_air());
