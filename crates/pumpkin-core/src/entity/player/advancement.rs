@@ -470,10 +470,7 @@ impl PlayerAdvancement {
             error!("Failed to create player advancement directory : {e}");
             return Err(AdvancementDataError::Io(e));
         }
-        tokio::fs::write(&self.path, json)
-            .await
-            .map_err(AdvancementDataError::Io)?;
-        Ok(())
+        crate::data::advancement_data::write_file(self.path.clone(), json).await
     }
 
     /// Loads the player's advancement progress from disk.
