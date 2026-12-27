@@ -1276,9 +1276,7 @@ async fn execute_method(
             Ok(serde_json::to_value(typed).unwrap_or(Value::Null))
         }
 
-        unknown => Err(RpcError::method_not_found(Some(format!(
-            "Method not found: {unknown}"
-        )))),
+        unknown => super::own_methods::call(server.mods.as_deref(), unknown, params),
     }
 }
 

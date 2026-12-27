@@ -223,6 +223,16 @@ events! {
         leftovers: Vec<Option<Stack>>,
     }
 
+    /// The remote control calls a method that the server does not have. Say yes for your own
+    /// methods, with the result as JSON. With no, the result says what is wrong.
+    RemoteCall = "remote_call" {
+        /// Such as `shop:prices`.
+        method: Fixed<String>,
+        /// JSON.
+        parameters: Fixed<String>,
+        result: String,
+    }
+
     /// Whether an item can get an enchantment.
     AcceptingEnchantment = "accepting_enchantment" {
         world: Fixed<String>,
