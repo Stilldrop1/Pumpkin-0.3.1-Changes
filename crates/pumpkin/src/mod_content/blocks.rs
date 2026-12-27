@@ -207,6 +207,8 @@ struct ItemForm {
     /// What it can do as a tool, such as `axe_strip`. Without a list it can do what `like` can.
     abilities: Option<Vec<String>>,
     mending: Option<f32>,
+    /// A number in the custom data or a store of the item that decides how worn it is.
+    durability: Option<DurabilityForm>,
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
     combine: bool,
@@ -224,6 +226,14 @@ struct ItemForm {
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurabilityForm {
+    per: String,
+    /// The value of an item without wear.
+    most: i32,
 }
 
 #[derive(Deserialize)]
@@ -470,12 +480,22 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         let component = component.ok_or_else(|| format!("there is no component {name}"))?;
         Ok::<_, String>((component, *limit))
     });
+    let durability = |form: DurabilityForm| {
+        let durability = mod_items::Durability {
+            per: form.per,
+            most: form.most,
+        };
+        (form.most > 0)
+            .then_some(durability)
+            .ok_or("its durability needs a positive number")
+    };
     let rules = mod_items::Rules {
         hooks,
         throw: form.throw.as_ref().map(throw).transpose()?,
         bonuses: form.bonuses.iter().map(bonus).collect::<Result<_, _>>()?,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
+        durability: form.durability.map(durability).transpose()?,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
         stack_limits: limits.collect::<Result<_, _>>()?,
