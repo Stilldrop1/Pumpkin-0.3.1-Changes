@@ -720,7 +720,8 @@ impl ClientPacket for RecipeBookContents<'_> {
                 | DynamicRecipe::Stonecutting(_)
                 | DynamicRecipe::SmithingTransform(_)
                 | DynamicRecipe::SmithingTrim(_)
-                | DynamicRecipe::SpecialCrafting(_) => {
+                | DynamicRecipe::SpecialCrafting(_)
+                | DynamicRecipe::Own(_) => {
                     // Non-crafting/cooking recipes are not displayed in the recipe book
                     continue;
                 }

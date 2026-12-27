@@ -20,6 +20,7 @@ use std::any::Any;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::own_recipes::{CRAFTING, Grid, match_own};
 use super::recipe_provider::{GenericRecipe, RecipeProvider, VanillaRecipes};
 use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory};
 use crate::crafting::crafting_inventory::CraftingInventory;
@@ -1052,6 +1053,18 @@ pub fn match_crafting_recipe(
     if let Some(provider) = provider {
         let dynamic = provider.get_dynamic_recipes();
         for recipe in dynamic.iter() {
+            if let DynamicRecipe::Own(own) = recipe
+                && own.kind == CRAFTING
+            {
+                let items: Vec<_> = (0..inventory.size())
+                    .map(|place| inventory.get_stack(place))
+                    .collect();
+                let grid = Grid::new(&items, inventory_width);
+                let found = grid.and_then(|grid| match_own(own, grid));
+                if let Some(found) = found.filter(|found| !found.result.is_empty()) {
+                    return Some(RecipeResult::from_stack(found.result, None));
+                }
+            }
             if let DynamicRecipe::Crafting(crafting) = recipe
                 && let Some(result) = recipe_matches(
                     GenericRecipe::Dynamic(crafting),

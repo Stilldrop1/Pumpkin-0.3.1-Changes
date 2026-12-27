@@ -14,7 +14,8 @@ use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
-use pumpkin_protocol::codec::recipe::OwnedRecipeIngredient;
+use pumpkin_inventory::crafting::own_recipes::{Grid, match_own};
+use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedRecipeIngredient};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
 use uuid::Uuid;
@@ -41,6 +42,9 @@ const READ_DATA_MAP: u32 = 71;
 /// recipes that fit all of them. Each has its id, type and group, the items or `#` tags for each ingredient,
 /// and the result.
 const FIND_RECIPES: u32 = 72;
+/// A type of recipes, how many columns the grid has, and its items row by row. The answer lists
+/// the id, the file and the result of each recipe that fits, the one to use first.
+const MATCH_RECIPES: u32 = 73;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
 const CHANGE: u32 = 96;
@@ -368,6 +372,23 @@ fn find_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> Re
     Ok(())
 }
 
+fn match_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> Result<(), Refusal> {
+    let kind: String = value(input)?;
+    let width: u32 = value(input)?;
+    let items: Vec<ItemStack> = value(input)?;
+    finish(input)?;
+    let grid = Grid::new(&items, width as usize).ok_or(Refusal::Limit)?;
+    let recipes = server.recipe_manager.get_dynamic_recipes_internal();
+    let found = recipes.iter().filter_map(|recipe| match recipe {
+        DynamicRecipe::Own(own) if own.kind == kind => {
+            match_own(own, grid).map(|found| ((found.id, own.json.clone()), found.result))
+        }
+        _ => None,
+    });
+    Value::write(&found.collect::<Vec<_>>(), out);
+    Ok(())
+}
+
 fn read_data_map(input: &mut Input<'_>) -> Result<Option<String>, Refusal> {
     let registry: String = value(input)?;
     let name: String = value(input)?;
@@ -410,10 +431,8 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
             if distance > MAX_FIND_DISTANCE || most > MAX_FOUND {
                 return Err(Refusal::Limit);
             }
-            Value::write(
-                &find_blocks(&world, middle, distance as i32, block, most as usize),
-                &mut out,
-            );
+            let found = find_blocks(&world, middle, distance as i32, block, most as usize);
+            Value::write(&found, &mut out);
         }
         LOOK_AT => {
             let (world, entity) = entity(server, &mut input)?;
@@ -475,6 +494,7 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
             Value::write(&values.collect::<Vec<_>>(), &mut out);
         }
         FIND_RECIPES => find_recipes(server, &mut input, &mut out)?,
+        MATCH_RECIPES => match_recipes(server, &mut input, &mut out)?,
         READ_DATA_MAP => {
             let found = read_data_map(&mut input)?;
             finish(&input)?;
@@ -616,8 +636,8 @@ fn offset(middle: BlockPos, x: i32, y: i32, z: i32) -> Option<BlockPos> {
 mod tests {
     use super::{
         CHANGE, CHANGE_RECIPES, CHANGE_WORLD, DESCRIBE_STATE, FIND_BLOCKS, FIND_RECIPES,
-        FIND_STATE, Input, READ_BLOCK, READ_DATA_MAP, READ_ENTITY, Refusal, Value, change,
-        find_blocks, read,
+        FIND_STATE, Input, MATCH_RECIPES, READ_BLOCK, READ_DATA_MAP, READ_ENTITY, Refusal, Value,
+        change, find_blocks, read,
     };
     use crate::test_support::TestServer;
     use pumpkin_data::data_maps::DataMap;
@@ -736,6 +756,30 @@ mod tests {
         assert_eq!(parts, Some(vec![vec!["minecraft:stick".to_owned()]]));
         let made = Option::<ItemStack>::read(&mut input).unwrap().unwrap();
         assert_eq!((made.item, input.0.len()), (&Item::TORCH, 0));
+    }
+
+    #[test]
+    fn the_machine_of_a_mod_finds_its_recipe() {
+        let server = TestServer::new();
+        let json = r#"{"type": "kit:press", "ingredients": ["stick", "dirt"], "seconds": 4}"#;
+        let recipes = &server.recipe_manager;
+        recipes.add_from_json("kit:pressed", json).unwrap();
+        let ask = |width: u32, items: &[&'static Item]| {
+            let items = items.iter().map(|item| ItemStack::new(1, item));
+            let mut request = Vec::new();
+            Value::write(&"kit:press".to_owned(), &mut request);
+            Value::write(&width, &mut request);
+            Value::write(&items.collect::<Vec<_>>(), &mut request);
+            read(&server, MATCH_RECIPES, &request)
+        };
+        let found = ask(2, &[&Item::DIRT, &Item::STICK]).unwrap();
+        let mut input = Input(&found);
+        let found = Vec::<((String, String), ItemStack)>::read(&mut input).unwrap();
+        assert_eq!((found.len(), input.0.len()), (1, 0));
+        let ((id, file), result) = &found[0];
+        assert!(id == "kit:pressed" && file.contains("seconds") && result.is_empty());
+        assert_eq!(ask(2, &[&Item::DIRT, &Item::DIRT]), Ok(vec![0; 4]));
+        assert_eq!(ask(3, &[&Item::DIRT, &Item::DIRT]), Err(Refusal::Limit));
     }
 
     #[test]

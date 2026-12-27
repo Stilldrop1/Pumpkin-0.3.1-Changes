@@ -128,6 +128,30 @@ pub struct OwnedSpecialCraftingRecipe {
 }
 
 #[derive(Clone, Debug)]
+pub enum OwnRecipeShape {
+    /// Row by row, with nothing where no item can be. Empty rows and columns around it are cut.
+    Shaped {
+        width: usize,
+        places: Vec<Option<OwnedRecipeIngredient>>,
+    },
+    Shapeless(Vec<OwnedRecipeIngredient>),
+    /// The file has neither a pattern nor ingredients, so any items fit.
+    Free,
+}
+
+/// A recipe with a type that a mod made up. Clients do not get it.
+#[derive(Clone, Debug)]
+pub struct OwnRecipe {
+    pub recipe_id: String,
+    /// The type, with its namespace.
+    pub kind: String,
+    pub shape: OwnRecipeShape,
+    pub result: Option<OwnedRecipeResult>,
+    /// The whole file, for what else the mod wants to know.
+    pub json: String,
+}
+
+#[derive(Clone, Debug)]
 pub enum DynamicRecipe {
     Crafting(OwnedCraftingRecipe),
     Cooking(OwnedCookingRecipeType),
@@ -136,6 +160,7 @@ pub enum DynamicRecipe {
     SmithingTransform(OwnedSmithingTransformRecipe),
     SmithingTrim(OwnedSmithingTrimRecipe),
     SpecialCrafting(OwnedSpecialCraftingRecipe),
+    Own(OwnRecipe),
 }
 
 impl DynamicRecipe {
@@ -157,6 +182,7 @@ impl DynamicRecipe {
             Self::SmithingTransform(r) => Some(&r.recipe_id),
             Self::SmithingTrim(r) => Some(&r.recipe_id),
             Self::SpecialCrafting(r) => Some(&r.recipe_id),
+            Self::Own(r) => Some(&r.recipe_id),
         }
     }
 }

@@ -1,8 +1,10 @@
 use pumpkin_data::recipes::RecipeCategoryTypes;
+use pumpkin_inventory::crafting::own_recipes;
 use pumpkin_protocol::codec::recipe::{
-    DynamicRecipe, OwnedBrewingRecipe, OwnedCookingRecipe, OwnedCookingRecipeType,
-    OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult, OwnedSmithingTransformRecipe,
-    OwnedSmithingTrimRecipe, OwnedSpecialCraftingRecipe, OwnedStonecutterRecipe,
+    DynamicRecipe, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe, OwnedCookingRecipe,
+    OwnedCookingRecipeType, OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult,
+    OwnedSmithingTransformRecipe, OwnedSmithingTrimRecipe, OwnedSpecialCraftingRecipe,
+    OwnedStonecutterRecipe,
 };
 use serde_json::Value;
 
@@ -42,6 +44,7 @@ pub fn parse_recipe(namespace: &str, name: &str, json_str: &str) -> Option<Dynam
         "campfire_cooking" => parse_cooking(recipe_id, &value, 600)
             .map(|c| DynamicRecipe::Cooking(OwnedCookingRecipeType::CampfireCooking(c))),
         "brewing" => parse_brewing(recipe_id, &value).map(DynamicRecipe::Brewing),
+        own if own.contains(':') => parse_own(recipe_id, own, &value).map(DynamicRecipe::Own),
         _ => None,
     }
 }
@@ -128,14 +131,14 @@ fn parse_category(value: Option<&Value>) -> RecipeCategoryTypes {
 const MAX_SIZE: usize = 3;
 
 /// Vanilla `ShapedRecipePattern.shrink`. Returns `None` for patterns vanilla rejects: more than
-/// three rows or columns, rows of different widths, or no ingredients.
-fn shrink(pattern: &[&str]) -> Option<Vec<String>> {
-    if pattern.len() > MAX_SIZE {
+/// `max_size` rows or columns, rows of different widths, or no ingredients.
+fn shrink(pattern: &[&str], max_size: usize) -> Option<Vec<String>> {
+    if pattern.len() > max_size {
         return None;
     }
     let rows: Vec<Vec<char>> = pattern.iter().map(|row| row.chars().collect()).collect();
     let width = rows.first()?.len();
-    if width > MAX_SIZE || rows.iter().any(|row| row.len() != width) {
+    if width > max_size || rows.iter().any(|row| row.len() != width) {
         return None;
     }
 
@@ -158,6 +161,52 @@ fn shrink(pattern: &[&str]) -> Option<Vec<String>> {
     )
 }
 
+/// The rows and columns that recipes of mods can have.
+const MAX_OWN_SIZE: usize = 9;
+
+/// Reads a recipe with a type that a mod made up.
+fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> {
+    let in_table = kind == own_recipes::CRAFTING;
+    let max_size = if in_table { MAX_SIZE } else { MAX_OWN_SIZE };
+    let shape = if let Some(pattern) = value.get("pattern") {
+        let rows = pattern.as_array()?.iter().map(Value::as_str);
+        let rows = shrink(&rows.collect::<Option<Vec<_>>>()?, max_size)?;
+        let key = value.get("key")?.as_object()?;
+        let places = rows.iter().flat_map(|row| row.chars());
+        let places = places.map(|place| match place {
+            ' ' => Some(None),
+            place => key
+                .get(&place.to_string())
+                .and_then(parse_ingredient)
+                .map(Some),
+        });
+        OwnRecipeShape::Shaped {
+            width: rows.first()?.chars().count(),
+            places: places.collect::<Option<_>>()?,
+        }
+    } else if let Some(ingredients) = value.get("ingredients") {
+        let ingredients = ingredients.as_array()?.iter().map(parse_ingredient);
+        let ingredients = ingredients.collect::<Option<Vec<_>>>()?;
+        if ingredients.is_empty() || ingredients.len() > max_size * max_size {
+            return None;
+        }
+        OwnRecipeShape::Shapeless(ingredients)
+    } else {
+        OwnRecipeShape::Free
+    };
+    let result = value.get("result").and_then(parse_result);
+    if in_table && (result.is_none() || matches!(shape, OwnRecipeShape::Free)) {
+        return None;
+    }
+    Some(OwnRecipe {
+        recipe_id,
+        kind: kind.to_owned(),
+        shape,
+        result,
+        json: value.to_string(),
+    })
+}
+
 fn parse_shaped(recipe_id: String, value: &Value) -> Option<OwnedCraftingRecipe> {
     let pattern = value
         .get("pattern")?
@@ -165,7 +214,7 @@ fn parse_shaped(recipe_id: String, value: &Value) -> Option<OwnedCraftingRecipe>
         .iter()
         .map(Value::as_str)
         .collect::<Option<Vec<_>>>()?;
-    let pattern = shrink(&pattern)?;
+    let pattern = shrink(&pattern, MAX_SIZE)?;
 
     let key_map = value.get("key")?.as_object()?;
     let mut key = Vec::new();
@@ -449,22 +498,25 @@ mod tests {
     #[test]
     fn shaped_pattern_is_shrunk_like_vanilla() {
         assert_eq!(
-            shrink(&[" # ", " I "]),
+            shrink(&[" # ", " I "], MAX_SIZE),
             Some(vec!["#".to_string(), "I".to_string()])
         );
         assert_eq!(
-            shrink(&["###", "   ", "###"]),
+            shrink(&["###", "   ", "###"], MAX_SIZE),
             Some(vec![
                 "###".to_string(),
                 "   ".to_string(),
                 "###".to_string()
             ])
         );
-        assert_eq!(shrink(&["   ", "  #"]), Some(vec!["#".to_string()]));
-        assert_eq!(shrink(&["##", "#"]), None);
-        assert_eq!(shrink(&["   "]), None);
-        assert_eq!(shrink(&["  # "]), None);
-        assert_eq!(shrink(&["#", "#", "#", "#"]), None);
+        assert_eq!(
+            shrink(&["   ", "  #"], MAX_SIZE),
+            Some(vec!["#".to_string()])
+        );
+        assert_eq!(shrink(&["##", "#"], MAX_SIZE), None);
+        assert_eq!(shrink(&["   "], MAX_SIZE), None);
+        assert_eq!(shrink(&["  # "], MAX_SIZE), None);
+        assert_eq!(shrink(&["#", "#", "#", "#"], MAX_SIZE), None);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use pumpkin_data::recipes::{
 };
 use pumpkin_inventory::crafting::recipe_provider::{RecipeProvider, VanillaRecipes, result_stack};
 use pumpkin_protocol::codec::recipe::{
-    DynamicRecipe, OwnedBrewingRecipe, OwnedCookingRecipeType, OwnedCraftingRecipe,
+    DynamicRecipe, OwnRecipeShape, OwnedBrewingRecipe, OwnedCookingRecipeType, OwnedCraftingRecipe,
     OwnedRecipeIngredient,
 };
 
@@ -244,6 +244,21 @@ impl RecipeInfo {
                 let parts = [&own.template, &own.base, &own.addition].map(Clone::clone);
                 ("smithing_trim", None, parts.to_vec(), None)
             }
+            DynamicRecipe::Own(own) => {
+                let ingredients = match &own.shape {
+                    OwnRecipeShape::Shaped { places, .. } => {
+                        places.iter().flatten().cloned().collect()
+                    }
+                    OwnRecipeShape::Shapeless(parts) => parts.clone(),
+                    OwnRecipeShape::Free => Vec::new(),
+                };
+                return Some(Self {
+                    kind: own.kind.clone(),
+                    ingredients,
+                    result: own.result.as_ref().and_then(result_stack),
+                    ..Self::new(id, "")
+                });
+            }
             DynamicRecipe::SpecialCrafting(_) => return None,
         };
         Some(Self {
@@ -354,6 +369,10 @@ impl RecipeManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pumpkin_inventory::Inventory;
+    use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
+    use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
+    use pumpkin_inventory::crafting::own_recipes::{Grid, find_own_recipe};
 
     #[test]
     fn every_recipe_can_be_looked_up() {
@@ -389,6 +408,53 @@ mod tests {
         assert!(!is_ingredient(&Item::BUCKET, Some(&recipes)));
         assert!(fits_bottle_slot(&Item::BUCKET, Some(&recipes)));
         assert!(!fits_bottle_slot(&Item::DIRT, Some(&recipes)));
+    }
+
+    #[test]
+    fn a_recipe_of_nine_by_nine_is_found() {
+        let recipes = RecipeManager::new();
+        let row = "ab       ";
+        let pattern = [row; 8].join(r#"", ""#);
+        let press = format!(
+            r#"{{"type": "kit:press", "pattern": ["{pattern}", "        a"], "result": "torch",
+                "key": {{"a": "stick", "b": "dirt"}}, "pressure": 7}}"#
+        );
+        recipes.add_from_json("kit:big", &press).unwrap();
+        let mut grid = vec![ItemStack::EMPTY.clone(); 81];
+        for y in 0..8 {
+            grid[y * 9] = ItemStack::new(1, &Item::STICK);
+            grid[y * 9 + 1] = ItemStack::new(1, &Item::DIRT);
+        }
+        let find = |kind: &str, grid: &[ItemStack]| {
+            let grid = Grid::new(grid, 9).unwrap();
+            find_own_recipe(kind, grid, &recipes).map(|found| found.result.item)
+        };
+        assert_eq!(find("kit:press", &grid), None);
+        grid[80] = ItemStack::new(1, &Item::STICK);
+        assert_eq!(find("kit:press", &grid), Some(&Item::TORCH));
+        assert_eq!(find("kit:oven", &grid), None);
+        grid[40] = ItemStack::new(1, &Item::STICK);
+        assert_eq!(find("kit:press", &grid), None);
+        assert_eq!(recipes.recipe_info("kit:big").unwrap().kind, "kit:press");
+    }
+
+    #[test]
+    fn ingredients_share_the_items_that_fit() {
+        let recipes = RecipeManager::new();
+        let json = r#"{"type": "pumpkin:crafting", "ingredients": [["stick", "dirt"], "stick"],
+            "result": "torch"}"#;
+        recipes.add_from_json("kit:both", json).unwrap();
+        let table = CraftingInventory::new(3, 3);
+        let craft = |items: [&'static Item; 2]| {
+            for (place, item) in items.into_iter().enumerate() {
+                table.set_stack(place, ItemStack::new(1, item));
+            }
+            let found = match_crafting_recipe(&table, Some(&recipes));
+            found.map(|found| found.to_item_stack().item)
+        };
+        assert_eq!(craft([&Item::STICK, &Item::DIRT]), Some(&Item::TORCH));
+        assert_eq!(craft([&Item::DIRT, &Item::STICK]), Some(&Item::TORCH));
+        assert_eq!(craft([&Item::DIRT, &Item::DIRT]), None);
     }
 
     #[test]
