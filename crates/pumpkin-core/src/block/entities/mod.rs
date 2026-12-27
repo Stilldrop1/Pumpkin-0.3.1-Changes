@@ -2,7 +2,7 @@ use std::{any::Any, sync::Arc};
 
 use pumpkin_data::data_component_impl::{ContainerImpl, LockImpl};
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
+use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES, mod_blocks::STORES_BLOCK_ENTITY};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 
@@ -34,6 +34,7 @@ pub mod jukebox;
 pub mod lectern;
 pub mod map;
 pub mod mob_spawner;
+pub mod mod_stores;
 pub mod piston;
 pub mod shulker_box;
 pub mod sign;
@@ -693,6 +694,13 @@ const BLOCK_ENTITY_FACTORIES: &[BlockEntityFactory] = &[
         create_for_state: None,
     },
     BlockEntityFactory {
+        id: mod_stores::StoresBlockEntity::ID,
+        name: "stores",
+        from_nbt: |nbt, pos| Arc::new(mod_stores::StoresBlockEntity::from_nbt(nbt, pos)),
+        create: None,
+        create_for_state: None,
+    },
+    BlockEntityFactory {
         id: map::MAP_BLOCK_ENTITY_ID,
         name: "map",
         from_nbt: |nbt, pos| Arc::new(map::MapBlockEntity::from_nbt(nbt, pos)),
@@ -744,6 +752,11 @@ pub fn create_block_entity_for_state(
     let block = Block::from_state_id(state_id);
     if !block.has_block_entity() {
         return None;
+    }
+    if block.block_entity_type == STORES_BLOCK_ENTITY {
+        return Some(Arc::new(mod_stores::StoresBlockEntity::new(
+            block, position,
+        )));
     }
     let name = BLOCK_ENTITY_TYPES.get(block.block_entity_type as usize)?;
     let factory = factories_by_name().get(name)?;

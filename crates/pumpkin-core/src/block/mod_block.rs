@@ -11,12 +11,13 @@ use super::{
     UseWithItemArgs, can_support_center,
 };
 use crate::block::blocks::weathering_copper;
+use crate::block::entities::mod_stores::StoresBlockEntity;
 use crate::mods::hooks::{BlockHook, Call, Use};
 use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_blocks::{Rules, rules, signal};
+use pumpkin_data::mod_blocks::{Rules, rules, signal, stores};
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
 use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -129,7 +130,14 @@ impl BlockBehaviour for ModBlock {
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
         let own = signal(args.state.id).comparator;
-        own.or_else(|| self.like.get_comparator_output(args))
+        own.or_else(|| {
+            if stores(args.block.id).is_none() {
+                return self.like.get_comparator_output(args);
+            }
+            let entity = args.world.get_block_entity(args.position)?;
+            let entity = entity.as_any().downcast_ref::<StoresBlockEntity>()?;
+            Some(entity.comparator_output())
+        })
     }
 
     fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
@@ -285,6 +293,7 @@ pub mod tests {
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::mod_blocks::{Declaration, Rules, StateChange, publish};
+    use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
@@ -303,6 +312,7 @@ pub mod tests {
             flammable: None,
             piston_behavior: None,
             rules: Rules::default(),
+            stores: Stores::default(),
             random_ticks: false,
             item_id: 0,
             retired: false,
@@ -339,7 +349,32 @@ pub mod tests {
             }];
             let mut door = block("test:door", &Block::OAK_DOOR);
             door.inherits = true;
-            publish(vec![lamp, door]).unwrap();
+            let mut press = block("test:press", &Block::STONE);
+            let access = |puts, takes| Access { puts, takes };
+            let store = |name: &str, holds, sides| Store {
+                name: name.to_owned(),
+                holds,
+                only: Vec::new(),
+                sides,
+            };
+            let fluid = Holds::Amount {
+                unit: FLUID.to_owned(),
+                capacity: 4000,
+            };
+            let power = Holds::Amount {
+                unit: POWER.to_owned(),
+                capacity: 100,
+            };
+            let mut mold = store("a_mold", Holds::Items(1), [Access::default(); 6]);
+            mold.only = vec!["minecraft:brick".to_owned(), "#minecraft:planks".to_owned()];
+            let mut sides = [Access::default(); 6];
+            sides[BlockDirection::Up.to_index() as usize] = access(true, false);
+            let input = store("in", Holds::Items(1), sides);
+            let output = store("out", Holds::Items(1), [access(false, true); 6]);
+            let tank = store("tank", fluid, [access(true, true); 6]);
+            let battery = store("power", power, [access(true, false); 6]);
+            press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
+            publish(vec![lamp, door, press]).unwrap();
         });
     }
 

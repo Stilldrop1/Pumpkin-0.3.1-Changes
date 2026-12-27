@@ -6,6 +6,7 @@ use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
+use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
 use pumpkin_data::{Block, Enchantment, Flammable, Property, mod_blocks, mod_items};
 use pumpkin_mod_loader::declarations::ContentKind;
 use pumpkin_nbt::compound::NbtCompound;
@@ -46,6 +47,42 @@ struct BlockForm {
     no_item: bool,
     #[serde(default)]
     states: Vec<StateForm>,
+    /// What it holds, by name.
+    #[serde(default)]
+    stores: BTreeMap<String, StoreForm>,
+}
+
+/// Either slots for items, or an amount of a unit up to a capacity.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoreForm {
+    items: Option<usize>,
+    unit: Option<String>,
+    capacity: Option<u64>,
+    /// The names of what goes in, or `#` tags of items. Everything does without them.
+    #[serde(default)]
+    only: Vec<String>,
+    /// What hoppers and pipes can do at each side: `in`, `out`, `both` or `none`. They can do both
+    /// at every side without this, and nothing at sides that are missing in it.
+    sides: Option<BTreeMap<String, SideForm>>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SideForm {
+    None,
+    In,
+    Out,
+    Both,
+}
+
+impl SideForm {
+    const fn access(self) -> Access {
+        Access {
+            puts: matches!(self, Self::In | Self::Both),
+            takes: matches!(self, Self::Out | Self::Both),
+        }
+    }
 }
 
 /// Higher numbers catch fire or burn away sooner.
@@ -178,6 +215,7 @@ impl Content {
                 random_ticks: false,
                 no_item: true,
                 states: Vec::new(),
+                stores: BTreeMap::new(),
             };
             let mut block =
                 block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
@@ -281,6 +319,41 @@ fn known_properties(block: &mod_blocks::Declaration) -> Properties {
     }
 }
 
+pub(super) fn stores(forms: &BTreeMap<String, StoreForm>) -> Result<Stores, String> {
+    let stores = forms.iter().map(|(name, form)| {
+        let holds = match (form.items, &form.unit, form.capacity) {
+            (Some(slots), None, None) => Holds::Items(slots),
+            (None, Some(unit), Some(capacity)) => Holds::Amount {
+                unit: unit.clone(),
+                capacity,
+            },
+            _ => {
+                return Err(format!(
+                    "the store {name} needs either items or a unit and a capacity"
+                ));
+            }
+        };
+        let mut sides = [SideForm::Both.access(); 6];
+        if let Some(form) = &form.sides {
+            sides = [Access::default(); 6];
+            for (side, access) in form {
+                let names = ["down", "up", "north", "south", "west", "east"];
+                let side = names.iter().position(|own| own == side);
+                let side = side.ok_or_else(|| format!("the store {name} has an unknown side"))?;
+                sides[side] = access.access();
+            }
+        }
+        Ok(Store {
+            name: name.clone(),
+            holds,
+            only: form.only.clone(),
+            sides,
+        })
+    });
+    let stores = Stores::new(stores.collect::<Result<_, _>>()?);
+    stores.ok_or_else(|| "a store has no room, or there are more than 255 slots".to_owned())
+}
+
 fn property(key: &str, value: &str) -> Result<Property, String> {
     Property::from_str_pair(key, value)
         .ok_or_else(|| format!("no vanilla block has the property {key}={value}"))
@@ -356,6 +429,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             needs_support: form.needs_support,
             enchanting_power: form.enchanting_power,
         },
+        stores: stores(&form.stores)?,
         random_ticks: form.random_ticks || hooks & BlockHook::RandomTick.bit() != 0,
         item_id: 0,
         retired: false,
@@ -425,12 +499,18 @@ mod tests {
         let hook = r#"{"like": "stone", "hooks": ["dance"]}"#;
         assert!(refused(hook).contains("hook dance"));
 
+        let store = r#"{"like": "stone", "stores": {"tank": {"unit": "pumpkin:fluid"}}}"#;
+        assert!(refused(store).contains("a capacity"));
+        let side = r#"{"like": "stone", "stores": {"in": {"items": 1, "sides": {"top": "in"}}}}"#;
+        assert!(refused(side).contains("unknown side"));
+
         let old = r#"{"kit:old": {"lit": ["false", "true"]}}"#;
         fs::write(world.path().join("mod_blocks.json"), old).unwrap();
         fs::write(world.path().join("mod_items.txt"), "kit:lost\n").unwrap();
         let lamp = r#"{
             "like": "minecraft:stone",
             "hooks": ["use", "random_tick"],
+            "stores": {"bulbs": {"items": 2, "sides": {"up": "in"}}},
             "properties": {"lit": ["false", "true"]},
             "states": [
                 {"shape": [[0, 0, 0, 16, 8, 16]]},
@@ -455,6 +535,9 @@ mod tests {
         );
         assert!(lamp.states[1].is_side_solid(BlockDirection::Down));
         assert!(!lamp.states[1].is_side_solid(BlockDirection::Up));
+        let stores = mod_blocks::stores(lamp.id).unwrap();
+        assert_eq!(stores.of_face(BlockDirection::Up), [0, 1]);
+        assert!(stores.of_face(BlockDirection::Down).is_empty());
         let item = Item::from_registry_key("kit:lamp").unwrap();
         assert_eq!(lamp.item_id, item.id);
         assert_eq!(Block::from_item_id(item.id), Some(lamp));
