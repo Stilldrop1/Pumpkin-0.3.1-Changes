@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use pumpkin_data::block_properties::CactusLikeProperties;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::tag::Taggable;
@@ -41,18 +42,16 @@ impl BlockBehaviour for CactusBlock {
             if age == 8 && can_place_at(args.world.as_ref(), &block_up) {
                 let d = if i >= 3 { 0.25 } else { 0.1 };
                 if rand::rng().random_range(0.0..1.0) <= d {
-                    args.world.set_block_state(
-                        &block_up,
-                        Block::CACTUS_FLOWER.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    let state = Block::CACTUS_FLOWER.default_state.id;
+                    if !grow_to(args.world, &block_up, state, BlockFlags::NOTIFY_ALL) {
+                        return;
+                    }
                 }
             } else if age == 15 && i < 3 {
-                args.world.set_block_state(
-                    &block_up,
-                    Block::CACTUS.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
+                let state = Block::CACTUS.default_state.id;
+                if !grow_to(args.world, &block_up, state, BlockFlags::NOTIFY_ALL) {
+                    return;
+                }
                 let mut new_props = CactusLikeProperties::default(&Block::CACTUS);
                 new_props.age = 0;
                 args.world.set_block_state(

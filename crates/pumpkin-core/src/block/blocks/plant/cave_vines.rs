@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use pumpkin_data::block_properties::{CaveVinesLikeProperties, CaveVinesPlantLikeProperties};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -145,11 +146,8 @@ impl BlockBehaviour for CaveVinesBlock {
                 if args.world.get_block_state(&growth_pos).is_air() {
                     props.age += 1;
                     props.berries = rand::rng().random::<f32>() < 0.11;
-                    args.world.set_block_state(
-                        &growth_pos,
-                        props.to_state_id(&Block::CAVE_VINES),
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    let state = props.to_state_id(&Block::CAVE_VINES);
+                    grow_to(args.world, &growth_pos, state, BlockFlags::NOTIFY_ALL);
                 }
             }
         }
