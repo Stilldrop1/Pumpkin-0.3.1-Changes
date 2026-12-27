@@ -110,6 +110,12 @@ impl Changes {
         })
     }
 
+    /// Sets how fast the day of this world goes. With 0.5, it takes twice as long. The server keeps
+    /// it after a restart, and all clients move the sun with it.
+    pub fn clock_rate(&mut self, rate: f32) -> &mut Self {
+        self.add(30, |out| rate.write(out))
+    }
+
     /// Holds an entity still for some ticks: it does not move, act or age. With 0 it goes on. This
     /// is not for players.
     pub fn freeze(&mut self, target: Id, ticks: i32) -> &mut Self {

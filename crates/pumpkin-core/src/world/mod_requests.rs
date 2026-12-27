@@ -34,6 +34,10 @@ pub enum ModRequest {
         kind: &'static EntityType,
         position: Vector3<f64>,
     },
+    /// How fast the day goes. The usual speed is 1.
+    ClockRate {
+        rate: f32,
+    },
     /// The entity does not tick for a time. With 0 it goes on. This is not for players.
     Freeze {
         target: Uuid,
@@ -181,6 +185,7 @@ enum Checked {
         target: Arc<dyn EntityBase>,
         amount: f32,
     },
+    ClockRate(f32),
     Freeze(Arc<dyn EntityBase>, i32),
     GiveEffect(Arc<dyn EntityBase>, Effect),
     TakeEffect(Arc<dyn EntityBase>, &'static StatusEffect),
@@ -342,6 +347,11 @@ impl World {
                     pitch,
                 }
             }
+            // The same limits as in the command.
+            ModRequest::ClockRate { rate } => (1.0e-5..=1000.0)
+                .contains(&rate)
+                .then_some(Checked::ClockRate(rate))
+                .ok_or(RequestRefusal::BadNumber)?,
             ModRequest::Freeze { target, ticks } => {
                 let target = entity(target)?;
                 if target.get_player().is_some() {
@@ -464,6 +474,7 @@ impl World {
                 yaw,
                 pitch,
             } => target.teleport(position, yaw, pitch, self.clone()),
+            Checked::ClockRate(rate) => self.set_clock_rate(rate),
             Checked::Freeze(target, ticks) => {
                 target.get_entity().held_ticks.store(ticks, Relaxed);
             }
@@ -538,6 +549,24 @@ impl PlayerChange {
             }
             Self::Cooldown(group, ticks) => player.start_cooldown(group, ticks),
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
+        }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use crate::test_support::TestWorld;
+
+    #[tokio::test]
+    async fn mods_change_the_speed_of_the_day() {
+        let world = TestWorld::new();
+        for (rate, expected) in [(0.5, 0.5), (-1.0, 0.5), (f32::NAN, 0.5), (3.0, 3.0)] {
+            let request = ModRequest::ClockRate { rate };
+            world.queue_mod_requests("kit".to_owned(), vec![request], drop);
+            world.run_mod_requests();
+            let now = world.level_time.lock().unwrap().rate;
+            assert!((now - expected).abs() < 1e-6, "{rate}");
         }
     }
 }
