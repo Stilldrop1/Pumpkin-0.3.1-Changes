@@ -2275,6 +2275,17 @@ impl Player {
         }
     }
 
+    /// Uses up one item of the stack `used` in this hand. What a listener did to the stack while
+    /// it was used stays.
+    pub(crate) fn use_up(&self, hand: Hand, used: &ItemStack) {
+        let mut after = used.clone();
+        after.decrement_unless_creative(self.gamemode.load(), 1);
+        let current = self.inventory.get_stack_in_hand(hand);
+        if let Some(stack) = Self::used_hand_stack(&current, used, &after) {
+            self.inventory.set_stack_in_hand(hand, stack);
+        }
+    }
+
     /// The stack a used hand slot gets after a use turned `before` into `after`, or `None` to
     /// keep `current`. Vanilla shrinks the stack object it started with, so a listener's edit
     /// of that stack still shrinks, while a stack it put in the slot instead stays as it is.
