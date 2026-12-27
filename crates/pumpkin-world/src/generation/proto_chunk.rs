@@ -1429,17 +1429,22 @@ impl ProtoChunk {
             }
             seen_collectors.push(collector);
             let structure = pumpkin_data::structures::Structure::get(key);
-            let terrain_adaptation = structure.terrain_adaptation;
-
-            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
-            if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
-                continue;
-            }
-
             let collector = collector
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
+            if !collector.changes_land(structure.terrain_adaptation) {
+                continue;
+            }
+
             for piece in &collector.pieces {
+                let terrain_adaptation = piece
+                    .terrain_adaptation()
+                    .unwrap_or(structure.terrain_adaptation);
+                if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
+                    continue;
+                }
                 let bounding_box = piece.get_structure_piece().bounding_box;
 
                 // Match `piece.isCloseToChunk(chunkPos, 12)`

@@ -24,7 +24,8 @@ const POOL: &str = r#"{
             "element_type": "minecraft:single_pool_element",
             "location": "minecraft:igloo/top",
             "processors": [{"processor_type": "minecraft:block_age", "mossiness": 0.5}],
-            "projection": "rigid"
+            "projection": "rigid",
+            "pumpkin:terrain_adaptation": "beard_box"
         }
     }]
 }"#;

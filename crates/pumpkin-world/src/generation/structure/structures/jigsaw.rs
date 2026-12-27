@@ -7,6 +7,7 @@ use crate::generation::structure::structures::{
 use crate::generation::structure::template::{
     BlockMirror, BlockPlacer, BlockRotation, PaletteEntry, StructureProcessor, StructureTemplate,
 };
+use pumpkin_data::structures::TerrainAdaptation;
 use pumpkin_util::HeightMap;
 use pumpkin_util::math::block_box::BlockBox;
 use pumpkin_util::math::position::BlockPos;
@@ -58,8 +59,10 @@ pub fn register_dynamic_template_pool_json(
         .elements
         .into_iter()
         .map(|weighted| {
-            let (kind, projection) = weighted.element.into_element();
+            let terrain_adaptation = weighted.element.terrain_adaptation.map(Into::into);
+            let (kind, projection) = weighted.element.kind.into_element();
             Arc::new(PoolElement {
+                terrain_adaptation,
                 weight: weighted.weight,
                 projection,
                 kind,
@@ -94,6 +97,8 @@ pub struct TemplatePool {
 }
 
 pub struct PoolElement {
+    /// How the land fits to this piece, if that is not as the structure says.
+    pub terrain_adaptation: Option<TerrainAdaptation>,
     pub weight: u32,
     pub projection: JigsawProjection,
     pub kind: PoolElementKind,
@@ -131,8 +136,38 @@ struct RawTemplatePool {
 
 #[derive(Deserialize)]
 struct RawWeightedPoolElement {
-    element: RawPoolElement,
+    element: RawElement,
     weight: u32,
+}
+
+#[derive(Deserialize)]
+struct RawElement {
+    #[serde(flatten)]
+    kind: RawPoolElement,
+    #[serde(rename = "pumpkin:terrain_adaptation")]
+    terrain_adaptation: Option<RawTerrain>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawTerrain {
+    None,
+    BeardThin,
+    BeardBox,
+    Bury,
+    Encapsulate,
+}
+
+impl From<RawTerrain> for TerrainAdaptation {
+    fn from(terrain: RawTerrain) -> Self {
+        match terrain {
+            RawTerrain::None => Self::None,
+            RawTerrain::BeardThin => Self::BeardThin,
+            RawTerrain::BeardBox => Self::BeardBox,
+            RawTerrain::Bury => Self::Bury,
+            RawTerrain::Encapsulate => Self::Encapsulate,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -604,6 +639,7 @@ impl TemplatePool {
                 };
                 let kind = Self::convert_static_kind(&e.kind);
                 Arc::new(PoolElement {
+                    terrain_adaptation: None,
                     weight: e.weight,
                     projection,
                     kind,
@@ -872,6 +908,10 @@ pub struct PoolElementStructurePiece {
 }
 
 impl StructurePieceBase for PoolElementStructurePiece {
+    fn terrain_adaptation(&self) -> Option<TerrainAdaptation> {
+        self.element.terrain_adaptation
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
