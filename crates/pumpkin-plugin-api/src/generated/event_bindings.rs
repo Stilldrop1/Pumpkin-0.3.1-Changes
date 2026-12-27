@@ -290,5 +290,6 @@ event_kinds! {
     }
     extensions {
         PlayerTeleportEvent => teleport_details, set_teleport_details, TeleportDetails;
+        LootGenerateEvent => loot_details, set_loot_details, LootDetails;
     }
 }

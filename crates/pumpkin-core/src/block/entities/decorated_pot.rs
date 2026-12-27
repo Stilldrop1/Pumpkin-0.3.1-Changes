@@ -1,5 +1,4 @@
 use super::BlockEntity;
-use crate::plugin::api::events::world::loot_generate::LootGenerateEvent;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_with_optional_seed};
 use pumpkin_data::data_component_impl::{
@@ -288,16 +287,14 @@ impl DecoratedPotBlockEntity {
             }
             (key.clone(), self.loot_table_seed.load(Ordering::Relaxed))
         };
-        if !world.cancelled_by_plugin(|| LootGenerateEvent::new(key.clone()))
-            && let Some(table) = world.get_loot_table(&key)
-        {
+        if let Some(table) = world.get_loot_table(&key) {
             let params = LootContextParameters {
                 world: Some(world),
                 position: Some(self.position.to_centered_f64()),
                 ..Default::default()
             };
-            let mut roll =
-                generate_loot_with_optional_seed(world, &key, &table, seed, &params, true);
+            let roll = generate_loot_with_optional_seed(world, &key, &table, seed, &params, true);
+            let mut roll = world.change_container_loot(&key, roll, self.position, None);
             if let Some(stack) = roll.pop() {
                 let mut items = self.items.write().unwrap_or_else(PoisonError::into_inner);
                 if items[0].is_empty() {
@@ -446,6 +443,7 @@ pub fn build_decorated_pot_actor(position: BlockPos, sherds: Option<&[NbtTag]>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin::api::events::world::loot_generate::LootGenerateEvent;
     use crate::{
         entity::{
             Entity,
@@ -558,6 +556,36 @@ mod tests {
                 }
             })
         }
+    }
+
+    struct AddEmerald;
+
+    impl EventRwHandler<LootGenerateEvent> for AddEmerald {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut LootGenerateEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.position, Some(POS));
+                assert!(!event.items.is_empty());
+                event.items = vec![ItemStack::new(1, &Item::EMERALD)];
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_choose_the_loot_of_a_container() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = place_loot_pot(&server);
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(AddEmerald), EventPriority::Normal, None);
+        let pot = pot_inventory(&world).ok_or("missing pot")?;
+        assert_eq!(pot.get_stack(0).item, &Item::EMERALD);
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

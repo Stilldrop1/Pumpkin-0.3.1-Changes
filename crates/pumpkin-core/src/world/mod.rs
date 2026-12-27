@@ -7273,6 +7273,33 @@ impl World {
         )
     }
 
+    /// Lets plugins change what goes into the container at `position`.
+    pub(crate) fn change_container_loot(
+        &self,
+        loot_table: &str,
+        items: Vec<ItemStack>,
+        position: BlockPos,
+        entity_id: Option<i32>,
+    ) -> Vec<ItemStack> {
+        let Some(server) = self.server.upgrade() else {
+            return items;
+        };
+        let event = crate::plugin::api::events::world::loot_generate::LootGenerateEvent {
+            items,
+            position: Some(position),
+            entity_id,
+            ..crate::plugin::api::events::world::loot_generate::LootGenerateEvent::new(
+                loot_table.to_owned(),
+            )
+        };
+        let event = server.plugin_manager.fire_blocking(&server, event);
+        if event.cancelled {
+            Vec::new()
+        } else {
+            event.items
+        }
+    }
+
     pub fn generate_loot(&self, loot_table: String) {
         let loot_event =
             crate::plugin::api::events::world::loot_generate::LootGenerateEvent::new(loot_table);
