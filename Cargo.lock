@@ -3055,6 +3055,7 @@ dependencies = [
  "terminal_size",
  "tokio",
  "tracing",
+ "uuid",
  "zip",
 ]
 

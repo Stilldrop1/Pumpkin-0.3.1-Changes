@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
 /// The version of the interface between this server and mods.
 const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
@@ -39,6 +40,17 @@ struct GameOperations {
     data: BTreeMap<String, (i32, Vec<Shape>)>,
 }
 
+impl GameOperations {
+    fn has_entity(&self, id: Uuid) -> bool {
+        let server = self.server.get().and_then(Weak::upgrade);
+        server.is_some_and(|server| {
+            let worlds = server.worlds.load();
+            let mut worlds = worlds.iter();
+            worlds.any(|world| world.get_entity_by_uuid(id).is_some())
+        })
+    }
+}
+
 impl HostOperations for GameOperations {
     fn call(&self, _: u32, _: &[u8], _: usize) -> Result<Vec<u8>, Status> {
         Err(Status::WrongScope)
@@ -51,8 +63,9 @@ impl HostOperations for GameOperations {
         request: &[u8],
         most: usize,
     ) -> Result<Vec<u8>, Status> {
-        if matches!(operation, mod_tasks::PLAN | mod_tasks::DROP) {
-            return self.tasks.change(id, operation, request);
+        if matches!(operation, mod_tasks::PLAN..=mod_tasks::DROP_FOR) {
+            let here = |entity| self.has_entity(entity);
+            return self.tasks.change(id, operation, request, here);
         }
         if operation == calls::NOTE {
             return calls::note(id, request)
@@ -325,7 +338,8 @@ impl Mods for LoadedMods {
     }
 
     fn tick(&self, time: i64) {
-        for task in self.game.tasks.take_due(time) {
+        let here = |entity| self.game.has_entity(entity);
+        for task in self.game.tasks.take_due(time, here) {
             let (owner, name) = (&task.owner, &task.name);
             report(
                 &self
@@ -334,6 +348,10 @@ impl Mods for LoadedMods {
             );
         }
         self.game.tasks.save();
+    }
+
+    fn entity_gone(&self, id: Uuid) {
+        self.game.tasks.forget(id);
     }
 
     fn commands(&self) -> Vec<ModCommand> {
