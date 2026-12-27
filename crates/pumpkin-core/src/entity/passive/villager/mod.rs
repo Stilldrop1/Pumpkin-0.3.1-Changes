@@ -558,7 +558,6 @@ impl VillagerEntity {
     fn create_explorer_map(&self, destination: &str, given: &ItemStack) -> Option<ItemStack> {
         use pumpkin_data::data_component::DataComponent;
         use pumpkin_data::data_component_impl::{DataComponentImpl, ItemNameImpl, MapIdImpl};
-        use pumpkin_data::structures::StructureSet;
         use pumpkin_world::generation::generator::structure_finder::find_nearest_structure_start;
 
         let (structure_set, structure, name, icon_type) = explorer_map_target(destination)?;
@@ -567,7 +566,7 @@ impl VillagerEntity {
         let generator = world.level.world_gen();
         let (target, _) = find_nearest_structure_start(
             self.get_entity().block_pos.load(),
-            StructureSet::get(structure_set)?,
+            pumpkin_data::pack_structures::set(structure_set)?,
             &[structure],
             100,
             &generator,

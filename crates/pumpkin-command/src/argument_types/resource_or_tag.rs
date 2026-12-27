@@ -1,5 +1,4 @@
 use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::structures::StructureKeys;
 use pumpkin_data::tag::{self, RegistryKey};
 use pumpkin_data::translation;
 use pumpkin_util::identifier::Identifier;
@@ -99,9 +98,7 @@ fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> S
     };
 
     if *registry == STRUCTURE_REGISTRY {
-        let structures = StructureKeys::all_names()
-            .iter()
-            .map(|&name| name.to_string());
+        let structures = pumpkin_data::pack_structures::all_names().map(str::to_string);
         builder
             .filter_and_suggest_tags(tags(RegistryKey::WorldgenStructure))
             .filter_and_suggest_iter(structures)

@@ -16,6 +16,7 @@ mod mod_check;
 pub mod predicate_loader;
 pub mod recipe_loader;
 pub mod slot_source_loader;
+mod structure_files;
 pub mod structure_loader;
 pub mod tag_loader;
 pub mod test_loader;

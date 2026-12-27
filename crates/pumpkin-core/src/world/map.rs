@@ -7,7 +7,7 @@ use pumpkin_data::map_decoration::MapDecorationType;
 use pumpkin_data::{
     dimension::Dimension,
     map_color::MapColor,
-    structures::{StructureKeys, StructurePlacementType, StructureSet},
+    structures::{StructureKeys, StructurePlacementType},
     tag::{self, RegistryKey, WorldgenBiome},
 };
 use pumpkin_data::{item::Item, item_stack::ItemStack};
@@ -757,7 +757,7 @@ pub fn find_nearest_structure_for_destination(
 
     let mut best: Option<(BlockPos, i64)> = None;
     for (set_index, keys) in scans {
-        let set = &StructureSet::ALL[set_index];
+        let set = pumpkin_data::pack_structures::sets()[set_index];
         let found = match &set.placement.placement_type {
             StructurePlacementType::ConcentricRings(_) => {
                 match find_nearest_structure(origin, &[&set.placement], search_radius, &world_gen) {
