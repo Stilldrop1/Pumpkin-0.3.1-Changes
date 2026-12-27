@@ -467,6 +467,7 @@ impl WorldInfoReader for AnvilLevelInfo {
             if let Some(overworld) = clocks.clocks.get("minecraft:overworld") {
                 level_data.day_time = overworld.total_ticks;
             }
+            level_data.clocks = clocks.clocks;
         }
 
         // weather.dat
@@ -614,13 +615,12 @@ impl WorldInfoWriter for AnvilLevelInfo {
         // world_clocks.dat – persist the overworld day_time; preserve other
         let mut clocks = read_world_clocks(level_folder);
         clocks.data_version = data_version;
+        clocks.clocks.extend(info.clocks.clone());
         clocks
             .clocks
             .entry("minecraft:overworld".to_string())
-            .and_modify(|c| c.total_ticks = info.day_time)
-            .or_insert(crate::world_info::data_files::DimensionClock {
-                total_ticks: info.day_time,
-            });
+            .or_default()
+            .total_ticks = info.day_time;
 
         if let Err(e) = write_world_clocks(level_folder, &clocks) {
             error!("Failed to write world_clocks.dat: {e}");
@@ -1133,6 +1133,14 @@ mod test {
         original.border_size = 2048.0;
         original.border_center_x = 8.0;
         original.day_time = 12_345;
+        let clock = crate::world_info::data_files::DimensionClock {
+            total_ticks: 12_345,
+            rate: 0.5,
+            ..Default::default()
+        };
+        original
+            .clocks
+            .insert("minecraft:overworld".to_string(), clock);
         original.time = 987_654;
         original
             .enabled_features
@@ -1222,6 +1230,7 @@ mod test {
             enabled_features_missing: false,
             data_version: 4189,
             day_time: 1727,
+            clocks: std::collections::HashMap::new(),
             difficulty: Difficulty::Normal,
             difficulty_locked: false,
             hardcore: false,
