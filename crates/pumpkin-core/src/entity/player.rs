@@ -3665,6 +3665,7 @@ impl Player {
             client.tick_network_latency(self);
         }
         self.tick_shoulders();
+        self.update_attribute_flight();
         self.living_entity.report_equipment_changes(self);
 
         // Vanilla ServerGamePacketListenerImpl#tick: floating player and vehicle kicks.
@@ -7121,11 +7122,27 @@ impl Player {
     }
 
     pub fn set_allow_flight(&self, allow: bool) {
-        self.abilities
+        let mut abilities = self
+            .abilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        abilities.allow_flying = allow;
+        abilities.flight_from_attribute = false;
+        drop(abilities);
+        self.send_abilities_update();
+    }
+
+    fn update_attribute_flight(&self) {
+        let attribute = pumpkin_data::mod_attributes::CREATIVE_FLIGHT;
+        let value = self.living_entity.get_attribute_value(attribute);
+        let changed = self
+            .abilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow_flying = allow;
-        self.send_abilities_update();
+            .update_flight(value > 0.0);
+        if changed {
+            self.send_abilities_update();
+        }
     }
 
     pub fn set_flying(&self, flying: bool) {
@@ -10209,6 +10226,8 @@ pub struct Abilities {
     pub flying: bool,
     /// Indicates whether the player is allowed to fly (if enabled).
     pub allow_flying: bool,
+    /// Only the attribute `pumpkin:creative_flight` lets the player fly.
+    pub flight_from_attribute: bool,
     /// Indicates whether the player is in creative mode.
     pub creative: bool,
     /// Indicates whether the player is allowed to modify the world.
@@ -10224,7 +10243,8 @@ impl NBTStorage for Abilities {
         let mut component = NbtCompound::new();
         component.put_bool("invulnerable", self.invulnerable);
         component.put_bool("flying", self.flying);
-        component.put_bool("mayfly", self.allow_flying);
+        let may_fly = self.allow_flying && !self.flight_from_attribute;
+        component.put_bool("mayfly", may_fly);
         component.put_bool("instabuild", self.creative);
         component.put_bool("mayBuild", self.allow_modify_world);
         component.put_float("flySpeed", self.fly_speed);
@@ -10245,6 +10265,7 @@ impl Default for Abilities {
             invulnerable: false,
             flying: false,
             allow_flying: false,
+            flight_from_attribute: false,
             creative: false,
             allow_modify_world: true,
             fly_speed: 0.05,
@@ -10266,7 +10287,24 @@ impl Abilities {
         }
     }
 
+    /// Starts or ends the flight that the attribute gives. Returns whether something changed.
+    const fn update_flight(&mut self, has_attribute: bool) -> bool {
+        if has_attribute && !self.allow_flying {
+            self.allow_flying = true;
+            self.flight_from_attribute = true;
+            return true;
+        }
+        if has_attribute || !self.flight_from_attribute {
+            return false;
+        }
+        self.flight_from_attribute = false;
+        self.allow_flying = false;
+        self.flying = false;
+        true
+    }
+
     pub const fn set_for_gamemode(&mut self, gamemode: GameMode) {
+        self.flight_from_attribute = false;
         match gamemode {
             GameMode::Creative => {
                 // self.flying = false; // Start not flying
@@ -11333,6 +11371,44 @@ impl InventoryPlayer for Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Some((data.locked, data.scale))
+    }
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use pumpkin_nbt::compound::NbtCompound;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_attribute_lets_players_fly() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        use pumpkin_data::mod_attributes::CREATIVE_FLIGHT;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Flyer")?;
+        let abilities = || *player.abilities.lock().unwrap();
+        let living = &player.living_entity;
+        player.set_allow_flight(false);
+
+        living.set_attribute_base(CREATIVE_FLIGHT, 1.0);
+        player.update_attribute_flight();
+        assert!(abilities().allow_flying);
+        // The attribute is saved, so the flight it gives is not.
+        let mut saved = NbtCompound::new();
+        crate::entity::NBTStorage::write_nbt(&abilities(), &mut saved);
+        let saved = saved.get_compound("abilities").unwrap();
+        assert_eq!(saved.get_bool("mayfly"), Some(false));
+
+        living.set_attribute_base(CREATIVE_FLIGHT, 0.0);
+        player.update_attribute_flight();
+        assert!(!abilities().allow_flying);
+
+        // What a command or a plugin allows stays.
+        player.set_allow_flight(true);
+        player.update_attribute_flight();
+        assert!(abilities().allow_flying);
+        world.level.shutdown().await;
+        Ok(())
     }
 }
 
