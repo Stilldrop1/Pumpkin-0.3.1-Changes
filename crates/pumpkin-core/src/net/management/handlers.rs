@@ -1,3 +1,4 @@
+use pumpkin_data::{BlockId, Enchantment, entity::EntityType, item::Item};
 use std::{
     net::IpAddr,
     str::FromStr,
@@ -804,6 +805,18 @@ async fn execute_method(
             check_no_params(params)?;
             Ok(json!(get_mods(server)))
         }
+        "pumpkin:registries" => {
+            check_no_params(params)?;
+            let count = |name: &&str| json!({ "name": name, "entries": names_in(name).len() });
+            Ok(REGISTRIES.iter().map(count).collect())
+        }
+        "pumpkin:registries/content" => {
+            let wanted: RegistryPage = parse_param(params, "page")?;
+            let names = names_in(&wanted.registry);
+            let pages = names.chunks(NAMES_ON_A_PAGE).collect::<Vec<_>>();
+            let page = pages.get(wanted.number).copied().unwrap_or_default();
+            Ok(json!({ "pages": pages.len(), "entries": page }))
+        }
         "minecraft:server/save" => {
             let _flush: bool = parse_param(params, "flush")?;
             server
@@ -1357,6 +1370,54 @@ fn get_ip_bans(server: &Server) -> Vec<IpBanDto> {
         .collect()
 }
 
+const REGISTRIES: [&str; 4] = [
+    "minecraft:block",
+    "minecraft:enchantment",
+    "minecraft:entity_type",
+    "minecraft:item",
+];
+const NAMES_ON_A_PAGE: usize = 500;
+
+#[derive(Deserialize)]
+struct RegistryPage {
+    registry: String,
+    /// The first page is zero.
+    #[serde(default)]
+    number: usize,
+}
+
+/// The full names in a registry, with those of mods. Unknown registries are empty.
+fn names_in(registry: &str) -> Vec<String> {
+    let ids = 0..=u16::MAX;
+    let names: Vec<&str> = match registry {
+        "minecraft:block" => {
+            let blocks = ids.filter_map(BlockId::new);
+            blocks.map(|id| id.to_block().name).collect()
+        }
+        "minecraft:enchantment" => {
+            let kinds = (0..=u8::MAX).filter_map(Enchantment::from_id);
+            kinds.map(|kind| kind.name).collect()
+        }
+        "minecraft:entity_type" => {
+            let kinds = ids.filter_map(EntityType::from_raw);
+            kinds.map(|kind| kind.resource_name).collect()
+        }
+        "minecraft:item" => {
+            let items = ids.filter_map(Item::from_id);
+            items.map(|item| item.registry_key).collect()
+        }
+        _ => Vec::new(),
+    };
+    let full = |name: &str| {
+        if name.contains(':') {
+            name.to_owned()
+        } else {
+            format!("minecraft:{name}")
+        }
+    };
+    names.into_iter().map(full).collect()
+}
+
 /// The mods in the order they were loaded in. The version is only known if clients need the mod too.
 fn get_mods(server: &Server) -> Vec<Value> {
     let Some(mods) = &server.mods else {
@@ -1465,5 +1526,26 @@ fn update_gamerule(
                 value: json!(bool_val),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registries_give_full_names() {
+        for (registry, name) in [
+            ("minecraft:block", "minecraft:stone"),
+            ("minecraft:enchantment", "minecraft:sharpness"),
+            ("minecraft:entity_type", "minecraft:cow"),
+            ("minecraft:item", "minecraft:stick"),
+        ] {
+            assert!(
+                names_in(registry).iter().any(|known| known == name),
+                "{registry}"
+            );
+        }
+        assert!(names_in("minecraft:nothing").is_empty());
     }
 }
