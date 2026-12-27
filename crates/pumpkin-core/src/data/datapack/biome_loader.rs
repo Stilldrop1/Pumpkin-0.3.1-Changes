@@ -5,13 +5,16 @@
 //! over, and the part of them that it takes.
 //!
 //! Files in `pumpkin/biome_features` add features to biomes, also to those of others. Then those
-//! in `pumpkin/biome_changes` take features away, and add or take away carvers.
+//! in `pumpkin/biome_changes` take features away, and add or take away carvers and
+//! spawns.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use pumpkin_data::biome::{Biome, SpawnCosts, SpawnGroups, Spawner};
 use pumpkin_data::carver::{self, CarverConfig};
+use pumpkin_data::entity::{EntityType, MobCategory};
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
+use pumpkin_data::mod_entities;
 use pumpkin_data::pack_biomes;
 use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::tag::RegistryKey;
@@ -81,12 +84,18 @@ impl WorldgenFiles {
                 error!("{name} adds no features: {error}");
             }
         }
+        let mut whole_spawns = Vec::new();
         for (name, json) in self.changes {
-            if let Err(error) = reader.change(&mut biomes, json) {
+            if let Err(error) = reader.change(&mut biomes, &mut whole_spawns, json) {
                 error!("{name} changes no biomes: {error}");
             }
         }
-        if !biomes.is_empty() && !pack_biomes::publish(biomes) {
+        if biomes.is_empty() {
+            return;
+        }
+        if pack_biomes::publish(biomes) {
+            pack_biomes::publish_whole_spawns(whole_spawns);
+        } else {
             warn!("Biomes of data packs only change when the server restarts");
         }
     }
@@ -163,6 +172,15 @@ struct ChangeForm {
     add_carvers: Names,
     #[serde(default)]
     remove_carvers: Names,
+    /// By the category of the mobs, such as `monster`.
+    #[serde(default)]
+    add_spawns: BTreeMap<String, Vec<SpawnerForm>>,
+    #[serde(default)]
+    remove_spawns: Names,
+    #[serde(default)]
+    spawn_costs: BTreeMap<String, CostForm>,
+    #[serde(default)]
+    remove_spawn_costs: Names,
 }
 
 /// The steps of generation, in order.
@@ -353,7 +371,8 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn change(&self, own: &mut Vec<Placed>, json: Value) -> Read<()> {
+    /// `whole_spawns` gets the biomes that have all spawns, also those of mods.
+    fn change(&self, own: &mut Vec<Placed>, whole_spawns: &mut Vec<u8>, json: Value) -> Read<()> {
         let form: ChangeForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
         let gone = placed_features(&form.remove_features)?;
         let carvers = |names: &Names| {
@@ -361,10 +380,24 @@ impl Reader<'_> {
             carvers.collect::<Read<Vec<_>>>()
         };
         let (added, removed) = (carvers(&form.add_carvers)?, carvers(&form.remove_carvers)?);
+        let spawns = SpawnChange {
+            added: groups(form.add_spawns)?,
+            removed: self.mobs(&form.remove_spawns)?,
+            costs: costs(form.spawn_costs),
+            free: self.mobs(&form.remove_spawn_costs)?,
+        };
         for id in self.biomes(&form.biomes)? {
             let Some(biome) = editable(own, id) else {
                 continue;
             };
+            if !whole_spawns.contains(&id) {
+                whole_spawns.push(id);
+                let mut spawners = biome.spawners.clone();
+                for (list, category) in lists(&mut spawners) {
+                    *list = mod_entities::spawners(biome, category);
+                }
+                biome.spawners = spawners;
+            }
             if !gone.is_empty() {
                 let steps = biome.features.iter().map(|step| {
                     let stays = step.iter().filter(|feature| !gone.contains(feature));
@@ -379,8 +412,25 @@ impl Reader<'_> {
                 all.retain(|carver| !has_carver(&removed, carver));
                 biome.carvers = keep(all);
             }
+            spawns.apply(biome);
         }
         Ok(())
+    }
+
+    /// The names of kinds of entities, without that of vanilla in front.
+    fn mobs(&self, names: &Names) -> Read<Vec<String>> {
+        let mut found = Vec::new();
+        for name in names.list() {
+            if let Some(tag) = name.strip_prefix('#') {
+                let pack = self.tags.get(RegistryKey::EntityType.identifier_string());
+                let names = tag_loader::values(pack, RegistryKey::EntityType, tag);
+                found.extend(names.iter().map(|name| plain(name).to_owned()));
+            } else {
+                known("entity", name, EntityType::from_name(plain(name)))?;
+                found.push(plain(name).to_owned());
+            }
+        }
+        Ok(found)
     }
 
     fn biomes(&self, names: &Names) -> Read<Vec<u8>> {
@@ -400,6 +450,63 @@ impl Reader<'_> {
         }
         Ok(found)
     }
+}
+
+/// What a file adds to the spawns of its biomes, and what it takes away afterwards.
+struct SpawnChange {
+    added: SpawnGroups,
+    removed: Vec<String>,
+    costs: &'static [(&'static str, SpawnCosts)],
+    /// The mobs that no longer have a cost.
+    free: Vec<String>,
+}
+
+impl SpawnChange {
+    fn apply(&self, biome: &mut Biome) {
+        let mut added = self.added.clone();
+        let added = lists(&mut added).map(|(list, _)| *list);
+        for ((list, _), new) in lists(&mut biome.spawners).into_iter().zip(added) {
+            let all = list.iter().chain(new);
+            let stays = all.filter(|spawner| {
+                let mut removed = self.removed.iter();
+                !removed.any(|name| name == plain(spawner.r#type))
+            });
+            *list = keep(stays.map(|spawner| Spawner { ..*spawner }).collect());
+        }
+        let is_new = |name: &str| self.costs.iter().any(|(new, _)| *new == name);
+        let old = biome.spawn_costs.iter().filter(|(name, _)| !is_new(name));
+        let all = old.chain(self.costs);
+        let stays = all.filter(|(name, _)| !self.free.iter().any(|free| free == name));
+        let copy = |(name, cost): &(&'static str, SpawnCosts)| {
+            let SpawnCosts {
+                energy_budget,
+                charge,
+            } = *cost;
+            let cost = SpawnCosts {
+                energy_budget,
+                charge,
+            };
+            (*name, cost)
+        };
+        biome.spawn_costs = keep(stays.map(copy).collect());
+    }
+}
+
+/// The lists of a biome with their categories.
+const fn lists(groups: &mut SpawnGroups) -> [(&mut &'static [Spawner], &'static MobCategory); 8] {
+    [
+        (&mut groups.monster, &MobCategory::MONSTER),
+        (&mut groups.ambient, &MobCategory::AMBIENT),
+        (&mut groups.axolotls, &MobCategory::AXOLOTLS),
+        (&mut groups.creature, &MobCategory::CREATURE),
+        (&mut groups.misc, &MobCategory::MISC),
+        (
+            &mut groups.underground_water_creature,
+            &MobCategory::UNDERGROUND_WATER_CREATURE,
+        ),
+        (&mut groups.water_ambient, &MobCategory::WATER_AMBIENT),
+        (&mut groups.water_creature, &MobCategory::WATER_CREATURE),
+    ]
 }
 
 /// The biome of a pack, or a copy of the one of vanilla that replaces it. There is none if its file
@@ -542,7 +649,7 @@ mod tests {
             "biomes": "minecraft:plains", "remove_features": ["minecraft:ore_dirt"],
             "add_carvers": "minecraft:nether_cave", "remove_carvers": "minecraft:canyon"
         });
-        reader.change(&mut biomes, json).unwrap();
+        reader.change(&mut biomes, &mut Vec::new(), json).unwrap();
         let (plains, ..) = &biomes[0];
         let has = |biome: &Biome| biome.features.concat().contains(&PlacedFeature::OreDirt);
         assert!(has(&Biome::PLAINS) && !has(plains));
@@ -552,6 +659,38 @@ mod tests {
         assert!(!has_carver(plains.carvers, &carver::CANYON));
         assert!(has_carver(plains.carvers, &carver::NETHER_CAVE));
         let wrong = serde_json::json!({"biomes": [], "remove_carvers": "kit:none"});
-        assert!(reader.change(&mut biomes, wrong).is_err());
+        assert!(reader.change(&mut biomes, &mut Vec::new(), wrong).is_err());
+    }
+
+    #[test]
+    fn spawns_can_be_added_and_taken_away() {
+        let (tags, numbers) = (HashMap::new(), numbers());
+        let reader = Reader {
+            tags: &tags,
+            numbers: &numbers,
+        };
+        let (mut biomes, mut whole) = (Vec::new(), Vec::new());
+        let mut change = |json| reader.change(&mut biomes, &mut whole, json);
+        change(serde_json::json!({
+            "biomes": "minecraft:plains",
+            "add_spawns": {"monster": [{"type": "minecraft:blaze", "count": 2, "weight": 7}]},
+            "spawn_costs": {"minecraft:blaze": {"energy_budget": 0.1, "charge": 0.5}}
+        }))
+        .unwrap();
+        change(serde_json::json!({
+            "biomes": "minecraft:plains", "remove_spawns": ["creeper", "#minecraft:skeletons"]
+        }))
+        .unwrap();
+        assert!(change(serde_json::json!({"biomes": [], "remove_spawns": "kit:none"})).is_err());
+        assert_eq!(whole, [Biome::PLAINS.id]);
+        let (plains, ..) = &biomes[0];
+        let has = |biome: &Biome, name| {
+            let mut monsters = biome.spawners.monster.iter();
+            monsters.any(|spawner| plain(spawner.r#type) == name)
+        };
+        assert!(has(plains, "blaze") && has(plains, "zombie"));
+        assert!(has(&Biome::PLAINS, "creeper") && !has(plains, "creeper"));
+        assert!(has(&Biome::PLAINS, "skeleton") && !has(plains, "skeleton"));
+        assert!(plains.spawn_cost("blaze").is_some());
     }
 }
