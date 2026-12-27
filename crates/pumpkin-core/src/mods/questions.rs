@@ -2,7 +2,7 @@
 //!
 //! The data of a question ends with a value that mods can change. Everything before it is fixed.
 //! Do not ask while a lock is held that code of a mod could need, such as the one of an inventory.
-use super::{Answer, fields::Input, fields::Value, hooks::Call};
+use super::{Answer, Mods, fields::Input, fields::Value, hooks::Call};
 use crate::world::World;
 
 macro_rules! names {
@@ -67,6 +67,17 @@ names! {
     GRINDING = "pumpkin:grinding";
     /// The data is like for `grinding`. The value is the experience the player gets.
     GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
+    /// A recipe has an ingredient with a `test`. The data is that name, the JSON of the ingredient
+    /// and the stack, without a world. The value is whether the stack passes, and is no until a mod
+    /// says yes.
+    TESTING_INGREDIENT = "pumpkin:testing_ingredient";
+    /// A recipe is `computed`.
+    ///
+    /// The data is its id and file, how many columns the grid has and the
+    /// items in it row by row, without a world. The value is the result and, for the places from the
+    /// first on, what stays there: nothing for as usual, or an item, which can be empty. With no,
+    /// the recipe does not fit.
+    CRAFTING = "pumpkin:crafting";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
@@ -115,11 +126,21 @@ pub(crate) fn ask<T: Value>(
     value: T,
 ) -> (Answer, T) {
     let server = world.server.upgrade();
-    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    let mods = server.as_ref().and_then(|server| server.mods.as_deref());
+    ask_mods(mods, question, |call| data(call.with(world)), value)
+}
+
+/// Like [`ask`] for things that are the same in all worlds. The data does not have a world.
+pub(crate) fn ask_mods<T: Value>(
+    mods: Option<&dyn Mods>,
+    question: &str,
+    data: impl FnOnce(Call) -> Call,
+    value: T,
+) -> (Answer, T) {
     let Some(mods) = mods.filter(|mods| mods.listens(question)) else {
         return (Answer::Usual, value);
     };
-    let fixed = data(Call::data_only().with(world));
+    let fixed = data(Call::data_only());
     let fixed = fixed.data();
     let mut all = fixed.to_vec();
     Value::write(&value, &mut all);
@@ -137,12 +158,15 @@ pub mod tests {
     use super::*;
     use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
     use crate::entity::{Entity, living::LivingEntity};
-    use crate::mods::{ModPack, Mods, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
+    use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
+    use crate::server::RecipeManager;
     use crate::server::Server;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
     use pumpkin_inventory::Inventory;
+    use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
+    use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
     use pumpkin_inventory::screen_handler::{AnvilWork, InventoryPlayer, ScreenHandler};
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::math::vector3::Vector3;
@@ -231,6 +255,38 @@ pub mod tests {
         assert_eq!(player.inventory.get_stack(0).item, &Item::TORCH);
         server.shutdown().await;
         Ok(())
+    }
+
+    #[test]
+    fn a_mod_tests_ingredients_and_computes_results() {
+        let leftovers = vec![Some(ItemStack::new(1, &Item::STICK)), None];
+        let made = (ItemStack::new(3, &Item::TORCH), leftovers);
+        let recipes = |test: Answer, craft: Answer| {
+            let mods = Answers {
+                answers: vec![
+                    (TESTING_INGREDIENT, test, Vec::new()),
+                    (CRAFTING, craft, bytes(&made)),
+                ],
+                news: Mutex::default(),
+            };
+            let recipes = RecipeManager::with_mods(Some(Arc::new(mods)));
+            let json = r#"{"type": "pumpkin:crafting", "computed": true,
+                "ingredients": [{"test": "kit:charged", "items": "coal"}, "dirt"]}"#;
+            recipes.add_from_json("kit:made", json).unwrap();
+            recipes
+        };
+        let table = CraftingInventory::new(3, 3);
+        table.set_stack(0, ItemStack::new(1, &Item::COAL));
+        table.set_stack(1, ItemStack::new(1, &Item::DIRT));
+        let craft = |test, craft| match_crafting_recipe(&table, Some(&recipes(test, craft)));
+        assert!(craft(Answer::Usual, Answer::Usual).is_none());
+        assert!(craft(Answer::Yes, Answer::No).is_none());
+        let found = craft(Answer::Yes, Answer::Usual).unwrap();
+        let result = found.to_item_stack();
+        assert_eq!((result.item, result.item_count), (&Item::TORCH, 3));
+        let left = |place| found.remaining_item_for_slot(place, &table.get_stack(place));
+        assert_eq!(left(0).map(|stack| stack.item), Some(&Item::STICK));
+        assert!(left(1).is_none());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

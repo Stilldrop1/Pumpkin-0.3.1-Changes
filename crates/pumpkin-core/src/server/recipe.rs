@@ -2,13 +2,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
+use crate::mods::questions::{self, CRAFTING, TESTING_INGREDIENT};
+use crate::mods::{Answer, Mods, hooks::Call};
+use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion_brewing::BREWING_RECIPE_IDS;
 use pumpkin_data::recipes::{
     RECIPES_COOKING, RECIPES_CRAFTING_IDS, RECIPES_SMITHING_TRANSFORM_IDS,
     RECIPES_SMITHING_TRIM_IDS, RECIPES_STONECUTTING_IDS,
 };
+use pumpkin_inventory::crafting::own_recipes::{Grid, OwnMatch};
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 pub use pumpkin_protocol::codec::recipe::DynamicRecipe;
+use pumpkin_protocol::codec::recipe::OwnRecipe;
 
 pub mod lookup;
 
@@ -37,6 +42,7 @@ pub struct RecipeManager {
     in_use: RwLock<InUse>,
     /// Whether players still have to hear of a change.
     changed: AtomicBool,
+    mods: Option<Arc<dyn Mods>>,
 }
 
 fn vanilla_ids() -> impl Iterator<Item = &'static str> {
@@ -59,6 +65,15 @@ impl RecipeManager {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The mods are asked about their ingredients and results.
+    #[must_use]
+    pub fn with_mods(mods: Option<Arc<dyn Mods>>) -> Self {
+        Self {
+            mods,
+            ..Self::default()
+        }
     }
 
     /// Adds a recipe that stays after `/reload`. It replaces one with the same id.
@@ -202,6 +217,35 @@ impl RecipeProvider for RecipeManager {
         self.get_dynamic_recipes_internal()
     }
 
+    fn passes(&self, test: &str, data: &str, stack: &ItemStack) -> bool {
+        let fixed = |call: Call| {
+            let call = call.with(&test.to_owned()).with(&data.to_owned());
+            call.with(stack)
+        };
+        let (answer, passes) =
+            questions::ask_mods(self.mods.as_deref(), TESTING_INGREDIENT, fixed, false);
+        match answer {
+            Answer::Usual => passes,
+            answer => answer == Answer::Yes,
+        }
+    }
+
+    fn compute(&self, recipe: &OwnRecipe, grid: Grid<'_>, found: OwnMatch) -> Option<OwnMatch> {
+        let fixed = |call: Call| {
+            let call = call.with(&recipe.recipe_id).with(&recipe.json);
+            call.with(&(grid.width() as u32))
+                .with(&grid.items().to_vec())
+        };
+        let usual = (found.result, found.leftovers);
+        let mods = self.mods.as_deref();
+        let (answer, (result, leftovers)) = questions::ask_mods(mods, CRAFTING, fixed, usual);
+        (answer != Answer::No).then_some(OwnMatch {
+            id: found.id,
+            result,
+            leftovers,
+        })
+    }
+
     fn priorities(&self) -> Arc<BTreeMap<String, i32>> {
         let in_use = self.in_use.read().unwrap_or_else(PoisonError::into_inner);
         in_use.priorities.clone()
@@ -217,7 +261,6 @@ impl RecipeProvider for RecipeManager {
 mod tests {
     use super::*;
     use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::recipes::CookingRecipeKind::Smelting;
     use pumpkin_inventory::crafting::recipe_provider::find_cooking_recipe;
     use pumpkin_inventory::stonecutter_screen_handler::get_stonecutter_recipes;

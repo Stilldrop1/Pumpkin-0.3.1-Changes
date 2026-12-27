@@ -1,10 +1,10 @@
 use pumpkin_data::recipes::RecipeCategoryTypes;
 use pumpkin_inventory::crafting::own_recipes;
 use pumpkin_protocol::codec::recipe::{
-    DynamicRecipe, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe, OwnedCookingRecipe,
-    OwnedCookingRecipeType, OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult,
-    OwnedSmithingTransformRecipe, OwnedSmithingTrimRecipe, OwnedSpecialCraftingRecipe,
-    OwnedStonecutterRecipe,
+    DynamicRecipe, OwnIngredient, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe,
+    OwnedCookingRecipe, OwnedCookingRecipeType, OwnedCraftingRecipe, OwnedRecipeIngredient,
+    OwnedRecipeResult, OwnedSmithingTransformRecipe, OwnedSmithingTrimRecipe,
+    OwnedSpecialCraftingRecipe, OwnedStonecutterRecipe,
 };
 use serde_json::Value;
 
@@ -164,6 +164,21 @@ fn shrink(pattern: &[&str], max_size: usize) -> Option<Vec<String>> {
 /// The rows and columns that recipes of mods can have.
 const MAX_OWN_SIZE: usize = 9;
 
+/// An ingredient as usual, or one with a `test`, which is the name that mods get to hear. It can
+/// also have `items`, an ingredient as usual.
+fn parse_own_ingredient(value: &Value) -> Option<OwnIngredient> {
+    let Some(test) = value.get("test") else {
+        let items = Some(parse_ingredient(value)?);
+        return Some(OwnIngredient { items, test: None });
+    };
+    let items = match value.get("items") {
+        Some(items) => Some(parse_ingredient(items)?),
+        None => None,
+    };
+    let test = Some((test.as_str()?.to_owned(), value.to_string()));
+    Some(OwnIngredient { items, test })
+}
+
 /// Reads a recipe with a type that a mod made up.
 fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> {
     let in_table = kind == own_recipes::CRAFTING;
@@ -177,7 +192,7 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
             ' ' => Some(None),
             place => key
                 .get(&place.to_string())
-                .and_then(parse_ingredient)
+                .and_then(parse_own_ingredient)
                 .map(Some),
         });
         OwnRecipeShape::Shaped {
@@ -185,7 +200,7 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
             places: places.collect::<Option<_>>()?,
         }
     } else if let Some(ingredients) = value.get("ingredients") {
-        let ingredients = ingredients.as_array()?.iter().map(parse_ingredient);
+        let ingredients = ingredients.as_array()?.iter().map(parse_own_ingredient);
         let ingredients = ingredients.collect::<Option<Vec<_>>>()?;
         if ingredients.is_empty() || ingredients.len() > max_size * max_size {
             return None;
@@ -195,7 +210,8 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
         OwnRecipeShape::Free
     };
     let result = value.get("result").and_then(parse_result);
-    if in_table && (result.is_none() || matches!(shape, OwnRecipeShape::Free)) {
+    let computed = value.get("computed").is_some_and(|own| own == true);
+    if in_table && !computed && (result.is_none() || matches!(shape, OwnRecipeShape::Free)) {
         return None;
     }
     Some(OwnRecipe {
@@ -203,6 +219,7 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
         kind: kind.to_owned(),
         shape,
         result,
+        computed,
         json: value.to_string(),
     })
 }

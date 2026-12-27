@@ -43,7 +43,8 @@ const READ_DATA_MAP: u32 = 71;
 /// and the result.
 const FIND_RECIPES: u32 = 72;
 /// A type of recipes, how many columns the grid has, and its items row by row. The answer lists
-/// the id, the file and the result of each recipe that fits, the one to use first.
+/// the id, the file and the result of each recipe that fits, the one to use first. The mod has to
+/// do the tests of ingredients and computed results itself, as the file says.
 const MATCH_RECIPES: u32 = 73;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
@@ -381,7 +382,7 @@ fn match_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> R
     let recipes = server.recipe_manager.get_dynamic_recipes_internal();
     let found = recipes.iter().filter_map(|recipe| match recipe {
         DynamicRecipe::Own(own) if own.kind == kind => {
-            match_own(own, grid).map(|found| ((found.id, own.json.clone()), found.result))
+            match_own(own, grid, None).map(|found| ((found.id, own.json.clone()), found.result))
         }
         _ => None,
     });

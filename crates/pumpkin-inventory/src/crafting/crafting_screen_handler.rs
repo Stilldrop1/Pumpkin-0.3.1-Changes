@@ -131,12 +131,11 @@ impl RecipeResult {
         slot: usize,
         ingredient: &ItemStack,
     ) -> Option<ItemStack> {
-        ingredient.crafting_remainder().or_else(|| {
-            self.remaining_items
-                .as_ref()
-                .and_then(|rems| rems.get(slot))
-                .and_then(Clone::clone)
-        })
+        let own = self.remaining_items.as_ref();
+        own.and_then(|own| own.get(slot)?.as_ref()).map_or_else(
+            || ingredient.crafting_remainder(),
+            |own| (!own.is_empty()).then(|| own.clone()),
+        )
     }
 }
 
@@ -1066,8 +1065,10 @@ pub fn match_crafting_recipe(
                 let items: Vec<_> = (0..inventory.size())
                     .map(|place| inventory.get_stack(place))
                     .collect();
-                let found = match_own(own, Grid::new(&items, inventory_width)?)?;
-                (!found.result.is_empty()).then(|| RecipeResult::from_stack(found.result, None))
+                let found = match_own(own, Grid::new(&items, inventory_width)?, provider)?;
+                let leftovers = Some(found.leftovers);
+                (!found.result.is_empty())
+                    .then(|| RecipeResult::from_stack(found.result, leftovers))
             }
             _ => None,
         };
@@ -1137,10 +1138,10 @@ impl Slot for ResultSlot {
             if ingredient.is_empty() {
                 continue;
             }
-            let remainder = matched_recipe
-                .as_ref()
-                .and_then(|m| m.remaining_item_for_slot(i, &ingredient))
-                .or_else(|| ingredient.crafting_remainder());
+            let remainder = matched_recipe.as_ref().map_or_else(
+                || ingredient.crafting_remainder(),
+                |m| m.remaining_item_for_slot(i, &ingredient),
+            );
             self.inventory.remove_stack_specific(i, 1);
             let Some(remainder) = remainder else {
                 continue;

@@ -1,13 +1,26 @@
+use super::own_recipes::{Grid, OwnMatch};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::recipes::{CookingRecipeKind, RECIPES_COOKING};
-use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedCookingRecipeType, OwnedRecipeResult};
+use pumpkin_protocol::codec::recipe::{
+    DynamicRecipe, OwnRecipe, OwnedCookingRecipeType, OwnedRecipeResult,
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 pub trait RecipeProvider: Send + Sync {
     fn get_dynamic_recipes(&self) -> Arc<[DynamicRecipe]>;
+
+    /// Whether a stack passes a test of a mod. The data is the JSON of the ingredient.
+    fn passes(&self, _test: &str, _data: &str, _stack: &ItemStack) -> bool {
+        false
+    }
+
+    /// Lets a mod work out what a recipe makes, and what stays in the grid.
+    fn compute(&self, _recipe: &OwnRecipe, _grid: Grid<'_>, found: OwnMatch) -> Option<OwnMatch> {
+        Some(found)
+    }
 
     /// Which recipe wins if several fit: the one with the highest number. It is 0 for those that
     /// are not in here.

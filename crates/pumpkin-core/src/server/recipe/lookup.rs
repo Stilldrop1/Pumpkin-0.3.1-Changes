@@ -247,9 +247,13 @@ impl RecipeInfo {
             DynamicRecipe::Own(own) => {
                 let ingredients = match &own.shape {
                     OwnRecipeShape::Shaped { places, .. } => {
-                        places.iter().flatten().cloned().collect()
+                        let parts = places.iter().flatten();
+                        parts.filter_map(|part| part.items.clone()).collect()
                     }
-                    OwnRecipeShape::Shapeless(parts) => parts.clone(),
+                    OwnRecipeShape::Shapeless(parts) => {
+                        let parts = parts.iter();
+                        parts.filter_map(|part| part.items.clone()).collect()
+                    }
                     OwnRecipeShape::Free => Vec::new(),
                 };
                 return Some(Self {
