@@ -5211,8 +5211,8 @@ impl World {
         old_state_id: BlockStateId,
         new_state_id: BlockStateId,
     ) {
-        let old = PoiType::from_state_id(old_state_id.as_u16());
-        let new = PoiType::from_state_id(new_state_id.as_u16());
+        let old = poi::type_of(old_state_id);
+        let new = poi::type_of(new_state_id);
         if old == new {
             return;
         }
