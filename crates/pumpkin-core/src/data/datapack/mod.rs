@@ -374,6 +374,10 @@ impl DatapackManager {
 
         let damage_type_registry = build_damage_type_registry(all_damage_type_defs);
 
+        if let Some(block_tags) = all_tags.get_mut("block") {
+            tag_loader::add_netherite_blocks(block_tags);
+        }
+
         recipe_manager.set_priorities(all_recipe_priorities);
         recipe_manager.set_recipes(all_recipes);
         *self
