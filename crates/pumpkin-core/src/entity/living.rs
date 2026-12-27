@@ -432,9 +432,6 @@ impl LivingEntity {
         }
     }
 
-    const PREVENT_AREA_FALL_DAMAGE_BLOCKS: [&'static Block; 3] =
-        [&Block::COBWEB, &Block::LADDER, &Block::POWDER_SNOW];
-
     fn hurt_sound_for_entity(entity_type: &'static EntityType) -> Sound {
         entity_type.hurt_sound.unwrap_or(Sound::EntityGenericHurt)
     }
@@ -2315,45 +2312,6 @@ impl LivingEntity {
         prevents
     }
 
-    pub fn should_prevent_fall_damage_in_area(&self) -> bool {
-        let world = self.entity.world.load();
-        let block_pos = self.entity.block_pos.load().down();
-        let entity_pos = self.entity.pos.load();
-
-        let min = BlockPos(Vector3::new(
-            block_pos.0.x - 1,
-            block_pos.0.y,
-            block_pos.0.z - 1,
-        ));
-        let max = BlockPos(Vector3::new(
-            block_pos.0.x + 1,
-            block_pos.0.y,
-            block_pos.0.z + 1,
-        ));
-        let pos_iter = BlockPos::iterate(min, max);
-
-        // FIXME: it seems the java server checks all blocks around with a raycast and check if miss or hit,
-        // then added to a collision checker to handle in the tick handler
-        for pos in pos_iter {
-            let block = world.get_block(&pos);
-
-            if Self::PREVENT_AREA_FALL_DAMAGE_BLOCKS.contains(&block) {
-                let block_center = Vector3::new(
-                    f64::from(pos.0.x) + 0.5,
-                    f64::from(pos.0.y) + 0.5,
-                    f64::from(pos.0.z) + 0.5,
-                );
-                let distance = entity_pos.squared_distance_to_vec(&block_center);
-
-                // Fetch safe fall distance from attribute
-                let safe_distance = self.get_attribute_value(&Attributes::SAFE_FALL_DISTANCE);
-                return distance.sqrt() <= safe_distance * safe_distance;
-            }
-        }
-
-        false
-    }
-
     pub fn is_immune_to_fall_damage(&self) -> bool {
         self.entity
             .entity_type
@@ -3072,8 +3030,7 @@ impl LivingEntity {
         if !ground && height_difference >= 0.0 {
             return;
         }
-        let reset = self.should_prevent_fall_damage();
-        let prevent_fall_damage = reset || self.should_prevent_fall_damage_in_area();
+        let prevent_fall_damage = self.should_prevent_fall_damage();
         // Vanilla `Entity.checkFallDamage` counts the landing move too.
         if height_difference < 0.0 {
             if !prevent_fall_damage {
@@ -3104,14 +3061,6 @@ impl LivingEntity {
             // turtle eggs); `cause_fall_damage` filters the damage itself
             if !prevent_fall_damage && fall_distance > 0.0 {
                 self.entity.land_on_block(caller, fall_distance);
-            } else if !reset
-                && prevent_fall_damage
-                && (fall_distance > 0.0 || height_difference < 0.0)
-            {
-                // Nearby climbable blocks suppress damage even on a solid landing.
-                let world = self.entity.world.load_full();
-                let state = world.get_block_state(&self.entity.get_on_pos_legacy());
-                self.entity.emit_hit_ground(caller, &world, state);
             }
         }
     }
@@ -7779,6 +7728,29 @@ mod equipment_enchantment_tests {
         player.inventory.set_stack(slot, ItemStack::EMPTY.clone());
         living.report_equipment_changes(&player);
         assert!((living.get_attribute_value(&Attributes::BURNING_TIME) - 1.0).abs() < 1.0e-6);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ladder_nearby_does_not_break_a_fall() -> TestResult {
+        use pumpkin_data::Block;
+        use pumpkin_util::math::position::BlockPos;
+        use pumpkin_world::world::BlockFlags;
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "FallTest")?;
+        let entity = player.get_entity();
+        let feet = BlockPos::new(8, 80, 8);
+        world.level.loaded_chunks.insert(
+            feet.chunk_position(),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        entity.set_pos(feet.to_f64());
+        let ladder = Block::LADDER.default_state.id;
+        world.set_block_state(&feet.add(1, -1, 0), ladder, BlockFlags::FORCE_STATE);
+        player.living_entity.fall(player.as_ref(), -0.5, false);
+        assert!((entity.fall_distance.load() - 0.5).abs() < 1.0e-6);
         Ok(())
     }
 
