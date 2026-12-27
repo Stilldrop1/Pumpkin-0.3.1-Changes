@@ -320,8 +320,9 @@ impl PiglinAi {
     }
 
     #[must_use]
-    pub const fn is_barter_currency(item_stack: &ItemStack) -> bool {
+    pub fn is_barter_currency(world: &World, item_stack: &ItemStack) -> bool {
         item_stack.item.id == Self::BARTERING_ITEM.id
+            || world.has_live_tag(item_stack.item, "#pumpkin:piglin_currency")
     }
 
     #[must_use]
@@ -411,7 +412,7 @@ impl PiglinAi {
         !Self::is_admiring_disabled(piglin)
             && !Self::is_admiring_item(piglin)
             && piglin.is_adult()
-            && Self::is_barter_currency(item_stack)
+            && Self::is_barter_currency(&piglin.get_entity().world.load(), item_stack)
     }
 
     #[must_use]
@@ -448,7 +449,7 @@ impl PiglinAi {
         if Self::has_memory(piglin, brain, types::ADMIRING_DISABLED.id()) && has_attack_target {
             return false;
         }
-        if Self::is_barter_currency(item_stack) {
+        if Self::is_barter_currency(&piglin.get_entity().world.load(), item_stack) {
             return Self::is_not_holding_loved_item_in_off_hand(piglin);
         }
 
@@ -566,7 +567,7 @@ impl PiglinAi {
         }
 
         if piglin.is_adult() {
-            let is_barter = Self::is_barter_currency(&item);
+            let is_barter = Self::is_barter_currency(&piglin.get_entity().world.load(), &item);
             if bartering_enabled && is_barter {
                 let outcomes = Self::get_barter_response_items(piglin);
                 let entity = &piglin.mob_entity.living_entity.entity;
@@ -1979,6 +1980,23 @@ mod tests {
         ));
 
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_piglins_barter_with() -> TestResult {
+        use crate::entity::ai::test_support::{load_pack, server};
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let accepts = |item| PiglinAi::is_barter_currency(&world, &ItemStack::new(1, item));
+        assert!(accepts(&Item::GOLD_INGOT) && !accepts(&Item::EMERALD));
+        let file = "pumpkin/tags/item/piglin_currency.json";
+        let values = serde_json::json!({ "values": ["minecraft:emerald"] });
+        load_pack(&server, &[(file, values)])?;
+        assert!(accepts(&Item::GOLD_INGOT) && accepts(&Item::EMERALD));
+        server.shutdown().await;
         Ok(())
     }
 
