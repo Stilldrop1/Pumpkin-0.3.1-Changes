@@ -141,10 +141,34 @@ impl PlayerDataStorage {
             error!("Failed to serialize player data for {uuid}: {e}");
             PlayerDataError::Nbt(e.to_string())
         })?;
-        std::fs::write(path, bytes).inspect_err(|e| {
+        // The old file stays complete until the new one is.
+        let new = path.with_extension("dat_new");
+        let written = std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path));
+        written.inspect_err(|e| {
             error!("Failed to write player data for {uuid}: {e}");
         })?;
         debug!("Saved player data for {uuid} to disk");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_written_file_does_not_replace_the_old_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = PlayerDataStorage::new(folder.path(), true);
+        let id = Uuid::new_v4();
+        let mut data = NbtCompound::new();
+        data.put_int("XpLevel", 7);
+        storage.save_player_data(&id, data).unwrap();
+        // The new file can not be made while there is a folder with its name.
+        let new = storage.get_player_data_path(&id).with_extension("dat_new");
+        std::fs::create_dir(&new).unwrap();
+        assert!(storage.save_player_data(&id, NbtCompound::new()).is_err());
+        let (_, data) = storage.load_player_data(&id).unwrap();
+        assert_eq!(data.get_int("XpLevel"), Some(7));
     }
 }
