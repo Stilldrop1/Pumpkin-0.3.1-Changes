@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
-use pumpkin_world::world_info::data_files::read_saved_data;
+use pumpkin_world::world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION as CURRENT_DATA_VERSION;
+use pumpkin_world::world_info::data_files::{read_saved_data, write_scheduled_events_stub};
 use std::path::Path;
 use tracing::warn;
 
@@ -90,6 +91,12 @@ impl ScheduledFunctionQueue {
     /// The functions that were still waiting when the world was saved.
     #[must_use]
     pub fn read(world_folder: &Path) -> Self {
+        // An older version kept them in `level.dat`.
+        if world_folder.join("level.dat").is_file()
+            && let Err(error) = write_scheduled_events_stub(world_folder, CURRENT_DATA_VERSION)
+        {
+            warn!("Failed to take over the scheduled functions: {error}");
+        }
         let data = read_saved_data(world_folder, SAVE_FILE).unwrap_or_else(|error| {
             warn!("Failed to read the scheduled functions: {error}");
             None
