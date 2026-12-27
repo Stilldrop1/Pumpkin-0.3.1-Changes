@@ -103,6 +103,11 @@ names! {
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+    /// A player is about to hit an entity.
+    ///
+    /// The data is the player and the entity. The value is whether the hit is critical, whether it
+    /// sweeps, and what a critical one multiplies the damage with. A critical one does not sweep.
+    HITTING = "pumpkin:hitting";
 }
 
 /// Whether it is worth to put a question together.
@@ -173,7 +178,7 @@ pub(crate) fn ask_mods<T: Value>(
 pub mod tests {
     use super::*;
     use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
-    use crate::entity::{Entity, living::LivingEntity};
+    use crate::entity::{Entity, combat::AttackType, living::LivingEntity};
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
@@ -447,6 +452,25 @@ pub mod tests {
         let health = cow.health.load();
         cow.handle_fall_damage_from(&cow, 1.0, 1.0, DamageType::FALL);
         assert!((health - cow.health.load() - 10.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_choose_the_kind_of_a_hit() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(HITTING, Answer::Usual, bytes(&((true, false), 2.0f64)))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "hits")?;
+        let (kind, factor) = AttackType::Strong.after_mods(&player, player.as_ref());
+        assert_eq!(
+            (kind, factor.to_bits()),
+            (AttackType::Critical, 2.0f64.to_bits())
+        );
         server.shutdown().await;
         Ok(())
     }
