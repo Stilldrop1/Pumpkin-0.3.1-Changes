@@ -268,6 +268,25 @@ pub trait InventoryPlayer: Send + Sync {
     /// `stonecutting`, `brewing`, `anvil` or `grindstone`.
     fn on_result_taken(&self, _station: &'static str, _stack: &ItemStack) {}
 
+    /// Changes what an anvil makes of the items in its two slots.
+    fn change_anvil_work(
+        &self,
+        _inputs: [&ItemStack; 2],
+        _name: Option<&str>,
+        _work: &mut AnvilWork,
+    ) {
+    }
+
+    /// Changes what a grindstone makes of the items in its two slots.
+    fn change_grindstone_result(&self, _inputs: [&ItemStack; 2], result: ItemStack) -> ItemStack {
+        result
+    }
+
+    /// How much experience a grindstone gives for the items in its two slots.
+    fn grindstone_experience(&self, _inputs: [&ItemStack; 2], usual: i32) -> i32 {
+        usual
+    }
+
     /// Closes the player's current handled screen.
     fn close_screen_handler(&self) {}
 
@@ -297,6 +316,16 @@ pub trait InventoryPlayer: Send + Sync {
     fn map_state(&self, _map_id: i32) -> Option<(bool, i8)> {
         None
     }
+}
+
+/// What an anvil is about to do.
+#[derive(Clone)]
+pub struct AnvilWork {
+    pub result: ItemStack,
+    /// In levels. The result can only be taken if this is above 0.
+    pub cost: i32,
+    /// How many items of the second slot are used. With 0, all of them are.
+    pub materials: i32,
 }
 
 /// Gives a stack to the player or drops it if inventory is full.

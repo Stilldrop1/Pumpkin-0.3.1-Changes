@@ -13,7 +13,9 @@ use pumpkin_data::screen::WindowType;
 
 use crate::{
     player::player_inventory::PlayerInventory,
-    screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, offer_or_drop_stack},
+    screen_handler::{
+        AnvilWork, InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, offer_or_drop_stack,
+    },
     slot::{NormalSlot, Slot},
     window_property::{Anvil, WindowProperty},
 };
@@ -78,7 +80,7 @@ impl Slot for AnvilResultSlot {
         let repair_item_count_cost = self.repair_item_count_cost.load(Ordering::Relaxed);
         if repair_item_count_cost > 0 {
             let mut addition = self.inventory.get_stack(1);
-            if !addition.is_empty() && addition.item_count > repair_item_count_cost as u8 {
+            if !addition.is_empty() && i32::from(addition.item_count) > repair_item_count_cost {
                 addition.decrement(repair_item_count_cost as u8);
                 self.inventory.set_stack(1, addition);
             } else {
@@ -284,6 +286,27 @@ impl AnvilScreenHandler {
     /// Like [`Self::create_result`], with what is special about a player.
     pub fn create_result_for(&mut self, player: &dyn InventoryPlayer) {
         self.make_result(player.has_infinite_materials(), Some(player));
+        let inputs = [self.inventory.get_stack(0), self.inventory.get_stack(1)];
+        if inputs[0].is_empty() {
+            return;
+        }
+        let usual = AnvilWork {
+            result: self.inventory.get_stack(2),
+            cost: self.get_cost(),
+            materials: self.repair_item_count_cost.load(Ordering::Relaxed),
+        };
+        let mut work = usual.clone();
+        let [first, second] = &inputs;
+        player.change_anvil_work([first, second], self.item_name.as_deref(), &mut work);
+        let same = work.result.are_equal(&usual.result);
+        if same && (work.cost, work.materials) == (usual.cost, usual.materials) {
+            return;
+        }
+        self.inventory.set_stack(2, work.result);
+        self.set_repair_cost(work.cost);
+        self.repair_item_count_cost
+            .store(work.materials, Ordering::Relaxed);
+        self.send_content_updates();
     }
 
     #[allow(clippy::too_many_lines)]

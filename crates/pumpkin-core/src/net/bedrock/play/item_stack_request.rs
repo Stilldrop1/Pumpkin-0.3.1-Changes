@@ -826,7 +826,7 @@ impl BedrockClient {
                                     .as_any_mut()
                                     .downcast_mut::<GrindstoneScreenHandler>()
                             {
-                                grindstone.create_result();
+                                grindstone.create_result_for(player.as_ref());
                                 let result_stack = grindstone.inventory.get_stack(2);
                                 record_preview_update(
                                     &mut updates,
@@ -1655,7 +1655,7 @@ fn refresh_specialized_screen_results(
                 .as_any_mut()
                 .downcast_mut::<GrindstoneScreenHandler>()
             {
-                grindstone.create_result();
+                grindstone.create_result_for(player);
                 let result_stack = grindstone.inventory.get_stack(2);
                 record_preview_update(
                     updates,
