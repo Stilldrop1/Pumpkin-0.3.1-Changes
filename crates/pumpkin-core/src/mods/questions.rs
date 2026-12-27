@@ -45,6 +45,16 @@ names! {
     /// The world is the new one. This is told for players and for kinds of entities with the tag
     /// `pumpkin:tells_sections`.
     SECTION_CHANGED = "pumpkin:section_changed";
+    /// An entity came into the world, new or from the saved ones of a chunk.
+    ///
+    /// The data is the entity, its kind, where it is and whether it was saved. This is told once a
+    /// tick, so it can be gone again. Players are told by the events of plugins.
+    ENTITY_ADDED = "pumpkin:entity_added";
+    /// An entity is not in the world any more.
+    ///
+    /// The data is the entity, its kind, where it was and why it left: `killed`, `discarded`,
+    /// `unloaded` or `changed_dimension`. This is told once a tick.
+    ENTITY_REMOVED = "pumpkin:entity_removed";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of

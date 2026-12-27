@@ -463,6 +463,8 @@ pub struct World {
     pub(crate) navigation_change_sequence: std::sync::atomic::AtomicU64,
     /// Entities spawned by ticking entities, with their sequential order.
     tick_spawns: std::sync::Mutex<Vec<(u64, i32)>>,
+    /// Entities that came or left and that no mod was told of yet.
+    entity_moves: std::sync::Mutex<Vec<entity_news::Move>>,
     active_chunk_tracker: std::sync::Mutex<ActiveChunkTracker>,
     pending_forced_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pending_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
@@ -681,6 +683,7 @@ impl World {
             tick_data: std::sync::Mutex::default(),
             navigation_change_sequence: std::sync::atomic::AtomicU64::new(0),
             tick_spawns: std::sync::Mutex::new(Vec::new()),
+            entity_moves: std::sync::Mutex::new(Vec::new()),
             active_chunk_tracker: std::sync::Mutex::new(ActiveChunkTracker::default()),
             pending_forced_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
             pending_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
@@ -1966,6 +1969,7 @@ impl World {
             order::set_entity_order(None);
         }
         self.order_tick_spawns();
+        self.tell_entity_moves();
         let entity_elapsed = t_entities.elapsed();
 
         // Like vanilla `sendChanges`: before the next tick's packets
@@ -4163,13 +4167,13 @@ impl World {
                         .raids_tick_lock
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if self.add_entity_silent(entity.clone()) {
+                    if self.add_saved_entity(&entity) {
                         if let Some(raider) = entity.get_mob().and_then(|mob| mob.as_raider()) {
                             raider.register_restored_raid_membership();
                         }
                         entities.push(entity);
                     }
-                } else if self.add_entity_silent(entity.clone()) {
+                } else if self.add_saved_entity(&entity) {
                     entities.push(entity);
                 }
             }
@@ -4613,6 +4617,7 @@ impl World {
             new_entities
         });
         self.record_tick_spawn(entity.get_entity().entity_id);
+        self.note_added(entity.as_ref(), false);
         self.add_pending_riders(&entity);
     }
 
@@ -4752,10 +4757,30 @@ impl World {
         self.add_entity_with(entity, || true)
     }
 
+    fn add_saved_entity(&self, entity: &Arc<dyn EntityBase>) -> bool {
+        let added = self.insert_entity(entity, || true);
+        if added {
+            self.note_added(entity.as_ref(), true);
+        }
+        added
+    }
+
     #[expect(clippy::needless_pass_by_value)]
     fn add_entity_with(
         &self,
         entity: Arc<dyn EntityBase>,
+        before_spawn: impl FnOnce() -> bool,
+    ) -> bool {
+        let added = self.insert_entity(&entity, before_spawn);
+        if added {
+            self.note_added(entity.as_ref(), false);
+        }
+        added
+    }
+
+    fn insert_entity(
+        &self,
+        entity: &Arc<dyn EntityBase>,
         before_spawn: impl FnOnce() -> bool,
     ) -> bool {
         let base_entity = entity.get_entity();
@@ -4791,7 +4816,7 @@ impl World {
         // unload (see `save_entities_by_chunk`), never at spawn, so it can't be both live and
         // serialized at once (which would double it on the next reload).
         self.spawn_state.load().add_entity(self, entity.as_ref());
-        self.entity_tracker.add_entity(&entity, self);
+        self.entity_tracker.add_entity(entity, self);
         self.entities.rcu(|current_entities| {
             let mut new_entities = (**current_entities).clone();
             new_entities.push(entity.clone());
@@ -4799,7 +4824,7 @@ impl World {
         });
         drop(pending_guard);
         self.record_tick_spawn(base_entity.entity_id);
-        self.add_pending_riders(&entity);
+        self.add_pending_riders(entity);
         true
     }
 
@@ -4855,6 +4880,7 @@ impl World {
         if let Some(mob) = entity.get_mob() {
             mob.get_mob_entity().finish_removal(mob);
         }
+        self.note_removed(entity, reason);
         if reason.should_destroy() && entity.get_player().is_none() {
             let name = entity.get_scoreboard_name();
             self.scoreboard
@@ -4944,6 +4970,7 @@ impl World {
                 .is_ok()
             {
                 base.removed.store(true, Ordering::Release);
+                self.note_removed(entity.as_ref(), RemovalReason::UnloadedToChunk);
             }
             self.entity_tracker.remove_entity(entity.as_ref(), self);
             self.spawn_state.load().remove_entity(self, entity.as_ref());
