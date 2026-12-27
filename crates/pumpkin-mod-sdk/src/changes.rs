@@ -110,6 +110,12 @@ impl Changes {
         })
     }
 
+    /// Holds an entity still for some ticks: it does not move, act or age. With 0 it goes on. This
+    /// is not for players.
+    pub fn freeze(&mut self, target: Id, ticks: i32) -> &mut Self {
+        self.add(29, |out| (target, ticks).write(out))
+    }
+
     /// Adds to the movement of an entity.
     pub fn push(&mut self, target: Id, movement: Vec3) -> &mut Self {
         self.add(6, |out| (target, movement).write(out))

@@ -38,6 +38,8 @@ names! {
     JUMPED = "pumpkin:jumped";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
+    /// An entity of a mod is about to tick. The data is the entity and its kind.
+    MOB_TICKING = "pumpkin:mob_ticking";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
     /// the usual distance.
     VISIBILITY = "pumpkin:visibility";
