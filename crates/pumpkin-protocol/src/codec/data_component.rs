@@ -3171,6 +3171,12 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
                 BannerPatternHolder::Reference(pattern) => {
                     seq.write_var_int(&VarInt::from(pattern.id() as i32 + 1))?;
                 }
+                // Written out, so nothing depends on the registry of the client.
+                BannerPatternHolder::Pack(own) => {
+                    seq.write_var_int(&VarInt(0))?;
+                    seq.write_string(&own.asset_id.to_string())?;
+                    seq.write_string(&own.translation_key)?;
+                }
                 BannerPatternHolder::Inline {
                     asset_id,
                     translation_key,
