@@ -1,7 +1,10 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::mods::Mods;
-use crate::mods::clients::{DATA_MAPS, JOIN_TIME, JoinStep, data_map_messages};
+use crate::mods::clients::{
+    CHANNELS, COMMON_CHANNELS, COMMON_VERSION, COMMON_VERSIONS, DATA_MAPS, JOIN_TIME, JoinStep,
+    data_map_messages, knows_common_version,
+};
 use crate::mods::hooks::Call;
 use bytes::Bytes;
 use pumpkin_protocol::java::client::config::CPluginMessage;
@@ -126,12 +129,37 @@ impl PendingConnection {
             self.send_packet_now(&CPluginMessage::new(channel, &question))
                 .await;
         }
+        self.offer_channels(server).await;
         if self.version.load() >= JavaMinecraftVersion::V_1_20_5 {
             self.send_known_packs(server).await;
         } else {
             let features = server.get_enabled_features();
             self.send_packet_now(&CFeatureFlags::new(&features)).await;
             self.handle_known_packs(server).await;
+        }
+    }
+
+    /// Names the channels of mods in the ways that clients with other loaders and proxies know.
+    /// Other clients ignore this.
+    async fn offer_channels(&mut self, server: &Server) {
+        let needs = server.mods.as_ref().map(|mods| mods.client_needs());
+        if let Some(needs) = needs.filter(|needs| !needs.channels.is_empty()) {
+            self.send_packet_now(&CPluginMessage::new(CHANNELS, &needs.channel_names()))
+                .await;
+            self.send_packet_now(&CPluginMessage::new(COMMON_VERSION, COMMON_VERSIONS))
+                .await;
+        }
+    }
+
+    /// Goes on when the client has a version of the common messages that the server knows.
+    pub async fn answer_common_version(&mut self, server: &Server, message: &SPluginMessage<'_>) {
+        if message.channel != COMMON_VERSION || !knows_common_version(message.data) {
+            return;
+        }
+        if let Some(mods) = &server.mods {
+            let message = mods.client_needs().common_channels();
+            self.send_packet_now(&CPluginMessage::new(COMMON_CHANNELS, &message))
+                .await;
         }
     }
 

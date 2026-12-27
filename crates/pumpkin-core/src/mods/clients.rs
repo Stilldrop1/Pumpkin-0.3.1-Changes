@@ -7,6 +7,8 @@ use super::fields::Value;
 use bytes::Bytes;
 use pumpkin_data::data_maps::DataMap;
 use pumpkin_protocol::ModVersion;
+use pumpkin_protocol::codec::var_int::VarInt;
+use pumpkin_protocol::ser::NetworkWriteExt;
 use pumpkin_util::text::TextComponent;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -78,6 +80,24 @@ fn data_map_message(map: &DataMap, values: &Vec<(String, String)>) -> Vec<u8> {
 pub const JOIN_TIME: Duration = Duration::from_secs(30);
 const MAX_MESSAGES: u32 = 100;
 const MAX_BYTES: usize = 256 << 10;
+
+/// The names of channels, with a 0 between them. Many clients and proxies know this message.
+pub const CHANNELS: &str = "minecraft:register";
+/// The loaders for Java first agree on a version of their messages, and then on channels.
+pub const COMMON_VERSION: &str = "c:version";
+pub const COMMON_CHANNELS: &str = "c:register";
+/// A list with only version 1.
+pub const COMMON_VERSIONS: &[u8] = &[1, 1];
+
+/// Whether version 1 is in this list.
+#[must_use]
+pub fn knows_common_version(mut answer: &[u8]) -> bool {
+    let Ok(count) = VarInt::decode(&mut answer) else {
+        return false;
+    };
+    let versions = (0..count.0.min(16)).map_while(|_| VarInt::decode(&mut answer).ok());
+    versions.into_iter().any(|version| version.0 == 1)
+}
 
 /// What a client has to have.
 #[derive(Clone, Debug, Default)]
@@ -157,6 +177,28 @@ impl ClientNeeds {
     #[must_use]
     pub const fn any(&self) -> bool {
         self.content || !self.mods.is_empty()
+    }
+
+    /// The message for [`CHANNELS`].
+    #[must_use]
+    pub fn channel_names(&self) -> Vec<u8> {
+        let names: Vec<_> = self.channels.keys().map(String::as_str).collect();
+        names.join("\0").into_bytes()
+    }
+
+    /// The message for [`COMMON_CHANNELS`]: its version, when the channels are used, and them.
+    #[must_use]
+    pub fn common_channels(&self) -> Vec<u8> {
+        let mut message = Vec::new();
+        let mut write = || {
+            message.write_var_int(&VarInt(1))?;
+            message.write_string("play")?;
+            message.write_var_int(&VarInt(self.channels.len() as i32))?;
+            let mut names = self.channels.keys();
+            names.try_for_each(|name| message.write_string(name))
+        };
+        // Writing to memory does not fail.
+        write().map_or_else(|_| Vec::new(), |()| message)
     }
 
     /// Adds a setting to what clients are sent.
@@ -310,6 +352,19 @@ pub mod tests {
         let none = needs.check(None).err().unwrap().get_text();
         assert!(none.contains("stones 1.2.0"));
         assert!(ClientNeeds::default().check(None).is_ok());
+    }
+
+    #[test]
+    fn other_loaders_get_the_channels() {
+        let mut needs = needs();
+        needs.channels.insert("lamps:light".into(), false);
+        assert_eq!(needs.channel_names(), b"lamps:key\0lamps:light");
+        let message = needs.common_channels();
+        assert_eq!(message, b"\x01\x04play\x02\x09lamps:key\x0blamps:light");
+        assert!(super::knows_common_version(super::COMMON_VERSIONS));
+        assert!(super::knows_common_version(&[2, 3, 1]));
+        assert!(!super::knows_common_version(&[1, 2]));
+        assert!(!super::knows_common_version(&[]));
     }
 
     #[test]
