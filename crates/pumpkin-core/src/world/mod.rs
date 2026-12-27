@@ -25,6 +25,7 @@ use pumpkin_protocol::bedrock::client::{
 };
 use pumpkin_protocol::bedrock::network_item::NetworkItemDescriptor;
 use pumpkin_world::generation::proto_chunk::GenerationCache;
+use pumpkin_world::generation::structure::template::TURNED;
 use pumpkin_world::poi::{PoiStorage, SectionPos};
 use pumpkin_world::tick::OrderedTick;
 use pumpkin_world::world_info::data_files::{read_forced_chunks, read_raids};
@@ -6828,26 +6829,33 @@ impl World {
         }
     }
 
-    fn migrate_pending_block_entities(&self, chunk_pos: Vector2<i32>) {
-        let positions: Vec<BlockPos> = self
+    pub(crate) fn migrate_pending_block_entities(&self, chunk_pos: Vector2<i32>) {
+        // Blocks of mods that a generated structure turned have a note about it.
+        let positions: Vec<(BlockPos, Option<String>)> = self
             .level
             .read_chunk_sync(&chunk_pos, |chunk| {
-                chunk
+                let mut pending = chunk
                     .pending_block_entities
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .keys()
-                    .copied()
-                    .collect()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let take = |nbt: &mut NbtCompound| {
+                    let turned = nbt.child_tags.remove(TURNED)?;
+                    turned.extract_string().map(str::to_owned)
+                };
+                let pending = pending.iter_mut();
+                pending.map(|(pos, nbt)| (*pos, take(nbt))).collect()
             })
             .unwrap_or_default();
-        for pos in positions {
+        for (pos, turned) in positions {
             let already_loaded = self
                 .block_entities
                 .get(&chunk_pos)
                 .is_some_and(|m| m.contains_key(&pos));
             if !already_loaded && let Some(entity) = self.get_block_entity(&pos) {
                 self.update_block_entity(&entity);
+            }
+            if let Some(turned) = turned {
+                crate::block::mod_block::tell_turned(self, &pos, &turned);
             }
         }
     }

@@ -71,6 +71,20 @@ impl ModBlock {
     }
 }
 
+/// Tells the mod of a block that a structure turned it, so that the mod can turn its data.
+pub fn tell_turned(world: &World, position: &BlockPos, turned: &str) {
+    let state = world.get_block_state_id(position);
+    let block = state.to_block();
+    let hook = BlockHook::Structure;
+    let wants = rules(block.id).is_some_and(|rules| rules.hooks & hook.bit() != 0);
+    if wants && let Some((rotation, mirror)) = turned.split_once(' ') {
+        let call = Call::new(hook.name()).with(world).with(position);
+        let call = call.with(&state).with(&rotation.to_owned());
+        // There is no reply.
+        drop(call.with(&mirror.to_owned()).run(world, block.name));
+    }
+}
+
 macro_rules! same_as_like {
     ($($name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {$(
         fn $name(&self, $($arg: $kind),*) $(-> $out)? {
@@ -297,8 +311,10 @@ pub mod tests {
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
+    use crate::world::block_placer::WorldBlockPlacer;
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
+    use pumpkin_data::block_rotation::{Mirror, Rotation};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::fluid::{Fluid, FluidFlow};
@@ -308,8 +324,10 @@ pub mod tests {
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::boundingbox::BoundingBox;
+    use pumpkin_util::math::vector3::Vector3;
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::generation::structure::template::{BlockPlacer, mark_turned};
     use pumpkin_world::world::BlockFlags;
     use std::sync::{Arc, Once};
 
@@ -368,6 +386,7 @@ pub mod tests {
             let mut door = block("test:door", &Block::OAK_DOOR);
             door.inherits = true;
             let mut press = block("test:press", &Block::STONE);
+            press.rules.hooks = BlockHook::Structure.bit();
             let access = |puts, takes| Access { puts, takes };
             let store = |name: &str, holds, sides| Store {
                 name: name.to_owned(),
@@ -537,6 +556,68 @@ pub mod tests {
         let (_, data) = heard.try_recv()?;
         assert_eq!(data, expected(BlockHook::RandomTick).data());
         assert!(heard.try_recv().is_err());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_hears_how_a_structure_turned_its_block() -> Result<(), Box<dyn std::error::Error>>
+    {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let press = Block::from_name("test:press").ok_or("no press")?;
+        let place = |x, rotation| {
+            let position = Vector3::new(x, 70, 3);
+            let mut placer = WorldBlockPlacer::new(&world);
+            placer.set_block_state(&position, press.default_state);
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "pumpkin:stores".to_owned());
+            nbt.put_int("x", x);
+            nbt.put_int("y", 70);
+            nbt.put_int("z", 3);
+            mark_turned(&mut nbt, press, rotation, Mirror::LeftRight);
+            nbt
+        };
+        let mut placer = WorldBlockPlacer::new(&world);
+        placer.add_block_entity(place(3, Rotation::Clockwise90));
+        placer.finalize();
+        let expected = |x| {
+            let call = Call::new("structure").with(&world);
+            let call = call.with(&BlockPos::new(x, 70, 3));
+            let call = call.with(&press.default_state.id);
+            call.with(&"clockwise_90".to_owned())
+                .with(&"left_right".to_owned())
+        };
+        let (name, data) = heard.try_recv()?;
+        assert_eq!(
+            (name.as_str(), &data[..]),
+            ("test:press", expected(3).data())
+        );
+
+        // In a generated chunk, the note waits until the chunk is used.
+        let nbt = place(4, Rotation::Clockwise90);
+        let position = BlockPos::new(4, 70, 3);
+        world.level.read_chunk_sync(&Vector2::new(0, 0), |chunk| {
+            chunk
+                .pending_block_entities
+                .lock()
+                .unwrap()
+                .insert(position, nbt.clone());
+        });
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        assert_eq!(heard.try_recv()?.1, expected(4).data());
+        assert!(heard.try_recv().is_err());
+        assert!(world.get_block_entity(&position).is_some());
         server.shutdown().await;
         Ok(())
     }
