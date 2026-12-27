@@ -30,6 +30,7 @@ pub mod declare;
 mod heap;
 pub mod host;
 mod status;
+pub mod types;
 
 pub use data::{Data, Fixed, Input};
 pub use status::{Result, Status};
