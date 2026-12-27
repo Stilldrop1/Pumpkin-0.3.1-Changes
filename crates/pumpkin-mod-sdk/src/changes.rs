@@ -124,6 +124,16 @@ impl Changes {
         })
     }
 
+    /// Makes something happen that sculk sensors and wardens can hear, such as `step`. A mod can have
+    /// game events of its own: put a file in the folder `game_event` of its data, such as
+    /// `{"like": "step", "vibration_frequency": 7}`. `source` is the entity that made it.
+    pub fn game_event(&mut self, name: &str, position: Vec3, source: Option<Id>) -> &mut Self {
+        self.add(33, |out| {
+            write_text(name, out);
+            (position, source).write(out);
+        })
+    }
+
     pub fn take_effect(&mut self, target: Id, name: &str) -> &mut Self {
         self.add(23, |out| {
             target.write(out);

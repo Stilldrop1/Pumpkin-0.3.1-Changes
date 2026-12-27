@@ -27,8 +27,9 @@ pub fn build() -> TokenStream {
     let mut to_name_match = TokenStream::new();
     let mut radius_match = TokenStream::new();
     let mut frequency_match = TokenStream::new();
+    let mut id_match = TokenStream::new();
 
-    for definition in &game_events {
+    for (id, definition) in (0u16..).zip(&game_events) {
         let event = &definition.name;
         let radius = definition.notification_radius;
         let frequency = definition.vibration_frequency;
@@ -43,11 +44,14 @@ pub fn build() -> TokenStream {
         to_name_match.extend(quote! {
             Self::#ident => #event,
         });
+        id_match.extend(quote! { Self::#ident => Some(#id), });
         radius_match.extend(quote! { Self::#ident => #radius, });
         frequency_match.extend(quote! { Self::#ident => #frequency, });
     }
 
     quote! {
+        use crate::own_game_events::OwnGameEvent;
+
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(i32)]
         pub enum PositionSourceType {
@@ -64,23 +68,32 @@ pub fn build() -> TokenStream {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum GameEvent {
             #variants
+            /// One from a data pack.
+            Own(&'static OwnGameEvent),
         }
 
         impl GameEvent {
+            /// The number in the vanilla registry.
+            #[must_use]
+            pub const fn id(self) -> Option<u16> {
+                match self { #id_match Self::Own(_) => None, }
+            }
+
             #[must_use]
             pub const fn notification_radius(self) -> i32 {
-                match self { #radius_match }
+                match self { #radius_match Self::Own(own) => own.radius, }
             }
 
             #[must_use]
             pub const fn vibration_frequency(self) -> u8 {
-                match self { #frequency_match }
+                match self { #frequency_match Self::Own(own) => own.frequency, }
             }
 
             #[must_use]
             pub const fn name(&self) -> &'static str {
                 match self {
                     #to_name_match
+                    Self::Own(own) => own.name,
                 }
             }
 
@@ -88,7 +101,7 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     #from_name_match
-                    _ => None,
+                    _ => crate::own_game_events::by_name(name).map(Self::Own),
                 }
             }
         }

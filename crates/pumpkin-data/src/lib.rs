@@ -303,8 +303,10 @@ pub mod bedrock_recipe;
 #[path = "generated/bedrock_voxel_shape.rs"]
 pub mod bedrock_voxel_shape;
 
-pub mod pack_biomes;
 #[cfg(feature = "tag")]
+#[cfg(feature = "game_event")]
+pub mod own_game_events;
+pub mod pack_biomes;
 pub mod pack_damage;
 pub mod pack_dimensions;
 pub mod pack_enchantments;
