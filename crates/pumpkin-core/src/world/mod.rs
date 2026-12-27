@@ -1,10 +1,12 @@
 use crate::block::blocks::beehive::BeehiveBlock;
+use crate::block::blocks::chests::unpack_loot_table;
 use crate::block::blocks::infested::InfestedBlock;
 use crate::block::entities::beacon::BeaconBlockEntity;
 use crate::block::entities::command_block::CommandBlockEntity;
 use crate::block::entities::decorated_pot::DecoratedPotBlockEntity;
 use crate::block::entities::piston::PistonBlockEntity;
 use crate::block::entities::potent_sulfur::PotentSulfurBlockEntity;
+use crate::block::entities::shulker_box::ShulkerBoxBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
@@ -5184,6 +5186,10 @@ impl World {
         if let Some(entity) = change.outgoing_entity {
             if !flags.contains(BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK) {
                 entity.pre_remove_side_effects(self, replaced_block_state_id);
+                // A shulker box takes its loot table along.
+                if entity.resource_location() != ShulkerBoxBlockEntity::ID {
+                    unpack_loot_table(self, &entity, None);
+                }
                 entity.clone().on_block_replaced(self, position);
             }
             entity.set_removed(self);
@@ -5214,6 +5220,10 @@ impl World {
         {
             if !flags.contains(BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK) {
                 entity.pre_remove_side_effects(self, replaced_block_state_id);
+                // A shulker box takes its loot table along.
+                if entity.resource_location() != ShulkerBoxBlockEntity::ID {
+                    unpack_loot_table(self, &entity, None);
+                }
                 entity.on_block_replaced(self, position);
             }
             self.remove_block_entity(position);

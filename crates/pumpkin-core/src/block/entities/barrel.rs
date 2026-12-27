@@ -31,9 +31,12 @@ pub struct BarrelBlockEntity {
     // Viewer
     viewers: ViewerCountTracker,
     pub metadata: super::ContainerMetadata,
+    pub loot: super::PendingLoot,
 }
 
 impl BlockEntity for BarrelBlockEntity {
+    super::container_loot!();
+
     fn resource_location(&self) -> &'static str {
         Self::ID
     }
@@ -53,26 +56,32 @@ impl BlockEntity for BarrelBlockEntity {
             comparator_dirty: AtomicBool::new(false),
             viewers: ViewerCountTracker::new(),
             metadata: super::ContainerMetadata::from_nbt(nbt),
+            loot: super::PendingLoot::from_nbt(nbt),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
-            nbt,
-            barrel
-                .items
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        if barrel.loot.table().is_none() {
+            pumpkin_inventory::sync_read_items_from_nbt(
+                nbt,
+                barrel
+                    .items
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
 
         barrel
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        self.write_inventory_nbt(nbt, true);
+        if !self.loot.write_nbt(nbt) {
+            self.write_inventory_nbt(nbt, true);
+        }
         self.metadata.write_nbt(nbt);
     }
 
     fn apply_item_components(&self, stack: &ItemStack) {
         self.metadata.apply_item_components(stack);
+        self.loot.apply_item_components(stack);
         let mut items = self
             .items
             .write()
@@ -179,6 +188,7 @@ impl BarrelBlockEntity {
             comparator_dirty: AtomicBool::new(false),
             viewers: ViewerCountTracker::new(),
             metadata: super::ContainerMetadata::default(),
+            loot: super::PendingLoot::default(),
         }
     }
 
@@ -306,5 +316,55 @@ impl Clearable for BarrelBlockEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         items.fill_with(|| ItemStack::EMPTY.clone());
         self.mark_dirty();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        BlockEntity, crafter::CrafterBlockEntity, dispenser::DispenserBlockEntity,
+        dropper::DropperBlockEntity, hopper::HopperBlockEntity, shulker_box::ShulkerBoxBlockEntity,
+    };
+    use super::BarrelBlockEntity;
+    use pumpkin_data::{item::Item, item_stack::ItemStack};
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::position::BlockPos;
+    use std::sync::Arc;
+
+    #[test]
+    fn every_container_is_filled_from_its_loot_table_once() {
+        let mut nbt = NbtCompound::new();
+        nbt.put_string("LootTable", "minecraft:chests/simple_dungeon".to_owned());
+        nbt.put_long("LootTableSeed", 7);
+        let place = BlockPos::new(0, 64, 0);
+        let containers: [Arc<dyn BlockEntity>; 6] = [
+            Arc::new(BarrelBlockEntity::from_nbt(&nbt, place)),
+            Arc::new(CrafterBlockEntity::from_nbt(&nbt, place)),
+            Arc::new(DispenserBlockEntity::from_nbt(&nbt, place)),
+            Arc::new(DropperBlockEntity::from_nbt(&nbt, place)),
+            Arc::new(HopperBlockEntity::from_nbt(&nbt, place)),
+            Arc::new(ShulkerBoxBlockEntity::from_nbt(&nbt, place)),
+        ];
+        for container in containers {
+            let mut saved = NbtCompound::new();
+            container.write_nbt(&mut saved);
+            assert_eq!(saved.get_long("LootTableSeed"), Some(7));
+            for _ in 0..2 {
+                container.unpack_loot_table_with(&mut |key, seed| {
+                    assert_eq!((key.as_str(), seed), ("minecraft:chests/simple_dungeon", 7));
+                    vec![ItemStack::new(1, &Item::DIAMOND)]
+                });
+            }
+            assert!(!container.has_loot_table());
+            let mut saved = NbtCompound::new();
+            container.write_nbt(&mut saved);
+            assert!(saved.get_string("LootTable").is_none());
+            let filled = container.get_inventory().is_some_and(|inventory| {
+                let slots = 0..inventory.size();
+                let filled = slots.filter(|slot| !inventory.get_stack(*slot).is_empty());
+                filled.count() == 1
+            });
+            assert!(filled);
+        }
     }
 }
