@@ -117,6 +117,15 @@ impl BlockState {
         self.state_flags & IS_AIR != 0
     }
 
+    /// Whether signals go through it, as they do through full blocks. The data map
+    /// `pumpkin:conducts_signals` of blocks can say yes or no.
+    #[must_use]
+    pub fn conducts_signals(&self) -> bool {
+        let own = crate::data_maps::state_value("pumpkin:conducts_signals", self.id);
+        let own = own.and_then(|own| own.as_bool());
+        own.unwrap_or_else(|| self.is_solid_block())
+    }
+
     #[must_use]
     pub const fn burnable(&self) -> bool {
         self.state_flags & BURNABLE != 0
