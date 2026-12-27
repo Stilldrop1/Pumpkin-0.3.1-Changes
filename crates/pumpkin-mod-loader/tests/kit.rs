@@ -56,7 +56,9 @@ fn load(folder: &Path) -> LoadedFolder {
         abi_versions: BTreeSet::from([Version::new(0, 2, 0)]),
         ..HostProfile::default()
     };
-    let events = ["pumpkin:server_started", "pumpkin:block_break"];
+    let events = ["server_started", "block_break", "anvil_working"];
+    let events = events.map(|name| format!("pumpkin:{name}"));
+    let events = events.each_ref().map(String::as_str);
     load_folder(folder, &profile, &events, |_| {}).unwrap()
 }
 
@@ -77,6 +79,10 @@ fn everything_a_mod_declares_arrives() {
     assert_eq!(setting("kit:color"), Some(&b"red"[..]));
 }
 
+fn text(text: &str) -> Vec<u8> {
+    [&(text.len() as u32).to_be_bytes(), text.as_bytes()].concat()
+}
+
 /// A server that can not do anything.
 struct Nothing;
 
@@ -91,7 +97,6 @@ fn a_mod_changes_and_answers_an_event() {
     let folder = tempfile::tempdir().unwrap();
     let host = load(folder.path()).host;
     let server: Arc<dyn HostOperations> = Arc::new(Nothing);
-    let text = |text: &str| [&(text.len() as u32).to_be_bytes(), text.as_bytes()].concat();
     // The world, no player, the block, its place, the experience and two flags.
     let broken = |block, experience: u32| {
         let place = [0; 13];
@@ -114,4 +119,29 @@ fn a_mod_changes_and_answers_an_event() {
     };
     assert_eq!(ask("stone"), Answer::Usual);
     assert_eq!(ask("bedrock"), Answer::No);
+}
+
+#[test]
+fn what_a_mod_can_not_change_comes_back_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let server: Arc<dyn HostOperations> = Arc::new(Nothing);
+    // The server writes the parts of an item in any order.
+    let stack = text("\n\x03\0\x05count\0\0\0\x05\x08\0\x02id\0\x0fminecraft:stick\0");
+    let empty = [0; 4];
+    // The world, the player, both items and no name.
+    let start = [
+        &text("minecraft:overworld"),
+        &[9; 16][..],
+        &stack,
+        &empty,
+        &[0],
+    ]
+    .concat();
+    let data = [&start[..], &empty, &[0; 8]].concat();
+    let asked = host.ask("pumpkin:anvil_working", data, |_| true, &server);
+    assert!(asked.failed.is_empty());
+    let value = asked.data.strip_prefix(start.as_slice()).unwrap();
+    assert!(value.ends_with(&[0, 0, 0, 7, 0, 0, 0, 0]));
+    assert!(value.windows(15).any(|part| part == b"minecraft:stick"));
 }

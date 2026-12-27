@@ -4,7 +4,8 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Setting, Shape};
-use pumpkin_mod_sdk::event::{self, BlockBreak};
+use pumpkin_mod_sdk::event::{self, AnvilWorking, BlockBreak, ServerStarted};
+use pumpkin_mod_sdk::types::Stack;
 use pumpkin_mod_sdk::{Answer, Data, Event, Input, Mod, Result, Status, export_mod};
 
 struct Kit;
@@ -23,14 +24,15 @@ impl Mod for Kit {
             amplifier: 1,
         };
         declare::potion("kit:brew", 0xFF_80_00, &[speed])?;
-        declare::listener("kit:started", "pumpkin:server_started")?;
+        declare::listener("kit:started", ServerStarted::NAME)?;
         Listener {
             priority: 5,
             before: &["kit:started"],
-            ..Listener::new("kit:early", "pumpkin:server_started")
+            ..Listener::new("kit:early", ServerStarted::NAME)
         }
         .declare()?;
         declare::listener("kit:broken", BlockBreak::NAME)?;
+        declare::listener("kit:anvil", AnvilWorking::NAME)?;
         declare::function("kit:double")?;
         declare::setting("kit:loud", Setting::Flag { usual: true })?;
         let number = Setting::Number {
@@ -55,7 +57,14 @@ impl Mod for Kit {
         declare::channel("kit:talk", false)
     }
 
-    fn on_question(_: &str, data: Input<'_>) -> Result<Vec<u8>> {
+    fn on_question(name: &str, data: Input<'_>) -> Result<Vec<u8>> {
+        if name == "kit:anvil" {
+            return event::answer(data, |event: &mut AnvilWorking, _| {
+                event.result = Stack::new(&event.first.item, 2);
+                event.levels = 7;
+                Ok(())
+            });
+        }
         event::answer(data, |event: &mut BlockBreak, answer| {
             event.exp *= 2;
             if event.block == "bedrock" {
