@@ -452,3 +452,34 @@ async fn wind_burst_explosion_uses_large_gust_particle_and_immune_block_resistan
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ores_give_experience_if_a_player_blows_them_up() -> Result<(), Box<dyn std::error::Error>>
+{
+    let folder = tempfile::tempdir()?;
+    let server = crate::entity::ai::test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let ore = BlockPos::new(8, 64, 8);
+    let chunk = ore.chunk_position();
+    let empty = ChunkData::empty_sync(chunk.x, chunk.y);
+    world.level.loaded_chunks.insert(chunk, empty);
+    let (player, _peer) =
+        crate::entity::ai::test_support::java_sound_recipient(&server, &world, "OreTest")?;
+    let orbs = || {
+        let near = pumpkin_util::math::boundingbox::BoundingBox::from_block(&ore);
+        let kind = |kind: &EntityType| kind == &EntityType::EXPERIENCE_ORB;
+        world.get_entities_of_type_at_box(&near, kind).len()
+    };
+    for by_player in [false, true] {
+        let state = Block::DIAMOND_ORE.default_state.id;
+        world.set_block_state(&ore, state, BlockFlags::NOTIFY_ALL);
+        let cause = by_player.then(|| player.clone() as Arc<dyn EntityBase>);
+        Explosion::new(4.0, ore.to_centered_f64(), BlockInteraction::Destroy)
+            .with_indirect_source(cause)
+            .explode(&world);
+        assert_eq!(world.get_block_state_id(&ore), Block::AIR.default_state.id);
+        assert_eq!(orbs() > 0, by_player);
+    }
+    server.shutdown().await;
+    Ok(())
+}
