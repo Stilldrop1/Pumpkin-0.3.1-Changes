@@ -192,6 +192,8 @@ struct StateForm {
 #[serde(deny_unknown_fields)]
 struct ItemForm {
     like: String,
+    /// A click throws it.
+    throw: Option<ThrowForm>,
     /// Written as in the give command, such as `{max_stack_size:16}`.
     #[serde(default)]
     components: String,
@@ -218,6 +220,31 @@ struct ItemForm {
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+}
+
+/// Everything that is not said is as for a snowball.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ThrowForm {
+    speed: f32,
+    gravity: f64,
+    drag: f64,
+    damage: f32,
+    explosion: Option<f32>,
+    sound: String,
+}
+
+impl Default for ThrowForm {
+    fn default() -> Self {
+        Self {
+            speed: 1.5,
+            gravity: 0.03,
+            drag: 0.99,
+            damage: 0.0,
+            explosion: None,
+            sound: "entity.snowball.throw".to_owned(),
+        }
+    }
 }
 
 const fn yes() -> bool {
@@ -345,6 +372,29 @@ pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Resu
     })
 }
 
+fn throw(form: &ThrowForm) -> Result<mod_items::Throw, String> {
+    let good = (0.0..=10.0).contains(&form.speed)
+        && (-1.0..=1.0).contains(&form.gravity)
+        && (0.0..=1.0).contains(&form.drag)
+        && (0.0..=10_000.0).contains(&form.damage)
+        && form
+            .explosion
+            .is_none_or(|size| (0.0..=16.0).contains(&size));
+    if !good {
+        return Err("it can not fly like that".to_owned());
+    }
+    let sound = form.sound.strip_prefix("minecraft:").unwrap_or(&form.sound);
+    let sound = Sound::from_name(sound).ok_or_else(|| format!("there is no sound {sound}"))?;
+    Ok(mod_items::Throw {
+        speed: form.speed,
+        gravity: form.gravity,
+        drag: form.drag,
+        damage: form.damage,
+        explosion: form.explosion,
+        sound,
+    })
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
     let like = Item::from_registry_key(&form.like);
@@ -383,6 +433,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     });
     let rules = mod_items::Rules {
         hooks,
+        throw: form.throw.as_ref().map(throw).transpose()?,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
         no_combining: !form.combine,
@@ -867,5 +918,16 @@ mod tests {
         let saved = fs::read_to_string(world.path().join("mod_blocks.json")).unwrap();
         assert!(saved.contains("straight"));
         assert!(saved.contains("kit:lamp") && saved.contains("kit:old"));
+    }
+
+    #[test]
+    fn thrown_items_have_numbers_that_make_sense() -> Result<(), String> {
+        let throw = |json: &str| item("kit:rock", json.as_bytes()).map(|item| item.rules.throw);
+        let rock = throw(r#"{"like": "stick", "throw": {"damage": 4}}"#)?.ok_or("no throw")?;
+        assert_eq!((rock.damage, rock.speed), (4.0, 1.5));
+        assert_eq!(rock.sound, Sound::EntitySnowballThrow);
+        assert!(throw(r#"{"like": "stick", "throw": {"drag": 3}}"#).is_err());
+        assert_eq!(throw(r#"{"like": "stick"}"#)?, None);
+        Ok(())
     }
 }

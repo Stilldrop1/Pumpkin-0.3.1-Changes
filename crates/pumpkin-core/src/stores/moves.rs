@@ -843,7 +843,16 @@ pub mod tests {
             };
             let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
             let bag = store("pocket", Holds::Items(2));
-            let bag = item("test:bag", 0, vec![bag, store("power", power)]);
+            let hooks = ItemHook::Landed.bit();
+            let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
+            bag.rules.throw = Some(mod_items::Throw {
+                speed: 1.5,
+                gravity: 0.03,
+                drag: 0.99,
+                damage: 4.0,
+                explosion: None,
+                sound: pumpkin_data::sound::Sound::EntitySnowballThrow,
+            });
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
             mod_items::publish(vec![ice, bag, bucket]).unwrap();
