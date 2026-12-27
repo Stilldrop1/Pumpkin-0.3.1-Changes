@@ -27,6 +27,7 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::sound::Sound;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionManager;
@@ -124,6 +125,8 @@ pub struct Server {
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
 
+    /// The sounds that mods are asked about before they are played.
+    pub(crate) asked_sounds: std::sync::OnceLock<Vec<Sound>>,
     /// The mods, if this server has any.
     pub mods: Option<Arc<dyn crate::mods::Mods>>,
 
@@ -453,6 +456,7 @@ impl Server {
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
             recipe_manager: Arc::new(recipe::RecipeManager::with_mods(mods.clone())),
+            asked_sounds: std::sync::OnceLock::new(),
             mods,
             permission_manager,
             container_id: 0.into(),

@@ -201,6 +201,24 @@ events! {
         experience: i32,
     }
 
+    /// Which sounds mods want to be asked about in [`SoundPlaying`]. This is asked once. Add names
+    /// such as `entity.cow.ambient`.
+    AskedSounds = "asked_sounds" {
+        names: Vec<String>,
+    }
+
+    /// A sound in [`AskedSounds`] is about to be played. With no, it is not. This can come in the
+    /// middle of other work, so only answer it.
+    SoundPlaying = "sound_playing" {
+        world: Fixed<String>,
+        x: Fixed<f64>,
+        y: Fixed<f64>,
+        z: Fixed<f64>,
+        name: String,
+        volume: f32,
+        pitch: f32,
+    }
+
     /// A recipe has an ingredient with a `test`. No stack passes until a mod says so.
     TestingIngredient = "testing_ingredient" {
         test: Fixed<String>,

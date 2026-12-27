@@ -1,5 +1,9 @@
 //! Sound packets sent from `World` to nearby players.
 
+use crate::mods::{
+    Answer,
+    questions::{ASKED_SOUNDS, SOUND_PLAYING, ask, ask_mods, has_listeners},
+};
 use crate::world::World;
 use crate::world::chunker::is_within_chebyshev_distance;
 use crate::{
@@ -169,6 +173,44 @@ impl World {
         self.play_sound_raw_expect(player, sound as u16, category, position, 1.0, 1.0);
     }
 
+    /// What is played instead, or nothing if a mod does not want the sound.
+    fn ask_about_sound(
+        &self,
+        sound_id: u16,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) -> Option<(u16, f32, f32)> {
+        let usual = Some((sound_id, volume, pitch));
+        if !has_listeners(self, SOUND_PLAYING) {
+            return usual;
+        }
+        let Some(server) = self.server.upgrade() else {
+            return usual;
+        };
+        let names = server.asked_sounds.get_or_init(|| {
+            let (_, names) = ask_mods(
+                server.mods.as_deref(),
+                ASKED_SOUNDS,
+                |data| data,
+                Vec::new(),
+            );
+            let names: Vec<String> = names;
+            let known =
+                |name: &String| Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+            names.iter().filter_map(known).collect()
+        });
+        let Some(sound) = names.iter().find(|sound| **sound as u16 == sound_id) else {
+            return usual;
+        };
+        let value = (sound.to_name().to_owned(), (volume, pitch));
+        let (answer, (name, (volume, pitch))) =
+            ask(self, SOUND_PLAYING, |data| data.with(position), value);
+        let name = name.strip_prefix("minecraft:").unwrap_or(&name);
+        let sound = Sound::from_name(name).unwrap_or(*sound);
+        (answer != Answer::No).then_some((sound as u16, volume, pitch))
+    }
+
     pub fn play_sound_raw(
         &self,
         sound_id: u16,
@@ -190,6 +232,10 @@ impl World {
         pitch: f32,
         seed: i64,
     ) {
+        let asked = self.ask_about_sound(sound_id, position, volume, pitch);
+        let Some((sound_id, volume, pitch)) = asked else {
+            return;
+        };
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
         // Calculate the number of chunks the sound can be heard from based on its volume.
@@ -215,6 +261,10 @@ impl World {
         volume: f32,
         pitch: f32,
     ) {
+        let asked = self.ask_about_sound(sound_id, position, volume, pitch);
+        let Some((sound_id, volume, pitch)) = asked else {
+            return;
+        };
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
@@ -272,5 +322,41 @@ impl World {
             f64::from(position.0.z) + 0.5,
         );
         self.play_sound_expect(player, sound, category, &new_vec);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::questions::tests::{Answers, bytes};
+    use pumpkin_data::dimension::Dimension;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_change_the_sounds_they_name() -> Result<(), Box<dyn std::error::Error>> {
+        let names = vec!["minecraft:entity.cow.ambient".to_owned()];
+        let other = ("entity.pig.ambient".to_owned(), (0.5f32, 2.0f32));
+        for answer in [Answer::Usual, Answer::No] {
+            let mods = Arc::new(Answers {
+                answers: vec![
+                    (ASKED_SOUNDS, Answer::Usual, bytes(&names)),
+                    (SOUND_PLAYING, answer, bytes(&other)),
+                ],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            let ask =
+                |sound: Sound| world.ask_about_sound(sound as u16, &Vector3::default(), 1.0, 1.0);
+            let changed = (Sound::EntityPigAmbient as u16, 0.5, 2.0);
+            let expected = (answer == Answer::Usual).then_some(changed);
+            assert_eq!(ask(Sound::EntityCowAmbient), expected);
+            let usual = (Sound::EntityCatHiss as u16, 1.0, 1.0);
+            assert_eq!(ask(Sound::EntityCatHiss), Some(usual));
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }
