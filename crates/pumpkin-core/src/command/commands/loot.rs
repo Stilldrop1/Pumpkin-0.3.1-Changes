@@ -50,14 +50,10 @@ impl SuggestionProvider for LootTableSuggestionProvider {
     fn suggest(
         &self,
         context: &CommandContext,
-        mut builder: SuggestionsBuilder,
+        builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let server = context.server();
-        let custom_names = server.datapack_manager.get_loot_table_names();
-        for name in custom_names {
-            builder = builder.suggest(name);
-        }
-        builder.build()
+        let names = context.server().datapack_manager.get_loot_table_names();
+        builder.filter_and_suggest_lowercase(names).build()
     }
 }
 

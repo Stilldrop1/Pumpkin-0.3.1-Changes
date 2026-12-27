@@ -671,13 +671,18 @@ impl DatapackManager {
     }
 
     #[must_use]
+    /// The names of all loot tables, also the built-in ones.
     pub fn get_loot_table_names(&self) -> Vec<String> {
         let guard = self
             .loot_tables
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut names: Vec<_> = guard.keys().cloned().collect();
+        drop(guard);
+        let built_in = pumpkin_data::loot_table::get_loot_table_names();
+        names.extend(built_in.map(|name| format!("minecraft:{name}")));
         names.sort_unstable();
+        names.dedup();
         names
     }
 
