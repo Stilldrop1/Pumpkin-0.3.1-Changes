@@ -10,9 +10,10 @@ use crate::command::suggestion::suggestions::SuggestionsBuilder;
 use crate::entity::EntityBase;
 use pumpkin_data::recipes::{CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING};
 use pumpkin_data::translation;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_protocol::codec::var_int::VarInt;
-use pumpkin_protocol::java::client::play::{CRecipeBookAdd, CRecipeBookRemove};
+use pumpkin_protocol::java::client::play::{CRecipeBookAdd, CRecipeBookRemove, RecipeBookContents};
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -95,7 +96,8 @@ impl CommandExecutor for RecipeGiveExecutor {
         }
 
         let recipe_count = matching_recipes.len();
-        let packet = CRecipeBookAdd::new(false, &matching_recipes);
+        let hidden = server.recipe_manager.hidden_recipes();
+        let packet = RecipeBookContents(CRecipeBookAdd::new(false, &matching_recipes), &hidden);
         for player in &targets {
             player.try_send_client_packet(&packet);
         }

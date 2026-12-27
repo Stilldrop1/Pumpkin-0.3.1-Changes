@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, AtomicU16, Ordering};
 
-use crate::crafting::recipe_provider::RecipeProvider;
+use crate::crafting::recipe_provider::{RecipeProvider, VanillaRecipes};
 use crate::inventory::Inventory;
 use crate::inventory::SimpleInventory;
 use crate::player::player_inventory::PlayerInventory;
@@ -16,7 +16,7 @@ use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::DataComponentImpl;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::RECIPES_STONECUTTING;
+use pumpkin_data::recipes::{RECIPES_STONECUTTING, RECIPES_STONECUTTING_IDS};
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::statistic::StatisticCategory;
@@ -57,7 +57,8 @@ pub fn get_stonecutter_recipes(
     }
     let item = input.item;
     let mut results = Vec::new();
-    for r in RECIPES_STONECUTTING {
+    let vanilla = VanillaRecipes::of(provider);
+    for r in vanilla.of_list(RECIPES_STONECUTTING, RECIPES_STONECUTTING_IDS) {
         if r.ingredient.match_item(item) {
             results.push(StonecutterRecipeChoice {
                 result_id: r.result.id.to_string(),

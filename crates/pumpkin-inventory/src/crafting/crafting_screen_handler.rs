@@ -20,7 +20,7 @@ use std::any::Any;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::recipe_provider::{GenericRecipe, RecipeProvider};
+use super::recipe_provider::{GenericRecipe, RecipeProvider, VanillaRecipes};
 use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory};
 use crate::crafting::crafting_inventory::CraftingInventory;
 use crate::player::player_inventory::PlayerInventory;
@@ -40,7 +40,8 @@ use pumpkin_data::dye_color::DyeColor;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::recipes::{
-    CraftingRecipeTypes, RECIPES_CRAFTING, RecipeResultStruct, SpecialCraftingRecipe,
+    CraftingRecipeTypes, RECIPES_CRAFTING, RECIPES_CRAFTING_IDS, RecipeResultStruct,
+    SpecialCraftingRecipe,
 };
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::statistic::StatisticCategory;
@@ -1033,7 +1034,8 @@ pub fn match_crafting_recipe(
     let input_width = bottom_x + 1 - top_x;
     let input_height = bottom_y + 1 - top_y;
 
-    for recipe in RECIPES_CRAFTING {
+    let vanilla = VanillaRecipes::of(provider);
+    for recipe in vanilla.of_list(RECIPES_CRAFTING, RECIPES_CRAFTING_IDS) {
         if let Some(result) = recipe_matches(
             GenericRecipe::Vanilla(recipe),
             input_height,

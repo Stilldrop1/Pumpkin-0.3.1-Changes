@@ -10,8 +10,9 @@ use pumpkin_data::data_component_impl::{BrewingFuelImpl, PotionContentsImpl};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_potions;
-use pumpkin_data::potion_brewing::BREWING_RECIPES;
+use pumpkin_data::potion_brewing::{BREWING_RECIPE_IDS, BREWING_RECIPES, BrewingRecipe};
 use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_inventory::crafting::recipe_provider::{RecipeProvider, VanillaRecipes};
 use pumpkin_inventory::{Inventory, sync_read_items_from_nbt, sync_write_items_to_nbt};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
@@ -104,6 +105,20 @@ impl BrewingStandBlockEntity {
         (Self::DEFAULT_BREW_TICKS / clamped_speed).ceil() as i32
     }
 
+    /// The vanilla recipes that packs and plugins did not remove or replace.
+    fn vanilla_recipes(&self) -> impl Iterator<Item = &'static BrewingRecipe> {
+        static ALL: &[BrewingRecipe] = &BREWING_RECIPES;
+        let world = self.world.get().and_then(std::sync::Weak::upgrade);
+        let server = world.and_then(|world| world.server.upgrade());
+        let provider = server
+            .as_ref()
+            .map(|server| server.recipe_manager.as_ref() as &dyn RecipeProvider);
+        let vanilla = VanillaRecipes::of(provider);
+        let used = ALL.iter().zip(BREWING_RECIPE_IDS);
+        used.filter(move |(_, id)| vanilla.has(id))
+            .map(|(recipe, _)| recipe)
+    }
+
     fn is_dynamic_reagent(&self, stack: &ItemStack) -> bool {
         let Some(world) = self.world.get().and_then(std::sync::Weak::upgrade) else {
             return false;
@@ -171,7 +186,7 @@ impl BrewingStandBlockEntity {
                 .and_then(|pc| pc.potion_id);
 
             // 1. Check data-driven BREWING_RECIPES from datapack
-            for recipe in &BREWING_RECIPES {
+            for recipe in self.vanilla_recipes() {
                 if slot_item_id == recipe.from_item().id
                     && ingredient_id == recipe.ingredient().id
                     && potion_id == Some(recipe.from_potion().id as i32)
@@ -234,7 +249,7 @@ impl BrewingStandBlockEntity {
 
                 // 1. Try data-driven BREWING_RECIPES
                 let mut item_brewed = false;
-                for recipe in &BREWING_RECIPES {
+                for recipe in self.vanilla_recipes() {
                     if slot_item_id == recipe.from_item().id
                         && recipe.ingredient().id == ingredient_id
                         && potion_id == Some(recipe.from_potion().id as i32)
@@ -503,15 +518,14 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
                 self.get_stack(slot).is_empty()
                     && (pumpkin_inventory::brewing::brewing_screen_handler::is_potion_item(
                         stack.get_item(),
-                    ) || BREWING_RECIPES
-                        .iter()
+                    ) || self
+                        .vanilla_recipes()
                         .any(|r| r.from_item().id == stack.get_item().id)
                         || self.is_dynamic_potion_input(stack))
             }
             // Slot 3: brewing reagent.
             3 => {
-                BREWING_RECIPES
-                    .iter()
+                self.vanilla_recipes()
                     .any(|r| r.ingredient().id == stack.get_item().id)
                     || self.is_dynamic_reagent(stack)
             }

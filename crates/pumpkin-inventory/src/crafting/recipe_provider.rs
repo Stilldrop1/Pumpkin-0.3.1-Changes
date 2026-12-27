@@ -3,10 +3,42 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::recipes::{CookingRecipeKind, RECIPES_COOKING};
 use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedCookingRecipeType, OwnedRecipeResult};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 pub trait RecipeProvider: Send + Sync {
     fn get_dynamic_recipes(&self) -> Arc<[DynamicRecipe]>;
+
+    /// The ids of vanilla recipes that were removed or replaced.
+    fn hidden_recipes(&self) -> Arc<HashSet<String>> {
+        Arc::default()
+    }
+}
+
+/// Which vanilla recipes are in use.
+pub struct VanillaRecipes(Option<Arc<HashSet<String>>>);
+
+impl VanillaRecipes {
+    #[must_use]
+    pub fn of(provider: Option<&dyn RecipeProvider>) -> Self {
+        let hidden = provider.map(RecipeProvider::hidden_recipes);
+        Self(hidden.filter(|hidden| !hidden.is_empty()))
+    }
+
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.0.as_ref().is_none_or(|hidden| !hidden.contains(id))
+    }
+
+    /// Those of a list with their ids in a second one.
+    pub fn of_list<T>(
+        &self,
+        recipes: &'static [T],
+        ids: &'static [&'static str],
+    ) -> impl Iterator<Item = &'static T> {
+        let all = recipes.iter().zip(ids);
+        all.filter(|(_, id)| self.has(id)).map(|(recipe, _)| recipe)
+    }
 }
 
 /// A recipe for furnaces and campfires, from vanilla, a pack or a plugin.
@@ -51,7 +83,10 @@ pub fn find_cooking_recipe(
         })
     });
     added.or_else(|| {
-        let mut all = RECIPES_COOKING.iter();
+        let vanilla = VanillaRecipes::of(provider);
+        let mut all = RECIPES_COOKING
+            .iter()
+            .filter(|recipe| vanilla.has(recipe.recipe().recipe_id));
         let recipe = all.find(|recipe| {
             CookingRecipeKind::from(*recipe) == kind && recipe.recipe().ingredient.match_item(item)
         })?;
