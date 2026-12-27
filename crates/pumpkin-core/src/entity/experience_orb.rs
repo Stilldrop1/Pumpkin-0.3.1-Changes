@@ -325,7 +325,7 @@ impl EntityBase for ExperienceOrbEntity {
         if on_ground {
             let pos = entity.get_on_pos_with_offset(0.999_999);
             let block = entity.world.load().get_block(&pos);
-            friction *= block.slipperiness;
+            friction *= block.get_slipperiness();
         }
         let mut velocity = entity.velocity.load() * f64::from(friction);
         if on_ground && velo.y < -self.get_gravity() {

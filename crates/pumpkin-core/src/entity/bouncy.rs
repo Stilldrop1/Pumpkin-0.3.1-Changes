@@ -27,9 +27,9 @@ pub fn entity_bounciness(entity: &dyn EntityBase) -> f64 {
 /// Vanilla `getBlockBounciness`.
 fn block_bounciness(entity: &dyn EntityBase, block: &Block) -> f64 {
     let bounciness = if entity.get_living_entity().is_some() {
-        block.bounce_restitution
+        block.get_bounce()
     } else {
-        block.bounce_restitution * NON_LIVING_BLOCK_BOUNCE_SCALE
+        block.get_bounce() * NON_LIVING_BLOCK_BOUNCE_SCALE
     };
     f64::from(bounciness)
 }
@@ -132,5 +132,33 @@ pub fn restitute_movement_after_collisions(
     // without vertical speed into a ceiling divides by zero above.
     if after.y.is_finite() {
         base.velocity.store(after);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_change_how_blocks_move_things() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "lodestone": { "slipperiness": 0.9, "bounce": 0.5, "speed": 2 } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/movement.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let of = |block: &Block| {
+            let slides = block.get_slipperiness();
+            (slides, block.get_bounce(), block.get_speed_factor())
+        };
+        assert_eq!(of(&Block::LODESTONE), (0.9, 0.5, 2.0));
+        assert_eq!(of(&Block::DIRT), (0.6, 0.0, 1.0));
+        server.shutdown().await;
+        Ok(())
     }
 }
