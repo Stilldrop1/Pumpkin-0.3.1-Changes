@@ -5,6 +5,7 @@
 //! was, and nothing gets lost or doubled if a hopper or a player is faster.
 use super::worn::Worn;
 use super::{Amount, Contents};
+use crate::block::blocks::cauldron;
 use crate::block::entities::{
     BlockEntity, hopper::HopperBlockEntity, mod_stores::StoresBlockEntity,
 };
@@ -13,10 +14,11 @@ use crate::world::World;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_stores::{Access, Holds, Stores, bucket};
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{BlockDirection, mod_items};
+use pumpkin_data::{BlockDirection, BlockStateId, mod_items};
 use pumpkin_inventory::Inventory;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
+use pumpkin_world::world::BlockFlags;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use uuid::Uuid;
@@ -62,6 +64,8 @@ enum Kind {
     /// A block of a mod.
     Block(Arc<dyn BlockEntity>),
     Plain(Arc<dyn Inventory>),
+    /// Its place and state.
+    Cauldron(BlockPos, BlockStateId),
     /// The item in a slot of another space. Its changes are changes of that slot.
     Item {
         space: usize,
@@ -97,7 +101,7 @@ impl Space {
                 let entity = entity.as_any().downcast_ref::<StoresBlockEntity>();
                 entity.map(|entity| &entity.contents)
             }
-            Kind::Plain(_) | Kind::Item { .. } | Kind::Nothing => None,
+            _ => None,
         }
     }
 
@@ -105,8 +109,19 @@ impl Space {
         match &self.kind {
             Kind::Block(entity) => entity.clone().get_inventory(),
             Kind::Plain(inventory) => Some(inventory.clone()),
-            Kind::Item { .. } | Kind::Nothing => None,
+            _ => None,
         }
+    }
+
+    fn amounts(&self) -> Option<Vec<Amount>> {
+        if let Kind::Cauldron(_, state) = self.kind {
+            let (content, amount) = cauldron::fluid_in(state)?;
+            return Some(vec![Amount {
+                content: content.to_owned(),
+                amount,
+            }]);
+        }
+        self.contents().map(|contents| contents.amounts().clone())
     }
 
     fn mark(&self) {
@@ -167,8 +182,11 @@ impl Holders {
     ) {
         let entity = world.get_block_entity(&position);
         let own = entity.filter(|entity| entity.as_any().is::<StoresBlockEntity>());
+        let state = world.get_block_state_id(&position);
+        let is_cauldron = cauldron::fluid_in(state).is_some();
+        let cauldron = || is_cauldron.then_some(Kind::Cauldron(position, state));
         let plain = || HopperBlockEntity::get_block_container(world, &position).map(Kind::Plain);
-        let kind = own.map(Kind::Block).or_else(plain);
+        let kind = own.map(Kind::Block).or_else(cauldron).or_else(plain);
         let space = Space {
             key: Key::Block(world.dimension.minecraft_name, position),
             kind: kind.unwrap_or(Kind::Nothing),
@@ -246,6 +264,9 @@ impl Holders {
             let stack = self.stack(space, slot);
             return mod_items::stores(stack.item).filter(|_| stack.item_count == 1);
         }
+        if let Kind::Cauldron(..) = self.spaces[space].kind {
+            return Some(bucket());
+        }
         let contents = self.spaces[space].contents();
         contents.map(|contents| contents.stores)
     }
@@ -297,6 +318,9 @@ impl Holders {
         let list = stores.list().iter().enumerate();
         let shown = list.filter(|(_, store)| {
             side.is_none_or(|side| {
+                if std::ptr::eq(stores, bucket()) {
+                    return true;
+                }
                 let access = store.sides[side.to_index() as usize];
                 access.puts || access.takes
             })
@@ -323,6 +347,9 @@ impl Holders {
         let _moving = MOVING.lock().unwrap_or_else(PoisonError::into_inner);
         for _ in 0..TRIES {
             for space in &mut self.spaces {
+                if let Kind::Cauldron(position, state) = &mut space.kind {
+                    *state = space.world.get_block_state_id(position);
+                }
                 space.slots.clear();
                 space.amounts = None;
             }
@@ -437,7 +464,10 @@ impl Holders {
                 continue;
             };
             let named = spot.store.as_ref().is_none_or(|name| *name == store.name);
-            let access = side.map(|side| store.sides[side.to_index() as usize]);
+            // Cauldrons are open to all sides.
+            let access = side
+                .filter(|_| !is_bucket)
+                .map(|side| store.sides[side.to_index() as usize]);
             if own != unit || !named || !access.is_none_or(|access| way.fits(access)) {
                 continue;
             }
@@ -562,7 +592,7 @@ impl Holders {
         }
         let space = &self.spaces[space];
         let planned = space.amounts.as_ref().map(|amounts| amounts[place].clone());
-        let now = || Some(space.contents()?.amounts()[place].clone());
+        let now = || Some(space.amounts()?.swap_remove(place));
         planned.or_else(now).unwrap_or_default()
     }
 
@@ -572,7 +602,7 @@ impl Holders {
         }
         let space = &mut self.spaces[space];
         if space.amounts.is_none() {
-            space.amounts = space.contents().map(|contents| contents.amounts().clone());
+            space.amounts = space.amounts();
         }
         if let Some(amounts) = &mut space.amounts {
             amounts[place] = amount;
@@ -581,6 +611,28 @@ impl Holders {
 
     /// Makes the plan real. Nothing changes if something that has to go away is gone already.
     fn commit(&self) -> bool {
+        let mut filled = Vec::new();
+        for space in &self.spaces {
+            let Kind::Cauldron(position, state) = space.kind else {
+                continue;
+            };
+            let Some(new) = space.amounts.as_ref().and_then(|amounts| amounts.first()) else {
+                continue;
+            };
+            if !cauldron::set_fluid(&space.world, position, state, &new.content) {
+                empty_again(&filled);
+                return false;
+            }
+            filled.push((space, position, state));
+        }
+        if self.commit_rest() {
+            return true;
+        }
+        empty_again(&filled);
+        false
+    }
+
+    fn commit_rest(&self) -> bool {
         let changes = || {
             let all = self.spaces.iter();
             let all = all.filter_map(|space| Some((space, space.inventory()?)));
@@ -680,6 +732,14 @@ fn kind_of(entity: &Arc<dyn EntityBase>) -> Kind {
     Kind::Nothing
 }
 
+/// Puts cauldrons back to how they were.
+fn empty_again(filled: &[(&Space, BlockPos, BlockStateId)]) {
+    for (space, position, state) in filled {
+        let flags = BlockFlags::NOTIFY_ALL;
+        space.world.set_block_state(position, *state, flags);
+    }
+}
+
 /// What went away when a stack became another one.
 fn taken(old: &ItemStack, new: &ItemStack) -> ItemStack {
     let kept = if old.are_items_and_components_equal(new) {
@@ -712,7 +772,6 @@ pub mod tests {
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_world::chunk::ChunkData;
-    use pumpkin_world::world::BlockFlags;
 
     /// Things to hold and one that melts. The items can only be added once.
     pub fn add_test_items() {
@@ -903,6 +962,36 @@ pub mod tests {
         assert_eq!(holders.run(&empty, true), Some(vec![66, 500, 1000]));
         assert!(barrel.get_stack(0).are_equal(&ItemStack::new(1, bag)));
         assert_eq!(barrel.get_stack(2).item, &Item::BUCKET);
+    }
+
+    #[tokio::test]
+    async fn a_cauldron_is_filled_and_emptied() {
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let state = Block::CAULDRON.default_state.id;
+        world.set_block_state(&place, state, BlockFlags::NOTIFY_ALL);
+        let mut holders = Holders::default();
+        holders.add_block(&world, place, Some(BlockDirection::Up));
+        let water = |amount, fills: bool| {
+            let goods = Goods::Content {
+                unit: FLUID.to_owned(),
+                content: "minecraft:water".to_owned(),
+            };
+            let there = spot(0, None);
+            let (from, to) = if fills { (None, there) } else { (there, None) };
+            [step(from, to, goods, amount, false)]
+        };
+        assert_eq!(holders.run(&water(700, true), true), Some(vec![0]));
+        assert_eq!(holders.run(&water(1500, true), true), Some(vec![1000]));
+        assert_eq!(world.get_block(&place), &Block::WATER_CAULDRON);
+        assert_eq!(holders.run(&water(400, false), true), Some(vec![0]));
+        assert_eq!(holders.run(&water(1000, false), true), Some(vec![1000]));
+        assert_eq!(world.get_block_state_id(&place), state);
     }
 
     /// A hopper takes an item between the plan and the change.
