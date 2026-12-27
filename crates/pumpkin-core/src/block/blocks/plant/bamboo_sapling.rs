@@ -9,7 +9,8 @@ use pumpkin_world::world::{BlockAccessor, BlockFlags};
 use rand::RngExt;
 
 use crate::block::{
-    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, blocks::plant::PlantBlockBase,
+    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
+    blocks::plant::{PlantBlockBase, grow_to},
 };
 
 #[pumpkin_block("minecraft:bamboo_sapling")]
@@ -63,7 +64,8 @@ impl BlockBehaviour for BambooSaplingBlock {
 fn grow_bamboo(world: &std::sync::Arc<crate::world::World>, position: &BlockPos) {
     let mut props = BambooLikeProperties::from_state_id(Block::BAMBOO.default_state.id);
     props.leaves = BambooLeaves::Small;
-    world.set_block_state(
+    grow_to(
+        world,
         &position.up(),
         props.to_state_id(&Block::BAMBOO),
         BlockFlags::NOTIFY_ALL,
