@@ -10,6 +10,7 @@ use tracing::warn;
 
 pub mod anvil;
 pub mod data_files;
+pub mod save_version;
 
 pub const MINIMUM_SUPPORTED_WORLD_DATA_VERSION: i32 = pumpkin_datafix::MINIMUM_FIXABLE_DATA_VERSION;
 pub const MAXIMUM_SUPPORTED_WORLD_DATA_VERSION: i32 = pumpkin_data::game_version::WORLD_VERSION;
@@ -689,6 +690,11 @@ pub enum WorldInfoError {
         mc_version = CURRENT_MC_VERSION
     )]
     UnsupportedDataVersion(i32),
+    #[error(
+        "A newer version of Pumpkin saved this world (it needs save version {0}, this build has {known}); use that version, or the copy it made next to the world folder",
+        known = save_version::SAVE_VERSION
+    )]
+    NeedsNewerBuild(u32),
     #[error("Unsupported world level version: {0}")]
     UnsupportedLevelVersion(i32),
 }

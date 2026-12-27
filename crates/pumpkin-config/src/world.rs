@@ -19,6 +19,10 @@ pub struct LevelConfig {
     #[serde(default = "default_autosave_ticks")]
     #[toml(default = Self::default().autosave_ticks)]
     pub autosave_ticks: u64,
+    /// Copies a world before a newer version of the server opens it for the first time.
+    #[serde(default = "default_copy_before_upgrade")]
+    #[toml(default = Self::default().copy_before_upgrade)]
+    pub copy_before_upgrade: bool,
     /// Margins for ticking entities in parallel islands.
     #[serde(default)]
     #[toml(default = Self::default().entity_islands)]
@@ -83,6 +87,10 @@ impl Default for EntityIslandsConfig {
     }
 }
 
+const fn default_copy_before_upgrade() -> bool {
+    true
+}
+
 const fn default_autosave_ticks() -> u64 {
     6000 // Default to 5 minutes at 20 TPS
 }
@@ -93,6 +101,7 @@ impl Default for LevelConfig {
             chunk: ChunkConfig::default(),
             lighting: LightingEngineConfig::default(),
             autosave_ticks: default_autosave_ticks(),
+            copy_before_upgrade: default_copy_before_upgrade(),
             entity_islands: EntityIslandsConfig::default(),
             chunk_io_threads: 0,
         }

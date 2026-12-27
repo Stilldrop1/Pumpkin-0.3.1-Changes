@@ -414,6 +414,7 @@ impl WorldInfoReader for AnvilLevelInfo {
     /// Returns an error for unreadable or malformed level metadata, unsupported versions,
     /// or a missing world seed. Optional settings readers retain their defaulting behavior.
     fn read_world_info(&self, level_folder: &Path) -> Result<LevelData, WorldInfoError> {
+        super::save_version::check(level_folder)?;
         let path = level_folder.join(LEVEL_DAT_FILE_NAME);
 
         let file = match File::open(path) {
@@ -584,6 +585,7 @@ impl WorldInfoWriter for AnvilLevelInfo {
         info: &LevelData,
         level_folder: &Path,
     ) -> Result<(), WorldInfoError> {
+        super::save_version::write(level_folder)?;
         fs::create_dir_all(level_folder)?;
 
         let start = SystemTime::now();
