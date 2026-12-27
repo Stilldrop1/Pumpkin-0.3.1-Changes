@@ -674,6 +674,8 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             blast: blast(form.blast, form.inherit, like)?,
             path_type: path_type(form.path_type.as_deref())?,
             adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
+            // Without a word from the mod, a block that holds something stays, like in vanilla.
+            moves_with_stores: matches!(form.push, Some(PushForm::Normal | PushForm::PushOnly)),
         },
         stores: stores(&form.stores)?,
         fluid: form
