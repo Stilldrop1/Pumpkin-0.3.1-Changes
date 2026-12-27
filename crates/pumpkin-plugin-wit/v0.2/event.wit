@@ -1367,11 +1367,22 @@ interface event {
         cancelled: bool
     }
 
-    /// An event that occurs when loot is generated.
+    /// An event that occurs when the loot of a container is generated, before it goes in.
+    ///
+    /// If the event is cancelled, the container stays empty.
     record loot-generate-event {
-        /// Loot table identifier.
+        /// Loot table identifier. The loot is already made, so changing it does nothing.
         loot-table: string,
         cancelled: bool
+    }
+
+    record loot-details {
+        /// What goes into the container.
+        items: list<item-stack>,
+        /// The place of the container.
+        position: option<block-pos>,
+        /// The ID of the entity that opened or broke it. Hoppers have none.
+        entity-id: option<s32>
     }
 
     /// An event that occurs when a nether or end portal frame/block is created.
@@ -3698,6 +3709,9 @@ interface event {
 
         get-loot-generate: func() -> result<loot-generate-event>;
         set-loot-generate: func(data: loot-generate-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        loot-details: func() -> result<loot-details>;
+        set-loot-details: func(data: loot-details) -> result;
 
         get-portal-create: func() -> result<portal-create-event>;
         set-portal-create: func(data: portal-create-event) -> result;
