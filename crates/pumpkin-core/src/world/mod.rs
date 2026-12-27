@@ -6,6 +6,7 @@ use crate::block::entities::decorated_pot::DecoratedPotBlockEntity;
 use crate::block::entities::piston::PistonBlockEntity;
 use crate::block::entities::potent_sulfur::PotentSulfurBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
+use crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent;
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -4639,12 +4640,32 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             event = server.plugin_manager.fire_blocking(&server, event);
         }
-        if event.cancelled {
+        if event.cancelled || !self.may_launch(entity.as_ref()) {
             return false;
         }
 
         entity.init_data_tracker();
         self.add_entity_with(entity, before_spawn)
+    }
+
+    /// Asks the plugins if this is a projectile that someone just shot or threw.
+    pub(crate) fn may_launch(&self, entity: &dyn EntityBase) -> bool {
+        let base = entity.get_entity();
+        let Some(owner) = entity.get_projectile_owner() else {
+            return true;
+        };
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+        if base.tick_count.load(Ordering::Relaxed) > 0 {
+            return true;
+        }
+        let shooter = owner.get(self).map(|owner| owner.get_entity().entity_id);
+        let event = ProjectileLaunchEvent::new(base.entity_id, shooter);
+        !server
+            .plugin_manager
+            .fire_blocking(&server, event)
+            .cancelled
     }
 
     /// Fires [`CreatureSpawnEvent`], then spawns the entity; `false` if either event is cancelled.
