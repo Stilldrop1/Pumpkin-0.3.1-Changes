@@ -3,12 +3,24 @@
 extern crate alloc;
 
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Setting, Shape};
 use pumpkin_mod_sdk::event::{self, AnvilWorking, BlockBreak, ServerStarted};
 use pumpkin_mod_sdk::hook::{self, BlockEvent, BlockHook, Click, Sender};
-use pumpkin_mod_sdk::types::{Stack, Text};
-use pumpkin_mod_sdk::{Answer, Data, Event, Input, Mod, Result, Status, export_mod};
+use pumpkin_mod_sdk::save::{self, Place};
+use pumpkin_mod_sdk::types::{Id, Pos, Stack, Text};
+use pumpkin_mod_sdk::{
+    Answer, Data, Event, Input, Mod, Result, Status, export_mod, mods, record, server, tasks,
+};
+
+record! {
+    #[derive(Default)]
+    struct Clicks {
+        players: Vec<(Id, u32)>,
+        last: Option<String>,
+    }
+}
 
 struct Kit;
 
@@ -95,7 +107,21 @@ impl Mod for Kit {
                 let text = Text::plain(&format!("Here you are, {}", sender.name));
                 Ok(hook::worked(count as i32, Some(text)))
             }
-            _ => Err(Status::Unsupported),
+            _ => {
+                let place: Pos = data.read()?;
+                let world = sender.world.ok_or(Status::InvalidTarget)?;
+                let state = server::block(&world, place)?;
+                let red: Vec<(String, u32)> = mods::list("kit:colors")?;
+                if mods::flag("kit:loud")? && !red.is_empty() {
+                    let ticks = mods::number("kit:count")? as u32;
+                    tasks::once("kit:later", ticks, &place)?;
+                }
+                let place = Place::World(&world);
+                let mut last: Clicks = save::read(place, "kit:clicks")?.unwrap_or_default();
+                last.last = Some(sender.name);
+                save::write(place, "kit:clicks", &last)?;
+                Ok(hook::worked(state.into(), None))
+            }
         }
     }
 
