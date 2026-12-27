@@ -61,6 +61,11 @@ impl HostOperations for GameOperations {
         }
         let server = self.server.get().and_then(Weak::upgrade);
         let server = server.ok_or(Status::WrongScope)?;
+        if operation == calls::PART {
+            return calls::part(request, &server.timings)
+                .map(|()| Vec::new())
+                .ok_or(Status::Malformed);
+        }
         if matches!(operation, data::READ | data::WRITE) {
             let version = |name: &str, new: Option<&[u8]>| {
                 let (version, shape) = self.data.get(&format!("{id}:{name}"))?;
@@ -90,7 +95,12 @@ impl HostOperations for GameOperations {
     }
 
     fn end(&self, number: u64, failed: bool) {
-        calls::end(number, failed);
+        let server = self.server.get().and_then(Weak::upgrade);
+        calls::end(
+            number,
+            failed,
+            server.as_deref().map(|server| &server.timings),
+        );
     }
 }
 
