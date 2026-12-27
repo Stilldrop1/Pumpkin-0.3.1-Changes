@@ -1081,6 +1081,21 @@ pub fn match_crafting_recipe(
     }
 }
 
+/// What stays in each place of a grid if one of each item is used, such as an empty bucket.
+/// Nothing comes back if the grid makes nothing.
+#[must_use]
+pub fn crafting_leftovers(
+    grid: &dyn RecipeInputInventory,
+    provider: Option<&dyn RecipeProvider>,
+) -> Option<Vec<ItemStack>> {
+    let recipe = match_crafting_recipe(grid, provider)?;
+    let left = (0..grid.size()).map(|slot| {
+        let left = recipe.remaining_item_for_slot(slot, &grid.get_stack(slot));
+        left.unwrap_or_else(|| ItemStack::EMPTY.clone())
+    });
+    Some(left.collect())
+}
+
 impl ResultSlot {
     pub fn new(
         inventory: Arc<dyn RecipeInputInventory>,
@@ -1506,6 +1521,24 @@ mod tests {
                 "grid {grid_size}x{grid_size}, top slot {top_slot}"
             );
         }
+    }
+
+    #[test]
+    fn a_cake_leaves_its_buckets() {
+        let grid = CraftingInventory::new(3, 3);
+        assert!(crafting_leftovers(&grid, None).is_none());
+        let rows = [
+            [&Item::MILK_BUCKET; 3],
+            [&Item::SUGAR, &Item::EGG, &Item::SUGAR],
+            [&Item::WHEAT; 3],
+        ];
+        for (slot, item) in rows.into_iter().flatten().enumerate() {
+            grid.set_stack(slot, ItemStack::new(1, item));
+        }
+        let left = crafting_leftovers(&grid, None).unwrap();
+        let left: Vec<_> = left.iter().map(|stack| stack.item).collect();
+        assert_eq!(left[..3], [&Item::BUCKET; 3]);
+        assert_eq!(left[3..], [&Item::AIR; 6]);
     }
 
     #[test]

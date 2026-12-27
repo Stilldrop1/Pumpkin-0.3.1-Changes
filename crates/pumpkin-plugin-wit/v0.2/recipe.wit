@@ -171,5 +171,9 @@ interface recipe {
         /// What a crafting grid with 1, 4 or 9 places makes. Nothing is used up.
         @since(version = 0.2.1)
         craft: async func(grid: list<option<item-stack>>) -> option<item-stack>;
+        /// What stays in each place of such a grid if one of each item is used, such as an empty
+        /// bucket. It is empty if the grid makes nothing.
+        @since(version = 0.2.1)
+        get-crafting-leftovers: async func(grid: list<option<item-stack>>) -> list<option<item-stack>>;
     }
 }
