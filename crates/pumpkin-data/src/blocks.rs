@@ -418,6 +418,10 @@ impl Block {
         if (rotation == Rotation::None && mirror == Mirror::None) || self.states.len() <= 1 {
             return BlockState::from_id(id);
         }
+        // Packs choose blocks that structures and commands never turn.
+        if self.is_tagged_with("#pumpkin:keeps_facing") == Some(true) {
+            return BlockState::from_id(id);
+        }
         let mut values = [Property::Waterlogged(false); MAX_BLOCK_PROPERTIES];
         let count = self.property_slots.len();
         for (slot, value) in values.iter_mut().zip(self.property_values(id)) {
