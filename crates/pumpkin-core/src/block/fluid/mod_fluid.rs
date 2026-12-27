@@ -198,6 +198,8 @@ mod tests {
         assert!((entity.velocity.load().x - 0.25).abs() < 0.01);
         assert!(!entity.is_kept_wet());
 
+        assert!(!fluid.carries_boats() && Fluid::WATER.carries_boats());
+
         assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket.item));
         assert!(world.get_block_state(&place).is_air());
         server.shutdown().await;

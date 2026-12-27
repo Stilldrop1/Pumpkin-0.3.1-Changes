@@ -9,6 +9,7 @@ use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
+use pumpkin_data::sound::Sound;
 use pumpkin_data::{
     Block, BlockId, Enchantment, Flammable, Property, mod_blocks, mod_fluids, mod_items,
 };
@@ -64,7 +65,7 @@ struct BlockForm {
 }
 
 /// Everything that is not said is as in the example.
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FluidForm {
     /// The ticks between two steps.
@@ -84,6 +85,11 @@ struct FluidForm {
     item_friction: Option<f64>,
     slows_mining: Option<bool>,
     hydrates: Option<bool>,
+    fill_sound: Option<String>,
+    empty_sound: Option<String>,
+    vaporize_sound: Option<String>,
+    vaporizes: Option<bool>,
+    boats: Option<bool>,
     #[serde(default)]
     no_bucket: bool,
 }
@@ -220,7 +226,7 @@ impl Content {
             let mut block =
                 block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
             if let Some(fluid) = &mut block.fluid
-                && form.fluid.is_some_and(|form| !form.no_bucket)
+                && form.fluid.as_ref().is_some_and(|form| !form.no_bucket)
             {
                 fluid.bucket = bucket(&name, block.like, &mut items)?;
             }
@@ -391,6 +397,16 @@ fn bucket(
     u16::try_from(number).map_err(|_| "there are too many items".to_owned())
 }
 
+fn sound(name: Option<&str>) -> Result<Option<Sound>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let found = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+    found
+        .map(Some)
+        .ok_or_else(|| format!("there is no sound {name}"))
+}
+
 fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
     let Some(name) = name else {
         return Ok(None);
@@ -438,6 +454,11 @@ fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
         item_friction: form.item_friction,
         slows_mining: form.slows_mining,
         hydrates: form.hydrates,
+        fill_sound: sound(form.fill_sound.as_deref())?,
+        empty_sound: sound(form.empty_sound.as_deref())?,
+        vaporize_sound: sound(form.vaporize_sound.as_deref())?,
+        vaporizes: form.vaporizes,
+        boats: form.boats,
         bucket: 0,
     })
 }
@@ -654,6 +675,8 @@ mod tests {
         let slime = r#"{"like": "water", "fluid": {"drop_off": 0}}"#;
         assert!(refused(slime).contains("can not flow"));
         assert!(refused(r#"{"like": "stone", "path_type": "hot"}"#).contains("path type"));
+        let slime = r#"{"like": "water", "fluid": {"fill_sound": "splat"}}"#;
+        assert!(refused(slime).contains("no sound splat"));
         let slime = r#"{"like": "stone", "fluid": {}}"#;
         assert!(refused(slime).contains("like water or lava"));
     }

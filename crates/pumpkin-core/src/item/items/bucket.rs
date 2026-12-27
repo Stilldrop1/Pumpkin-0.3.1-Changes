@@ -86,7 +86,16 @@ const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)>
     }
 }
 
+/// What the mod of the fluid in a bucket said.
+fn own_rules(item: &Item) -> mod_fluids::Rules {
+    let rules = mod_fluids::in_bucket(item).and_then(mod_fluids::rules);
+    rules.copied().unwrap_or_default()
+}
+
 fn get_empty_sound(item: &Item) -> Sound {
+    if let Some(own) = own_rules(item).empty_sound {
+        return own;
+    }
     if let Some((_, sound)) = get_mob_for_bucket(item) {
         sound
     } else if *bucket_content(item).example() == Fluid::LAVA {
@@ -99,6 +108,9 @@ fn get_empty_sound(item: &Item) -> Sound {
 }
 
 fn get_fill_sound(item: &Item) -> Sound {
+    if let Some(own) = own_rules(item).fill_sound {
+        return own;
+    }
     if *bucket_content(item).example() == Fluid::LAVA {
         Sound::ItemBucketFillLava
     } else if item.id == Item::POWDER_SNOW_BUCKET.id {
@@ -431,12 +443,16 @@ fn bucket_content(item: &Item) -> &'static Fluid {
 
 /// `BucketItem.emptyContents`: water evaporates at `pos`.
 fn bucket_evaporates(item: &Item, world: &World, pos: &BlockPos) -> bool {
-    bucket_content(item).has_tag(&tag::Fluid::MINECRAFT_WATER) && world.water_evaporates(pos)
+    let own = own_rules(item).vaporizes;
+    own.unwrap_or_else(|| bucket_content(item).has_tag(&tag::Fluid::MINECRAFT_WATER))
+        && world.water_evaporates(pos)
 }
 
-fn play_bucket_evaporation(world: &Arc<World>, position: &Vector3<f64>) {
+fn play_bucket_evaporation(world: &Arc<World>, item: &Item, position: &Vector3<f64>) {
     world.play_sound_raw(
-        Sound::BlockFireExtinguish as u16,
+        own_rules(item)
+            .vaporize_sound
+            .unwrap_or(Sound::BlockFireExtinguish) as u16,
         SoundCategory::Blocks,
         position,
         0.5,
@@ -573,7 +589,7 @@ fn try_place_liquid(
     }
 
     if bucket_evaporates(item, world, &place_pos) {
-        play_bucket_evaporation(world, &place_pos.to_f64());
+        play_bucket_evaporation(world, item, &place_pos.to_f64());
         return Some(place_pos);
     }
 

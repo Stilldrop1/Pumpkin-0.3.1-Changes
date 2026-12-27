@@ -399,6 +399,7 @@ pub mod tests {
                 drowns: Some(false),
                 friction: Some(0.25),
                 hydrates: Some(false),
+                boats: Some(false),
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
