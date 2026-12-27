@@ -60,12 +60,14 @@ pub fn compute_bars_state(
         let other_block_pos = block_pos.offset(direction.to_offset());
         let (other_block, other_block_state) = world.get_block_and_state(&other_block_pos);
 
-        let connected = other_block == block
+        let side = direction.opposite().to_block_direction();
+        let usual = other_block == block
             || other_block.has_tag(&tag::Block::MINECRAFT_BARS)
-            || (!is_exception_for_connection(other_block)
-                && other_block_state.is_side_solid(direction.opposite().to_block_direction()))
+            || (!is_exception_for_connection(other_block) && other_block_state.is_side_solid(side))
             || other_block.has_tag(&tag::Block::C_GLASS_PANES)
             || other_block.has_tag(&tag::Block::MINECRAFT_WALLS);
+        let own = super::own_connection(other_block_state.id, side);
+        let connected = own.unwrap_or(usual);
 
         match direction {
             HorizontalFacing::North => bars_props.north = connected,
