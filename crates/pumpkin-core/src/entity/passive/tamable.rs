@@ -114,6 +114,8 @@ pub trait TamableAnimal: Animal {
             if event.cancelled {
                 return false;
             }
+            self.set_ordered_to_sit(event.sitting);
+            return true;
         }
         self.set_ordered_to_sit(sitting);
         true

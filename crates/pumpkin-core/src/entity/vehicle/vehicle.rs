@@ -177,9 +177,9 @@ impl VehicleEntity {
         if !self.entity.is_alive() {
             return true;
         }
-        if !self.damage_event_allows(amount, source) {
+        let Some(amount) = self.damage_after_event(amount, source) else {
             return false;
-        }
+        };
         // TODO: vanilla also checks `isInvulnerableToBase` and reads the creative attacker from
         // `source.getEntity()`; boats don't pass the damage type or the cause yet.
         let cause = source;
@@ -197,8 +197,8 @@ impl VehicleEntity {
         true
     }
 
-    /// Fires `VehicleDamageEvent`, `false` when a plugin cancelled the hit.
-    pub fn damage_event_allows(&self, amount: f32, source: Option<&dyn EntityBase>) -> bool {
+    /// Fires `VehicleDamageEvent` and returns the damage, `None` when a plugin cancelled the hit.
+    pub fn damage_after_event(&self, amount: f32, source: Option<&dyn EntityBase>) -> Option<f32> {
         let attacker_id = source.map(|s| s.get_entity().entity_id);
         let mut damage_event =
             crate::plugin::api::events::vehicle::vehicle_damage::VehicleDamageEvent::new(
@@ -209,7 +209,7 @@ impl VehicleEntity {
         if let Some(server) = self.entity.world.load().server.upgrade() {
             damage_event = server.plugin_manager.fire_blocking(&server, damage_event);
         }
-        !damage_event.cancelled
+        (!damage_event.cancelled).then_some(damage_event.damage)
     }
 
     /// Fires `VehicleDestroyEvent`, `false` when a plugin kept the vehicle.

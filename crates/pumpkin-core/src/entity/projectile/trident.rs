@@ -666,17 +666,21 @@ impl EntityBase for TridentEntity {
             event_pos,
             hit_entity_id,
         );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, hit_event);
-        }
+        // A cancelled hit goes through an entity, and does nothing to a block.
+        let server = self.entity.world.load().server.upgrade();
+        let cancelled = server.is_some_and(|server| {
+            let plugins = &server.plugin_manager;
+            plugins.fire_blocking(&server, hit_event).cancelled
+        });
 
         match hit {
+            ProjectileHit::Entity { .. } if cancelled => {}
             ProjectileHit::Block {
                 pos,
                 hit_pos,
                 world_border,
                 ..
-            } => self.on_hit_block(&pos, hit_pos, world_border),
+            } => self.on_hit_block(&pos, hit_pos, world_border || cancelled),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,
