@@ -400,6 +400,11 @@ pub mod tests {
                 friction: Some(0.25),
                 hydrates: Some(false),
                 boats: Some(false),
+                meets: Box::leak(Box::new([mod_fluids::Meeting {
+                    with: "minecraft:lava".to_owned(),
+                    source: "stone".to_owned(),
+                    flowing: "gravel".to_owned(),
+                }])),
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });

@@ -43,8 +43,29 @@ pub struct Rules {
     pub vaporizes: Option<bool>,
     /// Whether boats float on it.
     pub boats: Option<bool>,
+    /// What it turns to when it touches others. The first that fits counts.
+    pub meets: &'static [Meeting],
     /// The number of the item that holds a source of it, or 0.
     pub bucket: u16,
+}
+
+/// Something that a fluid can not touch, at any side but below.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Meeting {
+    /// The name of a fluid or a block. A vanilla fluid also stands for those like it.
+    pub with: String,
+    /// What a source turns to.
+    pub source: String,
+    pub flowing: String,
+}
+
+impl Meeting {
+    /// Whether this is about a block and the fluid in it.
+    #[must_use]
+    pub fn is_with(&self, block: &Block, fluid: &Fluid) -> bool {
+        let is = |name: &str| self.with.strip_prefix("minecraft:").unwrap_or(&self.with) == name;
+        is(block.name) || is(fluid.name) || is(fluid.example().name)
+    }
 }
 
 pub(crate) struct Entry {
