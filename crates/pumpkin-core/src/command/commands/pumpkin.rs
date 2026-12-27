@@ -795,6 +795,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                         argument(ARG_SERVER_NAME, MessageArgumentType).executes(LinkNamedExecutor),
                     ),
             )
+            .then(super::timings::timings(registry))
             .executes(Executor),
         &["version"],
     );

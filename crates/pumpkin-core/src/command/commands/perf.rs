@@ -20,7 +20,7 @@ const DESCRIPTION: &str = "Captures info and metrics about the game for 10 secon
 const PERMISSION: &str = "minecraft:command.perf";
 
 // Bedrock has no `/perf` command, so both editions use the Java keys.
-const ALREADY_RUNNING_ERROR_TYPE: CommandErrorType<0> = CommandErrorType::new(
+pub(super) const ALREADY_RUNNING_ERROR_TYPE: CommandErrorType<0> = CommandErrorType::new(
     translation::java::COMMANDS_PERF_ALREADYRUNNING,
     translation::java::COMMANDS_PERF_ALREADYRUNNING,
 );
