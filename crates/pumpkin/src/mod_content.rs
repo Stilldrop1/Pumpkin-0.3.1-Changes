@@ -96,6 +96,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
         .map_err(|error| format!("the potions of mods could not be remembered: {error}"))?;
     mod_stats::publish(statistics);
     mobs::publish(&mobs, world)?;
+    blocks::check_places()?;
 
     potions.sort_by(|a, b| a.0.cmp(&b.0));
     let present = potions

@@ -4,6 +4,7 @@
 use crate::data_component::DataComponent;
 use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
 use crate::enchantment::Enchantment;
+use crate::entity::EntityType;
 use crate::item::Item;
 use crate::mod_stores::Stores;
 use pumpkin_nbt::compound::NbtCompound;
@@ -35,6 +36,9 @@ pub struct Rules {
     pub abilities: Option<u32>,
     /// Two damaged ones can not be crafted into one.
     pub no_combining: bool,
+    /// The kind of entity that it places. How it does this is up to the example, such as a boat or a
+    /// spawn egg.
+    pub places: Option<String>,
     /// Grindstones do not take it.
     pub no_grindstone: bool,
     /// Every stack has at least these levels, without showing them.
@@ -197,6 +201,26 @@ impl Rules {
         EnchantmentsImpl {
             enchantment: levels.into(),
         }
+    }
+}
+
+/// The kind of entity that a mod item places instead of the one of its example.
+#[must_use]
+pub fn places(item: &Item) -> Option<&'static EntityType> {
+    EntityType::from_name(rules(item)?.places.as_ref()?)
+}
+
+impl EntityType {
+    /// The item of a mod that places this kind of a mod.
+    #[must_use]
+    pub fn placed_by(&self, example: impl Fn(&Item) -> bool) -> Option<&'static Item> {
+        if self.example_id() == self.id {
+            return None;
+        }
+        let table = TABLE.get()?;
+        let mut all = table.items.iter().zip(&table.examples);
+        let found = all.find(|(item, like)| example(like) && places(item) == Some(self));
+        found.map(|(item, _)| item)
     }
 }
 

@@ -111,9 +111,13 @@ mod tests {
     use crate::entity::ai::test_support::{load_pack, server};
     use crate::entity::shearable::shearing_loot;
     use crate::entity::r#type::{from_type, load_entity_from_nbt};
+    use crate::entity::vehicle::minecart::{AbstractMinecart, MinecartType};
+    use crate::item::items::boat::BoatItem;
+    use crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack;
     use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
+    use pumpkin_data::data_component_impl::EntityDataImpl;
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
@@ -144,6 +148,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
+        let publish = |mobs: Vec<Declaration>| publish([mobs, more()].concat());
         let mut brute = declaration("caves:brute", false);
         let store = |name: &str, holds| Store {
             name: name.to_owned(),
@@ -200,6 +205,7 @@ mod tests {
         let mut saved = NbtCompound::new();
         brute.write_nbt(&mut saved);
         assert_eq!(saved.get_string("id"), Some("caves:brute"));
+        items_place_them(&world);
         saved.put_int("Mood", 3);
         let load = |nbt: &NbtCompound| {
             let entity = load_entity_from_nbt(nbt, Vector3::default(), &world);
@@ -239,5 +245,47 @@ mod tests {
         assert_eq!(loot.len(), 1);
         assert_eq!(loot[0].item, &Item::DIAMOND);
         server.shutdown().await;
+    }
+
+    fn more() -> Vec<Declaration> {
+        let vehicle = |name: &str, like| Declaration {
+            like,
+            attributes: Vec::new(),
+            ..declaration(name, false)
+        };
+        vec![
+            vehicle("caves:raft", &EntityType::OAK_BOAT),
+            vehicle("caves:cart", &EntityType::CHEST_MINECART),
+        ]
+    }
+
+    fn items_place_them(world: &std::sync::Arc<crate::world::World>) {
+        crate::stores::moves::tests::add_test_items();
+        let stack = |name: &str| ItemStack::new(1, Item::from_registry_key(name).unwrap());
+        let kind = |name: &str| EntityType::from_name(name).unwrap();
+
+        let raft = stack("test:raft").item;
+        assert_eq!(BoatItem::item_to_entity(raft), kind("caves:raft"));
+        let new = |kind| from_type(kind, Vector3::default(), world, Uuid::new_v4());
+        let placed = new(kind("caves:raft"));
+        assert_eq!(placed.get_pick_result().unwrap().item, raft);
+
+        let cart = stack("test:cart");
+        let like = MinecartType::from_item(cart.item).unwrap();
+        assert_eq!(like, MinecartType::Chest);
+        let place = Vector3::default();
+        let placed = AbstractMinecart::create(world.clone(), place, like, &cart, None);
+        assert_eq!(placed.vehicle.entity.entity_type, kind("caves:cart"));
+        assert!(placed.container_signal().is_some());
+        assert_eq!(kind("caves:cart").placed_by(|_| true), Some(cart.item));
+
+        let mut egg = stack("test:brute_egg");
+        let of_egg = entity_type_from_spawn_egg_stack;
+        assert_eq!(of_egg(&egg), Some(kind("caves:brute")));
+        // What the stack itself says goes first.
+        let cow = ItemStack::new(1, &Item::COW_SPAWN_EGG);
+        let data = cow.get_data_component::<EntityDataImpl>().unwrap();
+        egg.set_data_component(data.clone());
+        assert_eq!(of_egg(&egg), Some(&EntityType::COW));
     }
 }

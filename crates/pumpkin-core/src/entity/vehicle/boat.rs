@@ -60,18 +60,19 @@ enum BoatStatus {
 }
 
 #[must_use]
-pub const fn is_chest_boat(entity_type: &EntityType) -> bool {
-    entity_type.id == EntityType::ACACIA_CHEST_BOAT.id
-        || entity_type.id == EntityType::BAMBOO_CHEST_RAFT.id
-        || entity_type.id == EntityType::BIRCH_CHEST_BOAT.id
-        || entity_type.id == EntityType::CHERRY_CHEST_BOAT.id
-        || entity_type.id == EntityType::DARK_OAK_CHEST_BOAT.id
-        || entity_type.id == EntityType::JUNGLE_CHEST_BOAT.id
-        || entity_type.id == EntityType::MANGROVE_CHEST_BOAT.id
-        || entity_type.id == EntityType::OAK_CHEST_BOAT.id
-        || entity_type.id == EntityType::PALE_OAK_CHEST_BOAT.id
-        || entity_type.id == EntityType::POPLAR_CHEST_BOAT.id
-        || entity_type.id == EntityType::SPRUCE_CHEST_BOAT.id
+pub fn is_chest_boat(entity_type: &EntityType) -> bool {
+    let id = entity_type.example_id();
+    id == EntityType::ACACIA_CHEST_BOAT.id
+        || id == EntityType::BAMBOO_CHEST_RAFT.id
+        || id == EntityType::BIRCH_CHEST_BOAT.id
+        || id == EntityType::CHERRY_CHEST_BOAT.id
+        || id == EntityType::DARK_OAK_CHEST_BOAT.id
+        || id == EntityType::JUNGLE_CHEST_BOAT.id
+        || id == EntityType::MANGROVE_CHEST_BOAT.id
+        || id == EntityType::OAK_CHEST_BOAT.id
+        || id == EntityType::PALE_OAK_CHEST_BOAT.id
+        || id == EntityType::POPLAR_CHEST_BOAT.id
+        || id == EntityType::SPRUCE_CHEST_BOAT.id
 }
 
 pub struct BoatEntity {
@@ -114,8 +115,8 @@ impl BoatEntity {
         if self.inventory.is_some() { 1 } else { 2 }
     }
 
-    const fn bedrock_variant(entity_type: &EntityType) -> i32 {
-        match entity_type.id {
+    fn bedrock_variant(entity_type: &EntityType) -> i32 {
+        match entity_type.example_id() {
             id if id == EntityType::SPRUCE_BOAT.id || id == EntityType::SPRUCE_CHEST_BOAT.id => 1,
             id if id == EntityType::BIRCH_BOAT.id || id == EntityType::BIRCH_CHEST_BOAT.id => 2,
             id if id == EntityType::JUNGLE_BOAT.id || id == EntityType::JUNGLE_CHEST_BOAT.id => 3,
@@ -627,9 +628,9 @@ impl EntityBase for BoatEntity {
             let world = self.vehicle.entity.world.load();
             if world.level_info.load().game_rules.entity_drops {
                 let position = self.vehicle.entity.block_pos.load();
-                if let Some(item) =
-                    Item::from_registry_key(self.vehicle.entity.entity_type.resource_name)
-                {
+                let kind = self.vehicle.entity.entity_type;
+                let item = kind.placed_by(|_| true);
+                if let Some(item) = item.or_else(|| Item::from_registry_key(kind.resource_name)) {
                     let mut stack = ItemStack::new(1, item);
                     if let Some(custom_name) = self.vehicle.entity.custom_name.load().as_ref() {
                         stack.set_data_component(CustomNameImpl {

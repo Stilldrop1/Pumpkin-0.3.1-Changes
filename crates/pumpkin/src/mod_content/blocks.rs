@@ -203,6 +203,9 @@ struct ItemForm {
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
     combine: bool,
+    /// The kind of entity that it places, if `like` is a boat, a minecart, a spawn egg or a bucket
+    /// with a mob.
+    places: Option<String>,
     #[serde(default = "yes")]
     grindstone: bool,
     /// Levels that every stack has, without showing them.
@@ -376,6 +379,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
         no_combining: !form.combine,
+        places: form.places,
         no_grindstone: !form.grindstone,
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
@@ -388,6 +392,36 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         stores: stores(&form.stores)?,
         retired: false,
     })
+}
+
+/// Looks whether items place kinds that are there and fit. This needs the mobs of mods.
+pub fn check_places() -> Result<(), String> {
+    use pumpkin_data::entity::{EntityType, entity_from_egg};
+
+    for item in mod_items::all() {
+        let Some(name) = mod_items::rules(item).and_then(|rules| rules.places.as_ref()) else {
+            continue;
+        };
+        let failed = |why: &str| Err(format!("the item {}: {why} {name}", item.registry_key));
+        let Some(kind) = EntityType::from_name(name) else {
+            return failed("there is no entity");
+        };
+        let like = mod_items::example(item.id).unwrap_or(item);
+        let is_cart = |kind: &EntityType| kind.resource_name.ends_with("minecart");
+        let example = kind.example();
+        let fits = entity_from_egg(like.id).map_or_else(
+            || kind.mob && like.registry_key.ends_with("_bucket"),
+            |usual| {
+                usual.mob == kind.mob
+                    && usual.boat.is_some() == kind.boat.is_some()
+                    && is_cart(usual) == is_cart(example)
+            },
+        );
+        if !fits {
+            return failed(&format!("{} can not place", like.registry_key));
+        }
+    }
+    Ok(())
 }
 
 /// The number of the bucket of a fluid, which is added if the mod did not declare it.

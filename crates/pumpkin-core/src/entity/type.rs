@@ -163,6 +163,7 @@ pub fn from_type(
             uuid,
             world.clone(),
             position,
+            entity_type,
             kind,
         ));
     }
