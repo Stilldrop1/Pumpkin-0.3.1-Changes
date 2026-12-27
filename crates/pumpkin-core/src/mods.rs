@@ -7,6 +7,7 @@ pub mod hooks;
 mod names;
 pub mod operations;
 pub mod questions;
+mod stores;
 
 use crate::server::Server;
 use std::path::PathBuf;
