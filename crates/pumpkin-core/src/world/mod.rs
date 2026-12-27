@@ -210,6 +210,11 @@ fn bedrock_chest_block_actor(state_id: BlockStateId, position: BlockPos) -> Opti
     crate::block::entities::chest_like_block_entity::build_chest_actor(position, state_id, None)
 }
 
+/// The ticks until a fluid at the edge of the loaded area tries again.
+const WAIT_FOR_CHUNK: u8 = 20;
+/// How far a fluid looks for a way down.
+const FLUID_REACH: i32 = 5;
+
 fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     let base = entity.get_entity();
     base.tick_count.fetch_add(1, Relaxed);
@@ -2392,6 +2397,15 @@ impl World {
             if fluid.id != scheduled_tick.value.id {
                 continue;
             }
+            if !self.is_loaded_around(&pos, FLUID_REACH) {
+                self.schedule_fluid_tick(
+                    scheduled_tick.value,
+                    pos,
+                    WAIT_FOR_CHUNK,
+                    TickPriority::Normal,
+                );
+                continue;
+            }
             if let Some(pumpkin_fluid) = self.block_registry.get_pumpkin_fluid(fluid.id) {
                 pumpkin_fluid.on_scheduled_tick(self, fluid, &pos);
             }
@@ -2408,6 +2422,9 @@ impl World {
                 let world = world.clone();
                 for scheduled_tick in batch {
                     let pos = scheduled_tick.position;
+                    if !world.has_loaded_neighbors(&pos) {
+                        continue;
+                    }
                     let (block_and_state, fluid) =
                         match (scheduled_tick.tick_block, scheduled_tick.tick_fluid) {
                             (true, true) => {
@@ -4958,12 +4975,12 @@ impl World {
         if !self.is_in_build_limit(*position) {
             return Block::AIR.default_state.id;
         }
-        let replaced_block_state_id = self
-            .write_block_state_if(position, block_state_id, |_| true)
-            .unwrap_or(BlockChange {
-                previous: Block::AIR.default_state.id,
-                outgoing_entity: None,
-            });
+        // Nothing was written if the chunk is missing, so nothing next to it has to know.
+        let Some(replaced_block_state_id) =
+            self.write_block_state_if(position, block_state_id, |_| true)
+        else {
+            return Block::AIR.default_state.id;
+        };
         self.on_block_state_set(position, replaced_block_state_id, block_state_id, flags)
     }
 
@@ -5987,6 +6004,31 @@ impl World {
             (z0 >> 4..=z1 >> 4)
                 .all(|chunk_z| self.level.is_chunk_loaded(&Vector2::new(chunk_x, chunk_z)))
         })
+    }
+
+    /// Whether everything up to `reach` blocks to the sides is loaded. Blocks in missing chunks look
+    /// like air, so nothing should be decided from them.
+    #[must_use]
+    pub fn is_loaded_around(&self, position: &BlockPos, reach: i32) -> bool {
+        let (x, z) = (position.0.x, position.0.z);
+        self.has_chunks_at(x - reach, z - reach, x + reach, z + reach)
+    }
+
+    /// Like [`Self::is_loaded_around`] for the blocks right next to this one, which is loaded.
+    pub(crate) fn has_loaded_neighbors(&self, position: &BlockPos) -> bool {
+        let inside = |at: i32| (1..15).contains(&(at & 15));
+        (inside(position.0.x) && inside(position.0.z)) || self.is_loaded_around(position, 1)
+    }
+
+    /// Whether a block at the edge of the loaded area should not react to what is next to it.
+    pub(crate) fn waits_for_chunk(&self, position: &BlockPos) -> bool {
+        if self.has_loaded_neighbors(position) {
+            return false;
+        }
+        // Air does not react. The creaking heart looks for missing chunks itself, and tries again
+        // later.
+        let block = self.get_block(position);
+        block != &Block::AIR && block != &Block::CREAKING_HEART
     }
 
     /// Whether `pos` lies in a piece of a generated structure from the `structures` tag.
