@@ -67,6 +67,8 @@ pub enum LoadedChunkChange {
     /// The chunk was just made. This comes right after `Loaded`.
     Generated(Vector2<i32>),
     Unloaded(Vector2<i32>),
+    /// The old and the new level, see [`Level::watch_levels`].
+    Level(Vector2<i32>, Option<i8>, Option<i8>),
 }
 
 pub type ChunkSaver = LevelFileIO<ChunkData>;
@@ -100,6 +102,7 @@ pub struct Level {
     pub loaded_chunks: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     pub(crate) io_lock: crate::chunk_system::IOLock,
     pub(crate) loaded_chunk_changes: Arc<SegQueue<LoadedChunkChange>>,
+    pub(crate) levels_watched: Arc<AtomicBool>,
     pub(crate) finishing_veins: Mutex<FxHashSet<Vector2<i32>>>,
     /// How many scheduled tick dispatches are running. Collecting a tick takes it out of its
     /// chunk, so no chunk may unload until the tick ran. Vanilla unloads only between ticks.
@@ -455,6 +458,7 @@ impl Level {
             loaded_chunks: Arc::default(),
             io_lock: Arc::default(),
             loaded_chunk_changes: Arc::new(SegQueue::new()),
+            levels_watched: Arc::default(),
             finishing_veins: Mutex::default(),
             tick_dispatches: Mutex::default(),
             loaded_entity_chunks: Arc::default(),
@@ -1115,6 +1119,12 @@ impl Level {
             .delete_chunk(&self.level_folder, pos)
             .await;
         chunk_deleted || entity_deleted
+    }
+
+    /// Whether `loaded_chunk_changes` also tells about levels. Most servers have no use for that.
+    pub fn watch_levels(&self, watched: bool) {
+        self.levels_watched
+            .store(watched, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Drains load and unload notices. A loaded chunk with saved ticks joins the scheduled

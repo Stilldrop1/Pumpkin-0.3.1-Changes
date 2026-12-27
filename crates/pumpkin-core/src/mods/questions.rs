@@ -68,6 +68,10 @@ names! {
     CHUNK_GENERATED = "pumpkin:chunk_generated";
     /// A chunk is not loaded any more. The data is like for `chunk_loaded`.
     CHUNK_UNLOADED = "pumpkin:chunk_unloaded";
+    /// Tickets changed how far a chunk is loaded. The data is its position and the old and the new
+    /// level, or nothing for a level that is not loaded. 33 is a whole chunk, and less is nearer to
+    /// what loads it.
+    CHUNK_LEVEL = "pumpkin:chunk_level";
     /// The data is the player and the position. The value is how likely the anvil gets damaged.
     ANVIL_BREAKING = "pumpkin:anvil_breaking";
     /// A grindstone works out its result, which is the value. The data is the player and both
