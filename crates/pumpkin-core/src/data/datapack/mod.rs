@@ -10,6 +10,7 @@ pub mod dynamic_registry_manager;
 mod enchantment_loader;
 pub mod function_loader;
 pub mod item_modifier_loader;
+pub mod load_conditions;
 pub mod loot_table_loader;
 mod mod_check;
 pub mod predicate_loader;
@@ -2518,7 +2519,7 @@ pub fn merge_damage_type_entries<S: std::hash::BuildHasher>(
 fn read_json_file(path: impl AsRef<Path>) -> std::io::Result<String> {
     let mut json = fs::read_to_string(path)?;
     strip_json_bom(&mut json);
-    Ok(json)
+    load_conditions::apply(json)
 }
 
 // Gson's `JsonReader` skips one leading byte order mark.

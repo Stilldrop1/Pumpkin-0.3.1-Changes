@@ -2,6 +2,7 @@
 use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
+use pumpkin_core::data::datapack::load_conditions;
 use pumpkin_core::mods::calls;
 use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
@@ -13,6 +14,7 @@ use pumpkin_data::Block;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
+use pumpkin_mod_loader::conditions::apply;
 use pumpkin_mod_loader::declarations::{
     ArgumentKind, Command, CommandPart, ContentKind, Declaration, Shape,
 };
@@ -131,6 +133,7 @@ pub fn load(
     config: &ModsConfig,
 ) -> Result<Option<Arc<dyn Mods>>, String> {
     let loaded = start(directory, config)?;
+    check_conditions(loaded.as_ref());
     let content = loaded.as_ref().map_or(&[][..], |mods| mods.host.content());
     publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
     let Some(loaded) = loaded else {
@@ -163,6 +166,20 @@ pub fn load(
         operations: game.clone(),
         game,
     })))
+}
+
+/// Lets the files of data packs ask for mods and settings, also when there are no mods.
+fn check_conditions(loaded: Option<&LoadedFolder>) {
+    let host = loaded.map(|loaded| &loaded.host);
+    let ids = host.into_iter().flat_map(ModHost::ids).map(str::to_owned);
+    let ids: Vec<_> = ids.collect();
+    let settings = host.map(|host| host.settings().clone()).unwrap_or_default();
+    load_conditions::set_check(Box::new(move |file| {
+        let mods = ids.iter().map(String::as_str).collect();
+        let file = apply(file.as_bytes(), &mods, &settings).map_err(|error| error.to_string())?;
+        let text = file.map(|file| String::from_utf8(file.into_owned()));
+        text.transpose().map_err(|error| error.to_string())
+    }));
 }
 
 fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, String> {

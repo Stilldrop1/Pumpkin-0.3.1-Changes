@@ -119,6 +119,8 @@ fn load_test_instances_recursive(
                         path.display()
                     ),
                 },
+                // Its conditions do not hold.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => warn!("Failed to read test instance '{}': {error}", path.display()),
             }
         }
