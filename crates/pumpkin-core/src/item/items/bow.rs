@@ -1,3 +1,4 @@
+use crate::enchantment::EnchantmentHelper;
 use std::any::Any;
 use std::sync::atomic::Ordering;
 
@@ -123,6 +124,7 @@ impl BowItem {
         if let Some(slot) = arrow_slot
             && !is_creative
             && !(has_infinity && infinite_projectile)
+            && !EnchantmentHelper::keeps_ammo(&projectile)
         {
             player.consume_arrow(slot);
         }
