@@ -139,6 +139,9 @@ struct ItemForm {
     /// Added to the levels of a stack that has them.
     #[serde(default)]
     enchantment_bonus: BTreeMap<String, i32>,
+    /// What a single one holds, by name. The sides mean nothing here.
+    #[serde(default)]
+    stores: BTreeMap<String, StoreForm>,
 }
 
 const fn yes() -> bool {
@@ -189,6 +192,7 @@ impl Content {
                         like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
                         components: NbtCompound::new(),
                         rules: mod_items::Rules::default(),
+                        stores: Stores::default(),
                         retired: false,
                     });
                 }
@@ -229,6 +233,7 @@ impl Content {
                 like: &Item::PAPER,
                 components: NbtCompound::new(),
                 rules: mod_items::Rules::default(),
+                stores: Stores::default(),
                 retired: true,
             });
         }
@@ -299,6 +304,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         like: like.ok_or_else(|| format!("there is no item {}", form.like))?,
         components,
         rules,
+        stores: stores(&form.stores)?,
         retired: false,
     })
 }
@@ -519,6 +525,7 @@ mod tests {
         }"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
         let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+            "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
         let content = content(
@@ -544,6 +551,7 @@ mod tests {
         assert_eq!(mod_items::example(item.id), Some(&Item::TORCH));
         let wrench = Item::from_registry_key("kit:wrench").unwrap();
         let rules = mod_items::rules(wrench).unwrap();
+        assert_eq!(mod_items::stores(wrench).unwrap().list()[0].name, "power");
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
         assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));

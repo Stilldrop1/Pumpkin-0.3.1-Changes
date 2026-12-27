@@ -1090,22 +1090,11 @@ mod tests {
     /// A mod makes its item smaller while it lies on the ground.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_mod_changes_its_item_on_the_ground() -> Result<(), Box<dyn std::error::Error>> {
-        use super::{Arc, Entity, EntityType, ItemHook, Ordering, Vector3};
+        use super::{Arc, Entity, EntityType, Ordering, Vector3};
         use crate::entity::ai::test_support::server_with_mods;
         use crate::mods::{fields::EventField, hooks::tests::HookMods};
-        use pumpkin_data::mod_items;
 
-        let ice = mod_items::Declaration {
-            name: "test:ice".into(),
-            like: &Item::STICK,
-            components: NbtCompound::new(),
-            rules: mod_items::Rules {
-                hooks: ItemHook::Ground.bit(),
-                ..mod_items::Rules::default()
-            },
-            retired: false,
-        };
-        mod_items::publish(vec![ice]).map_err(|refusal| format!("{refusal:?}"))?;
+        crate::stores::moves::tests::add_test_items();
         let ice = Item::from_registry_key("test:ice").ok_or("no ice")?;
         let mods = HookMods(Box::new(move |_, data| {
             let mut left = ItemStack::new(1, ice);
