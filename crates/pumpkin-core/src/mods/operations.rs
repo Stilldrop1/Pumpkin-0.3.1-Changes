@@ -8,11 +8,13 @@ use crate::world::mod_things::ModAction;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::effect::StatusEffect;
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
+use pumpkin_protocol::codec::recipe::OwnedRecipeIngredient;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
 use uuid::Uuid;
@@ -35,9 +37,16 @@ const FIND_STATE: u32 = 69;
 const DESCRIBE_STATE: u32 = 70;
 /// A registry, a data map and an entry, all by name: the value as JSON, if it has one.
 const READ_DATA_MAP: u32 = 71;
+/// The id of a recipe, an item that it makes and an item that it uses, each if it matters: the
+/// recipes that fit all of them. Each has its id, type and group, the items or `#` tags for each ingredient,
+/// and the result.
+const FIND_RECIPES: u32 = 72;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
 const CHANGE: u32 = 96;
+/// A list of ids of recipes, each with the JSON of a data pack file or with nothing to remove it.
+/// All of them change at once, or none.
+const CHANGE_RECIPES: u32 = 97;
 
 /// What a mod needs for blocks, spawning and sounds.
 pub const CHANGE_WORLD: &str = "pumpkin:change_world";
@@ -80,6 +89,19 @@ pub fn change(
     operation: u32,
     request: &[u8],
 ) -> Result<Vec<u8>, Refusal> {
+    if operation == CHANGE_RECIPES {
+        if !allowed(CHANGE_WORLD) {
+            return Err(Refusal::Denied);
+        }
+        let mut input = Input(request);
+        let changes: Vec<(String, Option<String>)> = value(&mut input)?;
+        finish(&input)?;
+        let changed = server.recipe_manager.change_from_json(&changes);
+        return changed.map(|()| Vec::new()).map_err(|error| {
+            tracing::warn!("The recipes of the mod {mod_id} are not used: {error}");
+            Refusal::Malformed
+        });
+    }
     if operation != CHANGE {
         return Err(Refusal::Unsupported);
     }
@@ -319,6 +341,33 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
+fn find_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> Result<(), Refusal> {
+    let id: Option<String> = value(input)?;
+    let made: Option<&'static Item> = value(input)?;
+    let used: Option<&'static Item> = value(input)?;
+    finish(input)?;
+    let found = server.recipe_manager.find_recipes(|info| {
+        let result = info.result.as_ref();
+        id.as_ref().is_none_or(|id| info.id == *id)
+            && made.is_none_or(|item| result.is_some_and(|own| own.item == item))
+            && used.is_none_or(|item| info.ingredients.iter().any(|own| own.match_item(item)))
+    });
+    Value::write(&(found.len() as u32), out);
+    for info in found {
+        Value::write(&info.id, out);
+        Value::write(&info.kind, out);
+        Value::write(&info.group, out);
+        let parts = info.ingredients.iter().map(|part| match part {
+            OwnedRecipeIngredient::Simple(id) => vec![id.clone()],
+            OwnedRecipeIngredient::Tagged(tag) => vec![format!("#{tag}")],
+            OwnedRecipeIngredient::OneOf(ids) => ids.clone(),
+        });
+        Value::write(&parts.collect::<Vec<_>>(), out);
+        Value::write(&info.result, out);
+    }
+    Ok(())
+}
+
 fn read_data_map(input: &mut Input<'_>) -> Result<Option<String>, Refusal> {
     let registry: String = value(input)?;
     let name: String = value(input)?;
@@ -425,6 +474,7 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
             Value::write(&block, &mut out);
             Value::write(&values.collect::<Vec<_>>(), &mut out);
         }
+        FIND_RECIPES => find_recipes(server, &mut input, &mut out)?,
         READ_DATA_MAP => {
             let found = read_data_map(&mut input)?;
             finish(&input)?;
@@ -565,11 +615,13 @@ fn offset(middle: BlockPos, x: i32, y: i32, z: i32) -> Option<BlockPos> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHANGE, CHANGE_WORLD, DESCRIBE_STATE, FIND_BLOCKS, FIND_STATE, Input, READ_BLOCK,
-        READ_DATA_MAP, READ_ENTITY, Refusal, Value, change, find_blocks, read,
+        CHANGE, CHANGE_RECIPES, CHANGE_WORLD, DESCRIBE_STATE, FIND_BLOCKS, FIND_RECIPES,
+        FIND_STATE, Input, READ_BLOCK, READ_DATA_MAP, READ_ENTITY, Refusal, Value, change,
+        find_blocks, read,
     };
     use crate::test_support::TestServer;
     use pumpkin_data::data_maps::DataMap;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::tag::RegistryKey;
     use pumpkin_data::{Block, dimension::Dimension, entity::EntityType, item::Item};
     use pumpkin_util::math::position::BlockPos;
@@ -640,6 +692,50 @@ mod tests {
         let cow = ask(READ_ENTITY, &[&entity]).unwrap();
         assert_eq!(&cow[..7], b"\0\0\0\x03cow");
         assert_eq!(cow[7..15], place.to_f64().x.to_be_bytes());
+    }
+
+    #[test]
+    fn a_mod_changes_and_finds_recipes() {
+        let server = TestServer::new();
+        let ask = |changes: &[(&str, Option<&str>)]| {
+            let changes = changes.iter();
+            let changes = changes.map(|(id, json)| ((*id).to_owned(), json.map(str::to_owned)));
+            let mut request = Vec::new();
+            Value::write(&changes.collect::<Vec<_>>(), &mut request);
+            change(&server, "kit", |_| true, CHANGE_RECIPES, &request)
+        };
+        let find = |id: &str| {
+            let mut request = Vec::new();
+            Value::write(&Some(id.to_owned()), &mut request);
+            Value::write(&None::<&'static Item>, &mut request);
+            Value::write(&Some(&Item::STICK), &mut request);
+            read(&server, FIND_RECIPES, &request).unwrap()
+        };
+        let json = r#"{"type": "smelting", "ingredient": "stick", "result": "torch"}"#;
+        assert!(find("minecraft:ladder")[3] == 1 && find("kit:torch")[3] == 0);
+        assert_eq!(
+            ask(&[("ladder", None), ("kit:torch", Some("{}"))]),
+            Err(Refusal::Malformed)
+        );
+        assert_eq!(find("minecraft:ladder")[3], 1);
+        assert_eq!(
+            ask(&[("ladder", None), ("kit:torch", Some(json))]),
+            Ok(Vec::new())
+        );
+        assert_eq!(find("minecraft:ladder")[3], 0);
+        let found = find("kit:torch");
+        let mut input = Input(&found);
+        assert_eq!(u32::read(&mut input), Some(1));
+        assert_eq!(String::read(&mut input).as_deref(), Some("kit:torch"));
+        assert_eq!(
+            String::read(&mut input).as_deref(),
+            Some("minecraft:smelting")
+        );
+        assert_eq!(Option::<String>::read(&mut input), Some(None));
+        let parts = Vec::<Vec<String>>::read(&mut input);
+        assert_eq!(parts, Some(vec![vec!["minecraft:stick".to_owned()]]));
+        let made = Option::<ItemStack>::read(&mut input).unwrap().unwrap();
+        assert_eq!((made.item, input.0.len()), (&Item::TORCH, 0));
     }
 
     #[test]

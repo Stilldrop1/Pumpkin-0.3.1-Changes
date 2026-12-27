@@ -327,12 +327,26 @@ impl RecipeManager {
 
     /// Adds a recipe from the text of a file as packs have it.
     pub fn add_from_json(&self, id: &str, json: &str) -> Result<(), String> {
-        let id = full_id(id);
-        let (namespace, name) = id.split_once(':').ok_or("the id has no namespace")?;
-        let recipe = recipe_loader::parse_recipe(namespace, name, json)
-            .filter(|recipe| !matches!(recipe, DynamicRecipe::SpecialCrafting(_)))
-            .ok_or("this is not a recipe that the server knows")?;
-        self.add_recipe(recipe);
+        self.change_from_json(&[(id.to_owned(), Some(json.to_owned()))])
+    }
+
+    /// Adds the recipes that have a text, as files of packs have it, and removes the others.
+    /// Nothing changes if one of them is wrong.
+    pub fn change_from_json(&self, changes: &[(String, Option<String>)]) -> Result<(), String> {
+        let mut recipes = Vec::new();
+        for (id, json) in changes {
+            let id = full_id(id);
+            let (namespace, name) = id.split_once(':').ok_or("an id has no namespace")?;
+            let Some(json) = json else { continue };
+            let recipe = recipe_loader::parse_recipe(namespace, name, json)
+                .filter(|recipe| !matches!(recipe, DynamicRecipe::SpecialCrafting(_)))
+                .ok_or_else(|| format!("{id} is not a recipe that the server knows"))?;
+            recipes.push(recipe);
+        }
+        for (id, _) in changes.iter().filter(|(_, json)| json.is_none()) {
+            self.remove_recipe(&full_id(id));
+        }
+        self.add_recipes(recipes);
         Ok(())
     }
 }
