@@ -512,6 +512,13 @@ pub(crate) fn state_count() -> u16 {
     TABLE.get().map_or(0, |table| table.states.len() as u16)
 }
 
+/// The names of those whose mod is still there.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let table = TABLE.get().into_iter();
+    let all = table.flat_map(|table| table.blocks.iter().zip(&table.retired));
+    all.filter_map(|(entry, retired)| (!retired).then_some(entry.name))
+}
+
 pub(crate) fn by_name(name: &str) -> Option<&'static Block> {
     // Vanilla names are never looked for here.
     name.contains(':')

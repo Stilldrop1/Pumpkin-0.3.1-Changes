@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use crate::argument_types::content_names;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
 use pumpkin_data::{Block, BlockStateId, Property, translation};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::text::TextComponent;
 
@@ -251,7 +253,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for BlockPredicateArgument
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        content_names::suggest_blocks(builder, true)
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        content_names::block_provider()
     }
 }
 

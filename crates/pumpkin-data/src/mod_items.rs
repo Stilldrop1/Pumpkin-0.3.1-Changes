@@ -146,6 +146,13 @@ pub(crate) fn by_id(id: u16) -> Option<&'static Item> {
     all().get(usize::from(id.checked_sub(Item::COUNT)?))
 }
 
+/// The names of those whose mod is still there.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let table = TABLE.get().into_iter();
+    let all = table.flat_map(|table| table.items.iter().zip(&table.retired));
+    all.filter_map(|(entry, retired)| (!retired).then_some(entry.registry_key))
+}
+
 pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
     // Vanilla names are never looked for here.
     name.contains(':')
