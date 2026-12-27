@@ -10,5 +10,9 @@ license.workspace = true
 wit-component.workspace = true
 wit-parser.workspace = true
 
+[[example]]
+name = "kit"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
