@@ -235,6 +235,13 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 effect: effect_kind(input)?,
             },
         ),
+        26 => (
+            CHANGE_ENTITIES,
+            ModRequest::KeepMob {
+                target: value(input)?,
+                stays: value(input)?,
+            },
+        ),
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
     })
 }
