@@ -1,5 +1,6 @@
 pub mod cat_spawner;
 pub mod natural_spawner;
+pub mod pack_rules;
 pub mod patrol_spawner;
 pub mod phantom_spawner;
 pub mod village_siege;
