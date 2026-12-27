@@ -96,7 +96,7 @@ impl Slot for GrindstoneResultSlot {
         false
     }
 
-    fn on_take_item(&self, player: &dyn InventoryPlayer, _stack: &ItemStack) {
+    fn on_take_item(&self, player: &dyn InventoryPlayer, stack: &ItemStack) {
         let input = self
             .inventory
             .get_stack(GrindstoneScreenHandler::INPUT_SLOT);
@@ -106,6 +106,7 @@ impl Slot for GrindstoneResultSlot {
         let xp_amount = GrindstoneScreenHandler::calculate_experience_amount(&input, &additional);
 
         player.use_grindstone(xp_amount);
+        player.on_result_taken("grindstone", stack);
 
         self.inventory.set_stack(
             GrindstoneScreenHandler::INPUT_SLOT,

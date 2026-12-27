@@ -264,6 +264,10 @@ pub trait InventoryPlayer: Send + Sync {
         stack
     }
 
+    /// Called when the player takes what a station made: `crafting`, `smelting`, `smithing`,
+    /// `stonecutting`, `brewing`, `anvil` or `grindstone`.
+    fn on_result_taken(&self, _station: &'static str, _stack: &ItemStack) {}
+
     /// Closes the player's current handled screen.
     fn close_screen_handler(&self) {}
 

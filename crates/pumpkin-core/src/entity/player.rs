@@ -2,7 +2,7 @@ use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ATTACKED, ATTACKING, ENCHANTED, HARVESTING, JUMPED, MINING_SPEED,
-    STACKING,
+    RESULT_TAKEN, STACKING,
 };
 use crate::world::portal::TeleportTransition;
 pub mod advancement;
@@ -11226,6 +11226,11 @@ impl InventoryPlayer for Player {
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::InventoryChanged,
         );
+    }
+
+    fn on_result_taken(&self, station: &'static str, stack: &ItemStack) {
+        let data = |data: Call| data.with(self).with(&station.to_owned()).with(stack);
+        questions::tell(&self.world(), RESULT_TAKEN, data);
     }
 
     fn on_brewed_potion(&self) {

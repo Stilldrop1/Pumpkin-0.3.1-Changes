@@ -69,7 +69,7 @@ impl Slot for AnvilResultSlot {
         (player.has_infinite_materials() || player.experience_level() >= cost) && cost > 0
     }
 
-    fn on_take_item(&self, player: &dyn InventoryPlayer, _stack: &ItemStack) {
+    fn on_take_item(&self, player: &dyn InventoryPlayer, stack: &ItemStack) {
         let cost = self.cost.load(Ordering::Relaxed);
         if !player.has_infinite_materials() {
             player.add_experience_levels(-cost);
@@ -91,6 +91,7 @@ impl Slot for AnvilResultSlot {
         self.cost.store(0, Ordering::Relaxed);
         self.inventory.set_stack(0, ItemStack::EMPTY.clone());
         player.use_anvil();
+        player.on_result_taken("anvil", stack);
         self.mark_dirty();
     }
 

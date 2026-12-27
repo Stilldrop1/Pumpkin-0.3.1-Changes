@@ -50,6 +50,10 @@ names! {
     /// is a right click. The value is the stack in the slot and the held one. A mod that changes
     /// them or answers yes decides what happens. With no, nothing happens.
     STACKING = "pumpkin:stacking";
+    /// A player took what a station made. The data is the player, the station and the items. The
+    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
+    /// `grindstone`.
+    RESULT_TAKEN = "pumpkin:result_taken";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
@@ -212,6 +216,32 @@ pub mod tests {
             assert!(held.map_err(|_| "lock")?.is_empty());
         };
         assert_eq!(player.inventory.get_stack(0).item, &Item::TORCH);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_once_what_a_player_crafted() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: Vec::new(),
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "crafter")?;
+        {
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            let log = ItemStack::new(1, &Item::OAK_LOG);
+            menu.get_behaviour().slots[1].set_stack(log);
+            menu.get_behaviour().slots[0].set_stack(ItemStack::EMPTY.clone());
+            menu.on_slot_click(0, 0, SlotActionType::Pickup, player.as_ref());
+            let held = menu.get_behaviour().cursor_stack.lock();
+            assert_eq!(held.map_err(|_| "lock")?.item, &Item::OAK_PLANKS);
+        };
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        let taken = news.iter().filter(|name| *name == RESULT_TAKEN);
+        assert_eq!(taken.count(), 1);
         server.shutdown().await;
         Ok(())
     }

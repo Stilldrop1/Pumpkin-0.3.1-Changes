@@ -393,6 +393,7 @@ impl Slot for StonecutterOutputSlot {
             stack.item_count as i32,
         );
         player.on_recipe_crafted(stack);
+        player.on_result_taken("stonecutting", stack);
         let remaining = self.state.input_inventory.remove_stack_specific(0, 1);
         if !remaining.is_empty() {
             self.state
