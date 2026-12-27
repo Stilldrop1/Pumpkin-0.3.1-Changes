@@ -243,6 +243,7 @@ mod tests {
         let tool = ItemStack::new(1, &Item::SHEARS);
         let loot = shearing_loot(ram.as_ref(), "minecraft:shearing/sheep/white", &tool);
         assert_eq!(loot.len(), 1);
+        a_trial_spawner_makes_them(&server);
         assert_eq!(loot[0].item, &Item::DIAMOND);
         server.shutdown().await;
     }
@@ -287,5 +288,44 @@ mod tests {
         let data = cow.get_data_component::<EntityDataImpl>().unwrap();
         egg.set_data_component(data.clone());
         assert_eq!(of_egg(&egg), Some(&EntityType::COW));
+    }
+
+    fn a_trial_spawner_makes_them(server: &crate::server::Server) {
+        use crate::block::entities::trial_spawner::TrialSpawnerBlockEntity;
+        use pumpkin_data::Block;
+        use pumpkin_data::trial_spawner::TrialSpawnerKey;
+        use pumpkin_util::math::position::BlockPos;
+        use pumpkin_world::chunk::ChunkData;
+        use pumpkin_world::world::BlockFlags;
+
+        let table = serde_json::json!({"pools": [{"rolls": 1, "entries": [
+            {"type": "minecraft:item", "name": "test:bag"}
+        ]}]});
+        load_pack(server, &[("caves/loot_table/reward.json", table)]).unwrap();
+        let world = &server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(place.chunk_position(), chunk);
+        let state = Block::TRIAL_SPAWNER.default_state.id;
+        world.set_block_state(&place, state, BlockFlags::empty());
+        let block = TrialSpawnerBlockEntity::from_key(place, &TrialSpawnerKey::MeleeZombie);
+        let kind = EntityType::from_name("caves:brute").unwrap();
+        block.set_entity_type(kind, None, world);
+        let mut spawner = block.trial_spawner.lock().unwrap();
+        // The place is random and can be in a wall, as in the game.
+        let spawned = (0..200).find_map(|_| spawner.spawn_mob(world, place));
+        let entities = world.entities.load();
+        let mut all = entities.iter().map(|entity| entity.get_entity());
+        assert!(spawned.is_some() && all.any(|entity| entity.entity_type == kind));
+
+        spawner.eject_reward(world, place, Some("caves:reward"));
+        let entities = world.entities.load();
+        let mut items = entities
+            .iter()
+            .filter_map(|entity| entity.get_item_entity());
+        assert!(
+            items.any(|item| item.get_item_stack().lock().unwrap().item.registry_key == "test:bag")
+        );
     }
 }
