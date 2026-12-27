@@ -337,6 +337,12 @@ pub fn offer_or_drop_stack(player: &dyn InventoryPlayer, stack: ItemStack) {
     player.get_inventory().offer_or_drop_stack(stack, player);
 }
 
+/// Items of mods can refuse to be thrown away.
+fn can_be_thrown(stack: &ItemStack) -> bool {
+    let rules = pumpkin_data::mod_items::rules(stack.item);
+    !stack.is_empty() && !rules.is_some_and(|rules| rules.no_throwing)
+}
+
 /// The main trait for container screen handlers.
 ///
 /// Screen handlers manage the server-side state of container UIs like chests,
@@ -1049,7 +1055,7 @@ pub trait ScreenHandler: Send + Sync {
             {
                 let slot = self.get_behaviour().slots[slot_index as usize].clone();
                 let prev_stack = slot.get_cloned_stack();
-                if !prev_stack.is_empty() {
+                if can_be_thrown(&prev_stack) {
                     if button == 1 {
                         // Throw all
                         while slot
@@ -1119,7 +1125,7 @@ pub trait ScreenHandler: Send + Sync {
                     .cursor_stack
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !cursor_stack.is_empty() {
+                if can_be_thrown(&cursor_stack) {
                     if click_type == MouseClick::Left {
                         player.drop_item(cursor_stack.clone(), true);
                         *cursor_stack = ItemStack::EMPTY.clone();

@@ -846,7 +846,10 @@ pub mod tests {
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let mut bound = item("test:bound", 0, Vec::new());
+            bound.rules.no_throwing = true;
+            bound.rules.lifetime = Some(200);
+            mod_items::publish(vec![ice, bag, bucket, bound]).unwrap();
         });
         Item::COUNT + 2
     }

@@ -205,6 +205,11 @@ struct ItemForm {
     combine: bool,
     #[serde(default = "yes")]
     grindstone: bool,
+    /// Whether players can throw it away.
+    #[serde(default = "yes")]
+    throwing: bool,
+    /// How many ticks it lies on the ground before it is gone.
+    lifetime: Option<i16>,
     /// Levels that every stack has, without showing them.
     #[serde(default)]
     enchantments: BTreeMap<String, i32>,
@@ -377,6 +382,8 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         mending: form.mending,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
+        no_throwing: !form.throwing,
+        lifetime: form.lifetime.map(i32::from),
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
     };
@@ -789,7 +796,7 @@ mod tests {
         let slime = r#"{"like": "lava", "fluid": {"drop_off": 3},
             "states": [{"when": {"level": "0"}, "light": 4}]}"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
-        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false, "throwing": false, "lifetime": 200,
             "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
@@ -823,6 +830,7 @@ mod tests {
         assert_eq!(mod_items::stores(wrench).unwrap().list()[0].name, "power");
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
+        assert_eq!((rules.no_throwing, rules.lifetime), (true, Some(200)));
         assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 
