@@ -60,6 +60,14 @@ names! {
     /// typed in. The value is the result, the levels it costs, and how many items of the second
     /// slot are used, where 0 means all of them. With no, there is no result.
     ANVIL_WORKING = "pumpkin:anvil_working";
+    /// A chunk is loaded. The data is its position, counted in chunks. This is told once a tick, so
+    /// the chunk can be gone again.
+    CHUNK_LOADED = "pumpkin:chunk_loaded";
+    /// A chunk was made just now and not read from a file. This comes after `chunk_loaded` and has
+    /// the same data.
+    CHUNK_GENERATED = "pumpkin:chunk_generated";
+    /// A chunk is not loaded any more. The data is like for `chunk_loaded`.
+    CHUNK_UNLOADED = "pumpkin:chunk_unloaded";
     /// The data is the player and the position. The value is how likely the anvil gets damaged.
     ANVIL_BREAKING = "pumpkin:anvil_breaking";
     /// A grindstone works out its result, which is the value. The data is the player and both

@@ -116,6 +116,11 @@ impl GenerationSchedule {
         previous
     }
 
+    fn note_generated(&self, pos: ChunkPos) {
+        self.loaded_chunk_changes
+            .push(LoadedChunkChange::Generated(pos));
+    }
+
     fn unpublish_chunk(&self, pos: ChunkPos) -> Option<SyncChunk> {
         let removed = self.public_chunk_map.remove(&pos).map(|(_, chunk)| chunk);
         if removed.is_some() {
@@ -1349,6 +1354,7 @@ impl GenerationSchedule {
                                 let public_chunk = chunk.clone();
                                 if was_public {
                                     self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     info!(
                                         "Notifying players: regenerated chunk at {:?} (was already public)",
                                         new_pos
@@ -1358,6 +1364,7 @@ impl GenerationSchedule {
                                 } else {
                                     holder.chunk = Some(Chunk::Level(chunk));
                                     let result = self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     holder.public = true;
                                     if result.is_some() {
                                         warn!(
