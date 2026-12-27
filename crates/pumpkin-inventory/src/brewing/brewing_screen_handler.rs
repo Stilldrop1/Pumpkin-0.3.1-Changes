@@ -7,7 +7,10 @@ use crate::window_property::PropertyDelegate;
 use pumpkin_data::data_component_impl::BrewingFuelImpl;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion_brewing::BREWING_RECIPES;
+use pumpkin_data::potion_brewing::{BREWING_RECIPE_IDS, BREWING_RECIPES, BrewingRecipe};
+use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedBrewingRecipe};
+
+use crate::crafting::recipe_provider::{RecipeProvider, VanillaRecipes};
 use pumpkin_data::screen::WindowType;
 
 use crate::player::player_inventory::PlayerInventory;
@@ -21,9 +24,31 @@ pub fn is_fuel(stack: &ItemStack) -> bool {
     stack.get_data_component::<BrewingFuelImpl>().is_some()
 }
 
+/// Whether a recipe of vanilla, a pack or a plugin brews something with this item.
 #[must_use]
-pub fn is_ingredient(item: &Item) -> bool {
-    BREWING_RECIPES.iter().any(|r| r.ingredient().id == item.id)
+pub fn is_ingredient(item: &Item, provider: Option<&dyn RecipeProvider>) -> bool {
+    static ALL: &[BrewingRecipe] = &BREWING_RECIPES;
+    let vanilla = VanillaRecipes::of(provider);
+    let mut all = vanilla.of_list(ALL, BREWING_RECIPE_IDS);
+    all.any(|recipe| recipe.ingredient() == item)
+        || of_recipes(provider, |recipe| recipe.reagent == item.key())
+}
+
+/// Whether an item goes into the lower slots.
+#[must_use]
+pub fn fits_bottle_slot(item: &Item, provider: Option<&dyn RecipeProvider>) -> bool {
+    is_potion_item(item) || of_recipes(provider, |recipe| recipe.input_item == item.key())
+}
+
+fn of_recipes(
+    provider: Option<&dyn RecipeProvider>,
+    fits: impl Fn(&OwnedBrewingRecipe) -> bool,
+) -> bool {
+    provider.is_some_and(|provider| {
+        let recipes = provider.get_dynamic_recipes();
+        let mut recipes = recipes.iter();
+        recipes.any(|recipe| matches!(recipe, DynamicRecipe::Brewing(recipe) if fits(recipe)))
+    })
 }
 
 #[must_use]
@@ -38,6 +63,7 @@ pub struct BrewingScreenHandler {
     pub inventory: Arc<dyn Inventory>,
     pub behaviour: ScreenHandlerBehaviour,
     pub property_delegate: Arc<dyn PropertyDelegate>,
+    pub recipe_provider: Option<Arc<dyn RecipeProvider>>,
 }
 
 impl BrewingScreenHandler {
@@ -57,11 +83,13 @@ impl BrewingScreenHandler {
         player_inventory: &Arc<PlayerInventory>,
         inventory: Arc<dyn Inventory>,
         property_delegate: &Arc<dyn PropertyDelegate>,
+        recipe_provider: Option<Arc<dyn RecipeProvider>>,
     ) -> Self {
         let mut handler = Self {
             inventory: inventory.clone(),
             behaviour: ScreenHandlerBehaviour::new(sync_id, Some(WindowType::BrewingStand)),
             property_delegate: property_delegate.clone(),
+            recipe_provider: recipe_provider.clone(),
         };
 
         handler.add_property(ScreenProperty::new(property_delegate.clone(), 0));
@@ -70,9 +98,17 @@ impl BrewingScreenHandler {
         handler.add_property(ScreenProperty::new(property_delegate.clone(), 3));
 
         for i in 0..3 {
-            handler.add_slot(Arc::new(BrewingPotionSlot::new(inventory.clone(), i)));
+            handler.add_slot(Arc::new(BrewingPotionSlot::new(
+                inventory.clone(),
+                i,
+                recipe_provider.clone(),
+            )));
         }
-        handler.add_slot(Arc::new(BrewingIngredientSlot::new(inventory.clone(), 3)));
+        handler.add_slot(Arc::new(BrewingIngredientSlot::new(
+            inventory.clone(),
+            3,
+            recipe_provider,
+        )));
         handler.add_slot(Arc::new(BrewingFuelSlot::new(inventory, 4)));
 
         let pi: Arc<dyn Inventory> = player_inventory.clone();
@@ -128,7 +164,7 @@ impl ScreenHandler for BrewingScreenHandler {
             if slot_index >= 5 {
                 if is_fuel(&clicked) {
                     if self.insert_item(&mut stack, 4, 5, false)
-                        || (is_ingredient(clicked.item)
+                        || (is_ingredient(clicked.item, self.recipe_provider.as_deref())
                             && !self.insert_item(&mut stack, 3, 4, false))
                     {
                         // Unlike the arms below this one returns after a successful
@@ -140,11 +176,11 @@ impl ScreenHandler for BrewingScreenHandler {
                         }
                         return ItemStack::EMPTY.clone();
                     }
-                } else if is_ingredient(clicked.item) {
+                } else if is_ingredient(clicked.item, self.recipe_provider.as_deref()) {
                     if !self.insert_item(&mut stack, 3, 4, false) {
                         return ItemStack::EMPTY.clone();
                     }
-                } else if is_potion_item(clicked.item) {
+                } else if fits_bottle_slot(clicked.item, self.recipe_provider.as_deref()) {
                     if !self.insert_item(&mut stack, 0, 3, false) {
                         return ItemStack::EMPTY.clone();
                     }
@@ -186,15 +222,21 @@ pub struct BrewingPotionSlot {
     inventory: Arc<dyn Inventory>,
     index: usize,
     id: AtomicU8,
+    recipe_provider: Option<Arc<dyn RecipeProvider>>,
 }
 
 impl BrewingPotionSlot {
     #[must_use]
-    pub fn new(inventory: Arc<dyn Inventory>, index: usize) -> Self {
+    pub fn new(
+        inventory: Arc<dyn Inventory>,
+        index: usize,
+        recipe_provider: Option<Arc<dyn RecipeProvider>>,
+    ) -> Self {
         Self {
             inventory,
             index,
             id: AtomicU8::new(0),
+            recipe_provider,
         }
     }
 }
@@ -213,7 +255,7 @@ impl Slot for BrewingPotionSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        is_potion_item(stack.item)
+        fits_bottle_slot(stack.item, self.recipe_provider.as_deref())
     }
 
     fn get_max_item_count(&self) -> u8 {
@@ -257,15 +299,21 @@ pub struct BrewingIngredientSlot {
     inventory: Arc<dyn Inventory>,
     index: usize,
     id: AtomicU8,
+    recipe_provider: Option<Arc<dyn RecipeProvider>>,
 }
 
 impl BrewingIngredientSlot {
     #[must_use]
-    pub fn new(inventory: Arc<dyn Inventory>, index: usize) -> Self {
+    pub fn new(
+        inventory: Arc<dyn Inventory>,
+        index: usize,
+        recipe_provider: Option<Arc<dyn RecipeProvider>>,
+    ) -> Self {
         Self {
             inventory,
             index,
             id: AtomicU8::new(0),
+            recipe_provider,
         }
     }
 }
@@ -284,7 +332,7 @@ impl Slot for BrewingIngredientSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        is_ingredient(stack.item)
+        is_ingredient(stack.item, self.recipe_provider.as_deref())
     }
 
     fn get_stack(&self) -> ItemStack {
@@ -372,8 +420,14 @@ pub fn create_brewing(
     player_inventory: &Arc<PlayerInventory>,
     inventory: Arc<dyn Inventory>,
     property_delegate: &Arc<dyn PropertyDelegate>,
+    recipe_provider: Option<Arc<dyn RecipeProvider>>,
 ) -> Option<BrewingScreenHandler> {
-    let handler =
-        BrewingScreenHandler::new(sync_id, player_inventory, inventory, property_delegate);
+    let handler = BrewingScreenHandler::new(
+        sync_id,
+        player_inventory,
+        inventory,
+        property_delegate,
+        recipe_provider,
+    );
     Some(handler)
 }
