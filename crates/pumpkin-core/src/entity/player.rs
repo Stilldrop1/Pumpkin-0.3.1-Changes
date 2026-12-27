@@ -6073,6 +6073,8 @@ impl Player {
                 self.on_screen_handler_opened(&self.player_screen_handler);
 
                 new_world.send_world_info(&player);
+                // The client starts with a new player, so it forgot the effects too.
+                player.send_active_effects();
                 if !new_world.send_center_chunk(&player).await {
                     return false;
                 }
