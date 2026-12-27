@@ -144,7 +144,10 @@ async fn execute_method(
     match method {
         "rpc.discover" => {
             check_no_params(params)?;
-            Ok(OPENRPC_SCHEMA.clone())
+            Ok(super::own_methods::add_to(
+                &OPENRPC_SCHEMA,
+                server.mods.as_deref(),
+            ))
         }
 
         // ==========================================
