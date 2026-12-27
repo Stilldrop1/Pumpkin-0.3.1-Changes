@@ -2794,6 +2794,20 @@ impl Player {
         None
     }
 
+    /// Asks mods whether the player can sleep here, and says why not.
+    pub(crate) fn mods_let_sleep(&self, bed: BlockPos) -> bool {
+        use crate::mods::{
+            Answer,
+            questions::{SLEEPING, ask},
+        };
+        let data = |data: crate::mods::hooks::Call| data.with(self).with(&bed);
+        let (answer, refusal) = ask(&self.world(), SLEEPING, data, None::<TextComponent>);
+        if let Some(refusal) = &refusal {
+            self.send_system_message_raw(refusal, true);
+        }
+        answer != Answer::No && refusal.is_none()
+    }
+
     pub fn sleep(&self, bed_head_pos: BlockPos) {
         // TODO: Stop riding
 
@@ -11880,5 +11894,42 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+    use crate::mods::Answer;
+    use crate::mods::questions::{
+        SLEEPING,
+        tests::{Answers, bytes},
+    };
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_util::text::TextComponent;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_keep_a_player_awake() -> Result<(), Box<dyn std::error::Error>> {
+        let text = bytes(&Some(TextComponent::text("Not now")));
+        let none = bytes(&None::<TextComponent>);
+        for (answer, value, may) in [
+            (Answer::Usual, none.clone(), true),
+            (Answer::Usual, text, false),
+            (Answer::No, none, false),
+        ] {
+            let mods = Arc::new(Answers {
+                answers: vec![(SLEEPING, answer, value)],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world =
+                server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+            let (player, _peer) = java_sound_recipient(&server, &world, "sleeper")?;
+            assert_eq!(player.mods_let_sleep(BlockPos::new(0, 64, 0)), may);
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }
