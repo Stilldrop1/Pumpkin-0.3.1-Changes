@@ -81,10 +81,15 @@ pub fn bucket_of(content: &str) -> Option<&'static Item> {
     })
 }
 
-const BUCKETS: [(&Item, &str); 3] = [
+/// Milk is no fluid of the game. The mods share this one, so that the milk of one mod fits into
+/// the tanks of another.
+const MILK: &str = "pumpkin:milk";
+
+const BUCKETS: [(&Item, &str); 4] = [
     (&Item::BUCKET, ""),
     (&Item::WATER_BUCKET, "minecraft:water"),
     (&Item::LAVA_BUCKET, "minecraft:lava"),
+    (&Item::MILK_BUCKET, MILK),
 ];
 
 /// What buckets hold.
@@ -187,5 +192,19 @@ impl Stores {
     #[must_use]
     pub fn of_face(&self, side: BlockDirection) -> &[usize] {
         &self.faces[side.to_index() as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mods_share_their_milk() {
+        use super::{bucket, bucket_content, bucket_of};
+        use crate::item::Item;
+
+        assert_eq!(bucket_content(&Item::MILK_BUCKET), Some("pumpkin:milk"));
+        assert_eq!(bucket_of("pumpkin:milk"), Some(&Item::MILK_BUCKET));
+        let holds = &bucket().list()[0];
+        assert!(holds.only.iter().any(|name| name == "pumpkin:milk"));
     }
 }
