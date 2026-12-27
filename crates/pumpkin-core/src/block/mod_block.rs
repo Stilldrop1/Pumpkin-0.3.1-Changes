@@ -292,6 +292,7 @@ impl BlockBehaviour for ModBlock {
 #[cfg(test)]
 pub mod tests {
     use crate::block::RandomTickArgs;
+    use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
@@ -342,6 +343,8 @@ pub mod tests {
             ];
             lamp.rules = Rules {
                 needs_support: true,
+                path_type: Some(PathType::DamageOther.number()),
+                adjacent_path_type: Some(PathType::DangerOther.number()),
                 enchanting_power: Some(2.5),
                 hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
             };

@@ -2,6 +2,7 @@
 use super::remember;
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
+use pumpkin_core::entity::ai::pathfinder::node::PathType;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
@@ -40,6 +41,10 @@ struct BlockForm {
     #[serde(default)]
     needs_support: bool,
     enchanting_power: Option<f32>,
+    /// What mobs think of it when they plan a way, such as `damage_other` or `water`.
+    path_type: Option<String>,
+    /// What they think of the places next to it, such as `danger_other`.
+    adjacent_path_type: Option<String>,
     /// When code of the mod runs, such as `use`.
     #[serde(default)]
     hooks: Vec<String>,
@@ -251,6 +256,8 @@ impl Content {
                 push: None,
                 needs_support: false,
                 enchanting_power: None,
+                path_type: None,
+                adjacent_path_type: None,
                 hooks: Vec::new(),
                 hardness: None,
                 blast_resistance: None,
@@ -382,6 +389,15 @@ fn bucket(
         }),
     }
     u16::try_from(number).map_err(|_| "there are too many items".to_owned())
+}
+
+fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let found = PathType::from_name(name);
+    let found = found.ok_or_else(|| format!("there is no path type {name}"))?;
+    Ok(Some(found.number()))
 }
 
 fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
@@ -552,6 +568,8 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             hooks,
             needs_support: form.needs_support,
             enchanting_power: form.enchanting_power,
+            path_type: path_type(form.path_type.as_deref())?,
+            adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
         },
         stores: stores(&form.stores)?,
         fluid: form
@@ -635,6 +653,7 @@ mod tests {
         assert!(refused(side).contains("unknown side"));
         let slime = r#"{"like": "water", "fluid": {"drop_off": 0}}"#;
         assert!(refused(slime).contains("can not flow"));
+        assert!(refused(r#"{"like": "stone", "path_type": "hot"}"#).contains("path type"));
         let slime = r#"{"like": "stone", "fluid": {}}"#;
         assert!(refused(slime).contains("like water or lava"));
     }
