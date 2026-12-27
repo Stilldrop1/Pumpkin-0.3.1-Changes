@@ -10,6 +10,7 @@ use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Set
 use pumpkin_mod_sdk::event::{self, AnvilWorking, BlockBreak, ServerStarted};
 use pumpkin_mod_sdk::hook::{self, BlockEvent, BlockHook, Click, Sender};
 use pumpkin_mod_sdk::save::{self, Place};
+use pumpkin_mod_sdk::stores::{self, Goods, Holder, Side, Spot, Step};
 use pumpkin_mod_sdk::types::{Id, Pos, Stack, Text};
 use pumpkin_mod_sdk::{
     Answer, Data, Event, Input, Mod, Result, Status, export_mod, mods, record, server, tasks,
@@ -99,8 +100,29 @@ impl Mod for Kit {
         }
     }
 
-    fn on_task(_: &str, mut data: Input<'_>) -> Result {
+    fn on_task(name: &str, mut data: Input<'_>) -> Result {
         let place: Pos = data.read()?;
+        if name == "kit:pump" {
+            let side = Some(Side::Up);
+            let chest = Holder::Block("minecraft:overworld", place, side);
+            let bucket = Holder::Item {
+                holder: 0,
+                store: None,
+                slot: 4,
+            };
+            let step = Step {
+                from: Some(Spot::any(1)),
+                to: None,
+                goods: Goods::Content {
+                    unit: "pumpkin:fluid",
+                    content: "minecraft:water",
+                },
+                amount: 81_000,
+                exact: true,
+            };
+            let moved = stores::transfer(&[chest, bucket], &[step])?;
+            return moved.map(drop).ok_or(Status::Fatal);
+        }
         let mut changes = Changes::new("minecraft:overworld");
         changes.set_block(place, 9).spawn("bat", place.center());
         changes.show_bar(&Bar {

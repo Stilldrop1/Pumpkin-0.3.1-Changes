@@ -37,6 +37,7 @@ mod request;
 pub mod save;
 pub mod server;
 mod status;
+pub mod stores;
 pub mod tasks;
 pub mod types;
 
