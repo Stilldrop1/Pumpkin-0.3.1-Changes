@@ -7698,6 +7698,53 @@ mod equipment_enchantment_tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn conduits_and_nautiluses_help_players_breathe() -> TestResult {
+        use pumpkin_data::{Block, effect::StatusEffect, potion::Effect};
+        use pumpkin_util::{GameMode, math::position::BlockPos};
+        use pumpkin_world::world::BlockFlags;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "BreathTest")?;
+        player.gamemode.store(GameMode::Survival);
+        let entity = player.get_entity();
+        let place = BlockPos::new(8, 80, 8);
+        world.level.loaded_chunks.insert(
+            place.chunk_position(),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        entity.set_pos(place.to_f64());
+        for y in 0..3 {
+            let water = Block::WATER.default_state.id;
+            world.set_block_state(&place.add(0, y, 0), water, BlockFlags::FORCE_STATE);
+        }
+        entity.update_fluid_state(player.as_ref());
+        let breath = &player.breath_manager;
+        let after_a_tick = |effect: Option<&'static StatusEffect>| {
+            breath.air_supply.store(100, Relaxed);
+            if let Some(effect_type) = effect {
+                player.living_entity.add_effect(Effect {
+                    effect_type,
+                    duration: 200,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: false,
+                    show_icon: false,
+                    blend: false,
+                });
+            }
+            breath.tick(&player);
+            breath.air_supply.load(Relaxed)
+        };
+        assert_eq!(after_a_tick(None), 99);
+        let nautilus = after_a_tick(Some(&StatusEffect::BREATH_OF_THE_NAUTILUS));
+        assert_eq!(nautilus, 100);
+        assert_eq!(after_a_tick(Some(&StatusEffect::CONDUIT_POWER)), 300);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unreported_armor_change_updates_enchantment_effects() -> TestResult {
         let server = TestServer::new();
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
