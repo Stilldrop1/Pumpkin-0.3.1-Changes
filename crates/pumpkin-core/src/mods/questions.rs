@@ -44,9 +44,22 @@ names! {
     /// The data is an enderman or a creaking, and a player. The value is whether the mob takes
     /// this as staring at it.
     STARING = "pumpkin:staring";
+    /// A player clicks a slot with the held stack in a menu.
+    ///
+    /// The data is the player and whether it
+    /// is a right click. The value is the stack in the slot and the held one. A mod that changes
+    /// them or answers yes decides what happens. With no, nothing happens.
+    STACKING = "pumpkin:stacking";
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+}
+
+/// Whether it is worth to put a question together.
+pub(crate) fn has_listeners(world: &World, question: &str) -> bool {
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    mods.is_some_and(|mods| mods.listens(question))
 }
 
 /// Like [`ask`] when the answer is the same as a value of yes or no.
@@ -103,7 +116,12 @@ pub mod tests {
     use crate::entity::{Entity, living::LivingEntity};
     use crate::mods::{ModPack, Mods, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::Server;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
+    use pumpkin_inventory::Inventory;
+    use pumpkin_inventory::screen_handler::ScreenHandler;
+    use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::math::vector3::Vector3;
     use std::sync::{Arc, Mutex, Weak};
 
@@ -158,6 +176,38 @@ pub mod tests {
         let mut bytes = Vec::new();
         Value::write(value, &mut bytes);
         bytes
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_combine_the_stacks_of_a_click() -> Result<(), Box<dyn std::error::Error>> {
+        let stick = ItemStack::new(3, &Item::STICK);
+        let combined = (ItemStack::new(1, &Item::TORCH), ItemStack::EMPTY.clone());
+        let mods = Arc::new(Answers {
+            answers: vec![(STACKING, Answer::Usual, bytes(&combined))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "clicks")?;
+        player
+            .inventory
+            .set_stack(0, ItemStack::new(1, &Item::COAL));
+        {
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            *menu
+                .get_behaviour()
+                .cursor_stack
+                .lock()
+                .map_err(|_| "lock")? = stick;
+            // The first slot of the hotbar.
+            menu.on_slot_click(36, 0, SlotActionType::Pickup, player.as_ref());
+            let held = menu.get_behaviour().cursor_stack.lock();
+            assert!(held.map_err(|_| "lock")?.is_empty());
+        };
+        assert_eq!(player.inventory.get_stack(0).item, &Item::TORCH);
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

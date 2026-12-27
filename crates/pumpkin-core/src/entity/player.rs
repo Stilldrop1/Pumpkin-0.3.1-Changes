@@ -1,6 +1,8 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
-use crate::mods::questions::{self, ATTACKED, ATTACKING, HARVESTING, JUMPED, MINING_SPEED};
+use crate::mods::questions::{
+    self, ATTACKED, ATTACKING, HARVESTING, JUMPED, MINING_SPEED, STACKING,
+};
 use crate::world::portal::TeleportTransition;
 pub mod advancement;
 pub mod client_move;
@@ -10607,6 +10609,29 @@ impl InventoryPlayer for Player {
 
     fn add_experience_levels(&self, levels: i32) {
         self.add_experience_levels(levels);
+    }
+
+    fn combine_stacks(
+        &self,
+        in_slot: &ItemStack,
+        held: &ItemStack,
+        right_click: bool,
+    ) -> Option<(ItemStack, ItemStack)> {
+        let world = self.world();
+        if !questions::has_listeners(&world, STACKING) {
+            return None;
+        }
+        let usual = (in_slot.clone(), held.clone());
+        let data = |data: Call| data.with(self).with(&right_click);
+        let (answer, stacks) = questions::ask(&world, STACKING, data, usual);
+        match answer {
+            Answer::No => Some((in_slot.clone(), held.clone())),
+            Answer::Yes => Some(stacks),
+            Answer::Usual => {
+                let same = stacks.0.are_equal(in_slot) && stacks.1.are_equal(held);
+                (!same).then_some(stacks)
+            }
+        }
     }
 
     fn enchantment_seed(&self) -> i32 {
