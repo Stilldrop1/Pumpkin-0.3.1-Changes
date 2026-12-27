@@ -379,7 +379,8 @@ impl PlayerInventory {
     /// Finds an empty hotbar slot to swap an item to.
     ///
     /// First looks for empty slots, then slots without enchantments.
-    fn get_swappable_hotbar_slot(&self) -> usize {
+    #[must_use]
+    pub fn get_swappable_hotbar_slot(&self) -> usize {
         let inv = self
             .main_inventory
             .read()

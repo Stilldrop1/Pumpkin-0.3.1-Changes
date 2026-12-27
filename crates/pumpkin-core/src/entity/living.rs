@@ -5458,6 +5458,7 @@ impl EntityBase for LivingEntity {
 
         self.tick_effects();
 
+        self.check_used_item(caller);
         let remaining_use_ticks = self.item_use_time.load(Ordering::Relaxed);
         if remaining_use_ticks > 0 {
             let item_in_use = self
@@ -5502,74 +5503,7 @@ impl EntityBase for LivingEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             if let Some(item) = item_in_use.as_ref() {
-                // Consume item
-                self.consume_food_and_effects(caller, item);
-
-                if let Some(player) = caller.get_player() {
-                    player.trigger_advancement(
-                        crate::entity::player::advancement::trigger::AdvancementTrigger::ConsumeItem {
-                            item_id: item.item.key(),
-                        },
-                    );
-
-                    // Vanilla `ItemStack.finishUsingItem`: consume one, then apply `use_remainder`.
-                    let finish_using = |stack: ItemStack| {
-                        let mut left = Self::apply_use_remainder(
-                            item,
-                            stack,
-                            player.gamemode.load() == GameMode::Creative,
-                            |mut extra| {
-                                if !player.inventory.insert_stack_anywhere(&mut extra)
-                                    && !extra.is_empty()
-                                {
-                                    player.drop_item(extra);
-                                }
-                            },
-                        );
-                        finish_item(player, item, &mut left);
-                        left
-                    };
-
-                    // Prefer modifying the exact stack that matches the consumed item:
-                    // 1) selected hotbar (held_item)
-                    // 2) off-hand
-                    // 3) fallback to active_hand if the above didn't match
-                    let mut handled = false;
-
-                    // Check main hand (hotbar selected)
-                    let held = player.inventory.held_item();
-                    if held.are_items_and_components_equal(item) {
-                        player.inventory.set_held_item(finish_using(held));
-                        handled = true;
-                    }
-
-                    if !handled {
-                        // Check off-hand
-                        let off_hand = player.inventory.off_hand_item();
-                        if off_hand.are_items_and_components_equal(item) {
-                            player
-                                .inventory
-                                .set_stack_in_hand(Hand::Left, finish_using(off_hand));
-                            handled = true;
-                        }
-                    }
-
-                    if !handled {
-                        // Use stored active_hand (as a fallback)
-                        let active_hand = *self
-                            .active_hand
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let hand_to_modify = active_hand.unwrap_or(Hand::Right);
-                        let item_stack = self.get_stack_in_hand(caller, hand_to_modify);
-                        player
-                            .inventory
-                            .set_stack_in_hand(hand_to_modify, finish_using(item_stack));
-                    }
-
-                    player.apply_use_cooldown(item);
-                }
-
+                self.finish_using(caller, item);
                 self.clear_active_hand();
             }
         }
@@ -5728,6 +5662,57 @@ impl LivingEntity {
                 }
             }
         }
+    }
+
+    /// Ends the use when a player has something else in that hand now.
+    fn check_used_item(&self, caller: &dyn EntityBase) {
+        let hand = *self
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (Some(hand), Some(_)) = (hand, caller.get_player()) else {
+            return;
+        };
+        let held = self.get_stack_in_hand(caller, hand);
+        let used = self
+            .item_in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|stack| stack.item);
+        if used.is_some_and(|used| used != held.item) {
+            self.clear_active_hand();
+        }
+    }
+
+    /// The time of an item is over. Only what one eats or drinks is used up.
+    fn finish_using(&self, caller: &dyn EntityBase, item: &ItemStack) {
+        self.consume_food_and_effects(caller, item);
+        let Some(player) = caller.get_player() else {
+            return;
+        };
+        let hand = *self
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hand = hand.unwrap_or(Hand::Right);
+        let mut left = self.get_stack_in_hand(caller, hand);
+        if item.get_data_component::<ConsumableImpl>().is_some() {
+            player.trigger_advancement(
+                crate::entity::player::advancement::trigger::AdvancementTrigger::ConsumeItem {
+                    item_id: item.item.key(),
+                },
+            );
+            let creative = player.gamemode.load() == GameMode::Creative;
+            left = Self::apply_use_remainder(item, left, creative, |mut extra| {
+                if !player.inventory.insert_stack_anywhere(&mut extra) && !extra.is_empty() {
+                    player.drop_item(extra);
+                }
+            });
+        }
+        finish_item(player, item, &mut left);
+        player.inventory.set_stack_in_hand(hand, left);
+        player.apply_use_cooldown(item);
     }
 
     pub(crate) fn apply_use_remainder(
@@ -6244,6 +6229,54 @@ const fn consume_effect_probability_applies(probability: f32, random: f32) -> bo
 
 #[cfg(test)]
 mod consumable_effect_tests {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_use_belongs_to_one_hand() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        use pumpkin_data::{dimension::Dimension, item::Item, item_stack::ItemStack};
+        use pumpkin_util::Hand;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "hands")?;
+        let living = &player.living_entity;
+        let uses = || living.active_hand.lock().is_ok_and(|hand| hand.is_some());
+        let count = |hand| player.inventory.get_stack_in_hand(hand).item_count;
+
+        // Equal stacks in both hands stay apart.
+        let bread = ItemStack::new(2, &Item::BREAD);
+        for hand in [Hand::Left, Hand::Right] {
+            player.inventory.set_stack_in_hand(hand, bread.clone());
+        }
+        living.set_active_hand(Hand::Left, bread.clone(), 1);
+        living.finish_using(player.as_ref(), &bread);
+        assert_eq!((count(Hand::Left), count(Hand::Right)), (1, 2));
+
+        // A shield is not used up, and only ends with its own hand.
+        let shield = ItemStack::new(1, &Item::SHIELD);
+        player
+            .inventory
+            .set_stack_in_hand(Hand::Left, shield.clone());
+        living.set_active_hand(Hand::Left, shield.clone(), 72000);
+        living.finish_using(player.as_ref(), &shield);
+        assert_eq!(count(Hand::Left), 1);
+        assert!(player.change_selected_slot(&server, 1));
+        living.check_used_item(player.as_ref());
+        assert!(uses());
+        player.swap_item();
+        assert!(!uses());
+        living.set_active_hand(Hand::Right, shield.clone(), 72000);
+        player.select_slot(2);
+        assert!(!uses());
+
+        // Something else is in the hand now.
+        living.set_active_hand(Hand::Right, shield, 72000);
+        living.check_used_item(player.as_ref());
+        assert!(!uses());
+        server.shutdown().await;
+        Ok(())
+    }
+
     use super::{consume_effect_probability_applies, random_teleport_coordinate};
 
     #[test]

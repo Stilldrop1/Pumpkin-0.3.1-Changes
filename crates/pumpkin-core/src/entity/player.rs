@@ -6662,21 +6662,32 @@ impl Player {
         if event.cancelled {
             return false;
         }
+        self.select_slot(slot);
+        true
+    }
 
+    /// Like [`Self::change_selected_slot`] without asking the plugins. This does not tell the
+    /// player, see [`Self::show_selected_slot`].
+    pub fn select_slot(&self, slot: u8) {
         let uses_main_hand = *self
             .living_entity
             .active_hand
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             == Some(Hand::Right);
-        if slot != previous_slot && uses_main_hand {
+        if slot != self.inventory.get_selected_slot() && uses_main_hand {
             self.living_entity.clear_active_hand();
         }
 
         self.inventory.set_selected_slot(slot);
         self.living_entity
             .send_equipment_changes(&[(EquipmentSlot::MAIN_HAND, self.inventory.held_item())]);
-        true
+    }
+
+    /// Tells the player which slot is selected.
+    pub fn show_selected_slot(&self) {
+        let slot = self.inventory.get_selected_slot();
+        self.enqueue_set_held_item_packet(&CSetSelectedSlot::new(slot as i8));
     }
 
     /// Checks whether sending a chat message or command constitutes spam.
@@ -7777,7 +7788,7 @@ impl Player {
             (EquipmentSlot::OFF_HAND, off_hand_item),
         ];
         self.living_entity.send_equipment_changes(equipment);
-        // todo this.player.stopUsingItem();
+        self.living_entity.clear_active_hand();
     }
 
     #[must_use]
