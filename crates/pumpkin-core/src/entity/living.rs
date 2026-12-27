@@ -1067,6 +1067,40 @@ impl LivingEntity {
         self.send_equipment_changes(&changed);
     }
 
+    /// The bonuses of an item of a mod that depend on what is in it.
+    fn apply_mod_bonuses(
+        &self,
+        slot: &EquipmentSlot,
+        stack: &ItemStack,
+        applied: &mut Vec<(u8, String)>,
+        touched: &mut Vec<Attributes>,
+    ) {
+        let rules = pumpkin_data::mod_items::rules(stack.item);
+        for (place, bonus) in rules
+            .iter()
+            .flat_map(|rules| rules.bonuses.iter().enumerate())
+        {
+            let amount = bonus.of(stack);
+            if bonus.slot != slot || amount == 0.0 {
+                continue;
+            }
+            let id = format!("{}/bonus_{place}", stack.item.registry_key);
+            self.update_attribute(&bonus.attribute, |inst| {
+                inst.add_or_replace_modifier(Modifier {
+                    id: id.clone(),
+                    amount,
+                    operation: match bonus.operation {
+                        Operation::AddValue => ModifierOperation::Add,
+                        Operation::AddMultipliedBase => ModifierOperation::MultiplyBase,
+                        Operation::AddMultipliedTotal => ModifierOperation::MultiplyTotal,
+                    },
+                });
+            });
+            applied.push((bonus.attribute.id, id));
+            push_unique_attribute(touched, &bonus.attribute);
+        }
+    }
+
     fn snapshot_equipped_stacks(&self) -> Vec<(EquipmentSlot, ItemStack)> {
         let guard = self
             .entity_equipment
@@ -1125,6 +1159,8 @@ impl LivingEntity {
                 push_unique_attribute(touched, item_mod.r#type);
             }
         }
+
+        self.apply_mod_bonuses(slot, stack, &mut applied, touched);
 
         if let Some(enchantments) = stack.active_enchantments() {
             for (enchantment, level) in enchantments.enchantment.iter() {
