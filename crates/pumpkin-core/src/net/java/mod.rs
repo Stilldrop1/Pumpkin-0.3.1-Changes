@@ -173,6 +173,8 @@ pub struct JavaClient {
     pub config: ArcSwap<PlayerConfig>,
     /// The Address used to connect to the Server, Sent in the Handshake. Direct field.
     pub server_address: String,
+    /// Whether another server sent the client here.
+    pub transferred: bool,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub connection_state: AtomicCell<ConnectionState>,
     /// The client's IP address. Direct field (lock-free).
@@ -263,6 +265,7 @@ impl JavaClient {
             gameprofile,
             config: ArcSwap::from_pointee(config),
             server_address: pending.server_address,
+            transferred: pending.transferred,
             address: pending.address,
             connection_state: pending.connection_state,
             close_token: pending.close_token,
