@@ -10,6 +10,8 @@ use pumpkin_data::recipes::{
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 pub use pumpkin_protocol::codec::recipe::DynamicRecipe;
 
+pub mod lookup;
+
 /// Where the recipes that are not vanilla come from.
 #[derive(Default)]
 struct Sources {

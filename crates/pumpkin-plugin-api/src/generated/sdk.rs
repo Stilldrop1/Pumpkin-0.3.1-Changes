@@ -386,7 +386,9 @@ macro_rules! sdk_exports {
     };
     (types recipe) => {
         pub use $crate::host::recipe:: { RecipeCategory, Ingredient, ShapedRecipe,
-        ShapelessRecipe, CookingRecipe, CookingType, RecipeManager };
+        ShapelessRecipe, CookingRecipe, CookingType, StonecuttingRecipe,
+        SmithingTransformRecipe, SmithingTrimRecipe, BrewingRecipe, RecipeInfo,
+        RecipeManager };
     };
     (recipe) => {
         sdk_exports!(types recipe);
