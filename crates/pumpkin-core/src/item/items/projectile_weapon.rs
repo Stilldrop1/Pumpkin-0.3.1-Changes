@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use crate::enchantment::EnchantmentHelper;
+use crate::entity::player::Player;
 use crate::entity::projectile::arrow::{ArrowEntity, ArrowPickup};
 use crate::entity::{Entity, EntityBase};
+use crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent;
 use crate::world::World;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
+use pumpkin_inventory::screen_handler::ScreenHandler;
 
 /// Abstraction for projectile-firing weapons (Bow, Crossbow), matching vanilla `ProjectileWeaponItem`.
 pub struct ProjectileWeaponItem;
@@ -188,4 +191,21 @@ impl ProjectileWeaponItem {
             }
         }
     }
+}
+
+/// Tells plugins that a player shoots. Returns the force of the shot, or nothing if a plugin
+/// stops it. The client already took the ammunition away then, so it gets its items again.
+pub(super) fn shot_force(player: &Player, weapon: &str, force: f32) -> Option<f32> {
+    let Some(server) = player.world().server.upgrade() else {
+        return Some(force);
+    };
+    let event = EntityShootBowEvent::new(player.entity_id(), weapon.to_owned(), force);
+    let event = server.plugin_manager.fire_blocking(&server, event);
+    if event.cancelled {
+        if let Ok(mut handler) = player.player_screen_handler.lock() {
+            handler.sync_state();
+        }
+        return None;
+    }
+    Some(event.force)
 }

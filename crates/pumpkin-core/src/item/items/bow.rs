@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::projectile::arrow::ArrowEntity;
-use crate::item::items::projectile_weapon::ProjectileWeaponItem;
+use crate::item::items::projectile_weapon::{ProjectileWeaponItem, shot_force};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -119,6 +119,9 @@ impl BowItem {
         }
 
         let is_crit = (power - 1.0).abs() < f32::EPSILON;
+        let Some(power) = shot_force(player, "minecraft:bow", power) else {
+            return;
+        };
         Self::shoot(player, weapon, &fired_projectiles, power, 1.0, is_crit);
 
         // Consume arrow (if not creative and no Infinity)
