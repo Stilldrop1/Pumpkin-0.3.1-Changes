@@ -169,7 +169,7 @@ pub fn from_type(
     }
     let entity = Entity::from_uuid(uuid, world.clone(), position, entity_type);
 
-    if entity_type.is_retired() {
+    if entity_type.is_retired() || !entity_type.is_enabled() {
         return Arc::new(MissingEntity::new(entity));
     }
 

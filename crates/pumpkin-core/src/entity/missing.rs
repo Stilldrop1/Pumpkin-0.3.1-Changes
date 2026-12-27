@@ -143,6 +143,7 @@ mod tests {
             spawns: Vec::new(),
             stores: Stores::default(),
             retired,
+            flag: None,
         }
     }
 
@@ -256,6 +257,10 @@ mod tests {
         vec![
             vehicle("caves:raft", &EntityType::OAK_BOAT),
             vehicle("caves:cart", &EntityType::CHEST_MINECART),
+            Declaration {
+                flag: Some("test:off"),
+                ..declaration("caves:shy", false)
+            },
         ]
     }
 
@@ -278,6 +283,9 @@ mod tests {
         assert_eq!(placed.vehicle.entity.entity_type, kind("caves:cart"));
         assert!(placed.container_signal().is_some());
         assert_eq!(kind("caves:cart").placed_by(|_| true), Some(cart.item));
+
+        // Without its flag it is only kept, like one whose mod is gone.
+        assert!(new(kind("caves:shy")).get_mob().is_none());
 
         let mut egg = stack("test:brute_egg");
         let of_egg = entity_type_from_spawn_egg_stack;

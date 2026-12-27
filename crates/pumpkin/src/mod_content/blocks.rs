@@ -56,6 +56,9 @@ struct BlockForm {
     /// Whether there is no item that places it.
     #[serde(default)]
     no_item: bool,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     #[serde(default)]
     states: Vec<StateForm>,
     /// What it holds, by name.
@@ -206,6 +209,9 @@ struct ItemForm {
     /// The kind of entity that it places, if `like` is a boat, a minecart, a spawn egg or a bucket
     /// with a mob.
     places: Option<String>,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     #[serde(default = "yes")]
     grindstone: bool,
     /// Levels that every stack has, without showing them.
@@ -271,7 +277,10 @@ impl Content {
                         name: name.clone(),
                         like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
                         components: NbtCompound::new(),
-                        rules: mod_items::Rules::default(),
+                        rules: mod_items::Rules {
+                            flag: block.rules.flag,
+                            ..mod_items::Rules::default()
+                        },
                         stores: Stores::default(),
                         retired: false,
                     });
@@ -301,6 +310,7 @@ impl Content {
                 slipperiness: None,
                 random_ticks: false,
                 no_item: true,
+                flag: None,
                 states: Vec::new(),
                 stores: BTreeMap::new(),
                 fluid: None,
@@ -380,6 +390,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         mending: form.mending,
         no_combining: !form.combine,
         places: form.places,
+        flag: flag(form.flag)?,
         no_grindstone: !form.grindstone,
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
@@ -391,6 +402,16 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         rules,
         stores: stores(&form.stores)?,
         retired: false,
+    })
+}
+
+/// The flags stay for as long as the server runs, like the things that depend on them.
+pub fn flag(name: Option<String>) -> Result<Option<&'static str>, String> {
+    name.map_or(Ok(None), |name| {
+        let good = name.contains(':');
+        let flag = || Some(&*Box::leak(name.clone().into_boxed_str()));
+        good.then(flag)
+            .ok_or_else(|| format!("the flag {name} needs the name of a mod"))
     })
 }
 
@@ -710,6 +731,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
             // Without a word from the mod, a block that holds something stays, like in vanilla.
             moves_with_stores: matches!(form.push, Some(PushForm::Normal | PushForm::PushOnly)),
+            flag: flag(form.flag.clone())?,
         },
         stores: stores(&form.stores)?,
         fluid: form

@@ -115,14 +115,16 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
             }
         }
         let raw_id = &reader.string()[start..reader.cursor()];
-        let item = Item::from_registry_key(raw_id).ok_or_else(|| {
-            let full_name = if raw_id.contains(':') {
-                raw_id.to_string()
-            } else {
-                format!("minecraft:{raw_id}")
-            };
-            ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
-        })?;
+        let item = Item::from_registry_key(raw_id)
+            .filter(|item| item.is_enabled())
+            .ok_or_else(|| {
+                let full_name = if raw_id.contains(':') {
+                    raw_id.to_string()
+                } else {
+                    format!("minecraft:{raw_id}")
+                };
+                ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
+            })?;
 
         let mut stack = ItemStack::new(1, item);
 
