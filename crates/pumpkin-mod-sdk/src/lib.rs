@@ -29,6 +29,7 @@ pub mod event;
 #[cfg(target_family = "wasm")]
 #[allow(unsafe_code)]
 mod heap;
+pub mod hook;
 pub mod host;
 mod status;
 pub mod types;

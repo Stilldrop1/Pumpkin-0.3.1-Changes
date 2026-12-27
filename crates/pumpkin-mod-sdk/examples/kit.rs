@@ -2,17 +2,22 @@
 #![no_std]
 extern crate alloc;
 
+use alloc::format;
 use alloc::vec::Vec;
 use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Setting, Shape};
 use pumpkin_mod_sdk::event::{self, AnvilWorking, BlockBreak, ServerStarted};
-use pumpkin_mod_sdk::types::Stack;
+use pumpkin_mod_sdk::hook::{self, BlockEvent, BlockHook, Click, Sender};
+use pumpkin_mod_sdk::types::{Stack, Text};
 use pumpkin_mod_sdk::{Answer, Data, Event, Input, Mod, Result, Status, export_mod};
 
 struct Kit;
 
 impl Mod for Kit {
     fn declare() -> Result {
-        declare::block("kit:lamp", r#"{"like": "stone"}"#)?;
+        declare::block(
+            "kit:lamp",
+            r#"{"like": "stone", "hooks": ["use_item", "removed"]}"#,
+        )?;
         declare::item("kit:bulb", r#"{"like": "stick"}"#)?;
         declare::mob("kit:moth", r#"{"like": "bat"}"#)?;
         declare::effect("kit:glow", r#"{"category": "beneficial"}"#)?;
@@ -78,6 +83,32 @@ impl Mod for Kit {
         match name {
             "kit:double" => Ok((data.read::<u32>()? * 2).bytes()),
             _ => Err(Status::Unsupported),
+        }
+    }
+
+    fn on_command(_: &str, mut data: Input<'_>) -> Result<Vec<u8>> {
+        let sender = Sender::read(&mut data)?;
+        match sender.form {
+            0 => Ok(hook::failed(Text::plain("How many?"))),
+            1 => {
+                let count: i64 = data.read()?;
+                let text = Text::plain(&format!("Here you are, {}", sender.name));
+                Ok(hook::worked(count as i32, Some(text)))
+            }
+            _ => Err(Status::Unsupported),
+        }
+    }
+
+    fn on_hook(name: &str, data: Input<'_>) -> Result<Vec<u8>> {
+        if name != "kit:lamp" {
+            return Err(Status::Unsupported);
+        }
+        match BlockHook::read(data)?.event {
+            BlockEvent::UseItem { mut stack, .. } => {
+                stack.count -= 1;
+                Ok(Click::Done.reply_with(&stack))
+            }
+            _ => Ok(Vec::new()),
         }
     }
 }
