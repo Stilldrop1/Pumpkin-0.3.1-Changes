@@ -2580,4 +2580,6 @@ impl PluginManager {
 }
 
 #[cfg(test)]
+mod event_change_tests;
+#[cfg(test)]
 mod tests;
