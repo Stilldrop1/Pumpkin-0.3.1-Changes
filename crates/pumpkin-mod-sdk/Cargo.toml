@@ -14,5 +14,15 @@ wit-parser.workspace = true
 name = "kit"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "counter"
+path = "examples/counter/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "press"
+path = "examples/press/lib.rs"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

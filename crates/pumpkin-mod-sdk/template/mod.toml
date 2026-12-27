@@ -1,0 +1,10 @@
+format = 2
+id = "my_mod"
+version = "1.0.0"
+host_api = "^0.2"
+# Players without mods can join. Use "declarative-content" if the mod adds blocks or items.
+client_requirement = "server-only"
+
+[modules.server]
+path = "target/wasm32-wasip2/release/my_mod.wasm"
+world = "pumpkin:mod/server@0.2.0"
