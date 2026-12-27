@@ -8,6 +8,8 @@ use crate::entity::NBTStorage;
 use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, CHANGING_OPERATOR};
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
 use crate::plugin::PluginManager;
@@ -29,6 +31,7 @@ use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig}
 use pumpkin_data::dimension::Dimension;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
+use pumpkin_util::permission::PermissionLvl;
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_util::version::JavaMinecraftVersion;
@@ -37,6 +40,7 @@ use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
 use pumpkin_world::world_info::data_files::read_world_gen_settings;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
 use pumpkin_protocol::java::client::play::{CChangeDifficulty, CPlayerInfoUpdate, CTabList};
@@ -1828,6 +1832,21 @@ impl Server {
                 },
             );
         }
+    }
+
+    /// Whether mods let someone become an operator of this level, where zero is none. Do not ask
+    /// while the list of operators is locked.
+    pub fn may_change_operator(&self, name: &str, uuid: Uuid, level: PermissionLvl) -> bool {
+        let data = |data: Call| {
+            let data = data.with(&name.to_owned()).with(&uuid);
+            data.with(&(level as u8))
+        };
+        questions::decided(questions::ask_mods(
+            self.mods.as_deref(),
+            CHANGING_OPERATOR,
+            data,
+            true,
+        ))
     }
 
     /// Sets the difficulty lock status of the server and broadcasts the update to all players.
