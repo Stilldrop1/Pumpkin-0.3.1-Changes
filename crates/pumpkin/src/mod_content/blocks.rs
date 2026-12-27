@@ -65,6 +65,9 @@ pub(super) struct StoreForm {
     /// What hoppers and pipes can do at each side: `in`, `out`, `both` or `none`. They can do both
     /// at every side without this, and nothing at sides that are missing in it.
     sides: Option<BTreeMap<String, SideForm>>,
+    /// Whether players fill and empty it with items such as buckets.
+    #[serde(default)]
+    by_hand: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -354,6 +357,7 @@ pub(super) fn stores(forms: &BTreeMap<String, StoreForm>) -> Result<Stores, Stri
             holds,
             only: form.only.clone(),
             sides,
+            by_hand: form.by_hand,
         })
     });
     let stores = Stores::new(stores.collect::<Result<_, _>>()?);

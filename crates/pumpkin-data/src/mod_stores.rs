@@ -33,6 +33,8 @@ pub struct Store {
     pub only: Vec<String>,
     /// By the number of the side.
     pub sides: [Access; 6],
+    /// Whether players fill and empty it with items such as buckets.
+    pub by_hand: bool,
 }
 
 impl Store {
@@ -96,6 +98,7 @@ pub fn bucket() -> &'static Stores {
                 .map(|(_, content)| (*content).to_owned())
                 .collect(),
             sides: [Access::default(); 6],
+            by_hand: false,
         };
         Stores::new(vec![store]).unwrap_or_default()
     });

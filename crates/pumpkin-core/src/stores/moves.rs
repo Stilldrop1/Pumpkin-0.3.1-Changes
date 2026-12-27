@@ -75,6 +75,8 @@ enum Key {
     Block(&'static str, BlockPos),
     Entity(Uuid),
     Slot(usize, usize),
+    /// Nothing else is the same.
+    Loose(usize),
 }
 
 /// Something that can hold things, with the changes that are planned.
@@ -126,6 +128,16 @@ pub enum Found {
         capacity: u64,
         now: Amount,
     },
+}
+
+impl Found {
+    #[must_use]
+    pub const fn amount(&self) -> Option<&Amount> {
+        match self {
+            Self::Items(_) => None,
+            Self::Amount { now, .. } => Some(now),
+        }
+    }
 }
 
 /// The things that a request is about.
@@ -184,6 +196,24 @@ impl Holders {
             amounts: None,
         };
         self.add(side, space);
+    }
+
+    /// Items that are nowhere in the world. The position is where they are dropped if need be.
+    pub fn add_loose(
+        &mut self,
+        world: &Arc<World>,
+        inventory: Arc<dyn Inventory>,
+        position: Vector3<f64>,
+    ) {
+        let space = Space {
+            key: Key::Loose(self.spaces.len()),
+            kind: Kind::Plain(inventory),
+            world: world.clone(),
+            position,
+            slots: BTreeMap::new(),
+            amounts: None,
+        };
+        self.add(None, space);
     }
 
     /// The item in a slot of an earlier holder. It holds nothing if there are more than one.
@@ -704,6 +734,7 @@ pub mod tests {
                 holds,
                 only: Vec::new(),
                 sides: [Access::default(); 6],
+                by_hand: false,
             };
             let power = Holds::Amount {
                 unit: POWER.to_owned(),

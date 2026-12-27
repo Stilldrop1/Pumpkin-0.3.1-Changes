@@ -1,4 +1,5 @@
 //! What the stores of a block, an entity or an item of a mod have in them.
+pub mod hand;
 pub mod moves;
 mod worn;
 
