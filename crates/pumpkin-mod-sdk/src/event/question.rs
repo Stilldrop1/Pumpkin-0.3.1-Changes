@@ -288,4 +288,28 @@ events! {
         level: Fixed<u8>,
         happens: bool,
     }
+
+    /// Mobs that do not spawn like the others are about to come.
+    SpawnerRunning = "spawner_running" {
+        world: Fixed<String>,
+        /// `phantoms`, `patrol`, `cats`, `village_siege` or `wandering_trader`.
+        spawner: Fixed<String>,
+        /// That of a siege is in the village.
+        position: Fixed<Pos>,
+        comes: bool,
+    }
+
+    /// Lightning is about to strike an entity.
+    LightningStriking = "lightning_striking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        lightning: Fixed<Id>,
+        strikes: bool,
+    }
+
+    /// The server started or its difficulty changed.
+    Difficulty = "difficulty" {
+        /// Such as `hard`.
+        difficulty: Fixed<String>,
+    }
 }
