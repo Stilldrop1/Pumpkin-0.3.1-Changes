@@ -6,6 +6,7 @@ use crate::stores::menu::Layout;
 use crate::world::World;
 use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
+use pumpkin_data::Advancement;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::effect::StatusEffect;
@@ -369,6 +370,15 @@ fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Ref
             group: value(input)?,
             ticks: value(input)?,
         },
+        28 => {
+            let name: String = value(input)?;
+            let advancement = Advancement::from_minecraft_name(&name);
+            ModRequest::Advancement {
+                player,
+                advancement: advancement.ok_or(Refusal::Malformed)?,
+                criterion: value(input)?,
+            }
+        }
         27 => {
             let name: String = value(input)?;
             // Those of the game only come from the game.
