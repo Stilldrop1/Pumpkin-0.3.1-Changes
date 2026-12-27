@@ -50,6 +50,12 @@ names! {
     /// is a right click. The value is the stack in the slot and the held one. A mod that changes
     /// them or answers yes decides what happens. With no, nothing happens.
     STACKING = "pumpkin:stacking";
+    /// The data is the player, an item, an enchantment and whether this is an enchanting table
+    /// and not an anvil. The value is whether the item can get the enchantment.
+    ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
+    /// An enchanting table enchanted an item. The data is the player. The value is what comes
+    /// out, which can be another item.
+    ENCHANTED = "pumpkin:enchanted";
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
@@ -120,7 +126,7 @@ pub mod tests {
     use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
     use pumpkin_inventory::Inventory;
-    use pumpkin_inventory::screen_handler::ScreenHandler;
+    use pumpkin_inventory::screen_handler::{InventoryPlayer, ScreenHandler};
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::math::vector3::Vector3;
     use std::sync::{Arc, Mutex, Weak};
@@ -220,6 +226,8 @@ pub mod tests {
                 (FALLING, usual, bytes(&(23.0f64, 0.5f32))),
                 (VISIBILITY, usual, bytes(&0.25f64)),
                 (STARING, Answer::Yes, Vec::new()),
+                (ACCEPTING_ENCHANTMENT, Answer::Yes, Vec::new()),
+                (ENCHANTED, usual, bytes(&ItemStack::new(1, &Item::STICK))),
             ],
             news: Mutex::default(),
         });
@@ -233,6 +241,11 @@ pub mod tests {
         let seen = player.living_entity.visibility_percent(None);
         assert_eq!(seen.to_bits(), 0.25f64.to_bits());
         assert!(decide(&world, STARING, |data| data, false));
+        let sharpness = &pumpkin_data::Enchantment::SHARPNESS;
+        let stick = ItemStack::new(1, &Item::STICK);
+        assert!(player.accepts_enchantment(&stick, sharpness, true, false));
+        let made = player.finish_enchanting(ItemStack::new(1, &Item::IRON_SWORD));
+        assert_eq!(made.item, &Item::STICK);
         player.jump();
         assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [JUMPED]);
 

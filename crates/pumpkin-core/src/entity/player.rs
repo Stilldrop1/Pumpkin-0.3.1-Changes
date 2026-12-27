@@ -1,7 +1,8 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{
-    self, ATTACKED, ATTACKING, HARVESTING, JUMPED, MINING_SPEED, STACKING,
+    self, ACCEPTING_ENCHANTMENT, ATTACKED, ATTACKING, ENCHANTED, HARVESTING, JUMPED, MINING_SPEED,
+    STACKING,
 };
 use crate::world::portal::TeleportTransition;
 pub mod advancement;
@@ -8438,6 +8439,7 @@ impl Player {
             .downcast_mut::<pumpkin_inventory::anvil::AnvilScreenHandler>()
         {
             anvil_handler.set_item_name(packet.item_name, self.has_infinite_materials());
+            anvil_handler.create_result_for(self.as_ref());
         }
     }
 
@@ -11124,6 +11126,22 @@ impl InventoryPlayer for Player {
         }
         *enchantments_to_add = event.enchantments_to_add;
         false
+    }
+
+    fn accepts_enchantment(
+        &self,
+        item: &ItemStack,
+        enchantment: &'static pumpkin_data::Enchantment,
+        in_table: bool,
+        usual: bool,
+    ) -> bool {
+        let name = enchantment.name.to_owned();
+        let data = |data: Call| data.with(self).with(item).with(&name).with(&in_table);
+        questions::decide(&self.world(), ACCEPTING_ENCHANTMENT, data, usual)
+    }
+
+    fn finish_enchanting(&self, stack: ItemStack) -> ItemStack {
+        questions::ask(&self.world(), ENCHANTED, |data| data.with(self), stack).1
     }
 
     fn close_screen_handler(&self) {
