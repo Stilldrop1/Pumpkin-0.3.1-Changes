@@ -10,6 +10,7 @@ use crate::block_state::{
     USE_SHAPE_FOR_LIGHT_OCCLUSION,
 };
 use crate::blocks::{Flammable, PropertySlot};
+use crate::mod_fluids;
 use crate::mod_stores::Stores;
 use crate::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -40,6 +41,8 @@ pub struct Declaration {
     pub rules: Rules,
     /// What it holds. Those that inherit can not have any.
     pub stores: Stores,
+    /// It is the liquid block of a fluid. It has to inherit from water or lava.
+    pub fluid: Option<mod_fluids::Rules>,
     pub random_ticks: bool,
     /// The number of the item that places it, or 0.
     pub item_id: u16,
@@ -99,6 +102,7 @@ struct Table {
     inherits: Vec<bool>,
     rules: Vec<Rules>,
     stores: Vec<Stores>,
+    fluids: Vec<mod_fluids::Entry>,
     /// Of each state.
     signals: Vec<Signal>,
     shapes: Vec<BoundingBox>,
@@ -129,6 +133,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         inherits: Vec::new(),
         rules: Vec::new(),
         stores: Vec::new(),
+        fluids: Vec::new(),
         signals: Vec::new(),
         shapes: Vec::new(),
     };
@@ -145,7 +150,8 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         let holds = !declared.stores.list().is_empty();
         if (holds && declared.inherits)
             || declared.like.is_air()
-            || declared.like.default_state.is_liquid()
+            || declared.like.default_state.is_liquid() != declared.fluid.is_some()
+            || (declared.fluid.is_some() && !declared.inherits)
         {
             return Err(Refusal::BadExample(name));
         }
@@ -228,9 +234,17 @@ impl Table {
         } else {
             (0, STORES_BLOCK_ENTITY)
         };
+        let name: &'static str = Box::leak(declared.name.into_boxed_str());
+        if let Some(rules) = declared.fluid {
+            let number = mod_fluids::FIRST as usize + self.fluids.len();
+            let number = u16::try_from(number).map_err(|_| Refusal::TooMany)?;
+            let fluid = mod_fluids::Entry::new(number, name, like, states[0].id, rules);
+            let fluid = fluid.ok_or_else(|| Refusal::BadExample(name.to_owned()))?;
+            self.fluids.push(fluid);
+        }
         self.blocks.push(Block {
             id,
-            name: Box::leak(declared.name.into_boxed_str()),
+            name,
             hardness: declared.hardness.unwrap_or(like.hardness),
             blast_resistance: declared.blast_resistance.unwrap_or(like.blast_resistance),
             slipperiness: declared.slipperiness.unwrap_or(like.slipperiness),
@@ -468,6 +482,10 @@ pub(crate) fn sent_state(id: BlockStateId) -> BlockStateId {
     }
 }
 
+pub(crate) fn fluids() -> &'static [mod_fluids::Entry] {
+    TABLE.get().map_or(&[], |table| &table.fluids)
+}
+
 /// The blocks of all mods.
 #[must_use]
 pub fn all() -> &'static [Block] {
@@ -554,6 +572,7 @@ mod tests {
             piston_behavior: Some(PistonBehavior::Destroy),
             rules: Rules::default(),
             stores: Stores::default(),
+            fluid: None,
             random_ticks: true,
             item_id: 0,
             retired: name == "lamps:gone",

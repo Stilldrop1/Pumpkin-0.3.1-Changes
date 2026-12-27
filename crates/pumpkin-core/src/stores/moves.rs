@@ -781,7 +781,8 @@ pub mod tests {
     use pumpkin_world::chunk::ChunkData;
 
     /// Things to hold and one that melts. The items can only be added once.
-    pub fn add_test_items() {
+    /// The answer is the number of the bucket of `test:oil`.
+    pub fn add_test_items() -> u16 {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let item = |name: &str, hooks, stores| mod_items::Declaration {
@@ -809,8 +810,11 @@ pub mod tests {
             let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
             let bag = store("pocket", Holds::Items(2));
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
-            mod_items::publish(vec![ice, bag]).unwrap();
+            let mut bucket = item("test:oil_bucket", 0, Vec::new());
+            bucket.like = &Item::WATER_BUCKET;
+            mod_items::publish(vec![ice, bag, bucket]).unwrap();
         });
+        Item::COUNT + 2
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "steps can also have none")]

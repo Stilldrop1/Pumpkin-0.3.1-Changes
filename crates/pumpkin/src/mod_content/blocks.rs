@@ -5,9 +5,12 @@ use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
+use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
-use pumpkin_data::{Block, Enchantment, Flammable, Property, mod_blocks, mod_items};
+use pumpkin_data::{
+    Block, BlockId, Enchantment, Flammable, Property, mod_blocks, mod_fluids, mod_items,
+};
 use pumpkin_mod_loader::declarations::ContentKind;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -50,6 +53,27 @@ struct BlockForm {
     /// What it holds, by name.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+    /// It is a fluid like water or lava. Its bucket is the item `<name>_bucket`, which the mod can
+    /// also declare itself.
+    fluid: Option<FluidForm>,
+}
+
+/// Everything that is not said is as in the example.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FluidForm {
+    /// The ticks between two steps.
+    tick_delay: Option<u8>,
+    /// The levels that it loses with each block.
+    drop_off: Option<u8>,
+    /// How far it looks for a way down.
+    slope_distance: Option<u8>,
+    /// Whether two sources next to each other make a new one.
+    infinite: Option<bool>,
+    extinguishes: Option<bool>,
+    drowns: Option<bool>,
+    #[serde(default)]
+    no_bucket: bool,
 }
 
 /// Either slots for items, or an amount of a unit up to a capacity.
@@ -183,7 +207,12 @@ impl Content {
             let number = usize::from(Item::COUNT) + items.len();
             let mut block =
                 block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
-            if !form.no_item {
+            if let Some(fluid) = &mut block.fluid
+                && form.fluid.is_some_and(|form| !form.no_bucket)
+            {
+                fluid.bucket = bucket(&name, block.like, &mut items)?;
+            }
+            if !form.no_item && form.fluid.is_none() {
                 // The mod can declare the item itself, under the same name.
                 let own = items.iter().position(|item| item.name == name);
                 let number = own.map_or(number, |own| usize::from(Item::COUNT) + own);
@@ -223,6 +252,7 @@ impl Content {
                 no_item: true,
                 states: Vec::new(),
                 stores: BTreeMap::new(),
+                fluid: None,
             };
             let mut block =
                 block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
@@ -312,6 +342,68 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     })
 }
 
+/// The number of the bucket of a fluid, which is added if the mod did not declare it.
+fn bucket(
+    fluid: &str,
+    like: &'static Block,
+    items: &mut Vec<mod_items::Declaration>,
+) -> Result<u16, String> {
+    let name = format!("{fluid}_bucket");
+    let own = items.iter().position(|item| item.name == name);
+    let number = usize::from(Item::COUNT) + own.unwrap_or(items.len());
+    let is_lava = like == &Block::LAVA;
+    let like = if is_lava {
+        &Item::LAVA_BUCKET
+    } else {
+        &Item::WATER_BUCKET
+    };
+    match own {
+        Some(own) if items[own].like.crafting_remainder.is_none() => {
+            return Err(format!(
+                "the item {name} has to be like {}",
+                like.registry_key
+            ));
+        }
+        Some(_) => {}
+        None => items.push(mod_items::Declaration {
+            name,
+            like,
+            components: NbtCompound::new(),
+            rules: mod_items::Rules::default(),
+            stores: Stores::default(),
+            retired: false,
+        }),
+    }
+    u16::try_from(number).map_err(|_| "there are too many items".to_owned())
+}
+
+fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
+    let usual = match like.id {
+        BlockId::WATER => Fluid::WATER.flow,
+        BlockId::LAVA => Fluid::LAVA.flow,
+        _ => return Err("a fluid has to be like water or lava".to_owned()),
+    };
+    let flow = FluidFlow {
+        tick_delay: form.tick_delay.unwrap_or(usual.tick_delay),
+        drop_off: form.drop_off.unwrap_or(usual.drop_off),
+        slope_find_distance: form.slope_distance.unwrap_or(usual.slope_find_distance),
+    };
+    let good = flow.tick_delay > 0
+        && (1..=8).contains(&flow.drop_off)
+        && flow.slope_find_distance <= Fluid::MAX_SLOPE_FIND_DISTANCE;
+    if !good {
+        return Err("the fluid can not flow like that".to_owned());
+    }
+    let changed = form.tick_delay.or(form.drop_off).or(form.slope_distance);
+    Ok(mod_fluids::Rules {
+        flow: changed.map(|_| flow),
+        infinite: form.infinite,
+        extinguishes: form.extinguishes,
+        drowns: form.drowns,
+        bucket: 0,
+    })
+}
+
 /// The properties by name, which is how the world remembers them.
 fn known_properties(block: &mod_blocks::Declaration) -> Properties {
     let own = block.properties.iter().map(Vec::as_slice);
@@ -378,7 +470,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
     });
     let properties = values.collect::<Result<Vec<_>, _>>()?;
     let inherited = like.property_slots.iter().map(|slot| slot.values.to_vec());
-    let own = if form.inherit {
+    let own = if form.inherit || form.fluid.is_some() {
         inherited.collect()
     } else {
         properties.clone()
@@ -423,7 +515,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         hardness: form.hardness,
         blast_resistance: form.blast_resistance,
         slipperiness: form.slipperiness,
-        inherits: form.inherit,
+        inherits: form.inherit || form.fluid.is_some(),
         flammable: form.flammable.map(|fire| Flammable {
             spread_chance: fire.spread_chance,
             burn_chance: fire.burn_chance,
@@ -440,6 +532,11 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             enchanting_power: form.enchanting_power,
         },
         stores: stores(&form.stores)?,
+        fluid: form
+            .fluid
+            .as_ref()
+            .map(|form| fluid(form, like))
+            .transpose()?,
         random_ticks: form.random_ticks || hooks & BlockHook::RandomTick.bit() != 0,
         item_id: 0,
         retired: false,
@@ -477,6 +574,7 @@ fn remember_blocks(
 mod tests {
     use super::*;
     use pumpkin_data::BlockDirection;
+    use pumpkin_data::tag::{self, Taggable};
 
     fn content(blocks: &[(&str, &str)], items: &[(&str, &str)]) -> Result<Content, String> {
         let mut content = Content::default();
@@ -490,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn blocks_and_items_are_there_and_those_of_a_lost_mod_stay() {
+    fn wrong_blocks_are_refused() {
         let world = tempfile::tempdir().unwrap();
         let refused = |json: &str| {
             let refused = content(&[("kit:lamp", json)], &[]);
@@ -513,7 +611,15 @@ mod tests {
         assert!(refused(store).contains("a capacity"));
         let side = r#"{"like": "stone", "stores": {"in": {"items": 1, "sides": {"top": "in"}}}}"#;
         assert!(refused(side).contains("unknown side"));
+        let slime = r#"{"like": "water", "fluid": {"drop_off": 0}}"#;
+        assert!(refused(slime).contains("can not flow"));
+        let slime = r#"{"like": "stone", "fluid": {}}"#;
+        assert!(refused(slime).contains("like water or lava"));
+    }
 
+    #[test]
+    fn blocks_and_items_are_there_and_those_of_a_lost_mod_stay() {
+        let world = tempfile::tempdir().unwrap();
         let old = r#"{"kit:old": {"lit": ["false", "true"]}}"#;
         fs::write(world.path().join("mod_blocks.json"), old).unwrap();
         fs::write(world.path().join("mod_items.txt"), "kit:lost\n").unwrap();
@@ -527,13 +633,19 @@ mod tests {
                 {"when": {"lit": "true"}, "light": 12}
             ]
         }"#;
+        let slime = r#"{"like": "lava", "fluid": {"drop_off": 3},
+            "states": [{"when": {"level": "0"}, "light": 4}]}"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
         let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
             "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
         let content = content(
-            &[("kit:lamp", lamp), ("kit:stairs", stairs)],
+            &[
+                ("kit:lamp", lamp),
+                ("kit:stairs", stairs),
+                ("kit:slime", slime),
+            ],
             &[("kit:wrench", wrench), ("kit:lamp", r#"{"like": "torch"}"#)],
         )
         .unwrap();
@@ -564,6 +676,19 @@ mod tests {
         let stairs = Block::from_name("kit:stairs").unwrap();
         assert_eq!(stairs.states.len(), Block::OAK_STAIRS.states.len());
         assert_eq!(stairs.piston_behavior, PistonBehavior::Block);
+
+        let slime = Block::from_name("kit:slime").unwrap();
+        let fluid = Fluid::of_block_state(slime.states[3].id);
+        assert_eq!((fluid.name, fluid.flow.drop_off), ("kit:slime", 3));
+        assert_eq!(fluid.flow.tick_delay, Fluid::LAVA.flow.tick_delay);
+        assert!(fluid.has_tag(&tag::Fluid::MINECRAFT_LAVA) && fluid.id != Fluid::LAVA.id);
+        assert_eq!(slime.states[0].luminance, 4);
+        let bucket = mod_fluids::bucket_of(slime.states[0].id).unwrap();
+        assert_eq!(bucket.registry_key, "kit:slime_bucket");
+        assert_eq!(
+            mod_fluids::in_bucket(bucket).map(|fluid| fluid.id),
+            Some(fluid.id)
+        );
 
         let old = Block::from_name("kit:old").unwrap();
         assert_eq!(old.states.len(), 2);

@@ -56,7 +56,7 @@ impl BreathManager {
         let water_breathing = player
             .living_entity
             .has_effect(&StatusEffect::WATER_BREATHING);
-        let breathes = water_breathing || !player.get_entity().is_submerged_in_water();
+        let breathes = water_breathing || !player.get_entity().loses_air();
         let data = |data: Call| data.with(player);
         let suffocates = !questions::decide(&player.world(), BREATHING, data, breathes);
         if !suffocates && water_breathing {

@@ -212,16 +212,14 @@ pub fn build() -> TokenStream {
             /// Largest `slope_find_distance` of any fluid.
             pub const MAX_SLOPE_FIND_DISTANCE: u8 = #max_slope_find_distance;
 
-            #[must_use]
-            pub fn from_registry_key(name: &str) -> Option<&'static Self> {
+            pub(super) fn vanilla_by_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #(#name_arms)*
                     _ => None,
                 }
             }
 
-            #[must_use]
-            pub const fn from_id(id: u16) -> Option<&'static Self> {
+            pub(super) const fn vanilla_by_id(id: u16) -> Option<&'static Self> {
                 match id {
                     #(#id_arms)*
                     _ => None,
@@ -230,7 +228,7 @@ pub fn build() -> TokenStream {
 
             #[must_use]
             #[allow(clippy::match_overlapping_arm)]
-            pub const fn from_state_id(id: BlockStateId) -> Option<&'static Self> {
+            pub(super) const fn vanilla_by_state(id: BlockStateId) -> Option<&'static Self> {
                 match id.as_u16() {
                     #(#state_arms)*
                     _ => None,

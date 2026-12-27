@@ -4353,7 +4353,7 @@ impl LivingEntity {
             || self.has_effect(&StatusEffect::CONDUIT_POWER);
         let nautilus_breathing = self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
         let world = entity.world.load_full();
-        let under_water = entity.is_submerged_in_water()
+        let under_water = entity.loses_air()
             && world.get_block(&entity.get_eye_pos().to_block_pos()) != &Block::BUBBLE_COLUMN;
         let breathes = !under_water
             || caller.can_breathe_underwater()

@@ -15,6 +15,7 @@ use pumpkin_data::{
     game_event::GameEvent,
     item::Item,
     item_stack::ItemStack,
+    mod_fluids,
     sound::{Sound, SoundCategory},
     statistic::StatisticCategory,
     tag::{self, Taggable},
@@ -85,10 +86,10 @@ const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)>
     }
 }
 
-const fn get_empty_sound(item: &Item) -> Sound {
+fn get_empty_sound(item: &Item) -> Sound {
     if let Some((_, sound)) = get_mob_for_bucket(item) {
         sound
-    } else if item.id == Item::LAVA_BUCKET.id {
+    } else if *bucket_content(item).example() == Fluid::LAVA {
         Sound::ItemBucketEmptyLava
     } else if item.id == Item::POWDER_SNOW_BUCKET.id {
         Sound::ItemBucketEmptyPowderSnow
@@ -97,8 +98,8 @@ const fn get_empty_sound(item: &Item) -> Sound {
     }
 }
 
-const fn get_fill_sound(item: &Item) -> Sound {
-    if item.id == Item::LAVA_BUCKET.id {
+fn get_fill_sound(item: &Item) -> Sound {
+    if *bucket_content(item).example() == Fluid::LAVA {
         Sound::ItemBucketFillLava
     } else if item.id == Item::POWDER_SNOW_BUCKET.id {
         Sound::ItemBucketFillPowderSnow
@@ -296,6 +297,7 @@ enum FluidPickup {
     Waterlogged,
     WaterSource,
     LavaSource,
+    ModSource(&'static Item),
 }
 
 impl FluidPickup {
@@ -304,6 +306,7 @@ impl FluidPickup {
             Self::PowderSnow => &Item::POWDER_SNOW_BUCKET,
             Self::BubbleColumn | Self::Waterlogged | Self::WaterSource => &Item::WATER_BUCKET,
             Self::LavaSource => &Item::LAVA_BUCKET,
+            Self::ModSource(bucket) => bucket,
         }
     }
 }
@@ -331,7 +334,8 @@ fn identify_fluid_pickup(
     if state == Block::WATER.default_state.id {
         return Some((FluidPickup::WaterSource, state));
     }
-    None
+    let bucket = mod_fluids::bucket_of(state)?;
+    Some((FluidPickup::ModSource(bucket), state))
 }
 
 /// Removes `pickup` only if the target still has `target_state_id`; returns the bucket item.
@@ -352,7 +356,10 @@ fn remove_fluid_pickup(
                 None,
             )
             .is_some(),
-        FluidPickup::BubbleColumn | FluidPickup::WaterSource | FluidPickup::LavaSource => world
+        FluidPickup::BubbleColumn
+        | FluidPickup::WaterSource
+        | FluidPickup::LavaSource
+        | FluidPickup::ModSource(_) => world
             .set_block_state_if(
                 &block_pos,
                 Block::AIR.default_state.id,
@@ -412,13 +419,13 @@ pub(crate) fn try_pickup_fluid_at(
 }
 
 /// `BucketItem.content`; mob buckets hold water except the sulfur cube.
-const fn bucket_content(item: &Item) -> &'static Fluid {
+fn bucket_content(item: &Item) -> &'static Fluid {
     match item.id {
         id if id == Item::LAVA_BUCKET.id => &Fluid::LAVA,
         id if id == Item::SULFUR_CUBE_BUCKET.id => &Fluid::EMPTY,
         id if id == Item::WATER_BUCKET.id => &Fluid::WATER,
         _ if get_mob_for_bucket(item).is_some() => &Fluid::WATER,
-        _ => &Fluid::EMPTY,
+        _ => mod_fluids::in_bucket(item).unwrap_or(&Fluid::EMPTY),
     }
 }
 
@@ -616,11 +623,9 @@ fn try_place_liquid(
     }
     world.set_block_state(
         &place_pos,
-        if item.id == Item::LAVA_BUCKET.id {
-            Block::LAVA.default_state.id
-        } else {
-            Block::WATER.default_state.id
-        },
+        bucket_content(item)
+            .liquid_block_source
+            .unwrap_or(Block::WATER.default_state.id),
         BlockFlags::NOTIFY_ALL,
     );
     Some(place_pos)

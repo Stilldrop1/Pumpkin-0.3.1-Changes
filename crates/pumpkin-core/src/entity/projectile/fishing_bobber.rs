@@ -376,7 +376,7 @@ impl FishingBobberEntity {
 
         let block_pos = entity.block_pos.load();
         let (fluid, fluid_state) = world.get_fluid_and_fluid_state(&block_pos);
-        let is_water = fluid.matches_type(&Fluid::WATER);
+        let is_water = fluid.example().matches_type(&Fluid::WATER);
         let liquid_height = if is_water {
             f64::from(world.get_fluid_height(&block_pos, fluid, &fluid_state))
         } else {

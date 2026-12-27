@@ -1,3 +1,4 @@
+use super::fluid::mod_fluid::ModFluid;
 use super::mod_block::ModBlock;
 use crate::block::blocks::amethyst::{AmethystBlock, AmethystClusterBlock, BuddingAmethystBlock};
 use crate::block::blocks::anvil::AnvilBlock;
@@ -577,6 +578,9 @@ impl BlockRegistry {
             let like = (kind != block.id).then(|| self.get_pumpkin_block(kind).cloned());
             self.mod_blocks
                 .push(Arc::new(ModBlock::new(block, like.flatten())));
+        }
+        for fluid in pumpkin_data::mod_fluids::all() {
+            self.fluids.insert(fluid.id, Arc::new(ModFluid::new(fluid)));
         }
     }
 
