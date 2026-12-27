@@ -4879,6 +4879,14 @@ impl Entity {
         self.fluid_at_eyes().is_some_and(Fluid::drowns)
     }
 
+    /// Whether the eyes are in water, or in a fluid that packs put in this tag.
+    pub(crate) fn has_eyes_in_water_or(&self, tag: &str) -> bool {
+        self.fluid_at_eyes().is_some_and(|fluid| {
+            fluid.example().matches_type(&Fluid::WATER)
+                || self.world.load().has_live_tag(fluid, tag)
+        })
+    }
+
     fn fluid_at_eyes(&self) -> Option<&'static Fluid> {
         let pos = self.pos.load();
         let eye_y = pos.y + self.get_eye_height();
