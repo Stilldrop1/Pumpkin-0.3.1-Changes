@@ -275,6 +275,10 @@ impl EnderDragonEntity {
                         if replacement == state {
                             continue;
                         }
+                        if world.refuses_block_change(self.get_entity(), pos, replacement) {
+                            hit = true;
+                            continue;
+                        }
                         destroyed |= world
                             .set_block_state_if(&pos, replacement, BlockFlags::NOTIFY_ALL, |old| {
                                 old == state
@@ -724,7 +728,60 @@ impl CustomSound for EnderDragonEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support;
+    use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
     use pumpkin_data::dimension::Dimension;
+
+    struct KeepBlocks;
+    impl crate::plugin::EventRwHandler<EntityChangeBlockEvent> for KeepBlocks {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<crate::server::Server>,
+            event: &'a mut EntityChangeBlockEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            event.cancelled = true;
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_keep_blocks_from_bosses() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::boss::wither::WitherEntity;
+        use crate::plugin::api::events::EventPriority;
+        use pumpkin_data::Block;
+        use pumpkin_world::chunk::ChunkData;
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 80, 8);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let dirt = Block::DIRT.default_state.id;
+        let entity = |kind| Entity::new(world.clone(), pos.to_centered_f64(), kind);
+        let dragon = EnderDragonEntity::new(entity(&EntityType::ENDER_DRAGON));
+        let wither = WitherEntity::new(entity(&EntityType::WITHER));
+        let around = BoundingBox::from_block(&pos);
+        let break_all = || {
+            world.set_block_state(&pos, dirt, BlockFlags::empty());
+            let stopped = dragon.check_walls(around);
+            let after_dragon = world.get_block_state_id(&pos) == dirt;
+            world.set_block_state(&pos, dirt, BlockFlags::empty());
+            wither.destroy_blocks();
+            (
+                stopped,
+                after_dragon,
+                world.get_block_state_id(&pos) == dirt,
+            )
+        };
+        assert_eq!(break_all(), (false, false, false));
+        let plugins = &server.plugin_manager;
+        plugins.register_blocking::<EntityChangeBlockEvent, _>(
+            Arc::new(KeepBlocks),
+            EventPriority::Normal,
+            None,
+        );
+        assert_eq!(break_all(), (true, true, true));
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn lethal_hits_only_start_the_final_flight_in_the_air()
