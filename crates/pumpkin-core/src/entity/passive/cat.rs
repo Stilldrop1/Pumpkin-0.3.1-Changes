@@ -571,7 +571,7 @@ impl Mob for CatEntity {
                         self.mob_entity.set_persistence_required();
                         return true;
                     }
-                } else if self.is_food(item_stack)
+                } else if self.eats(item_stack)
                     && self.mob_entity.living_entity.can_heal_naturally()
                 {
                     self.feed(player, item_stack, 1.0, 1.0);
@@ -585,7 +585,7 @@ impl Mob for CatEntity {
                 }
                 return parent_interaction;
             }
-        } else if self.is_food(item_stack) {
+        } else if self.eats(item_stack) {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
             self.try_to_tame(player);
             self.mob_entity.set_persistence_required();
