@@ -916,16 +916,9 @@ impl Goal for ShulkerAttackGoal {
                 target.get_entity(),
                 shulker.get_attach_face().to_axis(),
             );
-            let mut launch_event =
-                crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                    bullet.entity.entity_id,
-                    Some(entity.entity_id),
-                );
-            if let Some(server) = world.server.upgrade() {
-                launch_event = server.plugin_manager.fire_blocking(&server, launch_event);
-            }
-            if !launch_event.cancelled {
-                world.spawn_entity_non_save(Arc::new(bullet));
+            let bullet: Arc<dyn EntityBase> = Arc::new(bullet);
+            if world.may_launch(bullet.as_ref()) {
+                world.spawn_entity_non_save(bullet);
             }
 
             let pitch = {
