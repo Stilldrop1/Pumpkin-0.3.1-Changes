@@ -87,6 +87,7 @@ pub mod ageable;
 pub mod ai;
 pub mod area_effect_cloud;
 pub mod attributes;
+mod block_sounds;
 pub mod boss;
 pub mod bouncy;
 pub mod breath;
@@ -1046,6 +1047,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     /// The base `Entity.playStepSound`: the step sound of the block walked on.
     fn play_block_step_sound(&self, state: &BlockState) {
+        if block_sounds::play(self, state, &["step"], 0.15, 1.0) {
+            return;
+        }
         let sound_type = state.get_sound_type();
         if let Some(step_sound) = sound_type.step_sound {
             self.play_entity_sound(step_sound, sound_type.volume * 0.15, sound_type.pitch);

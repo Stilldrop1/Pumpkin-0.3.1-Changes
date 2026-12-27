@@ -507,7 +507,7 @@ impl Mob for LlamaEntity {
                 .entity
                 .propagate_fall_to_passengers(fall_distance, damage_modifier, damage_type);
         }
-        living.play_block_fall_sound(caller);
+        living.play_block_fall_sound(caller, damage);
         true
     }
 
