@@ -35,6 +35,7 @@ use std::{collections::HashMap, sync::atomic::Ordering};
 use tracing::{debug, error, info, trace, warn};
 
 pub mod chunks;
+pub mod failing;
 pub use chunks::{chunker, generation_cache};
 pub mod entities;
 pub(crate) use entities::EntityIndex;
@@ -218,6 +219,25 @@ fn bedrock_chest_block_actor(state_id: BlockStateId, position: BlockPos) -> Opti
     crate::block::entities::chest_like_block_entity::build_chest_actor(position, state_id, None)
 }
 
+/// Ticks the entity. If that fails, the settings can say to take it out of the world.
+fn tick_or_remove(entity: &dyn EntityBase, server: &Server) {
+    if !server.advanced_config.world.remove_failing_entities {
+        tick_entity(entity, server);
+        return;
+    }
+    if !failing::survives(|| tick_entity(entity, server)) {
+        let base = entity.get_entity();
+        let (name, place) = (base.entity_type.resource_name, base.block_pos.load());
+        let world = base.world.load();
+        let dimension = world.dimension.minecraft_name;
+        error!(
+            "Removed {name} {} at {place} in {dimension}, as its tick failed",
+            base.entity_uuid
+        );
+        base.remove();
+    }
+}
+
 fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     let base = entity.get_entity();
     base.tick_count.fetch_add(1, Relaxed);
@@ -274,7 +294,7 @@ fn tick_passengers(vehicle: &dyn EntityBase, ticking: &FxHashSet<i32>, server: &
         } else {
             let active = ticking.contains(&rider.entity_id);
             if active {
-                tick_entity(passenger.as_ref(), server);
+                tick_or_remove(passenger.as_ref(), server);
                 if rider.is_removed() {
                     continue;
                 }
@@ -1902,7 +1922,7 @@ impl World {
                             #[cfg(debug_assertions)]
                             entity_islands::enter(&islands, tickable[index].get_entity().entity_id);
                             set_turn_order(index);
-                            tick_entity(tickable[index].as_ref(), server);
+                            tick_or_remove(tickable[index].as_ref(), server);
                         }
                     }
                     order::set_entity_order(None);
@@ -1949,7 +1969,7 @@ impl World {
                     continue;
                 }
                 set_turn_order(index);
-                tick_entity(entity.as_ref(), server);
+                tick_or_remove(entity.as_ref(), server);
                 if !base.is_removed() && base.has_passengers() {
                     let ticking = ticking.get_or_init(|| {
                         tickable

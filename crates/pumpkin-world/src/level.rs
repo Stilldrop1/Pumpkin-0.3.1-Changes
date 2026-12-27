@@ -139,6 +139,8 @@ pub struct Level {
     pub save_enabled: AtomicBool,
     /// Number of ticks between autosave checks. If 0, autosave is disabled.
     pub autosave_ticks: u64,
+    /// Whether ladders hold everything that touches them.
+    pub full_box_ladders: bool,
 
     pending_entity_generations: Arc<DashMap<Vector2<i32>, Vec<oneshot::Sender<SyncEntityChunk>>>>,
 
@@ -471,6 +473,7 @@ impl Level {
             should_unload: AtomicBool::new(false),
             save_enabled: AtomicBool::new(true),
             autosave_ticks: level_config.autosave_ticks,
+            full_box_ladders: level_config.full_box_ladders,
             pending_entity_generations,
             level_channel: level_channel.clone(),
             thread_tracker,
