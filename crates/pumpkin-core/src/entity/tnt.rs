@@ -3,12 +3,13 @@ use crate::server::Server;
 use crate::world::World;
 use core::f32;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::Block;
 use pumpkin_data::entity::EntityType;
+use pumpkin_data::{Block, BlockStateId, mod_blocks};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
+use pumpkin_world::block::BlockStateCodec;
 use std::{
     f64::consts::TAU,
     sync::{
@@ -24,11 +25,13 @@ use std::{
 const AIR_DRAG: f32 = 0.98;
 
 // TODO: `owner` (igniter, projectile owner or explosion source): NBT, kill credit, damage source.
-// TODO: `block_state` NBT tag and `usedPortal` damage calculator.
+// TODO: `usedPortal` damage calculator.
 pub struct TNTEntity {
     entity: Entity,
     power: AtomicCell<f32>,
     fuse: AtomicU32,
+    /// What it looks like. TNT of mods looks like itself.
+    block_state: AtomicCell<BlockStateId>,
     /// Whoever lit it, credited for the explosion.
     pub owner: EntityReference,
 }
@@ -45,6 +48,7 @@ impl TNTEntity {
             entity,
             power: AtomicCell::new(power),
             fuse: AtomicU32::new(fuse),
+            block_state: AtomicCell::new(Block::TNT.default_state.id),
             owner: EntityReference::none(),
         }
     }
@@ -76,6 +80,21 @@ impl TNTEntity {
         Arc::new(tnt)
     }
 
+    /// The power and the fuse of a TNT block.
+    #[must_use]
+    pub fn blast_of(state: BlockStateId) -> (f32, u32) {
+        let own = mod_blocks::rules(state.to_block().id).and_then(|rules| rules.blast);
+        own.map_or((Self::DEFAULT_POWER, Self::DEFAULT_FUSE), |own| {
+            (own.power, u32::from(own.fuse))
+        })
+    }
+
+    /// Makes it the lit form of a block. Call this before it is in the world.
+    pub fn set_block(&self, state: BlockStateId) {
+        self.block_state.store(state);
+        self.power.store(Self::blast_of(state).0);
+    }
+
     /// Vanilla `PrimedTnt.getRandomShortFuse`.
     #[must_use]
     pub fn random_short_fuse(fuse: u32) -> u32 {
@@ -96,6 +115,8 @@ impl EntityBase for TNTEntity {
         if (power - Self::DEFAULT_POWER).abs() > f32::EPSILON {
             nbt.put_float("explosion_power", power);
         }
+        let state = BlockStateCodec::state_to_nbt(self.block_state.load());
+        nbt.put_compound("block_state", state);
         self.owner.write_nbt(nbt, "owner");
     }
 
@@ -105,6 +126,10 @@ impl EntityBase for TNTEntity {
             .get_numeric_short("fuse")
             .map_or(Self::DEFAULT_FUSE, |fuse| fuse.max(0) as u32);
         self.fuse.store(fuse, Relaxed);
+        let state = nbt.get_compound("block_state");
+        let state = state.and_then(BlockStateCodec::state_from_nbt);
+        self.block_state
+            .store(state.unwrap_or(Block::TNT.default_state.id));
         self.power.store(
             nbt.get_numeric_float("explosion_power")
                 .unwrap_or(Self::DEFAULT_POWER)
@@ -169,7 +194,7 @@ impl EntityBase for TNTEntity {
         );
         self.entity.set_synced_data(
             pumpkin_data::tracked_data::tnt::BLOCK_STATE_ID,
-            VarInt(i32::from(Block::TNT.default_state.id.as_u16())),
+            VarInt(i32::from(self.block_state.load().as_u16())),
         );
     }
 

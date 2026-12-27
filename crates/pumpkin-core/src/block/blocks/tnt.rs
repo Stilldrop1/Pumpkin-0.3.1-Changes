@@ -1,11 +1,11 @@
 use pumpkin_data::Block;
-use pumpkin_data::BlockStateId;
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_properties::TntLikeProperties;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::translation;
+use pumpkin_data::{BlockId, BlockStateId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::GameMode;
 use pumpkin_util::math::position::BlockPos;
@@ -45,12 +45,12 @@ impl TNTBlock {
             location,
             BlockStateId::AIR,
             BlockFlags::NOTIFY_ALL,
-            |state| state.to_block() == &Block::TNT,
+            |state| state.to_block().id.kind() == BlockId::TNT,
         ) else {
             return false;
         };
 
-        if Self::spawn_primed(world, location, source) {
+        if Self::spawn_primed(world, location, tnt_state, source) {
             return true;
         }
 
@@ -66,8 +66,13 @@ impl TNTBlock {
     }
 
     /// Primes a TNT block the caller already took out of the world.
-    pub fn spawn_primed(world: &Arc<World>, location: &BlockPos, source: Option<&Entity>) -> bool {
-        let Some(tnt) = Self::prepare(world, location, source) else {
+    pub fn spawn_primed(
+        world: &Arc<World>,
+        location: &BlockPos,
+        state: BlockStateId,
+        source: Option<&Entity>,
+    ) -> bool {
+        let Some(tnt) = Self::prepare(world, location, state, source) else {
             return false;
         };
         Self::ignite(world, location, tnt);
@@ -78,6 +83,7 @@ impl TNTBlock {
     fn prepare(
         world: &Arc<World>,
         location: &BlockPos,
+        state: BlockStateId,
         source: Option<&Entity>,
     ) -> Option<Arc<TNTEntity>> {
         if !world.level_info.load().game_rules.tnt_explodes {
@@ -94,11 +100,13 @@ impl TNTBlock {
             return None;
         }
 
-        let tnt = TNTEntity::primed(world, location, TNTEntity::DEFAULT_FUSE, source);
+        let (power, fuse) = TNTEntity::blast_of(state);
+        let tnt = TNTEntity::primed(world, location, fuse, source);
+        tnt.set_block(state);
         let mut prime_event =
             crate::plugin::api::events::entity::explosion_prime::ExplosionPrimeEvent::new(
                 tnt.get_entity().entity_id,
-                TNTEntity::DEFAULT_POWER,
+                power,
                 false,
             );
         if let Some(server) = world.server.upgrade() {
@@ -170,7 +178,7 @@ impl BlockBehaviour for TNTBlock {
             let props = TntLikeProperties::from_state_id(args.state.id);
             if props.r#unstable {
                 // `break_block` already swapped the TNT away, so `prime` would find no TNT here.
-                Self::spawn_primed(args.world, args.position, None);
+                Self::spawn_primed(args.world, args.position, args.state.id, None);
             }
         }
     }
@@ -198,9 +206,11 @@ impl BlockBehaviour for TNTBlock {
         {
             return;
         }
-        let fuse = TNTEntity::random_short_fuse(TNTEntity::DEFAULT_FUSE);
+        let state = args.block.default_state.id;
+        let fuse = TNTEntity::random_short_fuse(TNTEntity::blast_of(state).1);
         let owner = args.explosion.indirect_source().map(EntityBase::get_entity);
         let tnt = TNTEntity::primed(args.world, args.position, fuse, owner);
+        tnt.set_block(state);
         args.world.spawn_entity(tnt);
     }
 
