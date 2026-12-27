@@ -13,7 +13,6 @@ use crate::entity::EntityBase;
 use crate::world::World;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_stores::{Access, Holds, Stores, bucket};
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{BlockDirection, BlockStateId, mod_items};
 use pumpkin_inventory::Inventory;
 use pumpkin_util::math::position::BlockPos;
@@ -532,8 +531,7 @@ impl Holders {
         let Some(inventory) = inventory else {
             if way == Way::Put {
                 // Nothing that holds items goes into an item.
-                let nested = mod_items::stores(item.item).is_some_and(|own| own.slots() > 0)
-                    || item.item.has_tag(&tag::Item::MINECRAFT_SHULKER_BOXES);
+                let nested = super::is_container(item);
                 let store = |slot: &usize| stores?.of_slot(*slot);
                 slots.retain(|slot| {
                     !nested && store(slot).is_some_and(|store| store.takes_item(item.item))

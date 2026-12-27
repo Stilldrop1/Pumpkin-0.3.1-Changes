@@ -384,6 +384,7 @@ use crate::log_at_level;
 use crate::net::{ClientPlatform, GameProfile};
 use crate::net::{DeliveryFailure, DisconnectReason, PlayerConfig};
 use crate::plugin::api::events::entity::horse_jump::HorseJumpEvent;
+use crate::plugin::api::gui::PluginScreenHandler;
 use crate::plugin::player::exp_change::PlayerExpChangeEvent;
 use crate::plugin::player::inventory_interact::InventoryClickEvent;
 use crate::plugin::player::item_held::PlayerItemHeldEvent;
@@ -395,6 +396,7 @@ use crate::plugin::player::player_transfer::PlayerTransferEvent;
 use crate::plugin::server::packet::PacketSentEvent;
 use crate::plugin::world::chunk_send::ChunkSend;
 use crate::server::Server;
+use crate::stores::menu::StoreScreenHandler;
 use crate::world::{BlockBreakingProgress, World, chunker};
 use bytes::Bytes;
 
@@ -9051,7 +9053,17 @@ impl Player {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-            if i32::from(screen_handler.sync_id()) != packet.window_id.0 {
+            if i32::from(screen_handler.sync_id()) != packet.window_id.0
+                || !screen_handler.can_use(self)
+            {
+                return;
+            }
+            let is_plain = screen_handler.as_any().is::<PluginScreenHandler>()
+                || screen_handler.as_any().is::<StoreScreenHandler>();
+            if is_plain {
+                // The mod can change the menu.
+                drop(screen_handler);
+                self.world().tell_menu_button(self, packet.button_id.0);
                 return;
             }
 
