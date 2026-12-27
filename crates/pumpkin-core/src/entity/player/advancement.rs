@@ -232,6 +232,19 @@ static VANILLA_CONDITIONS_CACHE: std::sync::LazyLock<
 
 /// Manages a player's collection of advancements.
 ///
+/// The tabs of vanilla come first, and then the others by name.
+fn tab_order(root: &str) -> (usize, String) {
+    const VANILLA: [&str; 5] = [
+        "minecraft:story/root",
+        "minecraft:nether/root",
+        "minecraft:end/root",
+        "minecraft:adventure/root",
+        "minecraft:husbandry/root",
+    ];
+    let place = VANILLA.iter().position(|name| *name == root);
+    (place.unwrap_or(VANILLA.len()), root.to_owned())
+}
+
 /// This handles saving, loading, and tracking the state of granted / revoked advancements.
 pub struct PlayerAdvancement {
     pub progress: AdvancementProgressMap,
@@ -564,10 +577,12 @@ impl PlayerAdvancement {
             let mut progress: HashMap<Identifier, &AdvancementProgress> = HashMap::new();
             let mut added: Vec<&Advancement> = Vec::new();
             let mut removed: Vec<Identifier> = Vec::new();
-            for root in self.roots_to_update.clone() {
+            // Clients show the tabs in the order that they get them in.
+            let mut roots: Vec<_> = self.roots_to_update.drain().collect();
+            roots.sort_by_cached_key(|root| tab_order(&root.value.id.to_string()));
+            for root in roots {
                 self.update_tree_visibility(root, &mut added, &mut removed);
             }
-            self.roots_to_update.clear();
             for advancement in &self.progress_changed {
                 if self.visible.contains(advancement) {
                     progress.insert(advancement.id.clone(), &self.progress.map[advancement]);
@@ -767,6 +782,24 @@ mod tests {
         progress.grant_progress("testCriteria2");
         assert!(progress.is_done());
         assert!(progress.has_progress());
+    }
+
+    #[test]
+    fn advancement_tabs_have_a_fixed_order() {
+        let mut roots = [
+            "pack:b",
+            "minecraft:end/root",
+            "pack:a",
+            "minecraft:story/root",
+        ];
+        roots.sort_by_cached_key(|root| tab_order(root));
+        let sorted = [
+            "minecraft:story/root",
+            "minecraft:end/root",
+            "pack:a",
+            "pack:b",
+        ];
+        assert_eq!(roots, sorted);
     }
 
     #[test]
