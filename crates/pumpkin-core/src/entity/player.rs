@@ -11295,6 +11295,40 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn creative_players_in_lava_show_no_flames() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::java_sound_recipient;
+        use crate::test_support::TestServer;
+        use pumpkin_data::{Block, dimension::Dimension};
+        use pumpkin_util::{GameMode, math::position::BlockPos, math::vector3::Vector3};
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+        use std::sync::atomic::Ordering::Relaxed;
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        world.set_block_state(&pos, Block::LAVA.default_state.id, BlockFlags::empty());
+        let (player, _peer) = java_sound_recipient(&server, &world, "Swimmer")?;
+        let entity = &player.living_entity.entity;
+        entity.set_pos(Vector3::new(8.5, 64.0, 8.5));
+        for (gamemode, flames) in [(GameMode::Creative, false), (GameMode::Survival, true)] {
+            player.set_gamemode(gamemode);
+            let health = player.living_entity.health.load();
+            for _ in 0..3 {
+                entity.base_tick(player.as_ref());
+                assert!(entity.touching_lava.load(Relaxed));
+                assert_eq!(entity.has_visual_fire.load(Relaxed), flames);
+            }
+            let hurt = player.living_entity.health.load() < health;
+            assert!(flames || !hurt);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn block_destroy_slot_change_cannot_redirect_tool_damage_or_usage()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::{
