@@ -91,7 +91,7 @@ impl Goal for EatGrassGoal {
             let block_pos = entity.block_pos.load();
             let world = entity.world.load_full();
 
-            let mob_griefing = world.level_info.load().game_rules.mob_griefing;
+            let mob_griefing = world.may_grief(entity);
 
             let block_at_pos = world.get_block(&block_pos);
             if block_at_pos.has_tag(&tag::Block::MINECRAFT_EDIBLE_FOR_SHEEP) {

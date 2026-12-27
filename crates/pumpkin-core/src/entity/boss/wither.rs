@@ -544,7 +544,7 @@ impl WitherEntity {
                 self.destroy_blocks_tick
                     .store(next_destroy, Ordering::Relaxed);
 
-                if next_destroy == 0 && world.level_info.load().game_rules.mob_griefing {
+                if next_destroy == 0 && world.may_grief(self.get_entity()) {
                     self.destroy_blocks();
                 }
             }

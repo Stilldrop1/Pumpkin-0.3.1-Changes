@@ -538,9 +538,7 @@ pub fn may_interact(projectile: &dyn EntityBase, world: &World, pos: &BlockPos) 
                 .lock()
                 .is_ok_and(|border| border.is_within_bounds(x, z, 0.0));
     }
-    owner.uuid().is_none()
-        || owner.get(world).is_none()
-        || world.level_info.load().game_rules.mob_griefing
+    owner.uuid().is_none() || owner.get(world).is_none() || world.may_grief(projectile.get_entity())
 }
 
 /// Whether the projectile may break blocks it hits.
@@ -565,7 +563,7 @@ pub fn may_break(projectile: &dyn EntityBase, world: &World, pos: &BlockPos) -> 
     let owner = owner.and_then(|owner| owner.get(world));
     match owner.as_ref().map(|owner| owner.get_player()) {
         Some(Some(player)) => player.gamemode.load() != GameMode::Adventure,
-        Some(None) => world.level_info.load().game_rules.mob_griefing,
+        Some(None) => world.may_grief(projectile.get_entity()),
         None => !world.server.upgrade().is_some_and(|server| {
             server
                 .defaultgamemode

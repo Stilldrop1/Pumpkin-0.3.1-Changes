@@ -230,7 +230,7 @@ impl SilverfishWakeUpFriendsGoal {
             let Some(host) = InfestedBlock::host_state_by_infested(state) else {
                 continue;
             };
-            if world.level_info.load().game_rules.mob_griefing {
+            if world.may_grief(entity) {
                 let mut flags = BlockFlags::NOTIFY_ALL;
                 if !world.level_info.load().game_rules.block_drops {
                     flags.insert(BlockFlags::SKIP_DROPS);
@@ -279,7 +279,7 @@ impl Goal for SilverfishMergeWithStoneGoal {
             return false;
         }
         let world = mob.get_entity().world.load_full();
-        if world.level_info.load().game_rules.mob_griefing {
+        if world.may_grief(mob.get_entity()) {
             let direction = if let Some((pos, request)) = self.pending.take()
                 && let Some(direction) = self.merge_direction
                 && request.same_world(&world)

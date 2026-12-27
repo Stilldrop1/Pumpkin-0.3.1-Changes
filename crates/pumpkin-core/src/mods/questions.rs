@@ -135,6 +135,11 @@ names! {
     /// The server started or its difficulty changed. The data is the difficulty, such as `hard`,
     /// without a world.
     DIFFICULTY = "pumpkin:difficulty";
+    /// A mob, or something of a mob, is about to change blocks or pick up an item.
+    ///
+    /// The data is the entity and where it is. The value is whether it may, which is the game rule
+    /// `mob_griefing` at first.
+    GRIEFING = "pumpkin:griefing";
 }
 
 /// Whether it is worth to put a question together.
@@ -556,6 +561,23 @@ pub mod tests {
         assert!(!crate::world::spawner::may_run(&world, "cats", place));
         server.set_difficulty(Difficulty::Hard, true);
         assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [DIFFICULTY]);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_stops_the_griefing_of_a_mob() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(GRIEFING, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let creeper = Entity::new(world.clone(), place, &EntityType::CREEPER);
+        assert!(world.level_info.load().game_rules.mob_griefing);
+        assert!(!world.may_grief(&creeper));
         server.shutdown().await;
         Ok(())
     }

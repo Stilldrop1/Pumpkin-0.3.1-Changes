@@ -786,8 +786,8 @@ impl EntityBase for ItemEntity {
             return false;
         }
         let world = entity.world.load_full();
-        if !world.level_info.load().game_rules.mob_griefing
-            && cause.is_some_and(|cause| cause.get_mob().is_some())
+        if cause
+            .is_some_and(|cause| cause.get_mob().is_some() && !world.may_grief(cause.get_entity()))
         {
             return false;
         }
