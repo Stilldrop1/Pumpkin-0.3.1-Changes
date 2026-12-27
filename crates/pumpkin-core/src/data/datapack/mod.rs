@@ -11,6 +11,7 @@ mod enchantment_loader;
 pub mod function_loader;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
+mod mod_check;
 pub mod predicate_loader;
 pub mod recipe_loader;
 pub mod slot_source_loader;
@@ -268,6 +269,11 @@ impl DatapackManager {
         recipe_manager: &RecipeManager,
     ) {
         self.load_all_with_dimensions(world_path, enabled_packs, recipe_manager, None);
+    }
+
+    /// Whether the data of the mods can be loaded.
+    pub fn check_mods(&self) -> Result<(), String> {
+        mod_check::check(&self.mod_packs)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1838,8 +1844,7 @@ impl DatapackManager {
             tracing::error!("Failed to save world info: {err}");
         }
 
-        server.reload_datapacks(server);
-        Ok(())
+        server.reload_datapacks(server)
     }
 
     pub fn disable_pack(server: &Arc<Server>, name: &str) -> Result<(), String> {
@@ -1883,13 +1888,11 @@ impl DatapackManager {
             tracing::error!("Failed to save world info: {err}");
         }
 
-        server.reload_datapacks(server);
-        Ok(())
+        server.reload_datapacks(server)
     }
 
     pub fn reload(server: &Arc<Server>) -> Result<(), String> {
-        server.reload_datapacks(server);
-        Ok(())
+        server.reload_datapacks(server)
     }
 
     pub fn execute_function_from_console(
