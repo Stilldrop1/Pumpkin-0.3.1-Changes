@@ -57,6 +57,7 @@ mod playsound;
 mod plugin;
 mod plugins;
 mod posteffect;
+mod pregenerate;
 mod pumpkin;
 mod raid;
 mod random;
@@ -143,6 +144,7 @@ pub fn default_dispatcher(
     stop::register(&mut dispatcher, registry);
     tag::register(&mut dispatcher, registry);
     tick::register(&mut dispatcher, registry);
+    pregenerate::register(&mut dispatcher, registry);
     advancement::register(&mut dispatcher, registry);
     data::register(&mut dispatcher, registry);
     stopwatch::register(&mut dispatcher, registry);
