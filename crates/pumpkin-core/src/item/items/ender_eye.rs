@@ -132,9 +132,8 @@ impl ItemBehaviour for EnderEyeItem {
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::LaunchedEyeOfEnder,
         );
-        let mut stack = player.inventory.get_stack_in_hand(hand);
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
-        player.inventory.set_stack_in_hand(hand, stack);
+        let stack = player.inventory.get_stack_in_hand(hand);
+        player.use_up(hand, &stack);
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
     }
 
