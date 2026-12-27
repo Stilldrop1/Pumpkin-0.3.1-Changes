@@ -5,7 +5,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup should stop the test")]
 
 use pumpkin_mod_loader::declarations::Declaration;
+use pumpkin_mod_loader::host::Answer;
 use pumpkin_mod_loader::package::Manifest;
+use pumpkin_mod_loader::runtime::{HostOperations, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use semver::Version;
@@ -14,7 +16,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn code() -> &'static [u8] {
@@ -54,7 +56,7 @@ fn load(folder: &Path) -> LoadedFolder {
         abi_versions: BTreeSet::from([Version::new(0, 2, 0)]),
         ..HostProfile::default()
     };
-    let events = ["pumpkin:server_started"];
+    let events = ["pumpkin:server_started", "pumpkin:block_break"];
     load_folder(folder, &profile, &events, |_| {}).unwrap()
 }
 
@@ -73,4 +75,43 @@ fn everything_a_mod_declares_arrives() {
     assert_eq!(setting("kit:loud"), Some(&[1][..]));
     assert_eq!(setting("kit:count"), Some(&3i64.to_be_bytes()[..]));
     assert_eq!(setting("kit:color"), Some(&b"red"[..]));
+}
+
+/// A server that can not do anything.
+struct Nothing;
+
+impl HostOperations for Nothing {
+    fn call(&self, _: u32, _: &[u8], _: usize) -> Result<Vec<u8>, Status> {
+        Err(Status::Unsupported)
+    }
+}
+
+#[test]
+fn a_mod_changes_and_answers_an_event() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let server: Arc<dyn HostOperations> = Arc::new(Nothing);
+    let text = |text: &str| [&(text.len() as u32).to_be_bytes(), text.as_bytes()].concat();
+    // The world, no player, the block, its place, the experience and two flags.
+    let broken = |block, experience: u32| {
+        let place = [0; 13];
+        let experience = experience.to_be_bytes();
+        [
+            &text("minecraft:overworld"),
+            &[0][..],
+            &text(block),
+            &place[1..],
+            &experience,
+            &[1, 0],
+        ]
+        .concat()
+    };
+    let ask = |block| {
+        let asked = host.ask("pumpkin:block_break", broken(block, 5), |_| true, &server);
+        assert!(asked.failed.is_empty());
+        assert_eq!(asked.data, broken(block, 10));
+        asked.answer
+    };
+    assert_eq!(ask("stone"), Answer::Usual);
+    assert_eq!(ask("bedrock"), Answer::No);
 }

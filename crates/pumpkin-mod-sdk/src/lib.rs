@@ -25,6 +25,7 @@ extern crate std;
 
 mod data;
 pub mod declare;
+pub mod event;
 #[cfg(target_family = "wasm")]
 #[allow(unsafe_code)]
 mod heap;
@@ -33,6 +34,7 @@ mod status;
 pub mod types;
 
 pub use data::{Data, Fixed, Input};
+pub use event::{Answer, Event};
 pub use status::{Result, Status};
 
 use alloc::vec::Vec;

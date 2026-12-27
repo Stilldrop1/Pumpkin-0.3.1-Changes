@@ -76,6 +76,7 @@ mod material_rule;
 mod message_type;
 mod meta_data_type;
 mod mob_variant;
+mod mod_events;
 mod noise_parameter;
 mod noise_router;
 mod noise_settings;
@@ -150,6 +151,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             writeln!(std::io::stdout().lock(), "{report}")?;
         }
         return Ok(());
+    }
+    if filters.iter().any(|f| f == "mod-events") {
+        if filters.len() != 1 {
+            return Err("mod-events must run on its own".into());
+        }
+        return mod_events::write();
     }
     if filters.first().is_some_and(|f| f == "api") {
         return pumpkin_api_compiler::versions::run(&filters[1..]);
