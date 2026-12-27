@@ -50,6 +50,12 @@ names! {
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
     /// the usual distance.
     VISIBILITY = "pumpkin:visibility";
+    /// A mob is ready to be put into the world. Nobody sees it yet.
+    ///
+    /// The data is the kind of mob, its id and position, and why it spawns, such as `Spawner`. The
+    /// value is what it gets on top: stacks with their slots, such as `mainhand`, and base values of
+    /// attributes with their names.
+    MOB_SPAWNING = "pumpkin:mob_spawning";
     /// The data is an enderman or a creaking, and a player. The value is whether the mob takes
     /// this as staring at it.
     STARING = "pumpkin:staring";
