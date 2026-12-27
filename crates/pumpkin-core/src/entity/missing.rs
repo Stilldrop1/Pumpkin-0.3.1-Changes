@@ -142,6 +142,17 @@ mod tests {
         }
     }
 
+    fn from_spawner(
+        kind: &'static EntityType,
+        world: &std::sync::Arc<crate::world::World>,
+    ) -> std::sync::Arc<dyn crate::entity::EntityBase> {
+        use crate::block::entities::spawn_data::{SpawnData, load_spawner_entity};
+        let mut data = SpawnData::from_entity_type(kind);
+        data.entity.put_int("Mood", 4);
+        let kind = data.entity_type().unwrap();
+        load_spawner_entity(kind, Vector3::default(), &data.entity, world).unwrap()
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
         let mut brute = declaration("caves:brute", false);
@@ -212,6 +223,10 @@ mod tests {
         let found = holders.read(0);
         assert!(matches!(&found[0].1, Found::Items(items) if items[0].item_count == 3));
         assert_eq!(found[1].1.amount().unwrap().amount, 9);
+
+        // A spawner makes them with their data too.
+        let spawned = from_spawner(kind, &world);
+        assert_eq!(spawned.get_entity().entity_type, kind);
 
         saved.put_string("id", "caves:gone".to_owned());
         let mut again = NbtCompound::new();

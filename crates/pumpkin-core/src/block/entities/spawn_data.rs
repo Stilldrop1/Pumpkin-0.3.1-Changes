@@ -13,7 +13,7 @@ use crate::{
     world::{World, loot::LootContextParameters},
 };
 
-pub(super) fn load_spawner_entity(
+pub fn load_spawner_entity(
     ty: &'static EntityType,
     pos: Vector3<f64>,
     tag: &NbtCompound,
