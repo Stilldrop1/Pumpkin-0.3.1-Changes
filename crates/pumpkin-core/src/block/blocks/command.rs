@@ -400,6 +400,73 @@ mod tests {
         Ok(())
     }
 
+    struct Kit(std::sync::Mutex<u32>);
+
+    impl crate::mods::Mods for Kit {
+        fn data_packs(&self) -> Vec<crate::mods::ModPack> {
+            Vec::new()
+        }
+        fn client_needs(&self) -> &crate::mods::clients::ClientNeeds {
+            &crate::mods::tests::NO_NEEDS
+        }
+        fn connect(&self, _server: std::sync::Weak<Server>) {}
+        fn tick(&self, _time: i64) {}
+        fn commands(&self) -> Vec<crate::mods::commands::ModCommand> {
+            vec![crate::mods::commands::ModCommand {
+                name: "kit:count".into(),
+                description: String::new(),
+                level: PermissionLvl::Two,
+                forms: vec![Vec::new()],
+            }]
+        }
+        fn run_command(&self, name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            assert_eq!(name, "kit:count");
+            let mut count = self.0.lock().ok()?;
+            *count += 1;
+            // The third time, the mod fails.
+            (*count < 3).then(Vec::new)
+        }
+        fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn listens(&self, _event: &str) -> bool {
+            false
+        }
+        fn notify(&self, _event: &str, _data: &[u8]) {}
+        fn ask(
+            &self,
+            _: &str,
+            data: Vec<u8>,
+            _: &dyn Fn(&[u8]) -> bool,
+        ) -> (crate::mods::Answer, Vec<u8>) {
+            (crate::mods::Answer::Usual, data)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn command_block_runs_the_command_of_a_mod() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let kit = Arc::new(Kit(std::sync::Mutex::new(0)));
+        let server = test_support::server_with_mods(&folder, kit.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(4, 64, 4);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let entity = place(&world, pos, &Block::COMMAND_BLOCK, Facing::East)?;
+        entity.update_last_execution.store(false, Ordering::Relaxed);
+        for (command, count) in [("kit:count", 1), ("/count", 1), ("kit:count", 0)] {
+            assert!(CommandBlock::perform_command(
+                &server, &world, &entity, command
+            ));
+            assert_eq!(entity.success_count.load(Ordering::Relaxed), count);
+        }
+        assert_eq!(*kit.0.lock().map_err(|_| "lock")?, 3);
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn command_block_feedback_and_result_are_independent() -> TestResult {
         let server = TestServer::new();
