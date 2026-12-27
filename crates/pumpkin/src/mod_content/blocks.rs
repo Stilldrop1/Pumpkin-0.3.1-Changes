@@ -1,5 +1,6 @@
 //! The blocks and items of mods.
 use super::remember;
+use super::sounds::{SoundForm, sounds};
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::entity::ai::pathfinder::node::PathType;
@@ -185,6 +186,7 @@ struct StateForm {
     comparator: Option<u8>,
     /// Boxes from one corner to the other, in sixteenths of a block as in models.
     shape: Option<Vec<[f64; 6]>>,
+    sounds: Option<SoundForm>,
 }
 
 #[derive(Deserialize)]
@@ -643,6 +645,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             power: state.power,
             comparator: state.comparator,
             shape: shape.transpose()?,
+            sounds: state.sounds.as_ref().map(sounds).transpose()?,
         })
     });
     let hooks = hooks(&form.hooks, |name| {

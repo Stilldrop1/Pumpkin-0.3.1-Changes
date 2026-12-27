@@ -2,6 +2,7 @@
 mod blocks;
 mod effects;
 mod mobs;
+mod sounds;
 
 use blocks::Content;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
