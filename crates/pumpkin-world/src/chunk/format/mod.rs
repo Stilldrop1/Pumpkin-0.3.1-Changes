@@ -38,6 +38,20 @@ pub mod pump;
 mod zstd;
 
 const PUMP_CHUNK_VERSION_NAMED_BIOMES: u8 = 3;
+
+/// The Anvil chunk inside a `.pump` payload of the modded builds made from 0.3.0.
+///
+/// Those have the version 2 or 3 as well, but then a checksum of 32 bytes and a whole Anvil chunk.
+/// Where they have the checksum, the others have the data version.
+fn anvil_in_pump(chunk_data: &[u8]) -> Option<&[u8]> {
+    const START: usize = 4 + 1 + 32;
+    let wrapped = chunk_data.starts_with(&pump::PUMP_CHUNK_MAGIC)
+        && matches!(chunk_data.get(4), Some(2 | 3))
+        && chunk_data.get(START) == Some(&pumpkin_nbt::COMPOUND_ID);
+    let number = chunk_data.get(5..9)?.try_into().ok()?;
+    let other = check_chunk_data_version(i32::from_be_bytes(number)).is_ok();
+    chunk_data.get(START..).filter(|_| wrapped && !other)
+}
 const BIOME_ID_COUNT: usize = u8::MAX as usize + 1;
 pub(super) type PumpBiomeIds = [u8; BIOME_ID_COUNT];
 
@@ -1399,6 +1413,9 @@ impl ChunkData {
         chunk_data: &[u8],
         position: Vector2<i32>,
     ) -> Result<Bytes, ChunkConversionError> {
+        if let Some(anvil) = anvil_in_pump(chunk_data) {
+            return Ok(Bytes::copy_from_slice(anvil));
+        }
         let mut names = std::collections::HashMap::new();
         let chunk = Self::decode_pump(chunk_data, position, |id, name| {
             names.insert(id, Box::<str>::from(name));
@@ -1436,6 +1453,13 @@ impl ChunkData {
         const HEADER_MIN_LEN: usize = 4 + 1 + 4 + 4 + 4 + 4 + 1 + 1 + 8;
         const MAX_SECTIONS: usize = 256;
         const MAX_BLOCK_ENTITIES: usize = 65_536;
+
+        if let Some(anvil) = anvil_in_pump(chunk_data) {
+            let chunk = Self::internal_from_bytes(anvil, position)?;
+            // It is saved in the current format.
+            chunk.dirty.store(true, Ordering::Relaxed);
+            return Ok(chunk);
+        }
 
         if chunk_data.len() < HEADER_MIN_LEN || chunk_data[..4] != pump::PUMP_CHUNK_MAGIC {
             return Err(ChunkParsingError::ErrorDeserializingChunk(
@@ -2423,6 +2447,30 @@ mod tests {
             reloaded.section.get_rough_biome_absolute_y(0, -64, 0),
             Some(41)
         );
+    }
+
+    #[test]
+    fn an_anvil_chunk_inside_a_pump_payload_is_read() {
+        let position = Vector2::new(2, -3);
+        let chunk = ChunkData::empty_sync(2, -3);
+        let stone = pumpkin_data::Block::STONE.default_state.id;
+        chunk.section.set_block_absolute_y(4, 70, 5, stone);
+        let anvil = chunk.internal_to_bytes().expect("chunk saves");
+        for version in [2, 3] {
+            let mut old = b"PCHK".to_vec();
+            old.push(version);
+            old.extend([0xAB; 32]);
+            old.extend_from_slice(&anvil);
+
+            let read = ChunkData::internal_from_pump_bytes(&old, position).expect("chunk loads");
+            let block = read.section.get_block_absolute_y(4, 70, 5);
+            assert_eq!(block, Some(stone));
+            assert!(read.dirty.load(Ordering::Relaxed));
+            let converted = ChunkData::pump_to_anvil_bytes(&old, position).expect("it converts");
+            assert_eq!(converted, anvil);
+            let saved = read.internal_to_pump_bytes().expect("chunk saves");
+            assert_eq!(saved[4], PUMP_CHUNK_VERSION);
+        }
     }
 
     #[test]
