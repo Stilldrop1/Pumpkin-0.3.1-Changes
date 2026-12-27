@@ -2,6 +2,7 @@
 use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
+use pumpkin_core::mods::calls;
 use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::data;
@@ -53,6 +54,11 @@ impl HostOperations for GameOperations {
         if matches!(operation, mod_tasks::PLAN | mod_tasks::DROP) {
             return self.tasks.change(id, operation, request);
         }
+        if operation == calls::NOTE {
+            return calls::note(id, request)
+                .map(|()| Vec::new())
+                .ok_or(Status::Malformed);
+        }
         let server = self.server.get().and_then(Weak::upgrade);
         let server = server.ok_or(Status::WrongScope)?;
         if matches!(operation, data::READ | data::WRITE) {
@@ -77,6 +83,14 @@ impl HostOperations for GameOperations {
             return Err(Status::Limit);
         }
         Ok(reply)
+    }
+
+    fn begin(&self, id: &str, export: &str, request: &[u8]) -> u64 {
+        calls::begin(id, export, request)
+    }
+
+    fn end(&self, number: u64, failed: bool) {
+        calls::end(number, failed);
     }
 }
 
@@ -114,8 +128,14 @@ pub fn load(
     };
     let needs = client_needs(&loaded);
     let LoadedFolder {
-        host, data, grants, ..
+        host,
+        versions,
+        data,
+        grants,
+        ..
     } = loaded;
+    let versions = versions.into_iter();
+    calls::list(versions.map(|(id, version)| (id, version.to_string())));
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
     let tasks = Tasks::open(world)

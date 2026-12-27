@@ -74,6 +74,8 @@ pub struct CrashReport {
     panic_location: Option<Location>,
     full_backtrace: FullBacktrace,
     captured_backtrace: Backtrace,
+    /// What mods did when it happened.
+    mods: String,
 }
 
 impl CrashReport {
@@ -96,6 +98,7 @@ impl CrashReport {
             thread: thread::current(),
             full_backtrace,
             captured_backtrace,
+            mods: crate::mods::calls::report(),
             panic_location: panic_info.location().map(Into::into),
         }
     }
@@ -192,6 +195,9 @@ impl CrashReport {
         writeln_output!(&mut output, "Backtrace:");
         writeln_output!(&mut output, "{}", self.full_backtrace());
 
+        if !self.mods.is_empty() {
+            writeln_output!(&mut output, "{}", self.mods);
+        }
         writeln_output!(&mut output, "--- Server Details ---");
 
         writeln_output!(

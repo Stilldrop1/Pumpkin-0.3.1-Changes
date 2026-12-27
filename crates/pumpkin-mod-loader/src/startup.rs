@@ -41,6 +41,8 @@ pub enum LoadError {
 /// The mods of a folder.
 pub struct LoadedFolder {
     pub host: ModHost,
+    /// In load order.
+    pub versions: Vec<(String, Version)>,
     /// The ids of the mods with data, and the folders that their `data` is in, in load order.
     pub data: Vec<(String, PathBuf)>,
     /// The permissions of each mod.
@@ -123,12 +125,18 @@ pub fn load_folder(
     problems.into_iter().for_each(warn);
     let data = unpack(&plan, &settings, &folder.join(".data"))?;
     let host = ModHost::new(declared, events, settings)?;
+    let versions = plan.iter().map(|planned| {
+        let manifest = planned.manifest();
+        (manifest.id.clone(), manifest.version.clone())
+    });
+    let versions = versions.collect();
     let grants = plan
         .iter()
         .map(|planned| (planned.manifest().id.clone(), planned.grants().clone()));
     let grants = grants.collect();
     Ok(LoadedFolder {
         host,
+        versions,
         data,
         grants,
         for_clients: plan.iter().filter_map(for_clients).collect(),
