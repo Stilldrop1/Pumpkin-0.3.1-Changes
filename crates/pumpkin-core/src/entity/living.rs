@@ -5340,6 +5340,9 @@ impl EntityBase for LivingEntity {
     /// death-animation completion.
     #[allow(clippy::too_many_lines)]
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        if !self.is_dead_or_dying() {
+            self.tick_worn(caller);
+        }
         let is_player = self.entity.entity_type == &EntityType::PLAYER;
         // Vanilla `ServerEntity.sendChanges` runs after this tick's travel. Leave
         // `velocity_dirty` / `sync_velocity` for the tracker so knockback sends

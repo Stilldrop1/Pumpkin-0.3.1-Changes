@@ -91,6 +91,9 @@ hooks! {
         /// that it hit if it is one, and the place. The one who has it is the thrown entity. There
         /// is no reply.
         Landed: "landed",
+        /// A player, a mob or an animal wears it, and not in a hand. This comes in every tick. More
+        /// data: the slot, such as `chest`, `body` or `saddle`. The reply is only the stack.
+        Worn: "worn",
         /// It is held in use. More data: how many ticks are left. There is no reply.
         UseTick: "use_tick",
         /// The player let go. There is no reply.
@@ -160,6 +163,15 @@ impl Use {
             Self::Refused => Some(BlockActionResult::Consume),
         }
     }
+}
+
+/// Runs the code of a worn item. Returns the stack that is there now.
+pub(crate) fn tick_worn(holder: &dyn EntityBase, slot: &str, stack: &ItemStack) -> ItemStack {
+    let slot = slot.to_owned();
+    let reply = ask_item(ItemHook::Worn, holder, stack, |call| call.with(&slot));
+    let mut now = stack.clone();
+    read_stack(&reply.unwrap_or_default(), &mut now);
+    now
 }
 
 fn read_stack(reply: &[u8], stack: &mut ItemStack) {

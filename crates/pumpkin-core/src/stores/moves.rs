@@ -843,7 +843,7 @@ pub mod tests {
             };
             let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
             let bag = store("pocket", Holds::Items(2));
-            let hooks = ItemHook::Landed.bit();
+            let hooks = ItemHook::Landed.bit() | ItemHook::Worn.bit();
             let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
             bag.rules.throw = Some(mod_items::Throw {
                 speed: 1.5,
