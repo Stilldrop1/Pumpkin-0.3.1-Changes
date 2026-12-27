@@ -800,6 +800,10 @@ async fn execute_method(
             };
             Ok(serde_json::to_value(state).unwrap_or(Value::Null))
         }
+        "pumpkin:mods" => {
+            check_no_params(params)?;
+            Ok(json!(get_mods(server)))
+        }
         "minecraft:server/save" => {
             let _flush: bool = parse_param(params, "flush")?;
             server
@@ -1351,6 +1355,20 @@ fn get_ip_bans(server: &Server) -> Vec<IpBanDto> {
             }),
         })
         .collect()
+}
+
+/// The mods in the order they were loaded in. The version is only known if clients need the mod too.
+fn get_mods(server: &Server) -> Vec<Value> {
+    let Some(mods) = &server.mods else {
+        return Vec::new();
+    };
+    let needs = &mods.client_needs().mods;
+    let packs = mods.data_packs();
+    let packs = packs.iter().map(|pack| {
+        let known = needs.iter().find(|known| known.id == pack.id);
+        json!({ "id": pack.id, "version": known.map(|known| &known.version) })
+    });
+    packs.collect()
 }
 
 fn get_operators(server: &Server) -> Vec<OperatorDto> {
