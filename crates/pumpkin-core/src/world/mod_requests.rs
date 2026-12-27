@@ -112,6 +112,17 @@ pub enum ModRequest {
         group: String,
         ticks: i32,
     },
+    /// The player respawns next to this block, as long as it is there and in the tag
+    /// `pumpkin:respawn_places`.
+    RespawnPlace {
+        player: Uuid,
+        position: BlockPos,
+    },
+    /// The player lies down on this block, which is a bed or in the tag `pumpkin:sleeping_places`.
+    Sleep {
+        player: Uuid,
+        position: BlockPos,
+    },
     /// Something happened that advancements can ask for, under a name of the mod.
     Trigger {
         player: Uuid,
@@ -208,6 +219,8 @@ enum PlayerChange {
     ListTexts(TextComponent, TextComponent),
     Kick(TextComponent),
     Cooldown(String, i32),
+    RespawnPlace(BlockPos),
+    Sleep(BlockPos),
     Trigger(String, serde_json::Value),
     Advancement(&'static Advancement, Option<String>),
     Message(String, Bytes),
@@ -280,6 +293,13 @@ impl World {
                 }
             }
         }
+    }
+
+    fn check_tagged(&self, position: &BlockPos, tag: &str) -> Result<(), RequestRefusal> {
+        let there = self.is_in_build_limit(*position) && self.is_loaded(position);
+        (there && self.has_live_tag(self.get_block(position), tag))
+            .then_some(())
+            .ok_or(RequestRefusal::NoPlace)
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of request")]
@@ -434,6 +454,20 @@ impl World {
                 group,
                 ticks,
             } => Checked::Player(player(id)?, PlayerChange::Cooldown(group, ticks)),
+            ModRequest::RespawnPlace {
+                player: id,
+                position,
+            } => {
+                self.check_tagged(&position, "#pumpkin:respawn_places")?;
+                Checked::Player(player(id)?, PlayerChange::RespawnPlace(position))
+            }
+            ModRequest::Sleep {
+                player: id,
+                position,
+            } => {
+                self.check_tagged(&position, "#pumpkin:sleeping_places")?;
+                Checked::Player(player(id)?, PlayerChange::Sleep(position))
+            }
             ModRequest::Trigger {
                 player: id,
                 name,
@@ -547,6 +581,16 @@ impl PlayerChange {
                     }
                 }
             }
+            Self::RespawnPlace(position) => {
+                let dimension = player.world().dimension.clone();
+                let (yaw, pitch) = player.rotation();
+                player.set_respawn_point(dimension, position, yaw, pitch, false);
+            }
+            Self::Sleep(position) => {
+                if !player.is_sleeping() {
+                    player.sleep(position);
+                }
+            }
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }
@@ -622,6 +666,68 @@ mod tests {
         assert_eq!(answers.recv()?, Err(RequestRefusal::Unknown));
         assert_eq!(answers.recv()?, Ok(()));
         assert!(player.has_advancement(pumpkin_data::Advancement::STORY_ROOT));
+        server.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod respawn_tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, load_pack, server};
+    use pumpkin_data::{Block, dimension::Dimension};
+    use pumpkin_world::chunk::ChunkData;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn players_sleep_and_respawn_at_tagged_blocks() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "sleeper")?;
+        let position = BlockPos::new(8, 80, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(position.chunk_position(), chunk);
+        world.set_block_state(
+            &position,
+            Block::MOSS_BLOCK.default_state.id,
+            BlockFlags::empty(),
+        );
+        let id = player.gameprofile.id;
+        let run = || {
+            let place = ModRequest::RespawnPlace {
+                player: id,
+                position,
+            };
+            let sleep = ModRequest::Sleep {
+                player: id,
+                position,
+            };
+            world.queue_mod_requests("kit".to_owned(), vec![place, sleep], drop);
+            world.run_mod_requests();
+            player.is_sleeping()
+        };
+        assert!(!run());
+        let moss = serde_json::json!({"values": ["minecraft:moss_block"]});
+        load_pack(
+            &server,
+            &[
+                ("pumpkin/tags/block/respawn_places.json", moss.clone()),
+                ("pumpkin/tags/block/sleeping_places.json", moss),
+            ],
+        )?;
+        assert!(run());
+        player.stop_sleep_in_bed(true, false);
+        assert!(player.calculate_respawn_point(true).await.is_some());
+        world.set_block_state(
+            &position,
+            Block::STONE.default_state.id,
+            BlockFlags::empty(),
+        );
+        assert!(player.calculate_respawn_point(true).await.is_none());
         server.shutdown().await;
         Ok(())
     }
