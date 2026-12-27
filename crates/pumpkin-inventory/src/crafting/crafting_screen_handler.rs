@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::own_recipes::{CRAFTING, Grid, match_own};
-use super::recipe_provider::{GenericRecipe, RecipeProvider, VanillaRecipes};
+use super::recipe_provider::{GenericRecipe, RecipeProvider, VanillaRecipes, first_of};
 use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory};
 use crate::crafting::crafting_inventory::CraftingInventory;
 use crate::player::player_inventory::PlayerInventory;
@@ -1035,53 +1035,49 @@ pub fn match_crafting_recipe(
     let input_width = bottom_x + 1 - top_x;
     let input_height = bottom_y + 1 - top_y;
 
-    let vanilla = VanillaRecipes::of(provider);
-    for recipe in vanilla.of_list(RECIPES_CRAFTING, RECIPES_CRAFTING_IDS) {
-        if let Some(result) = recipe_matches(
-            GenericRecipe::Vanilla(recipe),
+    let matches = |recipe| {
+        recipe_matches(
+            recipe,
             input_height,
             input_width,
             top_x,
             top_y,
             count,
             inventory,
-        ) {
-            return Some(result);
-        }
+        )
+    };
+    let priorities = provider.map(RecipeProvider::priorities).unwrap_or_default();
+    let vanilla = VanillaRecipes::of(provider);
+    let found = vanilla
+        .with_ids(RECIPES_CRAFTING, RECIPES_CRAFTING_IDS)
+        .filter_map(|(id, recipe)| Some((id, matches(GenericRecipe::Vanilla(recipe))?)));
+    let best = first_of(&priorities, found);
+    if priorities.is_empty() && best.is_some() {
+        return best.map(|(_, found)| found);
     }
 
-    if let Some(provider) = provider {
-        let dynamic = provider.get_dynamic_recipes();
-        for recipe in dynamic.iter() {
-            if let DynamicRecipe::Own(own) = recipe
-                && own.kind == CRAFTING
-            {
+    let dynamic = provider
+        .map(RecipeProvider::get_dynamic_recipes)
+        .unwrap_or_default();
+    let found = dynamic.iter().filter_map(|recipe| {
+        let found = match recipe {
+            DynamicRecipe::Crafting(crafting) => matches(GenericRecipe::Dynamic(crafting)),
+            DynamicRecipe::Own(own) if own.kind == CRAFTING => {
                 let items: Vec<_> = (0..inventory.size())
                     .map(|place| inventory.get_stack(place))
                     .collect();
-                let grid = Grid::new(&items, inventory_width);
-                let found = grid.and_then(|grid| match_own(own, grid));
-                if let Some(found) = found.filter(|found| !found.result.is_empty()) {
-                    return Some(RecipeResult::from_stack(found.result, None));
-                }
+                let found = match_own(own, Grid::new(&items, inventory_width)?)?;
+                (!found.result.is_empty()).then(|| RecipeResult::from_stack(found.result, None))
             }
-            if let DynamicRecipe::Crafting(crafting) = recipe
-                && let Some(result) = recipe_matches(
-                    GenericRecipe::Dynamic(crafting),
-                    input_height,
-                    input_width,
-                    top_x,
-                    top_y,
-                    count,
-                    inventory,
-                )
-            {
-                return Some(result);
-            }
-        }
+            _ => None,
+        };
+        Some((recipe.recipe_id().unwrap_or_default(), found?))
+    });
+    let own = first_of(&priorities, found);
+    match (best, own) {
+        (Some((priority, vanilla)), Some((other, _))) if priority >= other => Some(vanilla),
+        (best, own) => own.or(best).map(|(_, found)| found),
     }
-
-    None
 }
 
 impl ResultSlot {

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
@@ -19,6 +19,7 @@ struct Sources {
     /// From plugins, which add their recipes once and so expect them to outlast `/reload`.
     added: Vec<DynamicRecipe>,
     removed: HashSet<String>,
+    priorities: Arc<BTreeMap<String, i32>>,
 }
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ struct InUse {
     recipes: Arc<[DynamicRecipe]>,
     /// The vanilla recipes that are not in use.
     hidden: Arc<HashSet<String>>,
+    priorities: Arc<BTreeMap<String, i32>>,
 }
 
 /// The recipes of packs and plugins, and which vanilla ones they replace or remove.
@@ -81,6 +83,11 @@ impl RecipeManager {
         self.change(|sources| sources.packs = new_recipes);
     }
 
+    /// Replaces which recipes of packs win, see [`RecipeProvider::priorities`].
+    pub fn set_priorities(&self, priorities: BTreeMap<String, i32>) {
+        self.change(|sources| sources.priorities = Arc::new(priorities));
+    }
+
     /// Only vanilla recipes are left after this.
     pub fn clear(&self) {
         self.change(|sources| *sources = Sources::default());
@@ -133,7 +140,7 @@ impl RecipeManager {
             .iter()
             .filter_map(|(index, own)| Some((own.recipe_id()?, *index)))
             .collect();
-        let recipes: Arc<[_]> = all
+        let mut recipes: Vec<_> = all
             .iter()
             .filter(|(index, own)| {
                 own.recipe_id()
@@ -141,6 +148,12 @@ impl RecipeManager {
             })
             .map(|(_, own)| (*own).clone())
             .collect();
+        if !sources.priorities.is_empty() {
+            recipes.sort_by_key(|own| {
+                let priority = own.recipe_id().and_then(|id| sources.priorities.get(id));
+                std::cmp::Reverse(priority.copied().unwrap_or(0))
+            });
+        }
         // The special recipes of packs are only known by name, so the vanilla ones do their work.
         let replaced = recipes
             .iter()
@@ -152,8 +165,9 @@ impl RecipeManager {
             .map(str::to_owned)
             .collect();
         *self.in_use.write().unwrap_or_else(PoisonError::into_inner) = InUse {
-            recipes,
+            recipes: recipes.into(),
             hidden: Arc::new(hidden),
+            priorities: sources.priorities.clone(),
         };
         self.changed.store(true, Ordering::Release);
     }
@@ -188,6 +202,11 @@ impl RecipeProvider for RecipeManager {
         self.get_dynamic_recipes_internal()
     }
 
+    fn priorities(&self) -> Arc<BTreeMap<String, i32>> {
+        let in_use = self.in_use.read().unwrap_or_else(PoisonError::into_inner);
+        in_use.priorities.clone()
+    }
+
     fn hidden_recipes(&self) -> Arc<HashSet<String>> {
         let in_use = self.in_use.read().unwrap_or_else(PoisonError::into_inner);
         in_use.hidden.clone()
@@ -219,6 +238,27 @@ mod tests {
                 count: 1,
             },
         }))
+    }
+
+    #[test]
+    fn the_recipe_with_the_highest_priority_wins() {
+        let recipes = RecipeManager::new();
+        let made = || {
+            let found = find_cooking_recipe(&Item::SAND, Smelting, Some(&recipes));
+            found.map(|found| found.result.item)
+        };
+        let of = |name: &str, item| smelting(&format!("kit:{name}"), "minecraft:sand", item);
+        recipes.set_recipes(vec![of("a", "minecraft:stick"), of("b", "minecraft:dirt")]);
+        assert_eq!(made(), Some(&Item::STICK));
+        let set = |name: &str, priority| {
+            recipes.set_priorities(BTreeMap::from([(name.to_owned(), priority)]));
+        };
+        set("kit:b", 1);
+        assert_eq!(made(), Some(&Item::DIRT));
+        set("minecraft:glass", 1);
+        assert_eq!(made(), Some(&Item::GLASS));
+        set("kit:a", -1);
+        assert_eq!(made(), Some(&Item::DIRT));
     }
 
     #[test]

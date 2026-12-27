@@ -22,7 +22,7 @@ pub mod trade_loader;
 use biome_loader::WorldgenFiles;
 use data_map_loader::DataMapFiles;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -282,6 +282,7 @@ impl DatapackManager {
         structure_loader::clear_dynamic_worldgen_data();
         let mut loaded_packs_vec = Vec::new();
         let mut all_recipes: Vec<DynamicRecipe> = Vec::new();
+        let mut all_recipe_priorities: BTreeMap<String, i32> = BTreeMap::new();
         let mut all_functions: HashMap<String, Vec<String>> = HashMap::new();
         let function_count = function_loader::load_test_functions(&mut all_functions);
         if function_count > 0 {
@@ -336,6 +337,7 @@ impl DatapackManager {
 
         let mut acc = PackContentAccumulators {
             recipes: &mut all_recipes,
+            recipe_priorities: &mut all_recipe_priorities,
             functions: &mut all_functions,
             function_tags: &mut all_function_tags,
             test_instances: &mut all_test_instances,
@@ -366,6 +368,7 @@ impl DatapackManager {
 
         let damage_type_registry = build_damage_type_registry(all_damage_type_defs);
 
+        recipe_manager.set_priorities(all_recipe_priorities);
         recipe_manager.set_recipes(all_recipes);
         *self
             .loaded_packs
@@ -2010,6 +2013,7 @@ fn register_command_damage_types(registry: &DamageTypeRegistry) {
 
 struct PackContentAccumulators<'a> {
     recipes: &'a mut Vec<DynamicRecipe>,
+    recipe_priorities: &'a mut BTreeMap<String, i32>,
     functions: &'a mut HashMap<String, Vec<String>>,
     function_tags: &'a mut HashMap<String, Vec<String>>,
     test_instances: &'a mut TestInstanceRegistry,
@@ -2408,6 +2412,7 @@ fn load_pack_contents(
 
             acc.worldgen.load(&namespace, &ns_path);
             acc.data_maps.load(&namespace, &ns_path);
+            load_recipe_priorities(&ns_path, acc.recipe_priorities);
 
             // Load trade sets
             for ts_sub in ["trade_set", "trade_sets"] {
@@ -2917,6 +2922,19 @@ fn read_pack_mcmeta(pack_path: &Path) -> (String, u32, Vec<KnownPackData>) {
         return (description, pack_format, known_packs);
     }
     (String::new(), 61, Vec::new())
+}
+
+/// Reads `data/<namespace>/recipe_priorities.json`, which has a number for each id of a recipe. The
+/// highest one wins if several recipes fit. Later packs change the numbers of earlier ones.
+fn load_recipe_priorities(path: &Path, priorities: &mut BTreeMap<String, i32>) {
+    let file = path.join("recipe_priorities.json");
+    let Ok(content) = read_json_file(&file) else {
+        return;
+    };
+    match serde_json::from_str::<BTreeMap<String, i32>>(&content) {
+        Ok(own) => priorities.extend(own),
+        Err(error) => warn!("{} is not used: {error}", file.display()),
+    }
 }
 
 fn load_recipes_recursive(
@@ -3560,6 +3578,7 @@ mod tests {
         let mut tags = std::collections::HashMap::new();
         let mut acc = super::PackContentAccumulators {
             recipes: &mut recipes,
+            recipe_priorities: &mut std::collections::BTreeMap::new(),
             functions: &mut functions,
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
@@ -3690,6 +3709,7 @@ mod tests {
 
         let mut acc = super::PackContentAccumulators {
             recipes: &mut recipes,
+            recipe_priorities: &mut std::collections::BTreeMap::new(),
             functions: &mut functions,
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
@@ -3778,6 +3798,7 @@ mod tests {
 
             let mut acc = super::PackContentAccumulators {
                 recipes: &mut recipes,
+                recipe_priorities: &mut std::collections::BTreeMap::new(),
                 functions: &mut functions,
                 function_tags: &mut function_tags,
                 test_instances: &mut test_instances,
