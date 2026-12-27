@@ -15,6 +15,7 @@ pub use pumpkin_util::loot_table::{
 };
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
+mod by_mods;
 mod generation;
 mod predicates;
 
@@ -70,11 +71,11 @@ fn attacker_enchantment_level(params: &LootContextParameters<'_>, name: &str) ->
         .as_ref()
         .filter(|weapon| !weapon.is_empty())
         .map_or(0, |weapon| weapon.get_enchantment_level(enchantment));
-    entity_level.max(weapon_level)
+    by_mods::level(params, name, entity_level.max(weapon_level))
 }
 
 fn tool_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32 {
-    pumpkin_data::Enchantment::from_name(name)
+    let level = pumpkin_data::Enchantment::from_name(name)
         .and_then(|enchantment| {
             params
                 .tool
@@ -82,7 +83,8 @@ fn tool_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32
                 .filter(|tool| !tool.is_empty())
                 .map(|tool| tool.get_enchantment_level(enchantment))
         })
-        .unwrap_or(0)
+        .unwrap_or(0);
+    by_mods::level(params, name, level)
 }
 
 fn direct_attacker_weapon_has_enchantment(params: &LootContextParameters, tag: &str) -> bool {
@@ -224,6 +226,10 @@ fn check_dynamic_condition(
             .iter()
             .any(|c| check_dynamic_condition(c, has_silk_touch, has_shears, params, rng)),
         DynamicLootCondition::Inverted(cond) => {
+            // What no mod knows is never true, not even when it is turned around.
+            if let DynamicLootCondition::Code { name, json } = cond.as_ref() {
+                return by_mods::test(params, name, json).is_some_and(|fits| !fits);
+            }
             !check_dynamic_condition(cond, has_silk_touch, has_shears, params, rng)
         }
         DynamicLootCondition::EntityOnFire => params
@@ -242,6 +248,9 @@ fn check_dynamic_condition(
             predicates::matches_value(*value, range, params, rng)
         }
         DynamicLootCondition::Reference(name) => evaluate_predicate(name, params),
+        DynamicLootCondition::Code { name, json } => {
+            by_mods::test(params, name, json).unwrap_or(false)
+        }
     }
 }
 

@@ -228,6 +228,7 @@ impl Generator {
             DynamicLootCondition::Reference(name) => {
                 quote! { LootCondition::Reference(#name) }
             }
+            DynamicLootCondition::Code { name, .. } => panic!("vanilla has no condition {name}"),
         }
     }
 
@@ -283,6 +284,9 @@ impl Generator {
                     }
                     LootFunctionKind::DiscardWithoutMapId => {
                         quote! { LootFunctionKind::DiscardWithoutMapId }
+                    }
+                    LootFunctionKind::Code { ref name, .. } => {
+                        panic!("vanilla has no function {name}")
                     }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();

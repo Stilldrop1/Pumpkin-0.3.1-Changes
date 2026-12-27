@@ -130,6 +130,11 @@ pub enum LootFunctionKind {
         skip_existing_chunks: bool,
     },
     DiscardWithoutMapId,
+    /// Code of a mod changes the item.
+    Code {
+        name: Cow<'static, str>,
+        json: Cow<'static, str>,
+    },
     SetPotion(Cow<'static, str>),
     SetDamage {
         damage: LootNumberProvider,
@@ -223,6 +228,11 @@ pub enum DynamicLootCondition {
     KilledByPlayer,
     /// The name of an ability that the tool has to have.
     ToolCan(String),
+    /// Code of a mod checks it.
+    Code {
+        name: String,
+        json: String,
+    },
     RandomChance {
         chance: f32,
     },
