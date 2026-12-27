@@ -62,6 +62,12 @@ names! {
     ANVIL_WORKING = "pumpkin:anvil_working";
     /// The data is the player and the position. The value is how likely the anvil gets damaged.
     ANVIL_BREAKING = "pumpkin:anvil_breaking";
+    /// A command is about to run, from a player, the console, a command block or a function.
+    ///
+    /// The data is where it comes from (`player`, `console`, `command_block` or `other`), the name
+    /// that the source has, and the player if there is one. The value is the command. With no, it
+    /// does not run.
+    COMMAND_RUNNING = "pumpkin:command_running";
     /// A grindstone works out its result, which is the value. The data is the player and both
     /// items. With no, there is no result.
     GRINDING = "pumpkin:grinding";

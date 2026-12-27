@@ -25,8 +25,7 @@ impl JavaClient {
 
             'after: {
                 let command = event.command;
-                let dispatcher = server.command_dispatcher.load();
-                dispatcher.handle_command(
+                crate::command::run_command(server,
                     &player.get_command_source(server),
                     &command,
                 );

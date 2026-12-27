@@ -183,6 +183,17 @@ events! {
         chance: f32,
     }
 
+    /// A command is about to run. With no, it does not.
+    CommandRunning = "command_running" {
+        world: Fixed<String>,
+        /// This is `player`, `console`, `command_block` or `other`.
+        from: Fixed<String>,
+        /// The name that the source of the command has.
+        name: Fixed<String>,
+        player: Fixed<Option<Id>>,
+        command: String,
+    }
+
     /// A grindstone works out its result. With no, there is none.
     Grinding = "grinding" {
         world: Fixed<String>,

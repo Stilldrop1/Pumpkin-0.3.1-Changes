@@ -138,6 +138,34 @@ impl fmt::Display for CommandSender {
     }
 }
 
+/// Runs a command after mods had their say. All commands that are typed or placed come here.
+pub(crate) fn run_command(server: &Server, source: &CommandSource, command: &str) {
+    use crate::mods::{
+        Answer,
+        questions::{COMMAND_RUNNING, ask, has_listeners},
+    };
+    let world = source.world.as_ref();
+    let dispatcher = server.command_dispatcher.load();
+    let Some(world) = world.filter(|world| has_listeners(world, COMMAND_RUNNING)) else {
+        dispatcher.handle_command(source, command);
+        return;
+    };
+    let (from, player) = match &source.output {
+        CommandSender::Player(player) => ("player", Some(player.gameprofile.id)),
+        CommandSender::Console => ("console", None),
+        CommandSender::CommandBlock(..) => ("command_block", None),
+        CommandSender::Dummy => ("other", None),
+    };
+    let data = |data: crate::mods::hooks::Call| {
+        let data = data.with(&from.to_owned()).with(&source.name);
+        data.with(&player)
+    };
+    let (answer, command) = ask(world, COMMAND_RUNNING, data, command.to_owned());
+    if answer != Answer::No {
+        dispatcher.handle_command(source, &command);
+    }
+}
+
 impl CommandSender {
     pub(crate) fn command_block(entity: Arc<CommandBlockEntity>, world: Arc<World>) -> Self {
         let open = entity.track_output.load(Ordering::Relaxed);
@@ -434,3 +462,36 @@ const fn command_block_y_rot(facing: Facing) -> f32 {
 pub use context::command_context::CommandContext;
 pub use node::dispatcher::CommandDispatcher;
 pub use node::{Command, CommandExecutor, CommandExecutorResult};
+
+#[cfg(test)]
+mod mod_tests {
+    use super::{CommandSender, run_command};
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::Answer;
+    use crate::mods::questions::{
+        COMMAND_RUNNING,
+        tests::{Answers, bytes},
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_stop_and_change_commands() -> Result<(), Box<dyn std::error::Error>> {
+        let set = "difficulty hard".to_owned();
+        for (answer, changes) in [(Answer::No, false), (Answer::Usual, true)] {
+            let mods = Arc::new(Answers {
+                answers: vec![(COMMAND_RUNNING, answer, bytes(&set))],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world =
+                server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+            let source = CommandSender::Console.into_source(&server);
+            run_command(&server, &source, "difficulty easy");
+            let difficulty = world.level_info.load().difficulty;
+            assert_eq!(difficulty == pumpkin_util::Difficulty::Hard, changes);
+            server.shutdown().await;
+        }
+        Ok(())
+    }
+}
