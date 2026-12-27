@@ -92,7 +92,7 @@ fn own_rules(item: &Item) -> mod_fluids::Rules {
     rules.copied().unwrap_or_default()
 }
 
-fn get_empty_sound(item: &Item) -> Sound {
+pub(crate) fn get_empty_sound(item: &Item) -> Sound {
     if let Some(own) = own_rules(item).empty_sound {
         return own;
     }
@@ -107,7 +107,7 @@ fn get_empty_sound(item: &Item) -> Sound {
     }
 }
 
-fn get_fill_sound(item: &Item) -> Sound {
+pub(crate) fn get_fill_sound(item: &Item) -> Sound {
     if let Some(own) = own_rules(item).fill_sound {
         return own;
     }
