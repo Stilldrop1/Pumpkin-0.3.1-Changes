@@ -6,6 +6,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+use pumpkin_data::BlockStateId;
 use pumpkin_data::{
     Block,
     damage::DamageType,
@@ -375,7 +376,7 @@ impl WitherEntity {
         }
     }
 
-    fn destroy_blocks(&self) {
+    pub(super) fn destroy_blocks(&self) {
         let entity = self.get_entity();
         let world = entity.world.load();
         let width = (entity.width() / 2.0 + 1.0).floor() as i32;
@@ -392,6 +393,7 @@ impl WitherEntity {
         ) {
             let (block, state) = world.get_block_and_state(&bpos);
             if Self::can_destroy(block)
+                && !world.refuses_block_change(entity, bpos, BlockStateId::AIR)
                 && world
                     .break_block_if_state(&bpos, state.id, BlockFlags::NOTIFY_ALL, Some(self))
                     .is_some()
