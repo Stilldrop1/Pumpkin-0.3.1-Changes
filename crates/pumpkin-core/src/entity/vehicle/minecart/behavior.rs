@@ -1,5 +1,6 @@
 //! Vanilla `MinecartBehavior`: what the old and the experimental minecart movement share.
 
+use pumpkin_data::{BlockId, data_maps, tag::RegistryKey};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -102,8 +103,26 @@ impl Rail {
 
     /// Vanilla `PoweredRailBlock.POWERED` of a powered rail, `None` for other rails.
     pub(super) fn powered_rail(&self) -> Option<bool> {
-        (self.block == &Block::POWERED_RAIL)
+        (self.block.id.kind() == BlockId::POWERED_RAIL)
             .then(|| PoweredRailLikeProperties::from_state_id(self.state).powered)
+    }
+
+    /// Whether an activator rail is powered, `None` for other rails.
+    pub(super) fn activator_rail(&self) -> Option<bool> {
+        (self.block.id.kind() == BlockId::ACTIVATOR_RAIL)
+            .then(|| PoweredRailLikeProperties::from_state_id(self.state).powered)
+    }
+
+    /// How much faster than usual a powered rail makes carts, from the data map
+    /// `pumpkin:rail_boost` of blocks.
+    pub(super) fn boost(&self) -> f64 {
+        let own = data_maps::value(
+            RegistryKey::Block,
+            "pumpkin:rail_boost",
+            self.block.id.as_u16(),
+        );
+        let own = own.and_then(|boost| boost.as_f64());
+        own.map_or(1.0, |boost| boost.clamp(0.0, 10.0))
     }
 }
 

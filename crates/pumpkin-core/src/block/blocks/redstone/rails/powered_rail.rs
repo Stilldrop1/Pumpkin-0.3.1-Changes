@@ -18,11 +18,11 @@ use pumpkin_data::Block;
 use pumpkin_util::math::position::BlockPos;
 
 use super::super::block_receives_redstone_power;
-use super::RailProperties;
 use super::common::{
     can_place_rail_at, compute_placed_rail_shape, rail_placement_is_valid,
     update_flanking_rails_shape,
 };
+use super::{RailProperties, StraightRailShapeExt, fitting_shape};
 
 /// Vanilla `PoweredRailBlock`, which backs both the powered rail and the activator rail. Power only
 /// travels along rails of the same block.
@@ -35,11 +35,8 @@ impl BlockBehaviour for PoweredRailBlock {
         let player_facing = args.player.get_entity().get_horizontal_facing();
 
         rail_props.set_waterlogged(args.replacing.water_source());
-        rail_props.set_straight_shape(compute_placed_rail_shape(
-            args.world,
-            args.position,
-            player_facing,
-        ));
+        let shape = compute_placed_rail_shape(args.world, args.position, player_facing).as_shape();
+        rail_props.set_shape(fitting_shape(args.block, shape, shape));
 
         rail_props.to_state_id(args.block)
     }
