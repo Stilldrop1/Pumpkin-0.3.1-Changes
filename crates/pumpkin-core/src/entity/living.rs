@@ -2914,6 +2914,10 @@ impl LivingEntity {
             return false;
         }
 
+        if let Some(climbable) = own_climbable(state_id) {
+            return climbable;
+        }
+
         if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) {
             return true;
         }
@@ -6109,6 +6113,11 @@ impl LivingEntity {
     }
 }
 
+/// What the map `pumpkin:climbable` of data packs says about a state of a block.
+fn own_climbable(state: pumpkin_data::BlockStateId) -> Option<bool> {
+    pumpkin_data::data_maps::state_value("pumpkin:climbable", state)?.as_bool()
+}
+
 fn random_teleport_coordinate(center: f64, diameter: f32, random: f64) -> f64 {
     center + (random - 0.5) * f64::from(diameter)
 }
@@ -7780,5 +7789,31 @@ mod equipment_enchantment_tests {
             0.0
         );
         assert!(EnchantmentHelper::modify_knockback(&bow, 0.0, &hit) > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod climbing_tests {
+    use super::own_climbable;
+    use pumpkin_data::Block;
+    use pumpkin_data::data_maps::{self, DataMap};
+    use pumpkin_data::tag::RegistryKey;
+
+    #[test]
+    fn packs_make_states_climbable() {
+        let chain = &Block::IRON_CHAIN;
+        let rule = serde_json::json!({
+            "states": [{"when": {"axis": "y"}, "value": true}], "otherwise": false
+        });
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:climbable".to_owned(),
+            for_clients: true,
+            values: [(chain.id.as_u16(), ("minecraft:iron_chain".to_owned(), rule))].into(),
+        }]);
+        let climbable = chain.states.iter().map(|state| own_climbable(state.id));
+        let climbable: Vec<_> = climbable.collect();
+        assert!(climbable.contains(&Some(true)) && climbable.contains(&Some(false)));
+        assert_eq!(own_climbable(Block::STONE.default_state.id), None);
     }
 }
