@@ -132,8 +132,11 @@ impl JavaClient {
         let block = world.get_block(&position);
         item = inventory.get_stack_in_hand(hand);
         let before = item.clone();
-        let held_item_empty = inventory.held_item().is_empty();
-        let off_hand_item_empty = inventory.off_hand_item().is_empty();
+        // With these the block is used even when sneaking.
+        let passes = |stack: &ItemStack| {
+            stack.is_empty() || world.has_live_tag(stack.item, "#pumpkin:sneak_uses_block")
+        };
+        let hands_pass = passes(&inventory.held_item()) && passes(&inventory.off_hand_item());
 
         let equipment_slot = if matches!(hand, Hand::Right) {
             EquipmentSlot::MAIN_HAND
@@ -162,7 +165,7 @@ impl JavaClient {
         }
 
         // Code based on the java class ServerPlayerInteractionManager
-        if !(sneaking && (!held_item_empty || !off_hand_item_empty)) {
+        if !sneaking || hands_pass {
             let result = Self::call_use_item_on(
                 player,
                 &position,
