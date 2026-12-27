@@ -334,6 +334,17 @@ pub mod tests {
         }
     }
 
+    /// As high as a fence.
+    fn high() -> StateChange {
+        StateChange {
+            when: Vec::new(),
+            light: None,
+            power: None,
+            comparator: None,
+            shape: Some(vec![BoundingBox::new_array([0.0; 3], [1.0, 1.5, 1.0])]),
+            sounds: None,
+        }
+    }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
     /// making a world.
     pub fn add_test_blocks() {
@@ -394,6 +405,7 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.rules.moves_with_stores = true;
+            press.states = vec![high()];
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;
