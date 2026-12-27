@@ -37,6 +37,10 @@ pub struct Rules {
     pub no_combining: bool,
     /// Grindstones do not take it.
     pub no_grindstone: bool,
+    /// Players can not throw it away. It still drops when they die.
+    pub no_throwing: bool,
+    /// How many ticks it lies on the ground before it is gone.
+    pub lifetime: Option<i32>,
     /// Every stack has at least these levels, without showing them.
     pub enchantments: Vec<(&'static Enchantment, i32)>,
     /// Added to the levels of a stack that has them.
