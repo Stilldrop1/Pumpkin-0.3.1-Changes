@@ -1574,6 +1574,28 @@ mod tests {
     }
 
     #[test]
+    fn throwing_the_result_uses_one_input_for_each_craft() {
+        for (button, crafts) in [(0, 1), (1, 3)] {
+            let (mut handler, player_inventory, player) = test_handler();
+            set_slot(&handler, 1, ItemStack::new(3, &Item::OAK_LOG));
+            refresh_result(&handler);
+            let made = grid_stack(&handler, 0).item_count;
+
+            handler.on_slot_click(0, button, SlotActionType::Throw, &player);
+
+            let drops = player
+                .drops
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(drops.iter().all(|stack| stack.item == &Item::OAK_PLANKS));
+            let thrown: u8 = drops.iter().map(|stack| stack.item_count).sum();
+            assert_eq!(thrown, made * crafts, "button {button}");
+            assert_eq!(grid_stack(&handler, 1).item_count, 3 - crafts);
+            assert!(player_inventory.is_empty());
+        }
+    }
+
+    #[test]
     fn shift_clicking_the_result_returns_remainders() {
         let (mut handler, _, player) = test_handler();
         place_cake(&handler);
