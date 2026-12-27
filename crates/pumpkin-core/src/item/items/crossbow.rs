@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use crate::entity::EntityBase;
 use crate::entity::mob::Mob;
 use crate::entity::player::Player;
-use crate::item::items::projectile_weapon::ProjectileWeaponItem;
+use crate::item::items::projectile_weapon::{ProjectileWeaponItem, shot_force};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EnchantmentsImpl, EquipmentSlot};
@@ -680,6 +680,9 @@ impl CrossbowItem {
             }
 
             if !projectiles.is_empty() {
+                let Some(force) = shot_force(player, "minecraft:crossbow", 1.0) else {
+                    return;
+                };
                 let world = player.world();
                 for index in 0..projectiles.len() {
                     let pitch = Self::shot_sound_pitch(index);
@@ -707,7 +710,7 @@ impl CrossbowItem {
                     player.get_entity(),
                     &held,
                     &projectiles,
-                    power,
+                    power * force,
                     1.0,
                     true,
                     is_creative,
