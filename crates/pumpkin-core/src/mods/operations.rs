@@ -6,6 +6,7 @@ use crate::stores::menu::Layout;
 use crate::world::World;
 use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
+use crate::world::mod_things::Place;
 use pumpkin_data::Advancement;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
@@ -209,7 +210,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             let (position, delay) = (value(input)?, value(input)?);
             (CHANGE_WORLD, ModRequest::BlockTick { position, delay })
         }
-        kind @ (14..=21 | 24) => {
+        kind @ (14..=21 | 24 | 34) => {
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
         }
@@ -306,16 +307,17 @@ fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModActi
             };
             (CHANGE_WORLD, action)
         }
-        24 => {
+        24 | 34 => {
             let action = ModAction::OpenStores {
                 name: value(input)?,
                 player: value(input)?,
                 title: value(input)?,
-                // Whether it is a block.
-                place: if value(input)? {
-                    Ok(value(input)?)
+                place: if kind == 34 {
+                    Place::Mob(value(input)?)
+                } else if value(input)? {
+                    Place::Block(value(input)?)
                 } else {
-                    Err(value(input)?)
+                    Place::Slot(value(input)?)
                 },
                 layout: Layout {
                     window: value(input)?,
