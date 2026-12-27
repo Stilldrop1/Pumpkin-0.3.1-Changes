@@ -82,7 +82,7 @@ impl BowAttackGoal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let main_hand = equipment.get(&EquipmentSlot::MAIN_HAND);
-        if main_hand.item.id == Item::BOW.id {
+        if crate::entity::mob::equipment::is_bow(main_hand.item) {
             (Hand::Right, main_hand)
         } else {
             (Hand::Left, equipment.get(&EquipmentSlot::OFF_HAND))
@@ -92,7 +92,7 @@ impl BowAttackGoal {
     /// Vanilla `Mob.isHolding(Items.BOW)`, which checks both hands.
     #[must_use]
     pub fn is_holding_bow(mob: &dyn Mob) -> bool {
-        Self::bow_hand(mob).1.item.id == Item::BOW.id
+        crate::entity::mob::equipment::is_bow(Self::bow_hand(mob).1.item)
     }
 
     /// Vanilla `Monster.getProjectile` for a bow: a held arrow, off hand first, else a plain arrow.
@@ -170,7 +170,9 @@ impl BowAttackGoal {
             .active_hand
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if hand.is_some_and(|hand| living.get_stack_in_hand(mob, hand).item == &Item::BOW) {
+        if hand.is_some_and(|hand| {
+            crate::entity::mob::equipment::is_bow(living.get_stack_in_hand(mob, hand).item)
+        }) {
             return true;
         }
         self.stop_drawing(mob);

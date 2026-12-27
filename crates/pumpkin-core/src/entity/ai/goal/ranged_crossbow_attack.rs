@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_util::Hand;
 use rand::RngExt;
@@ -58,11 +57,11 @@ impl RangedCrossbowAttackGoal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let main = equipment.get(&EquipmentSlot::MAIN_HAND);
-        if main.item.id == Item::CROSSBOW.id {
+        if crate::entity::mob::equipment::is_crossbow(main.item) {
             return Some((Hand::Right, main));
         }
         let off = equipment.get(&EquipmentSlot::OFF_HAND);
-        if off.item.id == Item::CROSSBOW.id {
+        if crate::entity::mob::equipment::is_crossbow(off.item) {
             return Some((Hand::Left, off));
         }
         None

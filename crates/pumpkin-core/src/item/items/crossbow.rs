@@ -367,9 +367,13 @@ impl CrossbowItem {
             .entity_equipment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let slot = if equipment.get(&EquipmentSlot::MAIN_HAND).item.id == Item::CROSSBOW.id {
+        let slot = if crate::entity::mob::equipment::is_crossbow(
+            equipment.get(&EquipmentSlot::MAIN_HAND).item,
+        ) {
             EquipmentSlot::MAIN_HAND
-        } else if equipment.get(&EquipmentSlot::OFF_HAND).item.id == Item::CROSSBOW.id {
+        } else if crate::entity::mob::equipment::is_crossbow(
+            equipment.get(&EquipmentSlot::OFF_HAND).item,
+        ) {
             EquipmentSlot::OFF_HAND
         } else {
             return None;
