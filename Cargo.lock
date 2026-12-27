@@ -3353,6 +3353,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pumpkin-mod-tools"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "ed25519-dalek",
+ "pumpkin-mod-loader",
+ "rand 0.10.5",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "pumpkin-mod-wire"
 version = "0.3.1+26.4.1-26.70"
 dependencies = [

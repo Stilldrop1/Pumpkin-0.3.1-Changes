@@ -5,7 +5,9 @@ mod reader;
 pub use layout::Shape;
 
 use crate::package::valid_id;
-use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Runtime, Status};
+use crate::runtime::{
+    CallLimits, HostOperations, Phase, RunError, RunLimits, RunningMod, Runtime, Status,
+};
 use crate::server_plan::PlannedMod;
 use CommandPart::{Argument, Fixed};
 use reader::Reader;
@@ -575,6 +577,12 @@ pub fn declare_all(
     plan.iter()
         .map(|planned| declare(runtime.start(planned)?))
         .collect()
+}
+
+/// Starts code for servers and asks what it adds, to check a mod without a server.
+pub fn try_out(id: &str, code: &[u8]) -> Result<Vec<Declaration>, DeclareError> {
+    let runtime = Runtime::new(RunLimits::default())?;
+    declare(runtime.start_component(id, code)?).map(|declared| declared.declarations)
 }
 
 pub(crate) fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareError> {
