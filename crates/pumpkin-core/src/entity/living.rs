@@ -4306,6 +4306,24 @@ impl LivingEntity {
         self.entity.air_supply.load(Relaxed) <= -DROWNING_INTERVAL
     }
 
+    /// Vanilla `LivingEntity.baseTick`: horses and others throw their riders off under water.
+    fn leave_sunken_vehicle(&self) {
+        let entity = &self.entity;
+        let Some(vehicle) = entity.get_vehicle().filter(|_| self.is_alive()) else {
+            return;
+        };
+        let kind = vehicle.get_entity().entity_type;
+        if !kind.has_tag(&tag::EntityType::MINECRAFT_DISMOUNTS_UNDERWATER)
+            || !entity.has_eyes_in_water_or("#pumpkin:dismounts_entities")
+        {
+            return;
+        }
+        let eyes = entity.get_eye_pos().to_block_pos();
+        if entity.world.load().get_block(&eyes) != &Block::BUBBLE_COLUMN {
+            entity.stop_riding();
+        }
+    }
+
     pub(crate) fn tick_air_supply(&self, caller: &dyn crate::entity::mob::Mob) {
         if !self.is_alive() {
             return;
@@ -5312,6 +5330,7 @@ impl EntityBase for LivingEntity {
             mob.tick_ambient_sound();
             mob.base_tick();
         }
+        self.leave_sunken_vehicle();
         let arrow_count = self.get_arrow_count();
         if Self::tick_stuck_count(arrow_count, &self.remove_arrow_time) {
             self.set_arrow_count(arrow_count - 1);
