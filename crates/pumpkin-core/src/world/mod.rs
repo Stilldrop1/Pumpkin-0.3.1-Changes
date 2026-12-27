@@ -44,6 +44,7 @@ mod broadcast;
 mod checked_reads;
 mod collision;
 mod effects;
+mod entity_news;
 pub mod explosion;
 pub mod game_event;
 mod info;
@@ -227,6 +228,7 @@ fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     }
     let begun = server.timings.begin();
     entity.tick(entity, server);
+    entity_news::tell(entity);
     server.timings.end(begun, || {
         let place = Place {
             dimension: base.world.load().dimension.minecraft_name,
@@ -1795,6 +1797,7 @@ impl World {
         let t_players = std::time::Instant::now();
         players.par_iter().for_each(|player| {
             player.tick(server);
+            entity_news::tell(player.as_ref());
         });
         self.encoded_chunk_cache.clear();
         // Vanilla `ServerPlayer.pushEntities`: one player after another, not while frozen
