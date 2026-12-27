@@ -107,6 +107,8 @@ impl EntityBase for MissingEntity {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::ai::goal::active_target::ActiveTargetGoal;
+    use crate::entity::ai::goal::wander_around::WanderAroundGoal;
     use crate::entity::ai::goal::zombie_attack::ZombieAttackGoal;
     use crate::entity::ai::test_support::{load_pack, server};
     use crate::entity::shearable::shearing_loot;
@@ -118,11 +120,32 @@ mod tests {
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_entities::{Declaration, publish};
+    use pumpkin_data::mod_entities::{Declaration, Goal, GoalKind, publish};
     use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
     use uuid::Uuid;
+
+    fn ram() -> Declaration {
+        let hunt = Goal {
+            kind: GoalKind::Hunt,
+            priority: 1,
+            speed: 1.0,
+            range: 8.0,
+            target: Some("minecraft:cow".to_owned()),
+        };
+        let wander = Goal {
+            kind: GoalKind::Wander,
+            ..hunt.clone()
+        };
+        Declaration {
+            like: &EntityType::SHEEP,
+            // Its own one stays when the one of the example is left out.
+            without: vec!["wander_around".to_owned()],
+            goals: vec![wander, hunt],
+            ..declaration("caves:ram", false)
+        }
+    }
 
     fn declaration(name: &str, retired: bool) -> Declaration {
         Declaration {
@@ -136,6 +159,7 @@ mod tests {
             death_sound: None,
             ambient_sound: None,
             without: vec!["zombie_attack".to_owned()],
+            goals: Vec::new(),
             spawns: Vec::new(),
             stores: Stores::default(),
             retired,
@@ -158,11 +182,7 @@ mod tests {
         };
         let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
         brute.stores = Stores::new(stores).unwrap();
-        let ram = Declaration {
-            like: &EntityType::SHEEP,
-            ..declaration("caves:ram", false)
-        };
-        publish(vec![brute, declaration("caves:gone", true), ram]).unwrap();
+        publish(vec![brute, declaration("caves:gone", true), ram()]).unwrap();
         let world = TestWorld::new();
         let kind = EntityType::from_name("caves:brute").unwrap();
         let brute = from_type(kind, Vector3::default(), &world, Uuid::new_v4());
@@ -234,6 +254,9 @@ mod tests {
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
         let ram = EntityType::from_name("caves:ram").unwrap();
         let ram = from_type(ram, Vector3::default(), &world, Uuid::new_v4());
+        let selectors = ram.get_mob().unwrap().get_mob_entity();
+        assert!(selectors.goals_selector.has::<WanderAroundGoal>());
+        assert!(selectors.target_selector.has::<ActiveTargetGoal>());
         let tool = ItemStack::new(1, &Item::SHEARS);
         let loot = shearing_loot(ram.as_ref(), "minecraft:shearing/sheep/white", &tool);
         assert_eq!(loot.len(), 1);
