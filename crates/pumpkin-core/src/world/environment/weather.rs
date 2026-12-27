@@ -523,7 +523,7 @@ impl World {
         true
     }
 
-    pub fn set_raining(&self, raining: bool) {
+    pub fn set_raining(&self, mut raining: bool) {
         if let Some(server) = self.server.upgrade() {
             let world_arc = server.get_world_from_dimension(&self.dimension);
             let mut event =
@@ -534,6 +534,7 @@ impl World {
             if event.cancelled {
                 return;
             }
+            raining = event.to_weather_state;
         }
         let mut weather = self
             .weather
@@ -563,7 +564,7 @@ impl World {
         self.can_have_weather() && self.is_raining() && self.is_thundering()
     }
 
-    pub fn set_thundering(&self, thundering: bool) {
+    pub fn set_thundering(&self, mut thundering: bool) {
         if let Some(server) = self.server.upgrade() {
             let world_arc = server.get_world_from_dimension(&self.dimension);
             let mut event =
@@ -574,6 +575,7 @@ impl World {
             if event.cancelled {
                 return;
             }
+            thundering = event.to_thunder_state;
         }
         let mut weather = self
             .weather
