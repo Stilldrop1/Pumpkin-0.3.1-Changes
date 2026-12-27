@@ -607,6 +607,14 @@ fn facing_front(state: BlockStateId, block: &Block, relative: Vector3<f64>) -> b
 mod tests {
     use super::*;
     use crate::entity::ai::test_support;
+    use crate::plugin::{
+        BoxFuture, EventRwHandler,
+        api::events::{
+            EventPriority, block::sign_change::SignChangeEvent,
+            player::player_open_sign::PlayerOpenSignEvent,
+        },
+    };
+    use crate::server::Server;
     use crate::test_support::TestServer;
     use pumpkin_data::{
         data_component_impl::BlockEntityDataImpl, dimension::Dimension, item::Item,
@@ -692,6 +700,80 @@ mod tests {
         player.get_entity().set_rotation(180.0, 0.0);
         let state = place(north, BlockDirection::South).ok_or("cardinal wall sign")?;
         assert_eq!(wall_facing(state), BlockDirection::East);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_refuse_sign_editors_and_edits() -> Result<(), Box<dyn std::error::Error>> {
+        struct Refuse;
+        impl EventRwHandler<PlayerOpenSignEvent> for Refuse {
+            fn handle<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PlayerOpenSignEvent,
+            ) -> BoxFuture<'a, ()> {
+                event.cancelled = !event.is_front;
+                Box::pin(std::future::ready(()))
+            }
+        }
+        impl EventRwHandler<SignChangeEvent> for Refuse {
+            fn handle<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut SignChangeEvent,
+            ) -> BoxFuture<'a, ()> {
+                event.cancelled = event.lines[0] == "bad";
+                event.lines[1] = "checked".into();
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Writer")?;
+        let refuse = Arc::new(Refuse);
+        let plugins = &server.plugin_manager;
+        plugins.register_blocking::<PlayerOpenSignEvent, _>(
+            refuse.clone(),
+            EventPriority::Normal,
+            None,
+        );
+        plugins.register_blocking::<SignChangeEvent, _>(refuse, EventPriority::Normal, None);
+
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        player.get_entity().set_pos(pos.to_centered_f64());
+        let state = Block::OAK_SIGN.default_state.id;
+        world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+        let live = world.get_block_entity(&pos).ok_or("missing sign")?;
+        let sign = SignEntityRef::from_block_entity(&*live).ok_or("wrong sign")?;
+        let editor = || *sign.currently_editing_player().lock().unwrap();
+        // The back is refused, and a player who placed a sign starts with the front.
+        player.open_sign_editor(pos, false);
+        assert!(editor().is_none());
+        let place = || {
+            let registry = &server.block_registry;
+            registry.player_placed(
+                &world,
+                &Block::OAK_SIGN,
+                state,
+                &pos,
+                BlockDirection::Up,
+                &player,
+            );
+            assert_eq!(editor(), Some(player.gameprofile.id));
+        };
+        let line = |number| sign.front_text().get_message(number, false);
+        place();
+        player.update_sign_text(pos, true, ["bad", "", "", ""]);
+        assert!(!sign.front_text().has_message(false));
+        place();
+        player.update_sign_text(pos, true, ["good", "", "", ""]);
+        assert!(line(0).contains("good"));
+        assert!(line(1).contains("checked"));
         Ok(())
     }
 
