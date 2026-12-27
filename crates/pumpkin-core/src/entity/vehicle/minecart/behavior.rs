@@ -151,6 +151,11 @@ pub(super) fn pushable_by(own_id: i32, own_team: Option<&Team>, other: &dyn Enti
     other.get_entity().entity_id != own_id
         && !other.is_spectator()
         && other.is_pushable()
+        && other
+            .get_entity()
+            .entity_type
+            .is_tagged_with("#pumpkin:not_pushed_by_minecarts")
+            != Some(true)
         && is_allowed_by_team_rules(own_team, other.get_team().as_ref())
 }
 
