@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     block::{
-        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, finish_loot, roll_loot,
+        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, drop_experience,
+        finish_loot, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
@@ -718,6 +719,13 @@ impl<'a> Explosion<'a> {
         }
     }
 
+    /// Blocks only give experience if a player caused the explosion.
+    fn gives_experience(&self, world: &World) -> bool {
+        let cause = self.indirect_source();
+        cause.is_some_and(|cause| cause.get_player().is_some())
+            && world.level_info.load().game_rules.block_drops
+    }
+
     /// Runs the explosion, returning `None` if cancelled by a plugin explosion event.
     pub(crate) fn explode_inner(&self, world: &Arc<World>) -> Option<u32> {
         // Vanilla collects the positions before `hurtEntities`: a crystal set off by the damage
@@ -757,6 +765,7 @@ impl<'a> Explosion<'a> {
                     ..Default::default()
                 };
                 let mut drops: Vec<(BlockPos, ItemStack)> = Vec::new();
+                let gives_experience = self.gives_experience(world);
 
                 for pos in &blocks {
                     // Vanilla reads the live state: updates from earlier blocks may have broken or replaced this one.
@@ -766,7 +775,6 @@ impl<'a> Explosion<'a> {
                     }
                     let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
 
-                    // TODO vanilla `onExplosionHit`: blocks drop XP (`spawnAfterBreak`) when the indirect source is a player.
                     let drop_items =
                         pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion());
                     if drop_items
@@ -816,6 +824,9 @@ impl<'a> Explosion<'a> {
                         world.set_block_state(pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
                     }
                     world.close_container_screens_at(pos);
+                    if gives_experience && drop_items {
+                        drop_experience(world, block, pos, None);
+                    }
 
                     if let Some(pumpkin_block) = pumpkin_block {
                         pumpkin_block.explode(args);
