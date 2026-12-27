@@ -47,8 +47,8 @@ impl SuggestionProvider for RecipeSuggestionProvider {
     ) -> SuggestionProviderResult {
         if let Some(server) = &context.source.server {
             let recipes = server.recipe_manager.get_dynamic_recipes_internal();
-            for recipe in recipes {
-                let id = get_recipe_id(&recipe);
+            for recipe in recipes.iter() {
+                let id = get_recipe_id(recipe);
                 builder = builder.suggest(id);
             }
         }
@@ -77,7 +77,7 @@ impl CommandExecutor for RecipeGiveExecutor {
 
         let is_all = recipe_str == "*";
         let matching_recipes = if is_all {
-            all_recipes
+            all_recipes.to_vec()
         } else {
             all_recipes
                 .iter()

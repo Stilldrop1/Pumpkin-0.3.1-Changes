@@ -14,6 +14,9 @@ use pumpkin_data::item::{BedrockItem, BedrockItemVersion};
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::poi_type::PoiType;
 use pumpkin_data::tag::Taggable;
+use pumpkin_inventory::crafting::recipe_provider::{
+    FoundCookingRecipe, RecipeProvider, find_cooking_recipe,
+};
 use pumpkin_protocol::bedrock::client::item_registry::{CItemRegistry, ItemData};
 use pumpkin_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use pumpkin_protocol::bedrock::client::{
@@ -104,7 +107,6 @@ use pumpkin_data::{
 };
 use pumpkin_data::{BlockDirection, BlockId, BlockState, translation};
 use pumpkin_inventory::Clearable;
-use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
 use pumpkin_protocol::bedrock::client::set_actor_data::{
@@ -496,6 +498,20 @@ pub(crate) enum BlockEntityLookup {
 }
 
 impl World {
+    /// A recipe for furnaces and campfires, also of packs and plugins.
+    #[must_use]
+    pub fn find_cooking_recipe(
+        &self,
+        item: &pumpkin_data::item::Item,
+        kind: pumpkin_data::recipes::CookingRecipeKind,
+    ) -> Option<FoundCookingRecipe> {
+        let server = self.server.upgrade();
+        let provider = server
+            .as_ref()
+            .map(|server| server.recipe_manager.as_ref() as &dyn RecipeProvider);
+        find_cooking_recipe(item, kind, provider)
+    }
+
     const TAB_LIST_ADD_FLAGS: u8 = PlayerInfoFlags::ADD_PLAYER.bits()
         | PlayerInfoFlags::UPDATE_LISTED.bits()
         | PlayerInfoFlags::UPDATE_GAME_MODE.bits()
