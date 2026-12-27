@@ -231,3 +231,33 @@ fn a_mod_asks_the_server() {
     ];
     assert_eq!(*asked.0.lock().unwrap(), expected);
 }
+
+#[test]
+fn a_task_changes_the_world() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let asked = Arc::new(Asked::default());
+    let server: Arc<dyn HostOperations> = asked.clone();
+    let failed = host.run_task("kit", "kit:later", &[0; 12], &server);
+    assert!(failed.is_empty());
+    let middle = 0.5f64.to_be_bytes().repeat(3);
+    let half = 0.5f32.to_be_bytes();
+    let expected = [
+        &text("minecraft:overworld")[..],
+        &[0, 0, 0, 3],
+        // The state of a block.
+        &[&[0; 13][..], &[0, 9]].concat(),
+        &[&[1][..], &text("bat"), &middle].concat(),
+        // Green, six parts, music and fog, and nobody sees it.
+        &[
+            &[14][..],
+            &text("moths"),
+            &text(r#"{"text":"Moths"}"#),
+            &half,
+            &[3, 1, 6],
+            &[0; 5],
+        ]
+        .concat(),
+    ];
+    assert_eq!(*asked.0.lock().unwrap(), [(96, expected.concat())]);
+}
