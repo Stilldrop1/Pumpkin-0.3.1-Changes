@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use crate::world::dragon_fight::DragonFight;
 use crate::{
     enchantment::EnchantmentHelper,
@@ -270,6 +271,7 @@ impl EnderDragonEntity {
                     }
                     if world.level_info.load().game_rules.mob_griefing
                         && !block.has_tag(&tag::Block::MINECRAFT_DRAGON_IMMUNE)
+                        && !is_safe_from(block, &EntityType::ENDER_DRAGON)
                     {
                         let replacement = Fluid::fluid_state_of(state).1.block_state_id;
                         if replacement == state {
