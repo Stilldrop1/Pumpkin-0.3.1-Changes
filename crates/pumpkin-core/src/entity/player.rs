@@ -1,3 +1,6 @@
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, ATTACKED, ATTACKING, HARVESTING, JUMPED, MINING_SPEED};
 use crate::world::portal::TeleportTransition;
 pub mod advancement;
 pub mod client_move;
@@ -1909,6 +1912,11 @@ impl Player {
                 return;
             }
         }
+        let data = |data: Call| data.with(self).with(victim);
+        let (answer, share) = questions::ask(&world, ATTACKING, data, 1.0f64);
+        if answer == Answer::No {
+            return;
+        }
         if !item_stack.is_empty() && !is_spin_attack {
             self.increment_stat(
                 statistics::StatisticCategory::Used,
@@ -1923,6 +1931,7 @@ impl Player {
             self.living_entity
                 .get_attribute_value(&Attributes::ATTACK_DAMAGE)
         };
+        let base_damage = base_damage * share;
         let base_attack_speed = 4.0;
         let is_mace_smash = item_stack.item.id == pumpkin_data::item::Item::MACE.id
             && can_smash_attack(&self.living_entity);
@@ -2216,6 +2225,9 @@ impl Player {
         self.add_exhaustion(0.1);
 
         crate::enchantment::EnchantmentHelper::on_post_piercing_attack(self, &self.living_entity);
+        questions::tell(&world, ATTACKED, |data| {
+            data.with(self).with(victim).with(&damage)
+        });
         if config.swing {}
     }
 
@@ -4302,6 +4314,7 @@ impl Player {
     }
 
     pub fn jump(&self) {
+        questions::tell(&self.world(), JUMPED, |data| data.with(self));
         self.record_stat_increments(
             StatisticCategory::Custom,
             std::iter::once((statistics::CustomStatistic::Jump as i32, 1)),
@@ -7502,7 +7515,10 @@ impl Player {
     }
 
     pub fn can_harvest(&self, state: &BlockState, block: &'static Block) -> bool {
-        !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block)
+        let usual =
+            !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block);
+        let data = |data: Call| data.with(self).with(&state.id);
+        questions::decide(&self.world(), HARVESTING, data, usual)
     }
 
     /// Vanilla `ServerPlayerGameMode.destroyBlock` plus the survival after-break effects.
@@ -7594,7 +7610,11 @@ impl Player {
         if !self.living_entity.entity.on_ground.load(Ordering::Relaxed) {
             speed /= 5.0;
         }
-        speed
+        let data = |data: Call| data.with(self).with(&block);
+        match questions::ask(&self.world(), MINING_SPEED, data, speed) {
+            (Answer::No, _) => 0.0,
+            (_, speed) => speed,
+        }
     }
 
     fn get_haste_amplifier(&self) -> u32 {

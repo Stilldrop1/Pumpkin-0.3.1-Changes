@@ -17,6 +17,58 @@ names! {
     /// the state of the block and what the tool does, such as `axe_strip`. The value is the new
     /// state.
     TOOL_USING = "pumpkin:tool_using";
+    /// A player breaks a block, or starts to. The data is the player and the state of the block.
+    /// The value is whether the block gives its drops.
+    HARVESTING = "pumpkin:harvesting";
+    /// The data is the player and the block. The value is how fast the player mines it. Clients
+    /// show their own speed, so change it on both sides.
+    MINING_SPEED = "pumpkin:mining_speed";
+    /// A player is about to attack an entity. The data is the player and the entity, and the value
+    /// is how much of the usual damage it does.
+    ATTACKING = "pumpkin:attacking";
+    /// A player hit an entity. The data is the player, the entity and the damage before armor.
+    ATTACKED = "pumpkin:attacked";
+    /// A hit also reaches others. The data is the player and the entity that was hit. The value is
+    /// how far around it the others can be, to the sides and up.
+    SWEEPING = "pumpkin:sweeping";
+    /// A living entity landed. The data is the entity, and the value is how far it fell and what
+    /// its damage is multiplied with.
+    FALLING = "pumpkin:falling";
+    /// A living entity jumped. The data is the entity.
+    JUMPED = "pumpkin:jumped";
+    /// The data is a living entity. The value is whether it can breathe here.
+    BREATHING = "pumpkin:breathing";
+    /// The data is an entity. The value is how well mobs see it: they notice it from that part of
+    /// the usual distance.
+    VISIBILITY = "pumpkin:visibility";
+    /// The data is an enderman or a creaking, and a player. The value is whether the mob takes
+    /// this as staring at it.
+    STARING = "pumpkin:staring";
+    /// A block is about to tell the blocks next to it that it changed. The data is the position
+    /// and the block. The value has a bit for each side: down, up, north, south, west and east.
+    TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+}
+
+/// Like [`ask`] when the answer is the same as a value of yes or no.
+pub(crate) fn decide(
+    world: &World,
+    question: &str,
+    data: impl FnOnce(Call) -> Call,
+    usual: bool,
+) -> bool {
+    match ask(world, question, data, usual) {
+        (Answer::Usual, value) => value,
+        (answer, _) => answer == Answer::Yes,
+    }
+}
+
+/// Tells the mods something. All data starts with the world.
+pub(crate) fn tell(world: &World, news: &str, data: impl FnOnce(Call) -> Call) {
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    if let Some(mods) = mods.filter(|mods| mods.listens(news)) {
+        mods.notify(news, data(Call::data_only().with(world)).data());
+    }
 }
 
 /// Asks the mods. All data starts with the world. Without an answer, the value is the same.
@@ -42,4 +94,109 @@ pub(crate) fn ask<T: Value>(
     };
     let (answer, all) = mods.ask(question, all, &|data| read(data).is_some());
     (answer, read(&all).unwrap_or(value))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+    use crate::entity::{Entity, living::LivingEntity};
+    use crate::mods::{ModPack, Mods, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
+    use crate::server::Server;
+    use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::{Arc, Mutex, Weak};
+
+    /// Answers with these ends of the data, and keeps the news.
+    pub struct Answers {
+        pub answers: Vec<(&'static str, Answer, Vec<u8>)>,
+        pub news: Mutex<Vec<String>>,
+    }
+
+    impl Mods for Answers {
+        fn data_packs(&self) -> Vec<ModPack> {
+            Vec::new()
+        }
+        fn client_needs(&self) -> &ClientNeeds {
+            &NO_NEEDS
+        }
+        fn connect(&self, _server: Weak<Server>) {}
+        fn tick(&self, _time: i64) {}
+        fn commands(&self) -> Vec<ModCommand> {
+            Vec::new()
+        }
+        fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn listens(&self, event: &str) -> bool {
+            ALL.contains(&event)
+        }
+        fn notify(&self, event: &str, _data: &[u8]) {
+            self.news.lock().unwrap().push(event.to_owned());
+        }
+        fn ask(
+            &self,
+            event: &str,
+            data: Vec<u8>,
+            valid: &dyn Fn(&[u8]) -> bool,
+        ) -> (Answer, Vec<u8>) {
+            let mut answers = self.answers.iter();
+            let Some((_, answer, end)) = answers.find(|(name, ..)| *name == event) else {
+                return (Answer::Usual, data);
+            };
+            // The value starts where the new data can be read.
+            let mut changed = (0..data.len()).map(|start| [&data[..start], end].concat());
+            let changed = changed.find(|changed| valid(changed));
+            (*answer, changed.unwrap_or(data))
+        }
+    }
+
+    pub fn bytes(value: &impl Value) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        Value::write(value, &mut bytes);
+        bytes
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_change_what_the_game_works_out() -> Result<(), Box<dyn std::error::Error>> {
+        let usual = Answer::Usual;
+        let mods = Arc::new(Answers {
+            answers: vec![
+                (HARVESTING, usual, bytes(&true)),
+                (MINING_SPEED, usual, bytes(&7.5f32)),
+                (FALLING, usual, bytes(&(23.0f64, 0.5f32))),
+                (VISIBILITY, usual, bytes(&0.25f64)),
+                (STARING, Answer::Yes, Vec::new()),
+            ],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "asked")?;
+        let stone = &Block::STONE;
+        assert!(player.can_harvest(stone.default_state, stone));
+        assert_eq!(player.get_mining_speed(stone).to_bits(), 7.5f32.to_bits());
+        let seen = player.living_entity.visibility_percent(None);
+        assert_eq!(seen.to_bits(), 0.25f64.to_bits());
+        assert!(decide(&world, STARING, |data| data, false));
+        player.jump();
+        assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [JUMPED]);
+
+        // From 23 blocks, half of the damage is 10.
+        let cow = Entity::new(
+            world.clone(),
+            Vector3::new(0.0, 80.0, 0.0),
+            &EntityType::COW,
+        );
+        let cow = LivingEntity::new(cow);
+        let health = cow.health.load();
+        cow.handle_fall_damage_from(&cow, 1.0, 1.0, DamageType::FALL);
+        assert!((health - cow.health.load() - 10.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
 }

@@ -4,6 +4,9 @@
 //! per thread and keep their capacity, so a cascade doesn't allocate once warm. Entries name
 //! their world by slot instead of holding an `Arc` each.
 
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, TELLING_NEIGHBORS};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
@@ -227,13 +230,21 @@ pub(super) fn update_neighbors_at(
     source_block: &Block,
     except: Option<BlockDirection>,
 ) {
+    let usual = BlockDirection::all().iter().fold(0u8, |sides, side| {
+        sides | (u8::from(except != Some(*side)) << *side as u8)
+    });
+    let data = |data: Call| data.with(position).with(&Block::from_id(source_block.id));
+    let (answer, sides) = questions::ask(world, TELLING_NEIGHBORS, data, usual);
+    if answer == Answer::No {
+        return;
+    }
     let source_block = source_block.id;
     let source_position = *position;
     submit(
         world,
         BlockDirection::update_order()
             .into_iter()
-            .filter(|direction| except != Some(*direction))
+            .filter(|direction| sides & (1 << *direction as u8) != 0)
             .map(|direction| UpdateKind::Neighbor {
                 source_position,
                 direction: Some(direction),
