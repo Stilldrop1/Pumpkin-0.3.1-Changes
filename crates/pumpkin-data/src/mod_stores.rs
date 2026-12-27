@@ -106,7 +106,7 @@ pub fn bucket() -> &'static Stores {
 }
 
 /// All stores of one kind of thing. The slots of the item stores follow each other.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Stores {
     list: Vec<Store>,
     /// The first slot of each store.

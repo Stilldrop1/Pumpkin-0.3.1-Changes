@@ -111,6 +111,7 @@ mod tests {
     use crate::entity::ai::test_support::{load_pack, server};
     use crate::entity::shearable::shearing_loot;
     use crate::entity::r#type::{from_type, load_entity_from_nbt};
+    use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
     use pumpkin_data::dimension::Dimension;
@@ -118,6 +119,7 @@ mod tests {
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::mod_entities::{Declaration, publish};
+    use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
     use uuid::Uuid;
@@ -135,13 +137,27 @@ mod tests {
             ambient_sound: None,
             without: vec!["zombie_attack".to_owned()],
             spawns: Vec::new(),
+            stores: Stores::default(),
             retired,
         }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
-        let brute = declaration("caves:brute", false);
+        let mut brute = declaration("caves:brute", false);
+        let store = |name: &str, holds| Store {
+            name: name.to_owned(),
+            holds,
+            only: Vec::new(),
+            sides: [Access::default(); 6],
+            by_hand: false,
+        };
+        let power = Holds::Amount {
+            unit: POWER.to_owned(),
+            capacity: 9,
+        };
+        let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
+        brute.stores = Stores::new(stores).unwrap();
         let ram = Declaration {
             like: &EntityType::SHEEP,
             ..declaration("caves:ram", false)
@@ -160,6 +176,27 @@ mod tests {
         let living = brute.get_living_entity().unwrap();
         assert!((living.get_max_health() - 60.0).abs() < f32::EPSILON);
 
+        let mut holders = Holders::default();
+        holders.add_entity(&world, &brute, None);
+        let into = |goods, amount| Step {
+            from: None,
+            to: Some(Spot {
+                holder: 0,
+                store: None,
+                slot: None,
+            }),
+            goods,
+            amount,
+            exact: false,
+        };
+        let power = Goods::Content {
+            unit: POWER.to_owned(),
+            content: POWER.to_owned(),
+        };
+        let stick = Goods::Item(ItemStack::new(1, &Item::STICK));
+        let moved = holders.run(&[into(stick, 3), into(power, 20)], true);
+        assert_eq!(moved, Some(vec![3, 9]));
+
         let mut saved = NbtCompound::new();
         brute.write_nbt(&mut saved);
         assert_eq!(saved.get_string("id"), Some("caves:brute"));
@@ -168,7 +205,13 @@ mod tests {
             let entity = load_entity_from_nbt(nbt, Vector3::default(), &world);
             entity.unwrap()
         };
-        assert_eq!(load(&saved).get_entity().entity_type, kind);
+        let loaded = load(&saved);
+        assert_eq!(loaded.get_entity().entity_type, kind);
+        let mut holders = Holders::default();
+        holders.add_entity(&world, &loaded, None);
+        let found = holders.read(0);
+        assert!(matches!(&found[0].1, Found::Items(items) if items[0].item_count == 3));
+        assert_eq!(found[1].1.amount().unwrap().amount, 9);
 
         saved.put_string("id", "caves:gone".to_owned());
         let mut again = NbtCompound::new();

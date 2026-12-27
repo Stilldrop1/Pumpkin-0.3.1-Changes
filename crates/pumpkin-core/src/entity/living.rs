@@ -2,11 +2,13 @@ use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
+use pumpkin_inventory::Inventory;
 use pumpkin_inventory::build_equipment_slots;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_protocol::bedrock::client::take_item_actor::CTakeItemActor;
@@ -3446,6 +3448,7 @@ impl LivingEntity {
             }
             if perished && let Some(mob) = dyn_self.get_mob() {
                 mob.drop_inventory();
+                self.drop_carried(&world);
             }
             if emit_death_game_event {
                 world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
@@ -3482,6 +3485,18 @@ impl LivingEntity {
             if let Some(mob_effect) = crate::entity::effect::get_mob_effect(effect_type) {
                 mob_effect.on_mob_death(self, amplifier, &damage_type);
             }
+        }
+    }
+
+    /// The items that a mob of a mod had in its stores.
+    fn drop_carried(&self, world: &Arc<crate::world::World>) {
+        let Some(carried) = &self.entity.carried else {
+            return;
+        };
+        let items = Carried(carried.load_full());
+        let position = self.entity.pos.load();
+        for slot in 0..items.size() {
+            world.spawn_item_at(position, items.remove_stack(slot));
         }
     }
 

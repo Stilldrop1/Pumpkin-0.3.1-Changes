@@ -2,6 +2,7 @@ use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent;
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::stores::Contents;
 use crate::{
     entity::{
         ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag},
@@ -2043,6 +2044,8 @@ pub struct Entity {
     pub last_sent_velocity: AtomicCell<Vector3<f64>>,
     /// Persistent custom data container for plugins
     pub custom_data: std::sync::Mutex<NbtCompound>,
+    /// What a mob of a mod carries.
+    pub carried: Option<ArcSwap<Contents>>,
 }
 
 /// Overrides for APIs that operate directly on `Entity` or `LivingEntity`.
@@ -2384,6 +2387,9 @@ impl Entity {
             last_sent_pos: AtomicCell::new(position),
             last_sent_velocity: AtomicCell::new(Vector3::default()),
             custom_data: std::sync::Mutex::new(NbtCompound::new()),
+            carried: entity_type
+                .stores()
+                .map(|stores| ArcSwap::from_pointee(Contents::new(stores))),
         }
     }
 
@@ -7647,6 +7653,9 @@ impl Entity {
         if !custom_data.is_empty() {
             nbt.put_compound("data", custom_data.clone());
         }
+        if let Some(carried) = &self.carried {
+            nbt.put_compound("pumpkin:stores", carried.load().write());
+        }
     }
 
     fn read_placement_nbt(&self, nbt: &NbtCompound) {
@@ -7752,6 +7761,13 @@ impl Entity {
             .store(nbt.get_int("TicksFrozen").unwrap_or(0), Relaxed);
         self.has_visual_fire
             .store(nbt.get_bool("HasVisualFire").unwrap_or(false), Relaxed);
+
+        if let Some(carried) = &self.carried {
+            let empty = NbtCompound::new();
+            let saved = nbt.get_compound("pumpkin:stores").unwrap_or(&empty);
+            let stores = carried.load().stores;
+            carried.store(Arc::new(Contents::read(stores, saved)));
+        }
 
         let custom_data = nbt
             .get_compound("data")
