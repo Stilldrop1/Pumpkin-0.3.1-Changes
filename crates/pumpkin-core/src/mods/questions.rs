@@ -118,6 +118,14 @@ names! {
     GRINDING = "pumpkin:grinding";
     /// The data is like for `grinding`. The value is the experience the player gets.
     GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
+    /// Which sounds mods want to be asked about in `sound_playing`. This is asked once, without a
+    /// world. The value is a list of names such as `entity.cow.ambient`, to which mods add theirs.
+    ASKED_SOUNDS = "pumpkin:asked_sounds";
+    /// One of the sounds in `asked_sounds` is about to be played for the players near it.
+    ///
+    /// The data is the place. The value is the name of the sound, the volume and the pitch. With no,
+    /// it is not played. This can come in the middle of other work, so only answer it.
+    SOUND_PLAYING = "pumpkin:sound_playing";
     /// A recipe has an ingredient with a `test`. The data is that name, the JSON of the ingredient
     /// and the stack, without a world. The value is whether the stack passes, and is no until a mod
     /// says yes.
