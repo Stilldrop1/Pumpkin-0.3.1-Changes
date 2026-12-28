@@ -4943,6 +4943,10 @@ impl World {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entity_removed(self, &name);
+            let server = self.server.upgrade();
+            if let Some(mods) = server.as_ref().and_then(|server| server.mods.as_ref()) {
+                mods.entity_gone(base_entity.entity_uuid);
+            }
         }
         true
     }
