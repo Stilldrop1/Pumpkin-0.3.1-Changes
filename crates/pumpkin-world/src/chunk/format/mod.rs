@@ -43,7 +43,7 @@ const PUMP_CHUNK_VERSION_NAMED_BIOMES: u8 = 3;
 ///
 /// Those have the version 2 or 3 as well, but then a checksum of 32 bytes and a whole Anvil chunk.
 /// Where they have the checksum, the others have the data version.
-fn anvil_in_pump(chunk_data: &[u8]) -> Option<&[u8]> {
+pub(super) fn anvil_in_pump(chunk_data: &[u8]) -> Option<&[u8]> {
     const START: usize = 4 + 1 + 32;
     let wrapped = chunk_data.starts_with(&pump::PUMP_CHUNK_MAGIC)
         && matches!(chunk_data.get(4), Some(2 | 3))

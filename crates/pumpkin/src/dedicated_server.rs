@@ -140,6 +140,13 @@ pub async fn run(options: DedicatedServerOptions) {
     if config.advanced.world.copy_before_upgrade {
         copy_world(&world_dir).await;
     }
+    // Converting a chunk needs the blocks of the mods.
+    let mods =
+        crate::mods::load(&exec_dir, &world_dir, &config.advanced.mods).unwrap_or_else(|error| {
+            tracing::error!("{error}");
+            exit(1);
+        });
+
     if options.force_upgrade {
         let anvil_cfg = match &config.advanced.world.chunk {
             pumpkin_config::chunk::ChunkConfig::Anvil(cfg) => cfg.clone(),
@@ -202,13 +209,6 @@ pub async fn run(options: DedicatedServerOptions) {
     ));
     let native_wit_loader = Arc::new(wasm_loader.native_wit_loader());
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];
-
-    let world = exec_dir.join(config.basic.get_world_path());
-    let mods =
-        crate::mods::load(&exec_dir, &world, &config.advanced.mods).unwrap_or_else(|error| {
-            tracing::error!("{error}");
-            exit(1);
-        });
 
     let pumpkin_server = PumpkinServer::new(
         config.basic,
