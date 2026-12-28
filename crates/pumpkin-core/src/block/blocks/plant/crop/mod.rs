@@ -77,7 +77,7 @@ trait CropBlockBase: PlantBlockBase {
 
     fn on_entity_collision(&self, args: &OnEntityCollisionArgs<'_>) {
         if args.entity.get_entity().entity_type == &EntityType::RAVAGER
-            && args.world.level_info.load().game_rules.mob_griefing
+            && args.world.may_grief(args.entity.get_entity())
         {
             args.world
                 .break_block(args.position, None, BlockFlags::NOTIFY_ALL);

@@ -238,7 +238,8 @@ impl<'a> Explosion<'a> {
         self.block_interaction == BlockInteraction::TriggerBlock
             && (self.source.is_none_or(|source| {
                 source.get_entity().entity_type != &EntityType::BREEZE_WIND_CHARGE
-            }) || world.level_info.load().game_rules.mob_griefing)
+                    || world.may_grief(source.get_entity())
+            }))
     }
 
     #[must_use]
