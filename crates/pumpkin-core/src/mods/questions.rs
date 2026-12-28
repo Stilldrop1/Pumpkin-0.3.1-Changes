@@ -150,6 +150,18 @@ names! {
     /// The data is the name, the UUID and the new level, which is 0 for no operator, without a
     /// world. The value is whether it happens.
     CHANGING_OPERATOR = "pumpkin:changing_operator";
+    /// Phantoms, a patrol, cats, a village siege or a wandering trader are about to come.
+    ///
+    /// The data is which of them, such as `phantoms`, `patrol`, `cats`, `village_siege` or
+    /// `wandering_trader`, and the place. That of a siege is in the village. The value is whether
+    /// they come.
+    SPAWNER_RUNNING = "pumpkin:spawner_running";
+    /// Lightning is about to strike an entity. The data is the entity and the lightning. The value
+    /// is whether something happens to the entity.
+    LIGHTNING_STRIKING = "pumpkin:lightning_striking";
+    /// The server started or its difficulty changed. The data is the difficulty, such as `hard`,
+    /// without a world.
+    DIFFICULTY = "pumpkin:difficulty";
 }
 
 /// Whether it is worth to put a question together.
@@ -241,6 +253,7 @@ pub mod tests {
     use pumpkin_util::loot_table::parser::parse_loot_table;
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_util::permission::PermissionLvl;
+    use pumpkin_util::{Difficulty, math::position::BlockPos};
     use std::sync::{Arc, Mutex, Weak};
 
     /// Answers with these ends of the data, and keeps the news.
@@ -553,6 +566,23 @@ pub mod tests {
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
         let changed = server.may_change_operator("someone", uuid::Uuid::nil(), PermissionLvl::Four);
         assert!(world.server.upgrade().is_some() && !changed);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_have_a_say_in_the_world() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(SPAWNER_RUNNING, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(0, 80, 0);
+        assert!(!crate::world::spawner::may_run(&world, "cats", place));
+        server.set_difficulty(Difficulty::Hard, true);
+        assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [DIFFICULTY]);
         server.shutdown().await;
         Ok(())
     }

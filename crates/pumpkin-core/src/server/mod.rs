@@ -9,7 +9,7 @@ use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
 use crate::mods::hooks::Call;
-use crate::mods::questions::{self, CHANGING_OPERATOR};
+use crate::mods::questions::{self, CHANGING_OPERATOR, DIFFICULTY};
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
 use crate::plugin::PluginManager;
@@ -1878,6 +1878,14 @@ impl Server {
                     difficulty: (new_difficulty as u32).into(),
                 },
             );
+        }
+        self.tell_difficulty();
+    }
+
+    pub(crate) fn tell_difficulty(&self) {
+        if let Some(mods) = self.mods.as_ref().filter(|mods| mods.listens(DIFFICULTY)) {
+            let difficulty = format!("{:?}", self.level_info.load().difficulty).to_lowercase();
+            mods.notify(DIFFICULTY, Call::data_only().with(&difficulty).data());
         }
     }
 
