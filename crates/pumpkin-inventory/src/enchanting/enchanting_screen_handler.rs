@@ -22,8 +22,10 @@ use crate::{
 
 struct LapisSlot(NormalSlot);
 
-fn is_lapis(stack: &ItemStack) -> bool {
+/// Data packs can add payments.
+fn pays(stack: &ItemStack) -> bool {
     stack.item == &Item::LAPIS_LAZULI
+        || stack.item.is_tagged_with("#pumpkin:pays_for_enchanting") == Some(true)
 }
 
 impl LapisSlot {
@@ -46,7 +48,7 @@ impl Slot for LapisSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        is_lapis(stack)
+        pays(stack)
     }
 
     fn mark_dirty(&self) {
@@ -378,7 +380,7 @@ impl ScreenHandler for EnchantingTableScreenHandler {
 
         if !player.is_creative()
             && (lapis_stack.is_empty()
-                || !is_lapis(&lapis_stack)
+                || !pays(&lapis_stack)
                 || lapis_stack.item_count < lapis_cost)
         {
             return false;
@@ -464,8 +466,7 @@ impl ScreenHandler for EnchantingTableScreenHandler {
                 }
             } else {
                 // From player to enchanting
-                // Lapis check
-                if slot_stack.item == &Item::LAPIS_LAZULI {
+                if pays(&slot_stack) {
                     if !self.insert_item(&mut slot_stack, 1, 2, false) {
                         return ItemStack::EMPTY.clone();
                     }
@@ -547,7 +548,7 @@ mod tests {
 
     #[test]
     fn lapis_slot_only_accepts_lapis_lazuli() {
-        assert!(is_lapis(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
-        assert!(!is_lapis(&ItemStack::new(1, &Item::DIRT)));
+        assert!(pays(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
+        assert!(!pays(&ItemStack::new(1, &Item::DIRT)));
     }
 }
