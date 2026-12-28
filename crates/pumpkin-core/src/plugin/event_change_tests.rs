@@ -1,6 +1,6 @@
 //! What a plugin changes in an event has to count.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use pumpkin_data::item_stack::ItemStack;
@@ -8,7 +8,9 @@ use pumpkin_data::{
     Block, damage::DamageType, dimension::Dimension, entity::EntityType, item::Item,
 };
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
-use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+use pumpkin_world::chunk::{ChunkData, io::Dirtiable};
+use pumpkin_world::level::ChunkSaveHook;
+use pumpkin_world::world::BlockFlags;
 
 use super::api::events::Payload;
 use super::api::events::block::sculk_bloom::SculkBloomEvent;
@@ -40,6 +42,10 @@ use super::api::events::vehicle::{
 };
 use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
+use super::api::events::world::{
+    async_structure_generate::AsyncStructureGenerateEvent, chunk_load::ChunkLoad,
+    chunk_save::ChunkSave, entities_load::EntitiesLoadEvent,
+};
 use super::{EventPriority, EventRwHandler};
 use crate::block::entities::{
     BlockEntity, sculk_catalyst::SculkCatalystBlockEntity, vault::VaultBlockEntity,
@@ -58,6 +64,7 @@ use crate::world::raid::Raids;
 use pumpkin_data::block_properties::{
     SculkCatalystLikeProperties, VaultLikeProperties, VaultState,
 };
+use pumpkin_data::structures::StructureKeys;
 use pumpkin_inventory::Inventory;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::vector2::Vector2;
@@ -547,5 +554,62 @@ async fn a_catalyst_turns_experience_into_sculk() -> TestResult {
     let floor = (8..25).flat_map(|x| (8..25).map(move |z| BlockPos::new(x, 63, z)));
     let sculk = floor.filter(|pos| world.get_block(pos) == &Block::SCULK);
     assert!(sculk.count() > 3);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_hear_of_chunks() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hear = |name: &'static str| {
+        let heard = heard.clone();
+        move |place: String| {
+            if let Ok(mut heard) = heard.lock() {
+                heard.push((name, place));
+            }
+        }
+    };
+    let (tell, load) = (hear("load"), hear("entities"));
+    change(&server, move |event: &mut ChunkLoad| {
+        tell(format!("{} {}", event.chunk.x, event.chunk.z));
+    });
+    change(&server, move |event: &mut EntitiesLoadEvent| {
+        load(format!("{}", event.entity_count));
+    });
+    let (tell, save) = (hear("structure"), hear("save"));
+    change(&server, move |event: &mut AsyncStructureGenerateEvent| {
+        tell(event.structure_name.clone());
+    });
+    change(&server, move |event: &mut ChunkSave| {
+        save(format!("{} {}", event.chunk.x, event.chunk.z));
+    });
+
+    let pos = Vector2::new(40, 41);
+    let chunk = ChunkData::empty_sync(pos.x, pos.y);
+    world.level.insert_loaded_chunk(pos, chunk.clone());
+    let igloo = (StructureKeys::Igloo, BlockPos::new(640, 64, 656));
+    world.level.new_structures.push(igloo);
+    world.update_active_chunks();
+    test_support::load_entities(&world, pos);
+    chunk.mark_dirty(true);
+    world.before_chunk_save(&chunk, false);
+    let is_saved = || heard.lock().is_ok_and(|heard| heard.len() > 3);
+    for _ in 0..500 {
+        if is_saved() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let heard = heard.lock().map_err(|_| "lock")?;
+    let expected = [
+        ("structure", "minecraft:igloo"),
+        ("load", "40 41"),
+        ("entities", "0"),
+        ("save", "40 41"),
+    ];
+    let heard: Vec<_> = heard.iter().map(|(name, at)| (*name, &**at)).collect();
+    assert_eq!(heard, expected);
     Ok(())
 }

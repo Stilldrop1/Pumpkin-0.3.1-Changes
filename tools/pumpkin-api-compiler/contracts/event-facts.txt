@@ -22,7 +22,9 @@ BlockPlaceEvent: block_placed block_placed_against block_position player
 BlockRedstoneEvent: block_pos block_state_id old_current world
 BrewEvent: block_pos fuel_level
 BrewingStandFuelEvent: block_pos
+ChunkLoad: cancelled chunk world
 ChunkPopulateEvent: cancelled
+ChunkSave: cancelled chunk world
 ChunkSend: chunk world
 ChunkUnloadEvent: cancelled
 CraftItemEvent: player recipe_id
