@@ -7,6 +7,7 @@ pub mod fields;
 pub mod hooks;
 mod names;
 pub mod operations;
+pub mod permissions;
 pub mod questions;
 mod stores;
 

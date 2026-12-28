@@ -49,7 +49,7 @@ A call that fails gives one of these. A function of a mod can return them too, a
 | `Malformed` | The server could not read the request. | Look for wrong JSON, a name without its namespace, or a number that is not finite. Trying again does not help. |
 | `Limit` | It was more than a mod can ask for at once. | Ask for less, or split it into several ticks. |
 | `Fatal` | The call failed in a way that the mod can not go on from. | Do not return it for something that can be ignored, as the mod does not run again until the server restarts. |
-| `Denied` | The mod does not have the permission, or another mod refused. | Name the permission in `mod.toml`. The owner has to allow it in the configuration. |
+| `Denied` | The mod does not have the permission, or another mod refused. | Name the permission in `mod.toml`. The owner has to allow it, in the console or in the configuration. |
 | `InvalidTarget` | The world, entity, function or other thing is not there. | It can disappear at any time, so treat this as normal. |
 | `Conflict` | Something else is using the target. | Ask again in the next tick. |
 | `Unsupported` | This server does not know the operation. | Raise `host_api` in `mod.toml` to the version that has it. |

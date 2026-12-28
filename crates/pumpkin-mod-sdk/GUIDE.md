@@ -63,7 +63,7 @@ A mod can always read the game, answer events and use its own blocks and data. I
 | `pumpkin:hold_areas` | Keeping chunks loaded |
 | `pumpkin:explode` | Explosions |
 
-The owner of the server allows them in the configuration. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
+The server asks its owner for each of them in the console, and asks again when the files of the mod changed. The owner can also allow them in the configuration, which is needed for a server without a console. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
 
 ```toml
 [mods.permissions]
