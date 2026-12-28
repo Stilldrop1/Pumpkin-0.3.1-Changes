@@ -116,6 +116,17 @@ events! {
         up: f64,
     }
 
+    /// The server wants to know whether a player has a permission. Only one mod can listen to this,
+    /// and its answers are kept for a second.
+    AskingPermission = "permission" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        /// Such as `minecraft:command.give`.
+        permission: Fixed<String>,
+        /// What the files of the server say.
+        allowed: bool,
+    }
+
     /// A living entity landed.
     Falling = "falling" {
         world: Fixed<String>,

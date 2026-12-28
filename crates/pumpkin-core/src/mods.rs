@@ -7,6 +7,8 @@ pub mod fields;
 pub mod hooks;
 mod names;
 pub mod operations;
+#[cfg(test)]
+mod permission_tests;
 pub mod questions;
 mod stores;
 

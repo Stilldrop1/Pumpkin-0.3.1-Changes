@@ -3,7 +3,8 @@ use crate::mods::hooks::Call;
 use crate::mods::questions::CHUNK_SHOWN;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
-    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, MINING_SPEED, RESULT_TAKEN, STACKING,
+    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, MINING_SPEED, PERMISSION, RESULT_TAKEN,
+    STACKING,
 };
 use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
@@ -776,6 +777,8 @@ pub struct Player {
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
     pub tick_counter: AtomicI32,
+    /// What a mod said about permissions, by the name and the usual answer, and when.
+    permission_answers: std::sync::Mutex<HashMap<(String, bool), (i32, bool)>>,
     pub mining_pos: Mutex<BlockPos>,
     /// Face of the block being mined (vanilla `Direction` ordinal), for the mining world events.
     pub mining_face: AtomicU8,
@@ -1138,6 +1141,7 @@ impl Player {
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
+            permission_answers: std::sync::Mutex::default(),
             start_mining_time: AtomicI32::new(0),
             last_input: AtomicI8::new(0),
             carried_item: Mutex::new(None),
@@ -9165,6 +9169,30 @@ impl Player {
         self.has_permission_at_level(server, node, self.permission_lvl.load())
     }
 
+    /// What the mod that manages permissions says. Its answers are kept for a second, as one
+    /// command asks for many.
+    fn permission_from_mods(&self, node: &str, usual: bool) -> bool {
+        let world = self.world();
+        if !questions::has_listeners(&world, PERMISSION) {
+            return usual;
+        }
+        let now = self.tick_counter.load(Ordering::Relaxed);
+        let kept = || {
+            self.permission_answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let key = (node.to_owned(), usual);
+        let old = kept().get(&key).copied();
+        if let Some((_, answer)) = old.filter(|(asked, _)| (0..20).contains(&(now - asked))) {
+            return answer;
+        }
+        let data = |call: Call| call.with(self as &dyn EntityBase).with(&key.0);
+        let answer = questions::decide(&world, PERMISSION, data, usual);
+        kept().insert(key, (now, answer));
+        answer
+    }
+
     /// Like [`Self::has_permission`], but node defaults compare against `level`
     /// instead of the player's own permission level.
     pub fn has_permission_at_level(
@@ -9176,6 +9204,7 @@ impl Player {
         let result = server
             .permission_manager
             .has_permission(&self.gameprofile.id, node, level);
+        let result = self.permission_from_mods(node, result);
 
         let mut event = PlayerPermissionCheckEvent::new(self.clone(), node.to_string(), result);
         let server_arc = self.world().server.upgrade();

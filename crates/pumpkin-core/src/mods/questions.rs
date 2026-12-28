@@ -36,6 +36,12 @@ names! {
     /// A hit also reaches others. The data is the player and the entity that was hit. The value is
     /// how far around it the others can be, to the sides and up.
     SWEEPING = "pumpkin:sweeping";
+    /// The server wants to know whether a player has a permission.
+    ///
+    /// The data is the player and the name of the permission, such as `minecraft:command.give`. The
+    /// value is what the files of the server say. Only one mod can listen to this, and its answers
+    /// are kept for a second.
+    PERMISSION = "pumpkin:permission";
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
