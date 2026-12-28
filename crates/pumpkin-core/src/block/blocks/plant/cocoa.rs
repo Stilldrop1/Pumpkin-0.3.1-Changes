@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use pumpkin_data::block_properties::{CocoaLikeProperties, HorizontalFacing};
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
@@ -96,11 +97,8 @@ impl BlockBehaviour for CocoaBlock {
             let mut props = CocoaProperties::from_state_id(state_id);
             if props.age < MAX_AGE {
                 props.age += 1;
-                args.world.set_block_state(
-                    args.position,
-                    props.to_state_id(args.block),
-                    BlockFlags::NOTIFY_ALL,
-                );
+                let state = props.to_state_id(args.block);
+                grow_to(args.world, args.position, state, BlockFlags::NOTIFY_ALL);
             }
         }
     }

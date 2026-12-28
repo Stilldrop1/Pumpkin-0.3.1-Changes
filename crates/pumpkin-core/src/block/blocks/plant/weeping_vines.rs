@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::PlantBlockBase;
+use crate::block::blocks::plant::grow_to;
 use crate::block::{
     BlockBehaviour, BlockMetadata, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnPlaceArgs, OnScheduledTickArgs, RandomTickArgs,
@@ -76,11 +77,8 @@ impl BlockBehaviour for WeepingVinesBlock {
                 let growth_pos = args.position.down();
                 if args.world.get_block_state(&growth_pos).is_air() {
                     props.age += 1;
-                    args.world.set_block_state(
-                        &growth_pos,
-                        props.to_state_id(&Block::WEEPING_VINES),
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    let state = props.to_state_id(&Block::WEEPING_VINES);
+                    grow_to(args.world, &growth_pos, state, BlockFlags::NOTIFY_ALL);
                 }
             }
         }

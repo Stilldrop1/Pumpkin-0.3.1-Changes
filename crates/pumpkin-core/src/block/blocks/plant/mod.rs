@@ -1,6 +1,10 @@
 use pumpkin_data::{Block, BlockStateId, tag, tag::Taggable};
 use pumpkin_util::math::position::BlockPos;
-use pumpkin_world::world::BlockAccessor;
+use pumpkin_world::world::{BlockAccessor, BlockFlags};
+use std::sync::Arc;
+
+use crate::plugin::api::events::block::block_grow::BlockGrowEvent;
+use crate::world::World;
 
 pub mod azalea;
 pub mod bamboo;
@@ -45,6 +49,19 @@ pub mod twisting_vines;
 pub mod weeping_vines;
 pub mod wither_rose;
 
+/// Puts the next state of a growing plant at `pos`, unless a plugin is against it. Returns whether
+/// it grew.
+fn grow_to(world: &Arc<World>, pos: &BlockPos, state: BlockStateId, flags: BlockFlags) -> bool {
+    let (block, old_state) = world.get_block_and_state_id(pos);
+    let new_block = Block::from_state_id(state);
+    let event = BlockGrowEvent::new(world.clone(), block, old_state, new_block, state, *pos);
+    let Some(event) = world.fire_block_event(pos, block, event) else {
+        return false;
+    };
+    world.set_block_state(pos, event.new_state_id, flags);
+    true
+}
+
 trait PlantBlockBase {
     fn can_plant_on_top(&self, block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
         let block = block_accessor.get_block(pos);
@@ -65,5 +82,69 @@ trait PlantBlockBase {
 
     fn can_place_at(&self, block_accessor: &dyn BlockAccessor, block_pos: &BlockPos) -> bool {
         self.can_plant_on_top(block_accessor, &block_pos.down())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grow_to;
+    use crate::entity::ai::test_support;
+    use crate::plugin::api::events::block::block_grow::BlockGrowEvent;
+    use crate::plugin::{EventPriority, EventRwHandler};
+    use crate::server::Server;
+    use futures::future::BoxFuture;
+    use pumpkin_data::{Block, dimension::Dimension};
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+    use std::sync::Arc;
+
+    /// Refuses sugar cane and turns kelp into sea grass.
+    struct Gardener;
+
+    impl EventRwHandler<BlockGrowEvent> for Gardener {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut BlockGrowEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.new_block == &Block::SUGAR_CANE;
+                if event.new_block == &Block::KELP {
+                    event.new_state_id = Block::SEAGRASS.default_state.id;
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_decide_what_grows() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 70, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        server
+            .plugin_manager
+            .register_blocking::<BlockGrowEvent, _>(
+                Arc::new(Gardener),
+                EventPriority::Normal,
+                None,
+            );
+        let grow = |block: &Block| {
+            let state = block.default_state.id;
+            grow_to(&world, &pos, state, BlockFlags::FORCE_STATE)
+        };
+        assert!(!grow(&Block::SUGAR_CANE));
+        assert!(world.get_block_state(&pos).is_air());
+        assert!(grow(&Block::KELP));
+        assert_eq!(world.get_block(&pos), &Block::SEAGRASS);
+        assert!(grow(&Block::COCOA));
+        assert_eq!(world.get_block(&pos), &Block::COCOA);
+        server.shutdown().await;
+        Ok(())
     }
 }
