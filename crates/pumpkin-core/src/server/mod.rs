@@ -1311,6 +1311,16 @@ impl Server {
         DatapackManager::is_feature_enabled(self, feature)
     }
 
+    /// Like [`Self::save_all`], but also waits until the chunks are on the disk.
+    pub async fn save_all_to_disk(&self) -> Result<(), String> {
+        self.save_all().await?;
+        for world in self.worlds.load().iter() {
+            let flushed = world.level.flush().await;
+            flushed.map_err(|error| format!("Failed to write chunks: {error}"))?;
+        }
+        Ok(())
+    }
+
     pub async fn save_all(&self) -> Result<(), String> {
         self.management_hub.broadcast_server_saving();
 
