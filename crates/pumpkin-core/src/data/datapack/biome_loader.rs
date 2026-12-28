@@ -4,7 +4,8 @@
 //! replacing that file, a biome can have `pumpkin:generation` with the biomes it generates
 //! over, and the part of them that it takes.
 //!
-//! Files in `pumpkin/biome_features` add features to biomes, also to those of others.
+//! Files in `pumpkin/biome_features` add features to biomes, also to those of others. Then those
+//! in `pumpkin/biome_changes` take features away, and add or take away carvers.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -33,6 +34,7 @@ pub(super) struct WorldgenFiles {
     biomes: BTreeMap<String, Value>,
     /// What to add to biomes.
     additions: BTreeMap<String, Value>,
+    changes: BTreeMap<String, Value>,
     features: pack_features::Files,
 }
 
@@ -48,6 +50,8 @@ impl WorldgenFiles {
         load(namespace, &path.join("worldgen/biome"), &mut self.biomes);
         let additions = path.join("pumpkin/biome_features");
         load(namespace, &additions, &mut self.additions);
+        let changes = path.join("pumpkin/biome_changes");
+        load(namespace, &changes, &mut self.changes);
         let features = &mut self.features;
         let placed = path.join("worldgen/placed_feature");
         load(namespace, &placed, &mut features.placed);
@@ -75,6 +79,11 @@ impl WorldgenFiles {
         for (name, json) in self.additions {
             if let Err(error) = reader.add_features(&mut biomes, json) {
                 error!("{name} adds no features: {error}");
+            }
+        }
+        for (name, json) in self.changes {
+            if let Err(error) = reader.change(&mut biomes, json) {
+                error!("{name} changes no biomes: {error}");
             }
         }
         if !biomes.is_empty() && !pack_biomes::publish(biomes) {
@@ -142,6 +151,18 @@ struct AdditionForm {
     biomes: Names,
     step: String,
     features: Names,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeForm {
+    biomes: Names,
+    #[serde(default)]
+    remove_features: Names,
+    #[serde(default)]
+    add_carvers: Names,
+    #[serde(default)]
+    remove_carvers: Names,
 }
 
 /// The steps of generation, in order.
@@ -319,23 +340,45 @@ impl Reader<'_> {
         let step = known("step", &form.step, step)?;
         let added = placed_features(&form.features)?;
         for id in self.biomes(&form.biomes)? {
-            let index = own.iter().position(|(biome, ..)| biome.id == id);
-            let index = match (index, Biome::ALL.get(usize::from(id))) {
-                (Some(index), _) => index,
-                (None, Some(vanilla)) => {
-                    own.push(((*vanilla).clone(), Vec::new(), 0.0));
-                    own.len() - 1
-                }
-                // The file of this one was wrong.
-                (None, None) => continue,
+            let Some(biome) = editable(own, id) else {
+                continue;
             };
-            let biome = &mut own[index].0;
             let mut steps = biome.features.to_vec();
             steps.resize(steps.len().max(step + 1), &[]);
             let mut features = steps[step].to_vec();
             features.extend(added.iter().filter(|new| !steps[step].contains(new)));
             steps[step] = keep(features);
             biome.features = keep(steps);
+        }
+        Ok(())
+    }
+
+    fn change(&self, own: &mut Vec<Placed>, json: Value) -> Read<()> {
+        let form: ChangeForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
+        let gone = placed_features(&form.remove_features)?;
+        let carvers = |names: &Names| {
+            let carvers = names.list().iter().map(|name| carver(name));
+            carvers.collect::<Read<Vec<_>>>()
+        };
+        let (added, removed) = (carvers(&form.add_carvers)?, carvers(&form.remove_carvers)?);
+        for id in self.biomes(&form.biomes)? {
+            let Some(biome) = editable(own, id) else {
+                continue;
+            };
+            if !gone.is_empty() {
+                let steps = biome.features.iter().map(|step| {
+                    let stays = step.iter().filter(|feature| !gone.contains(feature));
+                    keep(stays.copied().collect())
+                });
+                biome.features = keep(steps.collect());
+            }
+            if !added.is_empty() || !removed.is_empty() {
+                let mut all = biome.carvers.to_vec();
+                let new = added.iter().filter(|new| !has_carver(biome.carvers, new));
+                all.extend(new);
+                all.retain(|carver| !has_carver(&removed, carver));
+                biome.carvers = keep(all);
+            }
         }
         Ok(())
     }
@@ -357,6 +400,26 @@ impl Reader<'_> {
         }
         Ok(found)
     }
+}
+
+/// The biome of a pack, or a copy of the one of vanilla that replaces it. There is none if its file
+/// was wrong.
+fn editable(own: &mut Vec<Placed>, id: u8) -> Option<&mut Biome> {
+    let index = own.iter().position(|(biome, ..)| biome.id == id);
+    let index = if let Some(index) = index {
+        index
+    } else {
+        let vanilla = Biome::ALL.get(usize::from(id))?;
+        own.push(((*vanilla).clone(), Vec::new(), 0.0));
+        own.len() - 1
+    };
+    Some(&mut own[index].0)
+}
+
+/// The same carver can be at more than one address.
+fn has_carver(carvers: &[&CarverConfig], carver: &CarverConfig) -> bool {
+    let wanted = format!("{carver:?}");
+    carvers.iter().any(|own| format!("{own:?}") == wanted)
 }
 
 fn groups(mut forms: BTreeMap<String, Vec<SpawnerForm>>) -> Read<SpawnGroups> {
@@ -466,5 +529,30 @@ mod tests {
         assert_eq!(desert.features[7..], vanilla[7..]);
         let wrong = serde_json::json!({"biomes": [], "step": "ores", "features": []});
         assert!(reader.add_features(&mut biomes, wrong).is_err());
+    }
+
+    #[test]
+    fn features_and_carvers_can_be_taken_away() {
+        let (tags, numbers) = (HashMap::new(), numbers());
+        let reader = Reader {
+            tags: &tags,
+            numbers: &numbers,
+        };
+        let mut biomes = Vec::new();
+        let json = serde_json::json!({
+            "biomes": "minecraft:plains", "remove_features": ["minecraft:ore_dirt"],
+            "add_carvers": "minecraft:nether_cave", "remove_carvers": "minecraft:canyon"
+        });
+        reader.change(&mut biomes, json).unwrap();
+        let (plains, ..) = &biomes[0];
+        let has = |biome: &Biome| biome.features.concat().contains(&PlacedFeature::OreDirt);
+        assert!(has(&Biome::PLAINS) && !has(plains));
+        let features = |biome: &Biome| biome.features.concat().len();
+        assert_eq!(features(plains), features(&Biome::PLAINS) - 1);
+        assert_eq!(plains.carvers.len(), 3);
+        assert!(!has_carver(plains.carvers, &carver::CANYON));
+        assert!(has_carver(plains.carvers, &carver::NETHER_CAVE));
+        let wrong = serde_json::json!({"biomes": [], "remove_carvers": "kit:none"});
+        assert!(reader.change(&mut biomes, wrong).is_err());
     }
 }
