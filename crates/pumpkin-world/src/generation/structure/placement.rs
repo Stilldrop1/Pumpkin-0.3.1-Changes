@@ -1,7 +1,7 @@
+use pumpkin_data::pack_structures;
 use pumpkin_data::structures::{
     ConcentricRingsStructurePlacement, FrequencyReductionMethod, RandomSpreadStructurePlacement,
     SpreadType, StructurePlacement, StructurePlacementCalculator, StructurePlacementType,
-    StructureSet,
 };
 use pumpkin_util::{
     math::floor_div,
@@ -618,7 +618,7 @@ pub fn should_generate_structure(
             .other_set
             .strip_prefix("minecraft:")
             .unwrap_or(zone.other_set);
-        StructureSet::get(set_name).is_some_and(|set| {
+        pack_structures::set(set_name).is_some_and(|set| {
             (chunk_x - zone.chunk_count..=chunk_x + zone.chunk_count).any(|x| {
                 (chunk_z - zone.chunk_count..=chunk_z + zone.chunk_count).any(|z| {
                     should_generate_structure(&set.placement, calculator, x, z, global_cache)

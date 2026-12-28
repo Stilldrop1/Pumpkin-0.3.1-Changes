@@ -67,9 +67,8 @@ impl RegistryIdArgumentType {
                 identifier: Identifier::vanilla_static("worldgen/structure"),
             },
             || {
-                pumpkin_data::structures::StructureKeys::all_names()
-                    .iter()
-                    .map(|name| (*name).to_owned())
+                pumpkin_data::pack_structures::all_names()
+                    .map(str::to_owned)
                     .collect()
             },
             &["minecraft:village_plains", "minecraft:ancient_city"],
