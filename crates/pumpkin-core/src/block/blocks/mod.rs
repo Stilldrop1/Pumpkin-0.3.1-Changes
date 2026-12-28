@@ -1,3 +1,5 @@
+use pumpkin_data::{BlockDirection, BlockStateId};
+
 // Portals & dimension blocks
 pub mod end_gateway;
 pub mod end_portal;
@@ -34,6 +36,22 @@ pub mod test_block;
 pub mod doors;
 pub mod fence_gates;
 pub mod fences;
+
+/// Whether fences, panes and walls join this side of a block, if packs say so.
+///
+/// The data map `pumpkin:connects` of blocks has yes or no for all sides, or for each of
+/// `north`, `south`, `west` and `east`.
+fn own_connection(state: BlockStateId, side: BlockDirection) -> Option<bool> {
+    let own = pumpkin_data::data_maps::state_value("pumpkin:connects", state)?;
+    let side = match side {
+        BlockDirection::North => "north",
+        BlockDirection::South => "south",
+        BlockDirection::West => "west",
+        BlockDirection::East => "east",
+        _ => return None,
+    };
+    own.as_bool().or_else(|| own.get(side)?.as_bool())
+}
 pub mod trapdoor;
 
 // Building & structural blocks
