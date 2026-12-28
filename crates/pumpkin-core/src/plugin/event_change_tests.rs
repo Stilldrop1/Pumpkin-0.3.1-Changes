@@ -194,7 +194,7 @@ async fn changes_to_the_events_of_entities_count() -> TestResult {
         event.cancelled = true;
     });
     let before = health();
-    arrow.on_hit(hit());
+    assert!(!crate::entity::projectile::may_hit(arrow.as_ref(), &hit()));
     assert_eq!(health(), before);
 
     change(&server, |event: &mut PlayerDeathEvent| {

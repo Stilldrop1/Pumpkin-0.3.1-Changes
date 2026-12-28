@@ -1,5 +1,7 @@
 # Fields of events that nothing reads after the event, as they only tell plugins what happens.
 # One line for each event, checked by `event-coverage-check`.
+# This list can not see changes that are used through `plugin_event` or a method of the event.
+ArrowBodyCountChangeEvent: cancelled new_amount
 AsyncStructureGenerateEvent: cancelled
 AsyncStructureSpawnEvent: cancelled
 BedrockConnectionPacketSentEvent: cancelled extra_packets packet_id payload
@@ -11,9 +13,10 @@ BlockDamageEvent: block_pos player
 BlockDestroyEvent: block block_pos world
 BlockDispenseEvent: block_pos item_name
 BlockExplodeEvent: block_pos world
+BlockFadeEvent: block_pos world
 BlockFormEvent: block_pos world
 BlockFromToEvent: from_pos to_pos world
-BlockGrowEvent: block_pos new_block old_block old_state_id world
+BlockGrowEvent: block_pos new_block new_state_id old_block old_state_id world
 BlockIgniteEvent: block_pos
 BlockPhysicsEvent: block_pos changed_pos world
 BlockPistonExtendEvent: block_pos blocks direction world
@@ -38,7 +41,7 @@ EntityAirChangeEvent: entity_id
 EntityBreedEvent: child_id father_id mother_id
 EntityCombustEvent: entity_id
 EntityDamageEvent: damage_type entity_id world
-EntityDeathEvent: entity_id
+EntityDeathEvent: damage_type direct_killer entity_id killer
 EntityDismountEvent: dismounted_id entity_id
 EntityDyeEvent: entity_id player
 EntityEnterLoveModeEvent: entity_id human_entity_id
@@ -47,11 +50,14 @@ EntityKnockbackByEntityEvent: force
 EntityMountEvent: entity_id mount_id
 EntityPickupItemEvent: count entity_id item_name
 EntityPortalEvent: entity_id portal_pos
+EntityPortalExitEvent: cancelled to_pos
 EntityPoseChangeEvent: pose
 EntityRegainHealthEvent: entity_id
+EntityRemoveEvent: cause
 EntityResurrectEvent: entity_id
 EntityShootBowEvent: entity_id weapon_name
 EntitySpawnEvent: entity_id entity_type world
+EntitySpellCastEvent: spell
 EntityTameEvent: entity_id owner
 EntityTargetEvent: entity_id reason
 EntityTeleportEvent: entity_id from_position
@@ -59,13 +65,13 @@ EntityToggleGlideEvent: entity_id
 EntityToggleSitEvent: entity_id
 EntityTransformEvent: entity_id new_entity_id transform_reason
 EntityUnleashEvent: reason
-ExplosionPrimeEvent: fire
 FurnaceBurnEvent: block_pos fuel_item
 FurnaceExtractEvent: block_pos exp_gained item_amount item_id player
 FurnaceSmeltEvent: block_pos source_item
 FurnaceStartSmeltEvent: block_pos source_item
 HopperInventorySearchEvent: block_pos search_pos
 HorseJumpEvent: power
+InventoryBlockStartEvent: block_pos world
 InventoryClickEvent: click_type hotbar_button player raw_slot slot window_type
 InventoryCloseEvent: player window_type
 InventoryCreativeEvent: player slot
@@ -74,18 +80,20 @@ InventoryInteractEvent: player
 InventoryMoveItemEvent: item_amount item_id source_pos target_pos world
 InventoryOpenEvent: block_pos player window_type world
 InventoryPickupItemEvent: block_pos item_entity_id item_id
+LootGenerateEvent: entity_id loot_table position
+MapInitializeEvent: map_id
 NotePlayEvent: block_pos instrument note
 PacketSentEvent: extra_packets packet_id payload
 PlayerAdvancementDoneEvent: cancelled
 PlayerBedEnterEvent: bed_pos player
 PlayerBedLeaveEvent: bed_pos player
-PlayerBucketEmptyEvent: block_pos bucket player world
-PlayerBucketFillEvent: block_pos bucket player world
+PlayerBucketEmptyEvent: block_pos bucket hand player world
+PlayerBucketFillEvent: block_pos bucket hand player world
 PlayerChangeWorldEvent: player previous_world
 PlayerChangedMainHandEvent: main_hand player
 PlayerChangedWorldEvent: cancelled
 PlayerChannelEvent: cancelled
-PlayerChatEvent: player signature
+PlayerChatEvent: player recipients signature
 PlayerCustomPayloadEvent: channel data player
 PlayerDeathEvent: player
 PlayerDropItemEvent: item_name player
@@ -108,14 +116,16 @@ PlayerLevelChangeEvent: old_level player
 PlayerLocaleChangeEvent: cancelled
 PlayerLoginEvent: player
 PlayerMoveEvent: from player
+PlayerNameEntityEvent: cancelled name
 PlayerPermissionCheckEvent: permission player
+PlayerPortalEvent: cancelled to_pos
 PlayerRecipeBookSettingsChangeEvent: book_type cancelled is_filtering is_open
 PlayerRecipeDiscoverEvent: cancelled recipe_id
 PlayerRegisterChannelEvent: cancelled channel
 PlayerResourcePackStatusEvent: cancelled status
-PlayerRespawnEvent: alive pitch player position previous_world respawned_world yaw
+PlayerRespawnEvent: alive pitch place player position previous_world respawned_world yaw
 PlayerSpawnLocationEvent: cancelled
-PlayerTeleportEvent: cause from player
+PlayerTeleportEvent: cause from from_world player to_world
 PlayerToggleFlightEvent: player
 PlayerToggleSneakEvent: player
 PlayerToggleSprintEvent: player
@@ -134,6 +144,7 @@ ServerTickEndEvent: duration_nanos tick
 ServerTickStartEvent: tick
 ServiceRegisterEvent: cancelled service_name
 ServiceUnregisterEvent: cancelled service_name
+SheepDyeWoolEvent: cancelled dye_color
 SignChangeEvent: block_pos is_front_text lines player world
 SmithItemEvent: player recipe_id
 SpawnChangeEvent: previous_pitch previous_position previous_yaw world

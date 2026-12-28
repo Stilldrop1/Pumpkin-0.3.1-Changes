@@ -313,7 +313,7 @@ pub fn hit_target_or_deflect_self(
 }
 
 /// Asks the plugins. A projectile that may not hit flies on.
-fn may_hit(projectile: &dyn EntityBase, hit: &ProjectileHit) -> bool {
+pub(crate) fn may_hit(projectile: &dyn EntityBase, hit: &ProjectileHit) -> bool {
     let (hit_pos, target) = match hit {
         ProjectileHit::Block { hit_pos, .. } => (*hit_pos, None),
         ProjectileHit::Entity {

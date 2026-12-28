@@ -94,7 +94,7 @@ async fn mobs_of_mods_can_be_like_every_vanilla_mob() -> Result<(), Box<dyn std:
     let bases: Vec<_> = EntityType::ALL
         .iter()
         .copied()
-        .filter(|base| can_be_example(base))
+        .filter(|base| base.mob && can_be_example(base))
         .collect();
     let files: Vec<_> = bases
         .iter()
