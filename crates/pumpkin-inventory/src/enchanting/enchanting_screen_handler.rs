@@ -143,7 +143,7 @@ impl EnchantingTableScreenHandler {
                 let mut random = LegacyRand::from_seed(self.enchantment_seed as u64);
 
                 for i in 0..3 {
-                    let level = self.calculate_level_requirement(&mut random, i);
+                    let level = Self::row_level(&mut random, self.bookshelf_count, i);
                     self.level_requirements[i] = level;
                 }
 
@@ -190,16 +190,19 @@ impl EnchantingTableScreenHandler {
         self.send_property_updates();
     }
 
-    fn calculate_level_requirement(&self, random: &mut LegacyRand, slot: usize) -> i32 {
-        let b = self.bookshelf_count;
+    /// Vanilla `EnchantmentHelper.getEnchantmentCost`. A row that would ask for less than its
+    /// number stays empty.
+    fn row_level(random: &mut LegacyRand, bookshelves: i32, slot: usize) -> i32 {
+        let b = bookshelves.min(15);
         let level = random.next_bounded_i32(8) + 1 + (b >> 1) + random.next_bounded_i32(b + 1);
 
-        match slot {
+        let level = match slot {
             0 => (level / 3).max(1),
-            1 => (level * 2 / 3 + 7).max(1),
-            2 => level.max(b * 2).max(1),
+            1 => level * 2 / 3 + 1,
+            2 => level.max(b * 2),
             _ => 0,
-        }
+        };
+        if level > slot as i32 { level } else { 0 }
     }
 
     const fn create_enchantment_random(&self, slot: usize) -> LegacyRand {
@@ -550,5 +553,25 @@ mod tests {
     fn lapis_slot_only_accepts_lapis_lazuli() {
         assert!(pays(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
         assert!(!pays(&ItemStack::new(1, &Item::DIRT)));
+    }
+
+    #[test]
+    fn rows_ask_for_the_levels_of_vanilla() {
+        // The lowest and the highest level of each row, over many tables.
+        let range = |bookshelves, slot| {
+            let mut random = LegacyRand::from_seed(1);
+            let levels = (0..5000)
+                .map(|_| EnchantingTableScreenHandler::row_level(&mut random, bookshelves, slot));
+            levels.fold((i32::MAX, 0), |(low, high), level| {
+                (low.min(level), high.max(level))
+            })
+        };
+        assert_eq!(
+            [0, 1, 2].map(|slot| range(0, slot)),
+            [(1, 2), (0, 6), (0, 8)]
+        );
+        let full = [(2, 10), (6, 21), (30, 30)];
+        assert_eq!([0, 1, 2].map(|slot| range(15, slot)), full);
+        assert_eq!([0, 1, 2].map(|slot| range(32, slot)), full);
     }
 }
