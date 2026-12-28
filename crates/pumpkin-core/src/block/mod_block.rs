@@ -444,6 +444,10 @@ pub mod tests {
             cauldron.properties = vec![(1..=3).map(Property::Level).collect()];
             let mut oil = block("test:oil", &Block::WATER);
             oil.inherits = true;
+            oil.rules.hooks = BlockHook::Placed.bit()
+                | BlockHook::Neighbor.bit()
+                | BlockHook::ScheduledTick.bit();
+            oil.states = glowing();
             oil.fluid = Some(mod_fluids::Rules {
                 flow: Some(FluidFlow {
                     drop_off: 3,
@@ -470,6 +474,17 @@ pub mod tests {
         });
     }
 
+    /// Only a source gives light.
+    fn glowing() -> Vec<StateChange> {
+        vec![StateChange {
+            when: vec![Property::Level(0)],
+            light: Some(7),
+            power: None,
+            comparator: None,
+            shape: None,
+        }]
+    }
+
     /// One block for each kind that mods often need, with all behavior of its example.
     fn families() -> Vec<Declaration> {
         let kinds = [
@@ -487,6 +502,8 @@ pub mod tests {
             ("test:furnace", &Block::FURNACE),
             ("test:chest", &Block::CHEST),
             ("test:rye", &Block::WHEAT),
+            ("test:sign", &Block::OAK_SIGN),
+            ("test:skull", &Block::SKELETON_SKULL),
         ];
         let own = |(name, like)| Declaration {
             inherits: true,
@@ -564,6 +581,77 @@ pub mod tests {
             inventory.set_stack(0, stick);
             assert_eq!(inventory.get_stack(0).item_count, 3, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn signs_and_skulls_of_mods_keep_their_data() {
+        let world = world();
+        let place = BlockPos::new(5, 85, 5);
+        for (name, like) in [
+            ("test:sign", &Block::OAK_SIGN),
+            ("test:skull", &Block::SKELETON_SKULL),
+        ] {
+            let block = Block::from_name(name).unwrap();
+            let expected = {
+                let state = like.default_state.id;
+                crate::block::entities::create_block_entity_for_state(state, place).unwrap()
+            };
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let holder = world.get_block_entity(&place).expect(name);
+            assert_eq!(holder.resource_location(), expected.resource_location());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fluid_has_code_and_light() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let oil = Block::from_name("test:oil").ok_or("no oil")?;
+        assert_eq!((oil.states[0].luminance, oil.states[1].luminance), (7, 0));
+        let (place, state) = (BlockPos::new(6, 90, 6), oil.states[0].id);
+        world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+        let behavior = world.block_registry.get_pumpkin_block(oil.id);
+        behavior
+            .ok_or("no behavior")?
+            .on_scheduled_tick(crate::block::OnScheduledTickArgs {
+                world: &world,
+                block: oil,
+                state_id: state,
+                position: &place,
+            });
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&place.east(), stone, BlockFlags::NOTIFY_ALL);
+        let own: Vec<_> = heard
+            .try_iter()
+            .filter(|(name, _)| name == "test:oil")
+            .collect();
+        for hook in [
+            BlockHook::Placed,
+            BlockHook::ScheduledTick,
+            BlockHook::Neighbor,
+        ] {
+            let start = Call::new(hook.name())
+                .with(&world)
+                .with(&place)
+                .with(&state);
+            let start = start.data();
+            assert!(
+                own.iter().any(|(_, data)| data.starts_with(start)),
+                "{}",
+                hook.name()
+            );
+        }
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
