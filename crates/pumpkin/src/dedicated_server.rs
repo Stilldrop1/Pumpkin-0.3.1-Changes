@@ -124,6 +124,9 @@ pub async fn run(options: DedicatedServerOptions) {
     }
 
     let world_dir = exec_dir.join(config.basic.get_world_path());
+    if config.advanced.world.copy_before_upgrade {
+        copy_world(&world_dir).await;
+    }
     if options.force_upgrade {
         let anvil_cfg = match &config.advanced.world.chunk {
             pumpkin_config::chunk::ChunkConfig::Anvil(cfg) => cfg.clone(),
@@ -297,4 +300,34 @@ fn print_support_links_and_warning() {
             .color_named(NamedColor::Gold)
             .to_pretty_console()
     );
+}
+
+/// Copies a world that an older version saved, or stops when that fails.
+async fn copy_world(world: &std::path::Path) {
+    use pumpkin_world::world_info::save_version;
+    let folder = world.to_owned();
+    let copied =
+        tokio::task::spawn_blocking(move || save_version::copy_before_first_open(&folder)).await;
+    let error = match copied {
+        Ok(Err(error @ pumpkin_world::world_info::WorldInfoError::NeedsNewerBuild(_))) => {
+            tracing::error!("{error}");
+            exit(1);
+        }
+        Ok(Ok(Some(copy))) => {
+            info!(
+                "Another version saved this world. To go back to it, use the copy in {}",
+                copy.display()
+            );
+            return;
+        }
+        Ok(Ok(None)) => return,
+        Ok(Err(error)) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    tracing::error!("{error}");
+    tracing::error!(
+        "Couldn't copy the world {} before opening it. With `copy_before_upgrade = false` it is opened without a copy.",
+        world.display()
+    );
+    exit(1);
 }

@@ -344,7 +344,8 @@ impl Server {
             }
             Err(
                 error @ (WorldInfoError::UnsupportedDataVersion(_)
-                | WorldInfoError::UnsupportedLevelVersion(_)),
+                | WorldInfoError::UnsupportedLevelVersion(_)
+                | WorldInfoError::NeedsNewerBuild(_)),
             ) => {
                 error!("Failed to load world info!");
                 error!("{error}");
