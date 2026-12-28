@@ -3736,6 +3736,10 @@ interface command {
         then: func(node: command-node);
         execute-with-handler-id: func(handler-id: u32);
         suggest-with-handler-id: func(handler-id: u32);
+        /// Only lets senders with a permission use this node and the nodes below it.
+        /// Others don't see it. Takes the full name, such as `my-plugin:warp`.
+        @since(version = 0.2.1)
+        require-permission: func(permission: string);
         require-with-handler-id: func(handler-id: u32);
     }
 
