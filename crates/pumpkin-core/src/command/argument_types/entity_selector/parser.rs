@@ -108,9 +108,20 @@ pub struct EntitySelectorParser<'b, 'a> {
     uses_selector_variable: bool,
     includes_entities: bool,
     pub(crate) is_current_entity: bool,
+    own_name: Option<String>,
     pub(crate) suggestions: EntitySelectorParserSuggestions,
 
     flags: Flags,
+}
+
+/// The name of a selector of a mod at the start of the text, such as `town:mayors`. Its first part
+/// has at least two letters, so that a vanilla selector before a colon stays one.
+fn own_name(text: &str) -> Option<&str> {
+    let good = |char: char| matches!(char, 'a'..='z' | '0'..='9' | '_' | '-' | '.' | '/' | ':');
+    let end = text.find(|char| !good(char)).unwrap_or(text.len());
+    let name = &text[..end];
+    let (owner, path) = name.split_once(':')?;
+    (owner.len() > 1 && !path.is_empty() && !path.contains(':')).then_some(name)
 }
 
 impl<'b, 'a> EntitySelectorParser<'b, 'a> {
@@ -139,6 +150,7 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
             uses_selector_variable: false,
             includes_entities: false,
             is_current_entity: false,
+            own_name: None,
             flags: Flags::empty(),
             suggestions: EntitySelectorParserSuggestions::Nothing,
         }
@@ -200,6 +212,7 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
             entity_type: self.entity_type,
             uses_selector_variable: self.uses_selector_variable,
             is_world_limited: self.flags.contains(Flags::WORLD_LIMITED),
+            own_name: self.own_name,
         }
     }
 
@@ -245,6 +258,14 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
     fn parse_selector(&mut self) -> Result<(), CommandSyntaxError> {
         self.uses_selector_variable = true;
         self.suggestions = EntitySelectorParserSuggestions::Selector;
+        if let Some(name) = own_name(self.reader.remaining_part()) {
+            let name = name.to_owned();
+            self.reader.set_cursor(self.reader.cursor() + name.len());
+            self.own_name = Some(name);
+            self.max_selected = i32::MAX;
+            self.includes_entities = true;
+            return self.parse_brackets();
+        }
         let i = self.reader.cursor();
         let Some(char) = self.reader.read() else {
             return Err(MISSING_SELECTOR_TYPE_ERROR_TYPE.create(self.reader));
@@ -297,6 +318,10 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
         if add_alive_predicate {
             self.predicates.push(EntitySelectorPredicate::IsAlive);
         }
+        self.parse_brackets()
+    }
+
+    fn parse_brackets(&mut self) -> Result<(), CommandSyntaxError> {
         self.suggestions = EntitySelectorParserSuggestions::OpenOptions;
         if self.reader.peek() == Some('[') {
             self.reader.skip();
@@ -660,5 +685,50 @@ mod tests {
     fn parse_predicate_option() {
         assert!(parse("@e[predicate=minecraft:tool/can_shear]"));
         assert!(parse("@e[predicate=!minecraft:tool/can_shear]"));
+    }
+}
+
+#[cfg(test)]
+mod own_tests {
+    use super::*;
+    use crate::command::CommandSender;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::r#type::from_type;
+    use crate::mods::questions::tests::{Answers, bytes};
+    use crate::mods::{Answer, questions::SELECTING};
+    use pumpkin_data::dimension::Dimension;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn selectors_of_mods_have_two_parts() {
+        assert_eq!(own_name("town:mayors[limit=1]"), Some("town:mayors"));
+        for other in ["a", "a:b", "e[type=cow]", "town:", "town", "a: hi"] {
+            assert_eq!(own_name(other), None, "{other}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_chooses_the_entities() -> Result<(), Box<dyn std::error::Error>> {
+        for (answer, count) in [(Answer::Yes, Some(1)), (Answer::Usual, None)] {
+            let id = Uuid::from_u128(77);
+            let mods = Arc::new(Answers {
+                answers: vec![(SELECTING, answer, bytes(&vec![id]))],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            for id in [id, Uuid::from_u128(78)] {
+                let place = Vector3::new(1.0, 80.0, 1.0);
+                world.spawn_entity(from_type(&EntityType::COW, place, &world, id));
+            }
+            let source = CommandSender::Console.into_source(&server);
+            let mut reader = StringReader::new("@town:mayors[limit=5]");
+            let selector = EntitySelectorParser::new(&mut reader, true).parse_and_consume();
+            let found = selector.map_err(|_| "bad selector")?.find_entities(&source);
+            assert_eq!(found.ok().map(|found| found.len()), count);
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }
