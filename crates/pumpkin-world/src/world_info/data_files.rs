@@ -865,7 +865,33 @@ pub fn write_custom_boss_events_stub(
     replace_compound(&path, root, None)
 }
 
-/// Creates an empty root scheduled-events file only when neither supported layout has one.
+/// The scheduled functions that older versions kept in `level.dat`, in the form of now.
+fn old_scheduled_events(level_folder: &Path) -> Vec<NbtTag> {
+    let level = File::open(level_folder.join("level.dat")).ok();
+    let Some(level) = level.and_then(|file| read_gzip_compound_tag(file).ok()) else {
+        return Vec::new();
+    };
+    let events = level.get_compound("Data");
+    let events = events.and_then(|data| data.get_list("ScheduledEvents"));
+    let events = events.unwrap_or_default().iter().filter_map(|event| {
+        let NbtTag::Compound(event) = event else {
+            return None;
+        };
+        let old = event.get_compound("Callback")?;
+        let mut callback = NbtCompound::new();
+        callback.put_string("type", old.get_string("Type")?.to_owned());
+        callback.put_string("id", old.get_string("Name")?.to_owned());
+        let mut new = NbtCompound::new();
+        new.put_string("id", event.get_string("Name")?.to_owned());
+        new.put_long("trigger_time", event.get_long("TriggerTime")?);
+        new.put_compound("callback", callback);
+        Some(NbtTag::Compound(new))
+    });
+    events.collect()
+}
+
+/// Creates a root scheduled-events file only when neither supported layout has one. It has the
+/// events that an older version kept in `level.dat`.
 ///
 /// Preserves imported events without loading or executing them. A path inspection error
 /// also prevents stub creation so potentially existing events are not shadowed.
@@ -884,7 +910,8 @@ pub fn write_scheduled_events_stub(
     let path = dir.join("scheduled_events.dat");
 
     let mut inner = NbtCompound::new();
-    inner.put("events", NbtTag::List(vec![]));
+    let events = old_scheduled_events(level_folder);
+    inner.put("events", NbtTag::List(events));
     let mut root = NbtCompound::new();
     root.put_int("DataVersion", data_version);
     root.put_compound("data", inner);

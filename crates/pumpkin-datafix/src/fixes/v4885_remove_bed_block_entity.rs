@@ -17,6 +17,20 @@ pub fn apply(fix_type: DataFixType, nbt: &mut NbtCompound, _ctx: &FixContext<'_>
             .retain(|tag| !matches!(tag, NbtTag::Compound(be) if has_namespaced_id(be, BED_ID)));
     }
 
+    if fix_type == DataFixType::Structure
+        && let Some(NbtTag::List(blocks)) = nbt.child_tags.get_mut("blocks")
+    {
+        for block in blocks {
+            if let NbtTag::Compound(block) = block
+                && block
+                    .get_compound("nbt")
+                    .is_some_and(|be| has_namespaced_id(be, BED_ID))
+            {
+                block.child_tags.remove("nbt");
+            }
+        }
+    }
+
     visit_data_components(fix_type, nbt, &mut |components| {
         let is_bed = components
             .get_compound("minecraft:block_entity_data")

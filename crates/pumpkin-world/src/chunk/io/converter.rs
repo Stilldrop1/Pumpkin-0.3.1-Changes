@@ -1,3 +1,5 @@
+use crate::generation::structure::template::StructureTemplate;
+use pumpkin_nbt::nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag_to_bytes};
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
@@ -448,7 +450,35 @@ fn force_upgrade_region_file<R: RegionFile>(
     Ok(count)
 }
 
-/// Eagerly upgrades `level.dat` and all terrain and entity chunks across every dimension in
+/// Upgrades the saved structures in this folder and those in it.
+fn upgrade_structures(folder: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.is_dir() {
+            upgrade_structures(&path)?;
+            continue;
+        }
+        if path.extension().is_none_or(|extension| extension != "nbt") {
+            continue;
+        }
+        let structure = std::fs::File::open(&path).map(read_gzip_compound_tag)?;
+        let Ok(mut structure) = structure else {
+            tracing::warn!("The structure {} is not readable", path.display());
+            continue;
+        };
+        if StructureTemplate::upgrade(&mut structure) {
+            let bytes = write_gzip_compound_tag_to_bytes(structure);
+            std::fs::write(&path, bytes.map_err(std::io::Error::other)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Eagerly upgrades `level.dat`, saved structures and all terrain and entity chunks across every dimension in
 /// `root_folder` to the current data version (matching vanilla `--forceUpgrade`).
 pub fn force_upgrade_world(
     root_folder: &Path,
@@ -475,6 +505,8 @@ pub fn force_upgrade_world(
             )));
         }
     }
+
+    upgrade_structures(&root_folder.join("generated"))?;
 
     let mut targets: Vec<(PathBuf, Vector2<i32>, RegionFormat, bool)> = Vec::new();
     for dim_folder in discover_dimension_folders(root_folder) {
@@ -626,6 +658,68 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use tempfile::TempDir;
+
+    /// A world as 1.21.11 leaves it, without its chunks.
+    #[test]
+    fn an_old_world_keeps_its_scheduled_functions_and_structures() {
+        use crate::world_info::{LevelData, WorldInfoWriter, anvil::AnvilLevelInfo, data_files};
+        use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        AnvilLevelInfo
+            .write_world_info(&LevelData::default(pumpkin_util::world_seed::Seed(5)), root)
+            .unwrap();
+        std::fs::remove_dir_all(root.join("data")).unwrap();
+        let level = root.join("level.dat");
+        let mut nbt = read_gzip_compound_tag(std::fs::File::open(&level).unwrap()).unwrap();
+        let mut data = nbt.get_compound("Data").unwrap().clone();
+        let text = |name: &str| NbtTag::String(name.into());
+        let mut callback = NbtCompound::new();
+        callback.put("Type", text("minecraft:function_tag"));
+        callback.put("Name", text("pack:lights"));
+        let mut event = NbtCompound::new();
+        event.put("Name", text("#pack:lights"));
+        event.put_long("TriggerTime", 72_000);
+        event.put_compound("Callback", callback);
+        data.put_list("ScheduledEvents", vec![NbtTag::Compound(event)]);
+        data.put_int("DataVersion", 4671);
+        let mut settings = NbtCompound::new();
+        settings.put_long("seed", 5);
+        data.put_compound("WorldGenSettings", settings);
+        nbt.put_compound("Data", data);
+        std::fs::write(&level, write_gzip_compound_tag_to_bytes(nbt).unwrap()).unwrap();
+
+        let mut state = NbtCompound::new();
+        state.put("Name", text("minecraft:stone"));
+        let mut structure = NbtCompound::new();
+        structure.put_int("DataVersion", 4671);
+        structure.put_list("palette", vec![NbtTag::Compound(state)]);
+        let folder = root.join("generated/kit/structure/hut");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("small.nbt");
+        std::fs::write(&file, write_gzip_compound_tag_to_bytes(structure).unwrap()).unwrap();
+
+        force_upgrade_world(root, &AnvilChunkConfig::default()).unwrap();
+
+        let events = data_files::read_saved_data(root, "scheduled_events.dat").unwrap();
+        let events = events.unwrap();
+        let [NbtTag::Compound(event)] = events.get_list("events").unwrap() else {
+            unreachable!("there is one event");
+        };
+        assert_eq!(event.get_string("id"), Some("#pack:lights"));
+        assert_eq!(event.get_long("trigger_time"), Some(72_000));
+        let callback = event.get_compound("callback").unwrap();
+        assert_eq!(callback.get_string("type"), Some("minecraft:function_tag"));
+        assert_eq!(callback.get_string("id"), Some("pack:lights"));
+        let structure = std::fs::File::open(&file).unwrap();
+        let structure = read_gzip_compound_tag(structure).unwrap();
+        assert_ne!(structure.get_int("DataVersion"), Some(4671));
+        let [NbtTag::Compound(state)] = structure.get_list("palette").unwrap() else {
+            unreachable!("there is one state");
+        };
+        assert_eq!(state.get_string("id"), Some("minecraft:stone"));
+    }
 
     #[test]
     fn converts_regions_across_anvil_linear_and_pump() {
