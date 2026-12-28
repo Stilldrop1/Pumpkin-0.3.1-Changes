@@ -809,6 +809,7 @@ pub mod tests {
     use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
     use pumpkin_nbt::compound::NbtCompound;
@@ -846,7 +847,18 @@ pub mod tests {
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let mut slingshot = item("test:slingshot", 0, Vec::new());
+            slingshot.like = &Item::BOW;
+            slingshot.rules.launcher = Some(mod_items::Launcher {
+                ammunition: vec!["minecraft:flint".to_owned()],
+                held_ammunition: vec!["minecraft:clay_ball".to_owned()],
+                draw_time: 5.0,
+                velocity: 2.0,
+                spread: 0.0,
+                projectile: Some(&EntityType::SNOWBALL),
+                creative_ammunition: &Item::FLINT,
+            });
+            mod_items::publish(vec![ice, bag, bucket, slingshot]).unwrap();
         });
         Item::COUNT + 2
     }
