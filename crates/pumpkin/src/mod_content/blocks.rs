@@ -6,6 +6,7 @@ use pumpkin_core::entity::ai::pathfinder::node::PathType;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
+use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
@@ -205,6 +206,9 @@ struct ItemForm {
     combine: bool,
     #[serde(default = "yes")]
     grindstone: bool,
+    /// How many fit in a stack that has a component, such as `{"custom_data": 1}`.
+    #[serde(default)]
+    stack_limits: BTreeMap<String, u8>,
     /// Levels that every stack has, without showing them.
     #[serde(default)]
     enchantments: BTreeMap<String, i32>,
@@ -371,12 +375,19 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
             Ok::<_, String>(bits | ability.bit())
         })
     };
+    let limits = form.stack_limits.iter().map(|(name, limit)| {
+        let component = DataComponent::try_from_name(name.trim_start_matches("minecraft:"));
+        let component = component.or_else(|| DataComponent::try_from_name(name));
+        let component = component.ok_or_else(|| format!("there is no component {name}"))?;
+        Ok::<_, String>((component, *limit))
+    });
     let rules = mod_items::Rules {
         hooks,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
+        stack_limits: limits.collect::<Result<_, _>>()?,
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
     };
@@ -790,6 +801,7 @@ mod tests {
             "states": [{"when": {"level": "0"}, "light": 4}]}"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
         let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+            "stack_limits": {"minecraft:custom_data": 1},
             "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
@@ -823,6 +835,7 @@ mod tests {
         assert_eq!(mod_items::stores(wrench).unwrap().list()[0].name, "power");
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
+        assert_eq!(rules.stack_limits, [(DataComponent::CustomData, 1)]);
         assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 

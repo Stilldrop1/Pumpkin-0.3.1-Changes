@@ -335,8 +335,11 @@ impl ItemStack {
 
     #[must_use]
     pub fn get_max_stack_size(&self) -> u8 {
-        self.get_data_component::<MaxStackSizeImpl>()
-            .map_or(1, |value| value.size)
+        let size = self
+            .get_data_component::<MaxStackSizeImpl>()
+            .map_or(1, |value| value.size);
+        let limit = mod_items::rules(self.item).and_then(|rules| rules.stack_limit(self));
+        limit.map_or(size, |limit| limit.min(size))
     }
 
     /// The stack returned to the crafting input after one item is consumed.
