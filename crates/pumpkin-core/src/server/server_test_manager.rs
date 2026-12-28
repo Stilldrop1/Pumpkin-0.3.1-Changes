@@ -1498,7 +1498,7 @@ fn acquire_forced_game_test_chunk(world: &Arc<World>, chunk: Vector2<i32>) {
         .chunk_loading
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    chunk_loading.add_force_ticket(chunk);
+    chunk_loading.add_ticking_ticket(chunk);
     chunk_loading.send_change();
     drop(chunk_loading);
     leases.insert(chunk, 1);
@@ -1526,7 +1526,7 @@ fn release_forced_game_test_chunk(world: &Arc<World>, chunk: Vector2<i32>) {
         .chunk_loading
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    chunk_loading.remove_force_ticket(chunk);
+    chunk_loading.remove_ticking_ticket(chunk);
     chunk_loading.send_change();
     drop(chunk_loading);
 
@@ -2196,6 +2196,7 @@ mod tests {
             .level
             .loaded_chunks
             .insert(chunk, ChunkData::empty_sync(0, 0));
+        crate::test_support::load_around(&world, chunk);
         world.level.spawn_entity_generation(chunk);
 
         let adapter = ServerGameTestWorld {
