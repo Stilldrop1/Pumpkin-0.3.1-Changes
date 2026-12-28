@@ -321,4 +321,21 @@ events! {
         /// The game rule `mob_griefing` at first.
         may: bool,
     }
+
+    /// The client of a player is told of an entity.
+    EntityShown = "entity_shown" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        entity: Fixed<Id>,
+        /// Such as `minecraft:cow`.
+        kind: Fixed<String>,
+    }
+
+    /// The client of a player forgets an entity that is still there.
+    EntityHidden = "entity_hidden" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        entity: Fixed<Id>,
+        kind: Fixed<String>,
+    }
 }
