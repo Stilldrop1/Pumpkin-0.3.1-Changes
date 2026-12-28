@@ -392,6 +392,26 @@ events! {
         accepts: bool,
     }
 
+    /// The client of a player has got a chunk.
+    ///
+    /// Data about it that you send now comes after it.
+    ChunkShown = "chunk_shown" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        x: Fixed<i32>,
+        z: Fixed<i32>,
+    }
+
+    /// The client of a player drops a chunk.
+    ///
+    /// There is no news of it if the player leaves the world.
+    ChunkHidden = "chunk_hidden" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        x: Fixed<i32>,
+        z: Fixed<i32>,
+    }
+
     /// An enchanting table enchanted an item, which can still become another one.
     Enchanted = "enchanted" {
         world: Fixed<String>,

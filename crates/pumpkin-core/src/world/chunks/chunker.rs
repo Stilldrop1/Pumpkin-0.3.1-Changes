@@ -1,3 +1,4 @@
+use crate::mods::questions::{self, CHUNK_HIDDEN};
 use pumpkin_util::math::vector2::Vector2;
 use std::{num::NonZero, sync::Arc};
 
@@ -165,9 +166,8 @@ pub fn update_position(player: &Arc<Player>) {
     let (loading, unloading) = Cylindrical::changed_chunks(old_cylindrical, new_cylindrical);
     let loading_chunks: Vec<_> = loading.collect();
     let unloading_chunks: Vec<_> = unloading.collect();
-    for pos in &unloading_chunks {
-        sender.unload_chunk(&player.client, *pos);
-    }
+    let mut hidden = unloading_chunks.clone();
+    hidden.retain(|pos| sender.unload_chunk(&player.client, *pos));
     for pos in &loading_chunks {
         sender.enqueue_chunk(*pos);
     }
@@ -175,6 +175,9 @@ pub fn update_position(player: &Arc<Player>) {
     let chunks_to_clean = level.mark_chunks_as_not_watched(unloading_chunks);
     player.watched_section.store(new_cylindrical);
     drop(sender);
+    for pos in &hidden {
+        questions::tell(&world, CHUNK_HIDDEN, |data| data.with(&**player).with(pos));
+    }
 
     schedule_chunk_cleanup(&world, chunks_to_clean);
 
