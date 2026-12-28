@@ -1003,7 +1003,8 @@ fn structure_spawn_override_at(
     pos: &BlockPos,
     below_is_nether_bricks: bool,
 ) -> Option<&'static [Spawner]> {
-    use pumpkin_data::structures::{BoundingBoxType, Structure, StructureKeys};
+    use pumpkin_data::pack_structures;
+    use pumpkin_data::structures::{BoundingBoxType, StructureKeys};
 
     if category == &MobCategory::MONSTER
         && below_is_nether_bricks
@@ -1011,16 +1012,11 @@ fn structure_spawn_override_at(
             .iter()
             .any(|b| b.structure == StructureKeys::Fortress && b.bounding_box.contains_pos(&pos.0))
     {
-        return Structure::FORTRESS
-            .spawn_overrides
-            .iter()
-            .find(|o| o.category == &MobCategory::MONSTER)
-            .map(|o| o.spawns);
+        return pack_structures::spawners(&StructureKeys::Fortress, category);
     }
 
     for entry in bounds {
-        let Some(override_entry) = Structure::get(&entry.structure)
-            .spawn_overrides
+        let Some(override_entry) = pack_structures::spawn_overrides(&entry.structure)
             .iter()
             .find(|o| o.category == category)
         else {
