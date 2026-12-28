@@ -386,4 +386,55 @@ mod tests {
         assert!(painting.get_entity().is_removed());
         Ok(())
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn being_moved_breaks_what_hangs_on_a_block() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{
+            EntityBase, item_frame::ItemFrameEntity, leash_knot::LeashKnotEntity,
+            painting::PaintingEntity,
+        };
+        use crate::entity::{Entity, MoverType};
+        use pumpkin_data::{dimension::Dimension, entity::EntityType};
+        use std::sync::Arc;
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 65.5, 8.031_25);
+        let entity = |entity_type| Entity::new(world.clone(), pos, entity_type);
+        let fixed = ItemFrameEntity::new(entity(&EntityType::ITEM_FRAME));
+        fixed.set_fixed(true);
+        let all: [(Arc<dyn EntityBase>, bool); 4] = [
+            (
+                Arc::new(PaintingEntity::new(entity(&EntityType::PAINTING))),
+                true,
+            ),
+            (
+                Arc::new(ItemFrameEntity::new(entity(&EntityType::ITEM_FRAME))),
+                true,
+            ),
+            (
+                Arc::new(LeashKnotEntity::new(entity(&EntityType::LEASH_KNOT))),
+                true,
+            ),
+            (Arc::new(fixed), false),
+        ];
+        for (hanging, breaks) in all {
+            assert!(world.add_entity_silent(hanging.clone()));
+            let push = |motion| hanging.move_by(hanging.as_ref(), MoverType::Piston, motion);
+            push(Vector3::default());
+            assert!(!hanging.get_entity().is_removed());
+            push(Vector3::new(0.0, 0.0, 0.5));
+            assert_eq!(hanging.get_entity().is_removed(), breaks);
+            assert_eq!(hanging.get_entity().pos.load(), pos);
+        }
+        // The painting and the frame leave their item.
+        let drops = world
+            .entities
+            .load()
+            .iter()
+            .filter(|entity| entity.get_entity().entity_type == &EntityType::ITEM)
+            .count();
+        assert_eq!(drops, 2);
+        Ok(())
+    }
 }

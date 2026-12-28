@@ -2,7 +2,7 @@ use core::f32;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::entity::{Entity, EntityBase, MoverType, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -368,6 +368,13 @@ impl EntityBase for PaintingEntity {
             && !self.survives()
         {
             self.entity.remove();
+            self.drop_painting(None);
+        }
+    }
+
+    /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
+    fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
+        if motion.length_squared() > 0.0 && super::kill_with_damage(self, &self.last_damage, None) {
             self.drop_painting(None);
         }
     }
