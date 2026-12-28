@@ -4,6 +4,7 @@ use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnLandedUponArgs, OnPlaceArgs,
     OnScheduledTickArgs, PathComputationType, RandomTickArgs,
 };
+use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
 use crate::world::World;
 use pumpkin_data::block_properties::FarmlandLikeProperties;
 use pumpkin_data::tag;
@@ -75,7 +76,16 @@ impl BlockBehaviour for FarmlandBlock {
                     |player| !args.world.is_in_spawn_protection(player, &pos),
                 );
                 let dim = entity.entity_dimension.load();
-                if can_trample && dim.width * dim.width * dim.height > 0.512 {
+                if can_trample
+                    && dim.width * dim.width * dim.height > 0.512
+                    && !args.world.cancelled_by_plugin(|| {
+                        EntityChangeBlockEvent::new(
+                            entity.entity_id,
+                            pos,
+                            "minecraft:dirt".to_string(),
+                        )
+                    })
+                {
                     args.world.set_block_state(
                         &pos,
                         Block::DIRT.default_state.id,
@@ -178,4 +188,69 @@ fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        entity::ai::test_support::java_sound_recipient,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_world::chunk::ChunkData;
+
+    struct KeepFarmland;
+
+    impl EventRwHandler<EntityChangeBlockEvent> for KeepFarmland {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityChangeBlockEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.cancelled = event.new_block == "minecraft:dirt" })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_trampling() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let (player, _peer) = java_sound_recipient(&server, &world, "Jumper").unwrap();
+        // Operators may build in the spawn protection.
+        player
+            .permission_lvl
+            .store(pumpkin_util::permission::PermissionLvl::Four);
+        player
+            .living_entity
+            .entity
+            .set_pos(Vector3::new(8.5, 65.0, 8.5));
+        let farmland = Block::FARMLAND.default_state.id;
+        let land = || {
+            world.set_block_state(&pos, farmland, BlockFlags::empty());
+            FarmlandBlock.on_landed_upon(OnLandedUponArgs {
+                world: &world,
+                block: &Block::FARMLAND,
+                fall_distance: 2.0,
+                entity: player.as_ref(),
+            });
+            world.get_block(&pos)
+        };
+
+        assert_eq!(land(), &Block::DIRT);
+        server.plugin_manager.register_blocking(
+            Arc::new(KeepFarmland),
+            EventPriority::Normal,
+            None,
+        );
+        assert_eq!(land(), &Block::FARMLAND);
+        server.shutdown().await;
+    }
 }
