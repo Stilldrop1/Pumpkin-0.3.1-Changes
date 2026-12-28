@@ -55,6 +55,12 @@ enum QueryMode {
     Day,
 }
 
+fn time_is_kept(context: &CommandContext) -> i32 {
+    let text = TextComponent::text("A plugin keeps the time");
+    context.source.send_feedback(text, false);
+    0
+}
+
 const fn wrap_time(ticks: i64) -> i32 {
     (ticks % 2_147_483_647) as i32
 }
@@ -187,6 +193,9 @@ impl CommandExecutor for ActionExecutor {
                 } else {
                     TimeArgumentType::get(context, "time")?
                 };
+                if !world.may_skip_time(i64::from(time_count) - world.get_time_of_day()) {
+                    return Ok(time_is_kept(context));
+                }
                 let level_time = {
                     let mut guard = world
                         .level_time
@@ -209,6 +218,9 @@ impl CommandExecutor for ActionExecutor {
             }
             Action::Add => {
                 let time_count = TimeArgumentType::get(context, "time")?;
+                if !world.may_skip_time(time_count.into()) {
+                    return Ok(time_is_kept(context));
+                }
                 let (level_time, total_ticks) = {
                     let mut guard = world
                         .level_time

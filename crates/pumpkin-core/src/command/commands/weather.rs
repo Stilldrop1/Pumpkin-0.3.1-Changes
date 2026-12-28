@@ -33,6 +33,13 @@ impl CommandExecutor for WeatherExecutor {
         };
 
         let world = context.source.world();
+        let raining = !matches!(self.mode, WeatherMode::Clear);
+        if !world.may_change_weather(raining, matches!(self.mode, WeatherMode::Thunder)) {
+            context
+                .source
+                .send_feedback(TextComponent::text("A plugin keeps the weather"), false);
+            return Ok(0);
+        }
         let (message, return_val) = {
             let mut weather = world
                 .weather

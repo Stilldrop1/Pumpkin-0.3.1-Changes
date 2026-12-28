@@ -142,7 +142,6 @@ SpongeAbsorbEvent: block_pos world
 TNTPrimeEvent: block_pos prime_reason
 TabCompleteEvent: buffer cancelled completions
 ThunderChangeEvent: world
-TimeSkipEvent: cancelled
 TradeSelectEvent: player
 VehicleBlockCollisionEvent: block_pos cancelled
 VehicleCollisionEvent: cancelled

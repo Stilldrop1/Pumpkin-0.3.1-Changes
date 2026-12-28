@@ -27,6 +27,7 @@ use super::api::events::player::{
 use super::api::events::raid::{
     raid_spawn_wave::RaidSpawnWaveEvent, raid_stop::RaidStopEvent, raid_trigger::RaidTriggerEvent,
 };
+use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
 use crate::block::blocks::tnt::TNTBlock;
@@ -258,5 +259,33 @@ async fn plugins_decide_about_raids() -> TestResult {
         (1, 0)
     );
     assert_eq!(raid.raid_cooldown_ticks, 300);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_keep_the_weather_and_the_time() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    change(&server, |event: &mut WeatherChangeEvent| {
+        event.cancelled = event.to_weather_state;
+    });
+    change(&server, |event: &mut TimeSkipEvent| {
+        event.cancelled = event.skip_amount > 100;
+    });
+    assert!(world.may_skip_time(100));
+    assert!(!world.may_skip_time(12_000));
+
+    assert!(!world.may_change_weather(true, false));
+    assert!(world.may_change_weather(false, false));
+    let weather = world.weather.lock();
+    weather
+        .map_err(|_| "lock")?
+        .set_weather_parameters(&world, 0, 1, false, false);
+    assert_eq!(world.weather_kept_by_plugins(), (true, false));
+    world.tick_environment();
+    let weather = world.weather.lock().map_err(|_| "lock")?;
+    assert!(!weather.raining && weather.thundering);
+    assert!(weather.rain_time > 1);
     Ok(())
 }
