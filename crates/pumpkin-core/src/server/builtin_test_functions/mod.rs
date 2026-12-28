@@ -27,6 +27,7 @@ mod lamps_bulbs_and_noteblocks_extended;
 mod leashed_bucket;
 mod loot_tables;
 mod menu_closing;
+mod menu_leftovers;
 mod note_and_comparators;
 mod piglin;
 mod pistons;
@@ -151,6 +152,7 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:beacon_payment", world_interaction::test_beacon_payment);
         register_test_function("pumpkin:menus_close_without_their_block", menu_closing::test_menus_close_without_their_block);
         register_test_function("pumpkin:lectern_menu_closes_when_book_is_taken", menu_closing::test_lectern_menu_closes_when_book_is_taken);
+        register_test_function("pumpkin:menu_items_drop_on_disconnect", menu_leftovers::test_menu_items_drop_on_disconnect);
         register_test_function("pumpkin:shulker_box_open_blocked", world_interaction::test_shulker_box_open_blocked);
         register_test_function("pumpkin:sleep_skips_daytime_thunderstorm", world_interaction::test_sleep_skips_daytime_thunderstorm);
         register_test_function("pumpkin:sleeper_wakes_at_daytime", world_interaction::test_sleeper_wakes_at_daytime);

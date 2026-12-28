@@ -3886,6 +3886,10 @@ impl World {
 
     #[allow(clippy::too_many_lines)]
     pub async fn respawn_player(self: &Arc<Self>, player: &Arc<Player>, alive: bool) {
+        if !alive {
+            player.close_menus_on_removal();
+        }
+
         let last_death_location = player
             .last_death_location
             .lock()

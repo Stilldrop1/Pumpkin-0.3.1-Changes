@@ -327,6 +327,11 @@ pub trait InventoryPlayer: Send + Sync {
         true
     }
 
+    /// Whether items left in a closing menu are dropped instead of put in the inventory.
+    fn drops_menu_items(&self) -> bool {
+        false
+    }
+
     /// Called when the player takes a crafted item from a crafting result slot.
     fn on_recipe_crafted(&self, _item: &ItemStack) {}
 
@@ -359,10 +364,13 @@ pub struct AnvilWork {
 /// Gives a stack to the player or drops it if inventory is full.
 ///
 /// Tries to insert the stack into the player's inventory first,
-/// and drops it in the world if there's no room.
+/// and drops it in the world if there's no room or the player is leaving the world.
 pub fn offer_or_drop_stack(player: &dyn InventoryPlayer, stack: ItemStack) {
-    // TODO: Super weird disconnect logic in vanilla, investigate this later
-    player.get_inventory().offer_or_drop_stack(stack, player);
+    if !player.drops_menu_items() {
+        player.get_inventory().offer_or_drop_stack(stack, player);
+    } else if !stack.is_empty() {
+        player.drop_item(stack, false);
+    }
 }
 
 /// Items of mods can refuse to be thrown away.
