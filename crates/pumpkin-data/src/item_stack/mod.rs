@@ -592,6 +592,15 @@ impl ItemStack {
         self.get_max_stack_size() > 1 // TODO: && (!this.isDamageable() || !this.isDamaged());
     }
 
+    /// Whether it may go into bundles and shulker boxes.
+    #[must_use]
+    pub fn fits_into_items(&self) -> bool {
+        !self
+            .item
+            .has_tag(&crate::tag::Item::MINECRAFT_SHULKER_BOXES)
+            && self.item.is_tagged_with("#pumpkin:stays_out_of_items") != Some(true)
+    }
+
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.item_count == 0 || self.item.id == Item::AIR.id
