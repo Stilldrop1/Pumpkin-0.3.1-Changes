@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::block::{BlockBehaviour, OnNeighborUpdateArgs, PlacedArgs};
 use pumpkin_data::particle::Particle;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockStateId};
+use pumpkin_data::{Block, BlockStateId, fluid::Fluid, mod_blocks};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockFlags;
 
@@ -52,11 +52,15 @@ impl SpongeBlock {
                 }
 
                 visited.insert(next_pos);
-                let (block, _state) = world.get_block_and_state(&next_pos);
+                let (block, state) = world.get_block_and_state(&next_pos);
 
-                // Only add to queue if it's water.
+                // Only add to queue if it's water or a fluid of a mod that wets.
                 // This prevents "jumping" through air or solid blocks.
-                if block.id == Block::WATER.id {
+                let wets = || {
+                    let fluid = Fluid::from_state_id(state.id);
+                    mod_blocks::rules(block.id).is_some() && fluid.is_some_and(Fluid::hydrates)
+                };
+                if block.id == Block::WATER.id || wets() {
                     water_blocks.push(next_pos);
                     queue.push_back(next_pos);
                 }
