@@ -365,6 +365,12 @@ events! {
         result: String,
     }
 
+    /// Which methods you answer in [`RemoteCall`], for the list that `rpc.discover` gives. Add JSON
+    /// objects as in `OpenRPC`, such as `{"name": "shop:prices", "params": []}`.
+    RemoteMethods = "remote_methods" {
+        methods: Vec<String>,
+    }
+
     /// Whether an item can get an enchantment.
     AcceptingEnchantment = "accepting_enchantment" {
         world: Fixed<String>,
