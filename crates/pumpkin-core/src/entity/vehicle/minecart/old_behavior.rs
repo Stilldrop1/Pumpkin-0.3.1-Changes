@@ -2,8 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::{PoweredRailLikeProperties, RailShape};
+use pumpkin_data::block_properties::RailShape;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::math::{atan2, wrap_degrees};
 
@@ -93,8 +92,8 @@ impl AbstractMinecart {
         if let Some(rail) = rail {
             self.move_along_track_old(caller, &world, rail);
             // The rail from before the move (MC-117477).
-            if rail.block == &Block::ACTIVATOR_RAIL {
-                self.activate(PoweredRailLikeProperties::from_state_id(rail.state).powered);
+            if let Some(powered) = rail.activator_rail() {
+                self.activate(powered);
             }
         } else {
             self.come_off_track(caller);
@@ -228,11 +227,8 @@ impl AbstractMinecart {
     fn powered_rail_push(world: &World, rail: Rail, velocity: Vector3<f64>) -> Vector3<f64> {
         let speed = velocity.horizontal_length();
         if speed > 0.01 {
-            return velocity.add_raw(
-                velocity.x / speed * POWERED_RAIL_BOOST,
-                0.0,
-                velocity.z / speed * POWERED_RAIL_BOOST,
-            );
+            let boost = POWERED_RAIL_BOOST * rail.boost();
+            return velocity.add_raw(velocity.x / speed * boost, 0.0, velocity.z / speed * boost);
         }
         let direction = Self::redstone_direction(world, rail);
         let mut velocity = velocity;
