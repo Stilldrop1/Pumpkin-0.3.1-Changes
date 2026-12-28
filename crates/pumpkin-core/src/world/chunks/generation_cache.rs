@@ -143,9 +143,7 @@ impl World {
                 match self.shape_destroy_drops(&pos, block, false) {
                     None => return true,
                     Some(true) => {
-                        return self
-                            .break_block_if_state(&pos, state_id, flags, None)
-                            .is_some();
+                        return self.remove_block(&pos, Some(state_id), flags).is_some();
                     }
                     Some(false) => {}
                 }

@@ -4,7 +4,6 @@ use std::sync::{Arc, Weak};
 
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::{BlockDirection, BlockState, BlockStateId};
 use pumpkin_protocol::bedrock::server::actor_event::ActorEventID;
@@ -22,7 +21,7 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::target_match::TargetMatch;
 use crate::entity::mob::{Mob, MobEntity, spawn::SpawnRuleLevel};
 use crate::entity::{Entity, EntityBase};
-use crate::world::{World, game_event::GameEventContext};
+use crate::world::World;
 
 const SILVERFISH_HUNTS: &[Hunt] = &[Hunt::new(2, TargetMatch::Type(&EntityType::PLAYER), true)];
 
@@ -248,11 +247,6 @@ impl SilverfishWakeUpFriendsGoal {
                             id == BlockStateId::AIR
                         });
                     }
-                    world.emit_game_event_with_context(
-                        GameEvent::BlockDestroy.name(),
-                        pos.to_centered_f64(),
-                        &GameEventContext::new(Some(mob), None),
-                    );
                 }
             } else if let Some(host) = world.entity_changes_block(entity, pos, host) {
                 world.set_block_state_if(&pos, host, BlockFlags::NOTIFY_ALL, |id| id == state.id);

@@ -80,8 +80,12 @@ trait CropBlockBase: PlantBlockBase {
         if args.entity.get_entity().entity_type == &EntityType::RAVAGER
             && args.world.may_grief(args.entity.get_entity())
         {
-            args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+            args.world.break_block_if_state(
+                args.position,
+                args.state.id,
+                BlockFlags::NOTIFY_ALL,
+                Some(args.entity),
+            );
         }
     }
 
