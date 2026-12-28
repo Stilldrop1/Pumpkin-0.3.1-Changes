@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use std::sync::{
@@ -392,6 +393,7 @@ impl WitherEntity {
         ) {
             let (block, state) = world.get_block_and_state(&bpos);
             if Self::can_destroy(block)
+                && !is_safe_from(block, entity.entity_type)
                 && world
                     .break_block_if_state(&bpos, state.id, BlockFlags::NOTIFY_ALL, Some(self))
                     .is_some()
