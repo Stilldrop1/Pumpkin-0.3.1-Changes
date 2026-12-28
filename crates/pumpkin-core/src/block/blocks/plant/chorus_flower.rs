@@ -14,7 +14,7 @@ use pumpkin_world::{
 };
 use rand::RngExt;
 
-use super::chorus_plant;
+use super::{ask_to_grow, chorus_plant, grow_to};
 use crate::entity::projectile::{may_break, may_interact};
 use crate::{
     block::{
@@ -110,6 +110,10 @@ impl BlockBehaviour for ChorusFlowerBlock {
                     && all_neighbors_empty(args.world.as_ref(), &above, None)
                     && args.world.get_block(&above_2).default_state.is_air()
                 {
+                    let flower = flower_state(current_age);
+                    let Some(flower) = ask_to_grow(args.world, &above, flower) else {
+                        return;
+                    };
                     let plant_state_id = chorus_plant::get_state_with_connections(
                         args.world.as_ref(),
                         &Block::CHORUS_PLANT,
@@ -120,7 +124,7 @@ impl BlockBehaviour for ChorusFlowerBlock {
                         plant_state_id,
                         BlockFlags::NOTIFY_ALL,
                     );
-                    place_grown_flower(args.world, &above, current_age);
+                    place_grown_flower(args.world, &above, flower);
                 } else if current_age < 4 {
                     let mut num_branch_attempts = rand::rng().random_range(0..4);
                     if pillar_on_support_block {
@@ -128,6 +132,7 @@ impl BlockBehaviour for ChorusFlowerBlock {
                     }
 
                     let mut created_branch = false;
+                    let mut refused = false;
 
                     for _ in 0..num_branch_attempts {
                         let direction = HORIZONTAL_DIRECTIONS[rand::rng().random_range(0..4)];
@@ -142,7 +147,12 @@ impl BlockBehaviour for ChorusFlowerBlock {
                                 Some(direction.opposite()),
                             )
                         {
-                            place_grown_flower(args.world, &target, current_age + 1);
+                            let flower = flower_state(current_age + 1);
+                            let Some(flower) = ask_to_grow(args.world, &target, flower) else {
+                                refused = true;
+                                continue;
+                            };
+                            place_grown_flower(args.world, &target, flower);
                             created_branch = true;
                         }
                     }
@@ -158,7 +168,7 @@ impl BlockBehaviour for ChorusFlowerBlock {
                             plant_state_id,
                             BlockFlags::NOTIFY_ALL,
                         );
-                    } else {
+                    } else if !refused {
                         place_dead_flower(args.world, args.position);
                     }
                 } else {
@@ -169,26 +179,21 @@ impl BlockBehaviour for ChorusFlowerBlock {
     }
 }
 
-pub fn place_grown_flower(world: &Arc<World>, pos: &BlockPos, age: u8) {
+fn flower_state(age: u8) -> BlockStateId {
     let mut props = ChorusFlowerLikeProperties::default(&Block::CHORUS_FLOWER);
     props.age = age;
-    world.set_block_state(
-        pos,
-        props.to_state_id(&Block::CHORUS_FLOWER),
-        BlockFlags::NOTIFY_ALL,
-    );
+    props.to_state_id(&Block::CHORUS_FLOWER)
+}
+
+fn place_grown_flower(world: &Arc<World>, pos: &BlockPos, state: BlockStateId) {
+    world.set_block_state(pos, state, BlockFlags::NOTIFY_ALL);
     world.sync_world_event(WorldEvent::SoundChorusGrow, *pos, 0);
 }
 
-pub fn place_dead_flower(world: &Arc<World>, pos: &BlockPos) {
-    let mut props = ChorusFlowerLikeProperties::default(&Block::CHORUS_FLOWER);
-    props.age = DEAD_AGE;
-    world.set_block_state(
-        pos,
-        props.to_state_id(&Block::CHORUS_FLOWER),
-        BlockFlags::NOTIFY_ALL,
-    );
-    world.sync_world_event(WorldEvent::SoundChorusDeath, *pos, 0);
+fn place_dead_flower(world: &Arc<World>, pos: &BlockPos) {
+    if grow_to(world, pos, flower_state(DEAD_AGE), BlockFlags::NOTIFY_ALL) {
+        world.sync_world_event(WorldEvent::SoundChorusDeath, *pos, 0);
+    }
 }
 
 #[must_use]
