@@ -14,6 +14,18 @@ pub(crate) fn type_of(state: BlockStateId) -> Option<PoiType> {
     })
 }
 
+/// All tests of the process share the data map, so they load the same one.
+#[cfg(test)]
+pub(crate) fn test_kinds() -> (&'static str, serde_json::Value) {
+    let values = serde_json::json!({ "values": {
+        "pale_oak_door": {
+            "states": [{ "when": { "half": "upper" }, "value": "minecraft:butcher" }],
+        },
+        "packed_mud": "farmer",
+    } });
+    ("pumpkin/data_maps/block/point_of_interest.json", values)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,13 +39,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let server = server(&folder).await?;
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
-        let values = serde_json::json!({ "values": { "pale_oak_door": {
-            "states": [{ "when": { "half": "upper" }, "value": "minecraft:butcher" }],
-        } } });
-        load_pack(
-            &server,
-            &[("pumpkin/data_maps/block/point_of_interest.json", values)],
-        )?;
+        load_pack(&server, &[test_kinds()])?;
         assert!(world.server.upgrade().is_some());
         let mut door = OakDoorLikeProperties::default(&Block::PALE_OAK_DOOR);
         door.half = DoubleBlockHalf::Upper;
