@@ -38,6 +38,7 @@ const CHANNEL: u32 = FIRST_OPERATION + 41;
 const SOUND: u32 = FIRST_OPERATION + 42;
 const RARITY: u32 = FIRST_OPERATION + 43;
 const MOB_GROUP: u32 = FIRST_OPERATION + 44;
+const JOB: u32 = FIRST_OPERATION + 45;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -136,6 +137,8 @@ pub enum ContentKind {
     Rarity,
     /// Mobs that are counted together when mobs appear by themselves.
     MobGroup,
+    /// What villagers can be.
+    Job,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,20 +294,25 @@ pub struct PotionEffect {
     pub amplifier: u8,
 }
 
+const fn content_kind(operation: u32) -> ContentKind {
+    match operation {
+        BLOCK => ContentKind::Block,
+        ITEM => ContentKind::Item,
+        MOB => ContentKind::Mob,
+        RARITY => ContentKind::Rarity,
+        MOB_GROUP => ContentKind::MobGroup,
+        JOB => ContentKind::Job,
+        _ => ContentKind::Effect,
+    }
+}
+
 impl Declaration {
     fn read(operation: u32, data: &[u8]) -> Result<Self, Status> {
         let mut data = Reader::new(data);
         let name = data.text()?;
         let declaration = match operation {
-            BLOCK..=EFFECT | RARITY | MOB_GROUP => Self::Content {
-                kind: match operation {
-                    BLOCK => ContentKind::Block,
-                    ITEM => ContentKind::Item,
-                    MOB => ContentKind::Mob,
-                    RARITY => ContentKind::Rarity,
-                    MOB_GROUP => ContentKind::MobGroup,
-                    _ => ContentKind::Effect,
-                },
+            BLOCK..=EFFECT | RARITY | MOB_GROUP | JOB => Self::Content {
+                kind: content_kind(operation),
                 name,
                 description: data.rest(),
             },
@@ -423,6 +431,7 @@ impl Declaration {
                 ContentKind::Effect => "effect",
                 ContentKind::Rarity => "rarity",
                 ContentKind::MobGroup => "group of mobs",
+                ContentKind::Job => "job",
             },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",

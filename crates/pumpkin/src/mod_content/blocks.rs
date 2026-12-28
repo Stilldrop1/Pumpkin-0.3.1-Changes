@@ -252,7 +252,8 @@ impl Content {
             ContentKind::Mob
             | ContentKind::Effect
             | ContentKind::Rarity
-            | ContentKind::MobGroup => {}
+            | ContentKind::MobGroup
+            | ContentKind::Job => {}
         }
         Ok(())
     }

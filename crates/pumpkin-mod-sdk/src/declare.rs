@@ -25,6 +25,7 @@ const CHANNEL: u32 = 1065;
 const SOUND: u32 = 1066;
 const RARITY: u32 = 1067;
 const MOB_GROUP: u32 = 1068;
+const JOB: u32 = 1069;
 
 fn declare(operation: u32, name: &str, more: impl FnOnce(&mut Vec<u8>)) -> Result {
     let mut request = Vec::new();
@@ -80,6 +81,15 @@ pub fn rarity(name: &str, color: u32) -> Result {
 /// more appear by themselves. It can also have `friendly`, `stays` and `despawn_distance`.
 pub fn mob_group(name: &str, description: &str) -> Result {
     declare(MOB_GROUP, name, |out| out.extend(description.as_bytes()))
+}
+
+/// Adds a job for villagers.
+///
+/// The description is JSON such as `{"blocks": ["kit:oven"]}`: where they do it. It can also have
+/// `wants`, the items they pick up, and `work_sound`. Their trades are in the data files, such as
+/// `data/kit/trade_set/baker/level_1.json` for `kit:baker`.
+pub fn job(name: &str, description: &str) -> Result {
+    declare(JOB, name, |out| out.extend(description.as_bytes()))
 }
 
 /// How a statistic is shown.
