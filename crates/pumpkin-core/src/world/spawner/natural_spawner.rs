@@ -3,6 +3,7 @@ use crate::entity::EntityBase;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel, finalize_spawn};
 use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::world::World;
+use crate::world::spawner::pack_rules;
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use pumpkin_data::biome::Spawner;
@@ -656,8 +657,6 @@ pub fn spawn_mobs_for_chunk_generation(
             continue;
         };
 
-        let count = spawner_data.min_count
-            + rng.random_range(0..=(spawner_data.max_count - spawner_data.min_count).max(0));
         let name = spawner_data
             .r#type
             .strip_prefix("minecraft:")
@@ -671,6 +670,7 @@ pub fn spawn_mobs_for_chunk_generation(
             continue;
         }
 
+        let count = pack_rules::group_size(entity_type, spawner_data, &mut rng);
         let mut x = xo + rng.random_range(0..16);
         let mut z = zo + rng.random_range(0..16);
         let start_x = x;
@@ -880,8 +880,7 @@ pub fn spawn_category_for_position(
                     let Some(entity_type) = EntityType::from_name(name) else {
                         break;
                     };
-                    max = spawner.min_count
-                        + rng.random_range(0..=(spawner.max_count - spawner.min_count).max(0));
+                    max = pack_rules::group_size(entity_type, spawner, &mut rng);
                     current_spawner = Some((spawner, entity_type));
                     (spawner, entity_type)
                 };
@@ -1125,7 +1124,9 @@ pub fn is_valid_spawn_position_for_type(
     if !entity_type.summonable || !can_spawn_mob_at(world, category, spawner, block_pos) {
         return false;
     }
-    if !is_spawn_position_ok(world, block_pos, entity_type) {
+    if !is_spawn_position_ok(world, block_pos, entity_type)
+        || !pack_rules::allow(world, entity_type, block_pos)
+    {
         return false;
     }
     if !check_spawn_rules(
