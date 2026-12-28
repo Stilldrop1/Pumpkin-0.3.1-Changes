@@ -626,6 +626,7 @@ impl EntityBase for ItemFrameEntity {
         if super::support_check_due(&self.ticks_since_last_check)
             && !self.entity.is_removed()
             && !self.survives()
+            && super::may_break(&self.entity, None)
         {
             self.entity.remove();
             self.break_frame(None);
@@ -636,6 +637,8 @@ impl EntityBase for ItemFrameEntity {
     fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
         if !self.is_fixed()
             && motion.length_squared() > 0.0
+            && !self.entity.is_removed()
+            && super::may_break(&self.entity, None)
             && super::kill_with_damage(self, &self.last_damage, None)
         {
             self.break_frame(None);
@@ -666,6 +669,8 @@ impl EntityBase for ItemFrameEntity {
             && !self.get_item().is_empty();
         if !remove_item {
             if super::mob_damage_blocked(&self.entity, cause)
+                || self.entity.is_removed()
+                || !super::may_break(&self.entity, cause)
                 || !super::kill_with_damage(self, &self.last_damage, cause)
             {
                 return false;

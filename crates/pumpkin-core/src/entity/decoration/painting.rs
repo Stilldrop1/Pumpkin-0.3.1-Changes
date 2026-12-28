@@ -366,6 +366,7 @@ impl EntityBase for PaintingEntity {
         if super::support_check_due(&self.ticks_since_last_check)
             && !self.entity.is_removed()
             && !self.survives()
+            && super::may_break(&self.entity, None)
         {
             self.entity.remove();
             self.drop_painting(None);
@@ -374,7 +375,11 @@ impl EntityBase for PaintingEntity {
 
     /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
     fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
-        if motion.length_squared() > 0.0 && super::kill_with_damage(self, &self.last_damage, None) {
+        if motion.length_squared() > 0.0
+            && !self.entity.is_removed()
+            && super::may_break(&self.entity, None)
+            && super::kill_with_damage(self, &self.last_damage, None)
+        {
             self.drop_painting(None);
         }
     }
@@ -390,6 +395,7 @@ impl EntityBase for PaintingEntity {
     ) -> bool {
         if self.entity.is_invulnerable_to(&damage_type, cause)
             || super::mob_damage_blocked(&self.entity, cause)
+            || (!self.entity.is_removed() && !super::may_break(&self.entity, cause))
         {
             return false;
         }
