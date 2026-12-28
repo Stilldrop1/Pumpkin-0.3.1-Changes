@@ -65,6 +65,20 @@ record! {
         pub result: Option<Stack>,
     }
 
+    /// A recipe that fits the items and fluids of a machine.
+    ///
+    /// Give the steps for all of it to one `stores::transfer`, so that nothing is lost if a part is
+    /// not there anymore.
+    pub struct FluidMatch {
+        pub id: String,
+        /// The JSON of the recipe.
+        pub file: String,
+        pub result: Stack,
+        /// The names of the fluids to take, and how much of each.
+        pub fluids: Vec<(String, u64)>,
+        pub made_fluids: Vec<(String, u64)>,
+    }
+
     /// A recipe that fits the items of a grid.
     pub struct Match {
         pub id: String,
@@ -159,6 +173,26 @@ pub fn match_recipes(kind: &str, columns: u32, items: &[Stack]) -> Result<Vec<Ma
     request = request.with(&(items.len() as u32));
     for item in items {
         request = request.with(item);
+    }
+    request.ask(MATCH_RECIPES)
+}
+
+/// Like `match_recipes`, for recipes with `fluids` and `result_fluids`. `tanks` are the names of
+/// the fluids that there are, and how much of each.
+pub fn match_fluid_recipes(
+    kind: &str,
+    columns: u32,
+    items: &[Stack],
+    tanks: &[(String, u64)],
+) -> Result<Vec<FluidMatch>> {
+    let mut request = Request::default().text(kind).with(&columns);
+    request = request.with(&(items.len() as u32));
+    for item in items {
+        request = request.with(item);
+    }
+    request = request.with(&(tanks.len() as u32));
+    for tank in tanks {
+        request = request.with(tank);
     }
     request.ask(MATCH_RECIPES)
 }
