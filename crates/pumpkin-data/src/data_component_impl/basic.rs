@@ -302,7 +302,8 @@ impl DataComponentImpl for RarityImpl {
     }
 
     fn get_hash(&self) -> i32 {
-        crate::data_component_impl::get_i32_hash(self.rarity.to_id()) as i32
+        // Clients save it as its name.
+        get_str_hash(self.rarity.to_name()) as i32
     }
 
     default_impl!(Rarity);
@@ -937,5 +938,18 @@ impl std::hash::Hash for SoundEvent {
 impl SoundEvent {
     pub const fn new(sound_name: String, range: Option<f32>) -> Self {
         Self { sound_name, range }
+    }
+}
+
+#[cfg(test)]
+mod rarity_tests {
+    use super::{Rarity, RarityImpl};
+    use crate::data_component_impl::{DataComponentImpl, get_str_hash};
+
+    #[test]
+    fn a_rarity_is_hashed_by_its_name() {
+        let rarity = Rarity::Rare;
+        let hash = RarityImpl { rarity }.get_hash();
+        assert_eq!(hash.cast_unsigned(), get_str_hash("rare"));
     }
 }
