@@ -169,6 +169,11 @@ names! {
     /// A loot table has a function of a mod. The data is like for `testing_loot`. The value is the
     /// item and how many of it there are. With no, there are none.
     CHANGING_LOOT = "pumpkin:changing_loot";
+    /// A command has a selector of a mod, such as `@town:mayors`.
+    ///
+    /// The data is the name, `town:mayors`, and the place it is used at. The value is the UUIDs of
+    /// the entities. Say yes for your own names.
+    SELECTING = "pumpkin:selecting";
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";

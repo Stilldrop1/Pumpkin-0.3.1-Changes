@@ -403,6 +403,17 @@ events! {
         result: Stack,
     }
 
+    /// A command has a selector of a mod, such as `@town:mayors`. Say yes for your own names.
+    Selecting = "selecting" {
+        world: Fixed<String>,
+        /// Without the `@`.
+        name: Fixed<String>,
+        x: Fixed<f64>,
+        y: Fixed<f64>,
+        z: Fixed<f64>,
+        entities: Vec<Id>,
+    }
+
     /// A block is about to tell the blocks next to it that it changed.
     TellingNeighbors = "telling_neighbors" {
         world: Fixed<String>,
