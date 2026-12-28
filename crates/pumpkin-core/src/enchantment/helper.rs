@@ -569,9 +569,18 @@ impl EnchantmentHelper {
         }) as u8
     }
 
+    /// Whether data packs say that a shot never uses it up.
+    #[must_use]
+    pub fn keeps_ammo(projectile: &ItemStack) -> bool {
+        projectile.item.is_tagged_with("#pumpkin:never_used_up") == Some(true)
+    }
+
     /// Computes ammo use using data-driven ammo use effects (e.g. Infinity).
     #[must_use]
     pub fn process_ammo_use(weapon: &ItemStack, projectile: &ItemStack, base_ammo: i32) -> i32 {
+        if Self::keeps_ammo(projectile) {
+            return 0;
+        }
         let params = Self::item_context(projectile);
         Self::modify(weapon, base_ammo as f32, &params, |own| {
             // Infinity is only for normal arrows.
