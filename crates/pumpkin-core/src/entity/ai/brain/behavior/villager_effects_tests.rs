@@ -36,7 +36,7 @@ use crate::{
                 activity::ActivityData,
                 memory::{GlobalPos, nearest_visible::NearestVisibleLivingEntities, types},
             },
-            test_support::{java_sound_recipient, server, wait_for_java_packets},
+            test_support::{java_sound_recipient, load_pack, server, wait_for_java_packets},
         },
         mob::Mob,
         passive::villager::{VillagerData, VillagerEntity, VillagerType},
@@ -296,11 +296,17 @@ async fn villager_keeps_saved_job_site_on_first_tick() -> TestResult {
     let server = server(&folder).await?;
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     prepare_world(&world);
+    // A pack makes this block a job site.
+    load_pack(&server, &[crate::world::poi::test_kinds()])?;
 
-    for (z, xp) in [(6, 0), (10, 2)] {
+    for (block, z, xp) in [
+        (&Block::COMPOSTER, 6, 0),
+        (&Block::COMPOSTER, 10, 2),
+        (&Block::PACKED_MUD, 6, 2),
+    ] {
         let pos = BlockPos::new(8, 64, z);
         let site = GlobalPos::new(&Dimension::OVERWORLD, pos);
-        world.set_block_state(&pos, Block::COMPOSTER.default_state.id, BlockFlags::empty());
+        world.set_block_state(&pos, block.default_state.id, BlockFlags::empty());
         assert!(lock(&world.portal_poi).acquire_ticket(&pos));
 
         let loaded = villager(&world, 7, z);
