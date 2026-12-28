@@ -45,6 +45,11 @@ names! {
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
+    /// A player looks for ammunition, before the inventory is searched.
+    ///
+    /// The data is the player, the weapon and whether to take it. The value is one item, or none. Take it out of your quiver only
+    /// if the data says so.
+    FINDING_AMMO = "pumpkin:finding_ammo";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
     /// A living entity wears or holds something else than a tick ago. The data is the entity, the

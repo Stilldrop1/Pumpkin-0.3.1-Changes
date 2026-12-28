@@ -33,15 +33,14 @@ impl ItemBehaviour for BowItem {
         hand: Hand,
     ) {
         // Check if player has arrows (or is in creative mode)
-        let has_arrows = Self::has_arrows(player);
+        let stack = player.inventory.get_stack_in_hand(hand);
+        let has_arrows =
+            Self::has_arrows(player) || Self::find_own_arrow(player, &stack, false).is_some();
         let gamemode = player.gamemode.load();
 
         if !has_arrows && gamemode != GameMode::Creative {
             return;
         }
-
-        // Get the held item stack
-        let stack = player.inventory.get_stack_in_hand(hand);
 
         // Start the bow drawing animation
         player
@@ -84,20 +83,21 @@ impl BowItem {
         }
 
         // Check arrows again
-        let arrow_slot = player.find_arrow();
+        let own_arrow = Self::find_own_arrow(player, weapon, false);
+        let arrow_slot = player.find_arrow().filter(|_| own_arrow.is_none());
         let gamemode = player.gamemode.load();
 
-        if arrow_slot.is_none() && gamemode != GameMode::Creative {
+        if arrow_slot.is_none() && own_arrow.is_none() && gamemode != GameMode::Creative {
             return;
         }
 
-        let projectile = arrow_slot.map_or_else(
-            || ItemStack::new(1, &Item::ARROW),
-            |slot| {
-                let stack = player.inventory.get_slot(slot);
-                stack.copy_with_count(1)
-            },
-        );
+        let has_own_arrow = own_arrow.is_some();
+        let projectile = own_arrow.unwrap_or_else(|| {
+            arrow_slot.map_or_else(
+                || ItemStack::new(1, &Item::ARROW),
+                |slot| player.inventory.get_slot(slot).copy_with_count(1),
+            )
+        });
         let infinite_projectile = projectile.item.id == Item::ARROW.id;
 
         // Calculate power and fire
@@ -112,6 +112,13 @@ impl BowItem {
                 .any(|(e, _)| **e == pumpkin_data::Enchantment::INFINITY)
         });
 
+        let is_free = is_creative
+            || (has_infinity && infinite_projectile)
+            || EnchantmentHelper::keeps_ammo(&projectile);
+        if has_own_arrow && !is_free && Self::find_own_arrow(player, weapon, true).is_none() {
+            return;
+        }
+
         let fired_projectiles = ProjectileWeaponItem::draw(weapon, &projectile, is_creative);
         if fired_projectiles.is_empty() {
             return;
@@ -122,9 +129,7 @@ impl BowItem {
 
         // Consume arrow (if not creative and no Infinity)
         if let Some(slot) = arrow_slot
-            && !is_creative
-            && !(has_infinity && infinite_projectile)
-            && !EnchantmentHelper::keeps_ammo(&projectile)
+            && !is_free
         {
             player.consume_arrow(slot);
         }
@@ -142,6 +147,10 @@ impl BowItem {
         };
         player.damage_item_in_slot(&slot, 1);
         player.increment_stat(StatisticCategory::Used, i32::from(weapon.item.id), 1);
+    }
+
+    fn find_own_arrow(player: &Player, weapon: &ItemStack, take: bool) -> Option<ItemStack> {
+        player.find_ammo_of_mods(weapon, take, ProjectileWeaponItem::is_arrow)
     }
 
     /// Check if player has arrows in their inventory

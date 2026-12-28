@@ -136,6 +136,17 @@ events! {
         damage: f32,
     }
 
+    /// A bow or crossbow of a player needs ammunition, and the inventory comes after you. Give one
+    /// arrow, or a rocket for a crossbow, such as from a quiver. Take it out only if `take` is set. The
+    /// client also needs to know that there is an arrow, or it does not draw the bow.
+    FindingAmmo = "finding_ammo" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        weapon: Fixed<Stack>,
+        take: Fixed<bool>,
+        ammo: Option<Stack>,
+    }
+
     /// A living entity jumped.
     Jumped = "jumped" {
         world: Fixed<String>,
