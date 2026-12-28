@@ -133,6 +133,8 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.
 
+Texts go into `data/lamps/lang/en_us.json`, one file for each language. The server uses them for Bedrock players and in the console. Java clients still need them in a resource pack.
+
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
 ```json
