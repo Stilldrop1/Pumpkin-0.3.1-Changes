@@ -815,7 +815,8 @@ fn setup_stdin_console(server: &Arc<Server>) {
             let mut event = ServerCommandEvent::new(command.clone());
             event = server_clone.plugin_manager.fire(&server_clone, event).await;
             if !event.cancelled {
-                server_clone.command_dispatcher.load().handle_command(
+                command::run_command(
+                    &server_clone,
                     &command::CommandSender::Console.into_source(&server_clone),
                     command.as_str(),
                 );
@@ -887,7 +888,8 @@ fn setup_console(mut rl: Editor<PumpkinCommandCompleter, FileHistory>, server: A
                 let mut event = ServerCommandEvent::new(line.clone());
                 event = server.plugin_manager.fire(&server, event).await;
                 if !event.cancelled {
-                    server.command_dispatcher.load().handle_command(
+                    command::run_command(
+                        &server,
                         &command::CommandSender::Console.into_source(&server),
                         &line,
                     );

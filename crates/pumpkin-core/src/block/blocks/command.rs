@@ -122,10 +122,7 @@ impl CommandBlock {
             entity.set_last_output(None);
             let source =
                 CommandSender::command_block(entity.clone(), world.clone()).into_source(server);
-            server
-                .command_dispatcher
-                .load()
-                .handle_command(&source, command);
+            crate::command::run_command(server, &source, command);
             source.output.close_command_block_output();
         }
         let last = if entity.update_last_execution.load(Ordering::Relaxed) {

@@ -548,8 +548,7 @@ fn execute_click_commands_if_present(
                     server.clone(),
                 );
                 let command = command.strip_prefix('/').unwrap_or(command.as_ref());
-                let dispatcher = server.command_dispatcher.load();
-                dispatcher.handle_command(&source, command);
+                crate::command::run_command(&server, &source, command);
             }
             ClickEvent::ShowDialog { dialog } => show_dialog(&server, player, &dialog),
             ClickEvent::Custom { id, payload } => {
