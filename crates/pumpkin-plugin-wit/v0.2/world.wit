@@ -850,6 +850,12 @@ interface %world {
         ray-trace-entity: func(start: position, end: position) -> option<ray-trace-entity-result>;
         /// Performs a raycast from start position to end position to find all entities hit along the ray.
         ray-trace-entities: func(start: position, end: position) -> list<ray-trace-entity-result>;
+        /// Places a configured feature, such as `minecraft:oak` or `minecraft:ore_iron`.
+        ///
+        /// Returns false when it does not fit, and an error when the feature is unknown or the
+        /// chunks around the position are not loaded.
+        @since(version = 0.2.1)
+        place-feature: async func(pos: block-pos, feature: string) -> result<bool, string>;
         /// Returns the block entity at the specified position, if any.
         get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
         /// Returns the raw NBT bytes of the block entity at the given position, if any.
