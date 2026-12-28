@@ -130,6 +130,14 @@ impl Changes {
         })
     }
 
+    /// Lets clients play an animation of the client half of this mod, such as `kit:wave`, for an
+    /// entity. The speed is usually 1. Without a name the ones that play now stop.
+    pub fn animate(&mut self, entity: Id, name: Option<&str>, speed: f32) -> &mut Self {
+        self.add(39, |out| {
+            (entity, name.map(String::from), speed).write(out);
+        })
+    }
+
     pub fn heal(&mut self, target: Id, amount: f32) -> &mut Self {
         self.add(4, |out| (target, amount).write(out))
     }
