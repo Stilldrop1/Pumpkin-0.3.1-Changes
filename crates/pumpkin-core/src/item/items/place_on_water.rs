@@ -9,10 +9,9 @@ use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection};
+use pumpkin_data::{Block, BlockDirection, BlockState};
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_util::Hand;
 use pumpkin_util::math::position::BlockPos;
@@ -84,10 +83,10 @@ impl ItemBehaviour for PlaceOnWaterBlockItem {
             return;
         }
 
-        let (placed_block, sound) = if item.id == Item::LILY_PAD.id {
-            (&Block::LILY_PAD, Sound::BlockLilyPadPlace)
+        let placed_block = if item.id == Item::LILY_PAD.id {
+            &Block::LILY_PAD
         } else {
-            (&Block::FROGSPAWN, Sound::BlockFrogspawnPlace)
+            &Block::FROGSPAWN
         };
 
         if world
@@ -101,7 +100,18 @@ impl ItemBehaviour for PlaceOnWaterBlockItem {
         {
             return;
         }
-        world.play_sound(sound, SoundCategory::Blocks, &above_pos.to_f64());
+        world.play_bedrock_level_sound(
+            "place",
+            &above_pos.to_centered_f64(),
+            BlockState::to_be_network_id(placed_block.default_state.id) as i32,
+        );
+        let sound_type = placed_block.default_state.get_sound_type();
+        world.play_block_place_sound(
+            Some(player),
+            self.get_place_sound(item, sound_type),
+            sound_type,
+            above_pos,
+        );
         world.emit_game_event_with_context(
             GameEvent::BlockPlace.name(),
             above_pos.to_centered_f64(),
