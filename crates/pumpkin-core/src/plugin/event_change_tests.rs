@@ -20,6 +20,11 @@ use super::api::events::entity::{
     explosion_prime::ExplosionPrimeEvent,
     projectile_hit::ProjectileHitEvent,
 };
+use super::api::events::entity::{
+    entity_dye::{DyeColor, EntityDyeEvent},
+    entity_interact::EntityInteractEvent,
+    entity_transform::EntityTransformEvent,
+};
 use super::api::events::player::{
     item_held::PlayerItemHeldEvent, player_drop_item::PlayerDropItemEvent,
     player_level_change::PlayerLevelChangeEvent,
@@ -34,12 +39,15 @@ use super::api::events::vehicle::{
 use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
-use crate::block::blocks::tnt::TNTBlock;
+use crate::block::{OnEntityCollisionArgs, blocks::tnt::TNTBlock};
 use crate::entity::ai::test_support;
 use crate::entity::falling::FallingEntity;
+use crate::entity::mob::conversion::{ConversionParams, convert_to};
+use crate::entity::passive::sheep::SheepEntity;
 use crate::entity::projectile::ProjectileHit;
 use crate::entity::r#type::from_type;
 use crate::entity::vehicle::boat::BoatEntity;
+use crate::item::{ItemBehaviour, items::dye::DyeItem};
 use crate::server::Server;
 use crate::world::raid::Raids;
 use pumpkin_inventory::Inventory;
@@ -336,5 +344,63 @@ async fn plugins_decide_about_vehicles() -> TestResult {
     assert!(!world.spawn_entity(make(&EntityType::OAK_CHEST_BOAT)));
     assert!(!world.spawn_entity(make(&EntityType::HOPPER_MINECART)));
     assert!(world.spawn_entity(cow));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_decide_what_mobs_do() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let place = Vector3::new(8.5, 64.0, 8.5);
+    let pos = BlockPos::floored_v(place);
+    let empty = ChunkData::empty_sync(0, 0);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), empty);
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Dyer")?;
+    change(&server, |event: &mut EntityDyeEvent| {
+        event.color = DyeColor::Red;
+    });
+    let make = |kind| from_type(kind, place, &world, uuid::Uuid::new_v4());
+    let sheep = make(&EntityType::SHEEP);
+    let mut dye = ItemStack::new(2, &Item::BLUE_DYE);
+    assert!(DyeItem.use_on_entity(&mut dye, &player, sheep.clone()));
+    let sheep = sheep
+        .cast_any()
+        .downcast_ref::<SheepEntity>()
+        .ok_or("no sheep")?;
+    assert_eq!(
+        (sheep.get_color(), dye.item_count),
+        (DyeColor::Red as u8, 1)
+    );
+
+    change(&server, |event: &mut EntityTransformEvent| {
+        event.cancelled = event.transform_reason == "zombified";
+    });
+    let hoglin = make(&EntityType::HOGLIN);
+    let turn = |kind| {
+        let params = ConversionParams::single(true, true);
+        convert_to(hoglin.get_mob()?, kind, params, |_| {})
+    };
+    assert!(turn(&EntityType::ZOGLIN).is_none());
+    assert!(!hoglin.get_entity().is_removed());
+    assert!(turn(&EntityType::COW).is_some());
+
+    change(&server, |event: &mut EntityInteractEvent| {
+        event.cancelled = true;
+    });
+    let plate = &Block::STONE_PRESSURE_PLATE;
+    let cow = make(&EntityType::COW);
+    let args = OnEntityCollisionArgs {
+        server: &server,
+        world: &world,
+        block: plate,
+        state: plate.default_state,
+        position: &pos,
+        entity: cow.as_ref(),
+    };
+    assert!(!crate::block::blocks::redstone::may_trigger(&args));
     Ok(())
 }

@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_interact::EntityInteractEvent;
 use pumpkin_data::{
     Block, BlockDirection, BlockState, block_properties::RedstoneWireLikeProperties,
 };
@@ -169,6 +170,15 @@ pub fn diode_get_input_strength(world: &World, pos: &BlockPos, facing: BlockDire
     } else {
         0
     })
+}
+
+/// Asks plugins whether an entity may trigger the block it touches. Players have an event of their
+/// own.
+pub(crate) fn may_trigger(args: &crate::block::OnEntityCollisionArgs<'_>) -> bool {
+    args.entity.get_player().is_some()
+        || !args.world.cancelled_by_plugin(|| {
+            EntityInteractEvent::new(args.entity.get_entity().entity_id, *args.position)
+        })
 }
 
 /// Fires `BlockRedstoneEvent` when a redstone-driven block changes powered state.
