@@ -1357,6 +1357,48 @@ impl Level {
         .unwrap_or(Block::VOID_AIR.default_state.id)
     }
 
+    /// Writes all loaded chunks and those that are being unloaded. When it returns, they are on
+    /// the disk.
+    pub async fn flush(&self) -> Result<(), crate::chunk::ChunkWritingError> {
+        let being_written = || -> Vec<_> {
+            let writes = self.io_lock.0.lock();
+            let writes = writes.unwrap_or_else(std::sync::PoisonError::into_inner);
+            writes.keys().copied().collect()
+        };
+        let mut unloading = being_written();
+        unloading.retain(|position| !self.is_chunk_loaded(position));
+        loop {
+            let mut written = std::pin::pin!(self.io_lock.1.notified());
+            written.as_mut().enable();
+            let left = being_written();
+            if !unloading.iter().any(|position| left.contains(position)) {
+                break;
+            }
+            written.await;
+        }
+        loop {
+            let loaded: Vec<_> = self
+                .loaded_chunks
+                .iter()
+                .map(|entry| *entry.key())
+                .collect();
+            match self.save_chunk_snapshot(&loaded).await {
+                // One of them was unloaded just now.
+                Err(crate::chunk::ChunkWritingError::IoError(error))
+                    if error.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                result => {
+                    result?;
+                    break;
+                }
+            }
+        }
+        self.chunk_saver.sync_regions(&unloading).await?;
+        self.entity_saver.sync_regions(&unloading).await
+    }
+
     /// Persist loaded terrain and entity records before publishing dependent dimension data.
     pub async fn save_chunk_snapshot(
         &self,
@@ -2303,6 +2345,41 @@ mod tests {
             Some(new_id)
         );
         level.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_flush_is_over_when_the_chunks_are_on_the_disk()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let marker = Block::DIAMOND_BLOCK.default_state.id;
+        let open = |folder: &TempDir| {
+            let folder = folder.path().to_path_buf();
+            Level::from_root_folder(&LevelConfig::default(), folder, 0, Dimension::OVERWORLD)
+        };
+        let folder = TempDir::new()?;
+        let level = open(&folder)?;
+        let position = Vector2::new(3, 4);
+        let chunk = ChunkData::empty_sync(3, 4);
+        chunk.light_populated.store(true, Ordering::Relaxed);
+        chunk.set_block_absolute_y(5, 64, 6, marker);
+        chunk.mark_dirty(true);
+        level.loaded_chunks.insert(position, chunk);
+        level.flush().await?;
+
+        // This is what is left when the server is killed now.
+        let left = TempDir::new()?;
+        let regions = open(&left)?.level_folder.region_folder.clone();
+        std::fs::create_dir_all(&regions)?;
+        for file in std::fs::read_dir(&level.level_folder.region_folder)? {
+            let file = file?;
+            std::fs::copy(file.path(), regions.join(file.file_name()))?;
+        }
+        let after = open(&left)?;
+        let chunk = after.get_or_fetch_chunk(position, Arc::clone);
+        let chunk = tokio::time::timeout(Duration::from_secs(5), chunk).await?;
+        assert_eq!(chunk.section.get_block_absolute_y(5, 64, 6), Some(marker));
+        after.shutdown().await;
+        level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
