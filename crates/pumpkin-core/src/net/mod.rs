@@ -37,6 +37,7 @@ pub mod authentication;
 pub mod bedrock;
 pub mod chat;
 pub mod chunk_sender;
+pub mod in_order;
 pub use chunk_sender::{ChunkSendOutcome, ChunkSender, DeliveryFailure, JavaCommit, JavaDelivery};
 pub mod java;
 pub mod lan_broadcast;
