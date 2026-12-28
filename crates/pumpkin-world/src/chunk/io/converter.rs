@@ -341,7 +341,7 @@ fn upgrade_pump_region(path: &Path, region: Vector2<i32>) -> Result<usize, Chunk
     Ok(count)
 }
 
-fn discover_dimension_folders(root_folder: &Path) -> Vec<PathBuf> {
+pub(super) fn discover_dimension_folders(root_folder: &Path) -> Vec<PathBuf> {
     let mut dim_folders = vec![
         root_folder.to_path_buf(),
         root_folder.join("DIM-1"),

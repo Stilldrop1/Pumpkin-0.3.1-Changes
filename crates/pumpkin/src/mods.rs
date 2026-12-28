@@ -1,5 +1,5 @@
 //! Loads the mods and connects them to the game.
-use crate::mod_content::publish;
+use crate::mod_content::{publish, remember_old_world};
 use crate::mod_item_changes;
 use crate::mod_tasks::{self, Tasks};
 use crate::mod_workers;
@@ -136,6 +136,7 @@ pub fn load(
 ) -> Result<Option<Arc<dyn Mods>>, String> {
     let loaded = start(directory, config)?;
     let content = loaded.as_ref().map_or(&[][..], |mods| mods.host.content());
+    remember_old_world(world)?;
     publish(content, world).map_err(|error| format!("The mods could not be loaded: {error}"))?;
     let Some(loaded) = loaded else {
         return Ok(None);

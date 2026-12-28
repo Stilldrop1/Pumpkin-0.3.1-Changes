@@ -23,7 +23,7 @@ use std::path::Path;
 use std::{fs, io};
 
 /// The values of each property. The first one is the default.
-type Properties = BTreeMap<String, Vec<String>>;
+pub(super) type Properties = BTreeMap<String, Vec<String>>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -617,7 +617,7 @@ pub(super) fn stores(forms: &BTreeMap<String, StoreForm>) -> Result<Stores, Stri
     stores.ok_or_else(|| "a store has no room, or there are more than 255 slots".to_owned())
 }
 
-fn property(key: &str, value: &str) -> Result<Property, String> {
+pub(super) fn property(key: &str, value: &str) -> Result<Property, String> {
     Property::from_str_pair(key, value)
         .ok_or_else(|| format!("no vanilla block has the property {key}={value}"))
 }
@@ -712,7 +712,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
 }
 
 /// Adds the blocks to the file, and returns those in it that are not there now.
-fn remember_blocks(
+pub(super) fn remember_blocks(
     file: &Path,
     blocks: BTreeMap<String, Properties>,
 ) -> io::Result<BTreeMap<String, Properties>> {
