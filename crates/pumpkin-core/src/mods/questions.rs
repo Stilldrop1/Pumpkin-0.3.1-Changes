@@ -51,8 +51,8 @@ names! {
     /// them or answers yes decides what happens. With no, nothing happens.
     STACKING = "pumpkin:stacking";
     /// A player took what a station made. The data is the player, the station and the items. The
-    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
-    /// `grindstone`.
+    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil`,
+    /// `grindstone` or `trading`.
     RESULT_TAKEN = "pumpkin:result_taken";
     /// An anvil works out its result.
     ///
@@ -103,6 +103,38 @@ names! {
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+    /// A player is about to hit an entity.
+    ///
+    /// The data is the player and the entity. The value is whether the hit is critical, whether it
+    /// sweeps, and what a critical one multiplies the damage with. A critical one does not sweep.
+    HITTING = "pumpkin:hitting";
+    /// A player touches an experience orb.
+    ///
+    /// The data is the player and the orb. The value is how
+    /// much the player gets. With no, the orb stays.
+    PICKING_UP_EXPERIENCE = "pumpkin:picking_up_experience";
+    /// A player changed the settings of the game.
+    ///
+    /// The data is the player, the language, the view
+    /// distance and whether the right hand is the main one.
+    CLIENT_SETTINGS = "pumpkin:client_settings";
+    /// Someone is about to become an operator, get another level or lose it.
+    ///
+    /// The data is the name, the UUID and the new level, which is 0 for no operator, without a
+    /// world. The value is whether it happens.
+    CHANGING_OPERATOR = "pumpkin:changing_operator";
+    /// Phantoms, a patrol, cats, a village siege or a wandering trader are about to come.
+    ///
+    /// The data is which of them, such as `phantoms`, `patrol`, `cats`, `village_siege` or
+    /// `wandering_trader`, and the place. That of a siege is in the village. The value is whether
+    /// they come.
+    SPAWNER_RUNNING = "pumpkin:spawner_running";
+    /// Lightning is about to strike an entity. The data is the entity and the lightning. The value
+    /// is whether something happens to the entity.
+    LIGHTNING_STRIKING = "pumpkin:lightning_striking";
+    /// The server started or its difficulty changed. The data is the difficulty, such as `hard`,
+    /// without a world.
+    DIFFICULTY = "pumpkin:difficulty";
 }
 
 /// Whether it is worth to put a question together.
@@ -119,9 +151,13 @@ pub(crate) fn decide(
     data: impl FnOnce(Call) -> Call,
     usual: bool,
 ) -> bool {
-    match ask(world, question, data, usual) {
-        (Answer::Usual, value) => value,
-        (answer, _) => answer == Answer::Yes,
+    decided(ask(world, question, data, usual))
+}
+
+pub(crate) fn decided((answer, value): (Answer, bool)) -> bool {
+    match answer {
+        Answer::Usual => value,
+        answer => answer == Answer::Yes,
     }
 }
 
@@ -173,7 +209,8 @@ pub(crate) fn ask_mods<T: Value>(
 pub mod tests {
     use super::*;
     use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
-    use crate::entity::{Entity, living::LivingEntity};
+    use crate::entity::experience_orb::ExperienceOrbEntity;
+    use crate::entity::{Entity, EntityBase, combat::AttackType, living::LivingEntity};
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
@@ -188,6 +225,8 @@ pub mod tests {
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::loot_table::parser::parse_loot_table;
     use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_util::permission::PermissionLvl;
+    use pumpkin_util::{Difficulty, math::position::BlockPos};
     use std::sync::{Arc, Mutex, Weak};
 
     /// Answers with these ends of the data, and keeps the news.
@@ -447,6 +486,76 @@ pub mod tests {
         let health = cow.health.load();
         cow.handle_fall_damage_from(&cow, 1.0, 1.0, DamageType::FALL);
         assert!((health - cow.health.load() - 10.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_choose_the_kind_of_a_hit() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(HITTING, Answer::Usual, bytes(&((true, false), 2.0f64)))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "hits")?;
+        let (kind, factor) = AttackType::Strong.after_mods(&player, player.as_ref());
+        assert_eq!(
+            (kind, factor.to_bits()),
+            (AttackType::Critical, 2.0f64.to_bits())
+        );
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_keeps_experience_from_a_player() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(PICKING_UP_EXPERIENCE, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "orbs")?;
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let orb = Entity::new(world.clone(), place, &EntityType::EXPERIENCE_ORB);
+        let orb = ExperienceOrbEntity::new(orb, 7);
+        orb.on_player_collision(&player);
+        assert!(!orb.get_entity().is_removed());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_refuses_operators() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(CHANGING_OPERATOR, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let changed = server.may_change_operator("someone", uuid::Uuid::nil(), PermissionLvl::Four);
+        assert!(world.server.upgrade().is_some() && !changed);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_have_a_say_in_the_world() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(SPAWNER_RUNNING, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(0, 80, 0);
+        assert!(!crate::world::spawner::may_run(&world, "cats", place));
+        server.set_difficulty(Difficulty::Hard, true);
+        assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [DIFFICULTY]);
         server.shutdown().await;
         Ok(())
     }

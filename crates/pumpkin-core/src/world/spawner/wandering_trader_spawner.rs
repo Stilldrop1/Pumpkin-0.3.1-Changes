@@ -94,6 +94,7 @@ impl WanderingTraderSpawner {
         if world
             .get_biome(&spawn_pos)
             .has_tag(&tag::WorldgenBiome::MINECRAFT_WITHOUT_WANDERING_TRADER_SPAWNS)
+            || !super::may_run(world, "wandering_trader", spawn_pos)
         {
             return false;
         }

@@ -249,4 +249,67 @@ events! {
         /// A bit for each side: down, up, north, south, west and east.
         sides: u8,
     }
+
+    /// A player is about to hit an entity. A critical hit does not sweep.
+    Hitting = "hitting" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        target: Fixed<Id>,
+        critical: bool,
+        sweeps: bool,
+        /// What a critical hit multiplies the damage with.
+        factor: f64,
+    }
+
+    /// A player touches an experience orb. With no, it stays.
+    PickingUpExperience = "picking_up_experience" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        orb: Fixed<Id>,
+        amount: i32,
+    }
+
+    /// A player changed the settings of the game.
+    ClientSettings = "client_settings" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        /// Such as `en_us`.
+        language: Fixed<String>,
+        view_distance: Fixed<u8>,
+        /// Whether the right hand is the main one.
+        right_handed: Fixed<bool>,
+    }
+
+    /// Someone is about to become an operator, get another level or lose it.
+    ChangingOperator = "changing_operator" {
+        name: Fixed<String>,
+        player: Fixed<Id>,
+        /// 0 is no operator.
+        level: Fixed<u8>,
+        happens: bool,
+    }
+
+    /// Mobs that do not spawn like the others are about to come.
+    SpawnerRunning = "spawner_running" {
+        world: Fixed<String>,
+        /// `phantoms`, `patrol`, `cats`, `village_siege` or `wandering_trader`.
+        spawner: Fixed<String>,
+        /// That of a siege is in the village.
+        position: Fixed<Pos>,
+        comes: bool,
+    }
+
+    /// Lightning is about to strike an entity.
+    LightningStriking = "lightning_striking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        lightning: Fixed<Id>,
+        strikes: bool,
+    }
+
+    /// The server started or its difficulty changed.
+    Difficulty = "difficulty" {
+        /// Such as `hard`.
+        difficulty: Fixed<String>,
+    }
 }

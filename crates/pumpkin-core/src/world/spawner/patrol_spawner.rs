@@ -84,7 +84,8 @@ impl PatrolSpawner {
         if !world.environment_attributes().get_value_bool(
             EnvironmentAttribute::GameplayCanPillagerPatrolSpawn,
             &initial_pos,
-        ) {
+        ) || !super::may_run(world, "patrol", initial_pos)
+        {
             return;
         }
 

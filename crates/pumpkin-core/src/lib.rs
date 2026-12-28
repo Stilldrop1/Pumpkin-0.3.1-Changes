@@ -548,6 +548,7 @@ impl PumpkinServer {
 
         if let Some(mods) = &self.server.mods {
             mods.notify(mods::SERVER_STARTED, &[]);
+            self.server.tell_difficulty();
         }
 
         self.server.start_telemetry();
