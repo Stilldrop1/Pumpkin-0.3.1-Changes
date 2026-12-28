@@ -6965,6 +6965,23 @@ impl World {
             .and_then(|entities| entities.get(block_pos).cloned())
     }
 
+    /// The number of block entities in a chunk, also of those that nothing has looked at since it
+    /// was loaded.
+    #[must_use]
+    pub fn count_block_entities(&self, chunk: &ChunkData) -> usize {
+        let waiting = chunk
+            .pending_block_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let live = self.block_entities.get(&Vector2::new(chunk.x, chunk.z));
+        let waiting = waiting.keys().filter(|position| {
+            !live
+                .as_ref()
+                .is_some_and(|live| live.contains_key(*position))
+        });
+        waiting.count() + live.as_ref().map_or(0, |live| live.len())
+    }
+
     /// Builds Bedrock block actor tags that are not represented by Java block states alone.
     pub fn bedrock_chunk_block_actors(&self, chunk: &ChunkData) -> Vec<NbtCompound> {
         let chunk_pos = Vector2::new(chunk.x, chunk.z);
