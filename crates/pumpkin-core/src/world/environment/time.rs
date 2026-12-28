@@ -178,7 +178,13 @@ impl LevelTime {
         let (total_ticks, partial_tick, rate) = self.pack_network_state(advance_time);
 
         world.broadcast_editioned(
-            &CUpdateTime::new_clock(self.world_age, 0, total_ticks, partial_tick, rate),
+            &CUpdateTime::new_clock(
+                self.world_age,
+                world.clock_id(),
+                total_ticks,
+                partial_tick,
+                rate,
+            ),
             &CSetTime::new(self.time_of_day as _), // TODO do we need to tell bedrock that time is frozen?
         );
     }
@@ -258,6 +264,12 @@ impl LevelTime {
 }
 
 impl World {
+    /// The place of the clock of this world in the registry of clocks.
+    #[must_use]
+    pub fn clock_id(&self) -> i32 {
+        i32::from(self.dimension == Dimension::THE_END)
+    }
+
     pub fn get_world_age(&self) -> i64 {
         self.level_time
             .lock()
