@@ -4527,6 +4527,9 @@ impl Player {
 
     /// Vanilla `playMuffledStepSound`: the block under a carpet or under water, quieter and lower.
     fn play_muffled_step_sound(&self, state: &BlockState) {
+        if super::block_sounds::play(self, state, &["step"], 0.05, 0.8) {
+            return;
+        }
         let sound_type = state.get_sound_type();
         if let Some(step_sound) = sound_type.step_sound {
             self.play_entity_sound(step_sound, sound_type.volume * 0.05, sound_type.pitch * 0.8);
