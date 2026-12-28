@@ -8,10 +8,7 @@ use pumpkin_data::recipes::{
 use pumpkin_macros::java_packet;
 use pumpkin_util::version::JavaMinecraftVersion;
 use std::borrow::Cow;
-use std::{
-    collections::{HashMap, HashSet},
-    io::Write,
-};
+use std::{collections::HashMap, io::Write};
 
 use crate::codec::item_stack_seralizer::ItemStackTemplateSerializer;
 use crate::packet::MultiVersionJavaPacket;

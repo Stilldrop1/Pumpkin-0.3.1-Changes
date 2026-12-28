@@ -264,7 +264,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests1 {
     use super::*;
 
     #[test]

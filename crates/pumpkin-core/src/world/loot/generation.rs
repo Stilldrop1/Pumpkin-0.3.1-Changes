@@ -817,7 +817,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         made.patch = std::mem::take(&mut stack.patch);
                         let code = [name.as_ref(), json.as_ref()];
                         let (made, count) = by_mods::change(self.params, code, made, stack.count);
-                        stack = Stack {
+                        *stack = Stack {
                             item: made.item,
                             count: if made.is_empty() { 0 } else { count },
                             patch: made.patch,

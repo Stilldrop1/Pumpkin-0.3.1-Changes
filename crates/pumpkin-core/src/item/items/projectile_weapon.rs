@@ -11,8 +11,8 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_items;
 use pumpkin_data::sound::Sound;
-use uuid::Uuid;
 use pumpkin_inventory::screen_handler::ScreenHandler;
+use uuid::Uuid;
 
 /// Abstraction for projectile-firing weapons (Bow, Crossbow), matching vanilla `ProjectileWeaponItem`.
 pub struct ProjectileWeaponItem;

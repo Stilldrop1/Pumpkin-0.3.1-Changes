@@ -3,14 +3,11 @@ use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
 
-use crate::command::CommandSource;
 use crate::command::argument_builder::{ArgumentBuilder, command};
 use crate::command::context::command_context::CommandContext;
 use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
-use crate::server::Server;
-use std::sync::Arc;
 
 const DESCRIPTION: &str = "Reloads the server's datapacks.";
 const PERMISSION: &str = "minecraft:command.reload";

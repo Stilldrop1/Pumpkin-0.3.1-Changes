@@ -7,12 +7,6 @@ use pumpkin_data::configured_feature::ConfiguredFeature as FeatureKey;
 use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockId, tag};
-use pumpkin_util::math::position::BlockPos;
-use pumpkin_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
-use pumpkin_world::generation::feature::configured_features::{
-    CONFIGURED_FEATURES, ConfiguredFeature,
-};
-use std::sync::Arc;
 
 pub struct FungusBlock;
 
@@ -153,37 +147,20 @@ mod tests {
             }));
         }
     }
-
-    fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {
-        // Other than for placing it, only its own nylium counts.
-        let nylium = if args.block == &Block::WARPED_FUNGUS {
-            &Block::WARPED_NYLIUM
-        } else {
-            &Block::CRIMSON_NYLIUM
-        };
-        args.world.get_block(&args.position.down()) == nylium
-            && args.world.is_in_height_limit(args.position.up().0.y)
-    }
-
-    fn is_bonemeal_success(&self, _args: BonemealArgs<'_>) -> bool {
-        rand::random::<f32>() < 0.4
-    }
-
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        grow(args.world, args.position, args.block);
-    }
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests1 {
     use super::*;
     use crate::entity::ai::test_support;
     use crate::plugin::{EventPriority, EventRwHandler};
     use crate::server::Server;
     use futures::future::BoxFuture;
     use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::position::BlockPos;
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
+    use std::sync::Arc;
 
     /// Refuses everything below this height.
     struct Gardener(i32);

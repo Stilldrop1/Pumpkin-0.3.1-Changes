@@ -319,9 +319,15 @@ impl PiglinAi {
             < dist_limit * dist_limit
     }
 
+    /// Whether it is the currency without data packs.
+    #[must_use]
+    pub const fn is_usual_currency(item_stack: &ItemStack) -> bool {
+        item_stack.item.id == Self::BARTERING_ITEM.id
+    }
+
     #[must_use]
     pub fn is_barter_currency(world: &World, item_stack: &ItemStack) -> bool {
-        item_stack.item.id == Self::BARTERING_ITEM.id
+        Self::is_usual_currency(item_stack)
             || world.has_live_tag(item_stack.item, "#pumpkin:piglin_currency")
     }
 

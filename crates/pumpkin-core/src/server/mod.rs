@@ -1276,7 +1276,6 @@ impl Server {
                 }
             }
         }
-        Ok(())
     }
 
     /// Releases the chunks held by plugins that are gone since the last start.

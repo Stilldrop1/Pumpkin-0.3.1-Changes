@@ -1623,7 +1623,6 @@ impl LivingEntity {
         }
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
-        let additional_health = event.amount;
         if health > 0.0 {
             self.set_health(health + event.amount);
         }

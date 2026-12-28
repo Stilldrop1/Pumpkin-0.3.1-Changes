@@ -3750,7 +3750,7 @@ async fn a_mount_leaves_and_returns_with_its_only_rider() -> Result<(), Box<dyn 
 
     // The chunk leaves it to the player who rides it.
     world
-        .save_entities_by_chunk(&in_world(), [chunk_pos], false)
+        .save_entities_by_chunk(&in_world(), [chunk_pos], false, 0)
         .await;
     let chunk = world.level.get_entity_chunk(chunk_pos).await;
     assert!(chunk.data.lock().map_err(|e| e.to_string())?.is_empty());

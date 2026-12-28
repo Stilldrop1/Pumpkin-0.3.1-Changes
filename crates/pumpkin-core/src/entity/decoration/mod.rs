@@ -64,33 +64,6 @@ fn may_break(entity: &Entity, remover: Option<&dyn EntityBase>) -> bool {
     !plugins.fire_blocking(&server, event).cancelled
 }
 
-/// Fires the break events. Returns whether the entity breaks.
-fn may_break(entity: &Entity, remover: Option<&dyn EntityBase>) -> bool {
-    let world = entity.world.load();
-    let Some(server) = world.server.upgrade() else {
-        return true;
-    };
-    let plugins = &server.plugin_manager;
-    if !plugins.has_handlers::<HangingBreakEvent>()
-        && !plugins.has_handlers::<HangingBreakByEntityEvent>()
-    {
-        return true;
-    }
-    let find = |entity: &Entity| world.get_entity_by_id(entity.entity_id);
-    let Some(hanging) = find(entity) else {
-        return true;
-    };
-    let remover = remover.and_then(|remover| find(remover.get_entity()));
-    if let Some(remover) = &remover {
-        let event = HangingBreakByEntityEvent::new(hanging.clone(), remover.clone());
-        if plugins.fire_blocking(&server, event).cancelled {
-            return false;
-        }
-    }
-    let event = HangingBreakEvent::new(hanging, remover);
-    !plugins.fire_blocking(&server, event).cancelled
-}
-
 fn kill_with_damage(
     source: &dyn EntityBase,
     damage: &OnceLock<LastDamage>,

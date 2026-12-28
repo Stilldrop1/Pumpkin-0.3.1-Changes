@@ -398,7 +398,7 @@ mod joined_tests1 {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests2 {
     use super::*;
     use crate::entity::ai::test_support;
     use crate::plugin::{EventPriority, EventRwHandler};

@@ -33,8 +33,8 @@ use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Or
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use crate::enchantment::EnchantmentHelper;
 use crate::data::recipe_book::{RecipeBook, RecipeBookSettings};
+use crate::enchantment::EnchantmentHelper;
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::mods::hooks::{ItemHook, Use, ask_item, wear_item};

@@ -2,18 +2,18 @@
 
 use std::sync::Arc;
 
+use crate::entity::Entity;
 use crate::mods::questions::{self, CHUNK_GENERATED, CHUNK_LEVEL, CHUNK_LOADED, CHUNK_UNLOADED};
 use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
-use crate::entity::Entity;
 use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
 use pumpkin_data::{Block, BlockStateId};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
+use pumpkin_util::resource_location::ToResourceLocation;
 use pumpkin_world::chunk_system::ChunkLoading;
 use pumpkin_world::level::LoadedChunkChange;
-use pumpkin_util::resource_location::ToResourceLocation;
 
 impl World {
     /// Fires the event built by `event`, or returns `None` without building it when no plugin listens.
@@ -297,7 +297,7 @@ mod joined_tests1 {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests2 {
     use crate::{
         entity::{EntityBase, r#type::from_type},
         plugin::{
