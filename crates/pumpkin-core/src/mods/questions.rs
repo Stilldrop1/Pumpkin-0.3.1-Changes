@@ -55,6 +55,11 @@ names! {
     /// The data is the entity, its kind, where it was and why it left: `killed`, `discarded`,
     /// `unloaded` or `changed_dimension`. This is told once a tick.
     ENTITY_REMOVED = "pumpkin:entity_removed";
+    /// A mob is about to spawn by itself, and the place fits it.
+    ///
+    /// The data is the kind of mob and the position. The value is whether it may. This does not come
+    /// for spawners, eggs, commands and new chunks, and not more than 200 times in a tick.
+    SPAWN_TRIED = "pumpkin:spawn_tried";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
