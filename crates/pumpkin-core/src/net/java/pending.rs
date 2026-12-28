@@ -673,6 +673,7 @@ impl PendingConnection {
                     let refused = !self.check_mods(server, Some(message.data)).await;
                     return Ok(refused.then_some(PacketHandlerResult::Stop));
                 }
+                self.answer_common_version(server, &message).await;
                 self.handle_plugin_message(message).await;
                 Ok(None)
             }
