@@ -284,6 +284,33 @@ pub struct EffectSource<'a> {
     pub owner: Option<&'a dyn EntityBase>,
 }
 
+/// Whether riders of this vehicle stay on it in a fluid. Packs name the fluid, a tag or a list of
+/// them in the data map `pumpkin:keeps_riders_in` of entity types.
+fn keeps_riders_in(
+    world: &crate::world::World,
+    vehicle: &EntityType,
+    fluid: &'static Fluid,
+) -> bool {
+    let map = "pumpkin:keeps_riders_in";
+    let Some(fluids) =
+        pumpkin_data::data_maps::value(tag::RegistryKey::EntityType, map, vehicle.id)
+    else {
+        return false;
+    };
+    let fits = |name: &serde_json::Value| {
+        name.as_str().is_some_and(|name| {
+            if name.starts_with('#') {
+                world.has_live_tag(fluid, name)
+            } else {
+                let name = name.strip_prefix("minecraft:").unwrap_or(name);
+                Fluid::from_registry_key(name).is_some_and(|named| fluid.matches_type(named))
+            }
+        })
+    };
+    let list = fluids.as_array();
+    list.map_or_else(|| fits(&fluids), |list| list.iter().any(fits))
+}
+
 impl LivingEntity {
     pub(crate) const DEFAULT_OFF_GROUND_SPEED: f64 = 0.02;
     pub(crate) const FRICTION_SPEED_THRESHOLD: f64 = 0.6;
@@ -4400,6 +4427,28 @@ impl LivingEntity {
         self.entity.air_supply.load(Relaxed) <= -DROWNING_INTERVAL
     }
 
+    /// Vanilla `LivingEntity.baseTick`: horses and others throw their riders off under water.
+    fn leave_sunken_vehicle(&self) {
+        let entity = &self.entity;
+        let Some(vehicle) = entity.get_vehicle().filter(|_| self.is_alive()) else {
+            return;
+        };
+        let kind = vehicle.get_entity().entity_type;
+        if !kind.has_tag(&tag::EntityType::MINECRAFT_DISMOUNTS_UNDERWATER)
+            || !entity.has_eyes_in_water_or("#pumpkin:dismounts_entities")
+        {
+            return;
+        }
+        let eyes = entity.get_eye_pos().to_block_pos();
+        let world = entity.world.load();
+        if keeps_riders_in(&world, kind, world.get_fluid(&eyes)) {
+            return;
+        }
+        if entity.world.load().get_block(&eyes) != &Block::BUBBLE_COLUMN {
+            entity.stop_riding();
+        }
+    }
+
     pub(crate) fn tick_air_supply(&self, caller: &dyn crate::entity::mob::Mob) {
         if !self.is_alive() {
             return;
@@ -5407,6 +5456,7 @@ impl EntityBase for LivingEntity {
             mob.tick_ambient_sound();
             mob.base_tick();
         }
+        self.leave_sunken_vehicle();
         let arrow_count = self.get_arrow_count();
         if Self::tick_stuck_count(arrow_count, &self.remove_arrow_time) {
             self.set_arrow_count(arrow_count - 1);
@@ -7736,6 +7786,29 @@ mod player_wall_tests {
 
         assert_eq!(after_resistance, [8.0, 6.0, 2.0, 0.0, 0.0, 0.0, 0.0]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod submarine_tests {
+    use super::{EntityType, Fluid, keeps_riders_in};
+    use crate::test_support::TestWorld;
+    use pumpkin_data::{data_maps, tag::RegistryKey};
+
+    #[test]
+    fn packs_let_vehicles_dive() {
+        let fluids = serde_json::json!(["minecraft:water"]);
+        let camel = &EntityType::CAMEL_HUSK;
+        data_maps::add(vec![data_maps::DataMap {
+            registry: RegistryKey::EntityType,
+            name: "pumpkin:keeps_riders_in".to_owned(),
+            for_clients: false,
+            values: [(camel.id, ("camel_husk".to_owned(), fluids))].into(),
+        }]);
+        let world = TestWorld::new();
+        assert!(keeps_riders_in(&world, camel, &Fluid::WATER));
+        assert!(!keeps_riders_in(&world, camel, &Fluid::LAVA));
+        assert!(!keeps_riders_in(&world, &EntityType::HORSE, &Fluid::WATER));
     }
 }
 
