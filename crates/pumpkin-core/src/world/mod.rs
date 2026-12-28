@@ -11,6 +11,7 @@ use crate::block::entities::shulker_box::ShulkerBoxBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
 use crate::mods::questions::{self, MOB_TICKING};
 use crate::server::journal;
+use crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent;
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -4905,7 +4906,7 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             event = server.plugin_manager.fire_blocking(&server, event);
         }
-        if event.cancelled {
+        if event.cancelled || !self.may_launch(entity.as_ref()) {
             return false;
         }
         let base = entity.get_entity();
@@ -4932,6 +4933,26 @@ impl World {
             own_mobs::run(entity.as_ref(), MobHook::Spawned, |call| call);
         }
         added
+    }
+
+    /// Asks the plugins if this is a projectile that someone just shot or threw.
+    pub(crate) fn may_launch(&self, entity: &dyn EntityBase) -> bool {
+        let base = entity.get_entity();
+        let Some(owner) = entity.get_projectile_owner() else {
+            return true;
+        };
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+        if base.tick_count.load(Ordering::Relaxed) > 0 {
+            return true;
+        }
+        let shooter = owner.get(self).map(|owner| owner.get_entity().entity_id);
+        let event = ProjectileLaunchEvent::new(base.entity_id, shooter);
+        !server
+            .plugin_manager
+            .fire_blocking(&server, event)
+            .cancelled
     }
 
     /// Fires [`CreatureSpawnEvent`], then spawns the entity; `false` if either event is cancelled.
@@ -7660,6 +7681,33 @@ impl World {
             },
             |server| server.datapack_manager.get_loot_table(key),
         )
+    }
+
+    /// Lets plugins change what goes into the container at `position`.
+    pub(crate) fn change_container_loot(
+        &self,
+        loot_table: &str,
+        items: Vec<ItemStack>,
+        position: BlockPos,
+        entity_id: Option<i32>,
+    ) -> Vec<ItemStack> {
+        let Some(server) = self.server.upgrade() else {
+            return items;
+        };
+        let event = crate::plugin::api::events::world::loot_generate::LootGenerateEvent {
+            items,
+            position: Some(position),
+            entity_id,
+            ..crate::plugin::api::events::world::loot_generate::LootGenerateEvent::new(
+                loot_table.to_owned(),
+            )
+        };
+        let event = server.plugin_manager.fire_blocking(&server, event);
+        if event.cancelled {
+            Vec::new()
+        } else {
+            event.items
+        }
     }
 
     pub fn generate_loot(&self, loot_table: String) {

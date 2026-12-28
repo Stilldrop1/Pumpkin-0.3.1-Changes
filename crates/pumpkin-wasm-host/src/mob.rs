@@ -32,6 +32,9 @@ enum GoalCall {
 impl CustomWasmGoal {
     /// Calls the goal of the plugin. Returns `None` if it could not answer.
     fn invoke(&self, mob: &dyn InternalMob, call: GoalCall) -> Option<bool> {
+        if !self.plugin.goal_times.can_run(self.goal_id) {
+            return;
+        }
         let entity = current_mob_entity(mob)?;
         let world = entity.get_entity().world.load();
         let server = world.server.upgrade()?;
@@ -153,6 +156,7 @@ impl CustomWasmGoal {
                 .ok()
         };
 
+        let run = self.plugin.goal_times.run(&server.runtime, goal_id, run);
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::block_in_place(|| server.runtime.block_on(run))
         } else {

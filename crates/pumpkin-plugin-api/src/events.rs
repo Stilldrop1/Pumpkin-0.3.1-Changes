@@ -29,7 +29,7 @@
 use std::{fmt, marker::PhantomData, sync::Arc};
 
 pub use crate::host::event::{
-    Event, EventPriority, EventType, TeleportCause, TeleportDetails, TeleportWorlds,
+    Event, EventPriority, EventType, LootDetails, TeleportCause, TeleportDetails, TeleportWorlds,
 };
 use crate::{
     Context, Server,

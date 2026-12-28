@@ -82,19 +82,10 @@ impl BlockBehaviour for FarmlandBlock {
                 let dim = entity.entity_dimension.load();
                 if can_trample
                     && dim.width * dim.width * dim.height > 0.512
-                    && !args.world.cancelled_by_plugin(|| {
-                        EntityChangeBlockEvent::new(
-                            entity.entity_id,
-                            pos,
-                            "minecraft:dirt".to_string(),
-                        )
-                    })
+                    && let Some(state) = trampled(args.world, entity.entity_id, pos)
                 {
-                    args.world.set_block_state(
-                        &pos,
-                        Block::DIRT.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    args.world
+                        .set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
                 }
             }
         }
@@ -256,6 +247,22 @@ fn is_in_moist_area(world: &World, pos: BlockPos) -> bool {
     })
 }
 
+/// What farmland turns to under someone's feet, unless a plugin is against it.
+fn trampled(world: &World, entity_id: i32, position: BlockPos) -> Option<BlockStateId> {
+    let dirt = &Block::DIRT;
+    let Some(server) = world.server.upgrade() else {
+        return Some(dirt.default_state.id);
+    };
+    let event = EntityChangeBlockEvent::new(
+        entity_id,
+        position,
+        pumpkin_util::resource_location::ToResourceLocation::to_resource_location(&dirt),
+    );
+    let event = server.plugin_manager.fire_blocking(&server, event);
+    let block = Block::from_name(&event.new_block).unwrap_or(dirt);
+    (!event.cancelled).then_some(block.default_state.id)
+}
+
 fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
     for dx in -4..=4 {
         for dy in 0..=1 {
@@ -385,6 +392,54 @@ mod joined_tests1 {
         let wet = |x, y, z| is_in_moist_area(&world, BlockPos::new(x, y, z));
         assert!(wet(1, 70, 3) && wet(-5, 68, -3));
         assert!(!wet(2, 70, 3) && !wet(-5, 73, 3));
+        server.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support;
+    use crate::plugin::{EventPriority, EventRwHandler};
+    use crate::server::Server;
+    use futures::future::BoxFuture;
+    use pumpkin_data::dimension::Dimension;
+
+    /// Protects the ground below 0, and turns the rest to sand.
+    struct Guard;
+
+    impl EventRwHandler<EntityChangeBlockEvent> for Guard {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut EntityChangeBlockEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.block_pos.0.y < 0;
+                event.new_block = "minecraft:sand".to_owned();
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_protect_farmland() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let turns_to = |y| {
+            trampled(&world, 1, BlockPos::new(0, y, 0)).map(pumpkin_data::BlockStateId::to_block)
+        };
+        assert_eq!(turns_to(-1), Some(&Block::DIRT));
+        server
+            .plugin_manager
+            .register_blocking::<EntityChangeBlockEvent, _>(
+                Arc::new(Guard),
+                EventPriority::Normal,
+                None,
+            );
+        assert_eq!(turns_to(-1), None);
+        assert_eq!(turns_to(64), Some(&Block::SAND));
         server.shutdown().await;
         Ok(())
     }

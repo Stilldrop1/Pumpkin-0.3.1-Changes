@@ -152,15 +152,6 @@ impl ArrowEntity {
         let mut owner_pos = shooter.pos.load();
         owner_pos.y = owner_pos.y + f64::from(shooter.entity_dimension.load().eye_height) - 0.1;
         entity.set_pos(owner_pos);
-        let launch_event =
-            crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                entity.entity_id,
-                Some(shooter.entity_id),
-            );
-        if let Some(server) = entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, launch_event);
-        }
-
         Self::new_with_item(entity, Some(shooter), item_stack, pickup)
     }
 
@@ -697,34 +688,13 @@ impl EntityBase for ArrowEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (hit_pos, hit_entity) = match hit {
-            ProjectileHit::Block { hit_pos, .. } => (hit_pos, None),
-            ProjectileHit::Entity {
-                ref entity,
-                hit_pos,
-                ..
-            } => (hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-            self.entity.entity_id,
-            hit_pos,
-            hit_entity,
-        );
-        // A cancelled hit goes through an entity, and does nothing to a block.
-        let server = self.entity.world.load().server.upgrade();
-        let cancelled = server.is_some_and(|server| {
-            let plugins = &server.plugin_manager;
-            plugins.fire_blocking(&server, hit_event).cancelled
-        });
-
         match hit {
-            ProjectileHit::Entity { .. } if cancelled => {}
             ProjectileHit::Block {
                 pos,
                 hit_pos,
                 world_border,
                 ..
-            } => self.on_hit_block(&pos, hit_pos, world_border || cancelled),
+            } => self.on_hit_block(&pos, hit_pos, world_border),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,

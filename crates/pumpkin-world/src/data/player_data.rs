@@ -262,3 +262,24 @@ mod tests {
         assert_eq!(loaded(&storage, &uuid), Some(7));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_written_file_does_not_replace_the_old_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = PlayerDataStorage::new(folder.path(), true);
+        let id = Uuid::new_v4();
+        let mut data = NbtCompound::new();
+        data.put_int("XpLevel", 7);
+        storage.save_player_data(&id, data).unwrap();
+        // The new file can not be made while there is a folder with its name.
+        let new = storage.get_player_data_path(&id).with_extension("dat_new");
+        std::fs::create_dir(&new).unwrap();
+        assert!(storage.save_player_data(&id, NbtCompound::new()).is_err());
+        let (_, data) = storage.load_player_data(&id).unwrap();
+        assert_eq!(data.get_int("XpLevel"), Some(7));
+    }
+}

@@ -1,7 +1,7 @@
 use std::{any::Any, sync::Arc};
 use thiserror::Error;
 
-use crate::{concurrent_store::LegacyStore, scheduler::TaskScheduler};
+use crate::{concurrent_store::LegacyStore, goal_times::GoalTimes, scheduler::TaskScheduler};
 
 #[derive(Error, Debug)]
 pub enum PluginInitError {
@@ -206,6 +206,7 @@ pub struct WasmPlugin {
     pub binding_language: Option<String>,
     pub store: LegacyStore,
     pub task_scheduler: Arc<TaskScheduler>,
+    pub(crate) goal_times: GoalTimes,
 }
 
 impl WasmPlugin {
