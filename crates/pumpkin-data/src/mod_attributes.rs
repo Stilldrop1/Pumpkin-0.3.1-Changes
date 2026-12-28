@@ -32,13 +32,24 @@ pub enum Refusal {
 }
 
 type Set = Arc<Vec<&'static Attributes>>;
-static PUBLISHED: LazyLock<RwLock<Set>> = LazyLock::new(RwLock::default);
+static PUBLISHED: LazyLock<RwLock<Set>> =
+    LazyLock::new(|| RwLock::new(Arc::new(vec![CREATIVE_FLIGHT])));
+
+/// Players with more than 0 of it can fly like in creative mode.
+pub const CREATIVE_FLIGHT: &Attributes = &Attributes {
+    id: FIRST_ID,
+    default_value: 0.0,
+    min_value: 0.0,
+    max_value: 1.0,
+    client_syncable: false,
+    name: "pumpkin:creative_flight",
+};
 
 /// Replaces the mod attributes. They are numbered in the order of their names. If one is
 /// refused, nothing changes.
 pub fn publish(mut declared: Vec<Declaration>) -> Result<(), Refusal> {
     declared.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut set: Vec<&'static Attributes> = Vec::with_capacity(declared.len());
+    let mut set: Vec<&'static Attributes> = vec![CREATIVE_FLIGHT];
     for pair in declared.windows(2) {
         if pair[0].name == pair[1].name {
             return Err(Refusal::Name(pair[0].name.clone()));
@@ -49,7 +60,7 @@ pub fn publish(mut declared: Vec<Declaration>) -> Result<(), Refusal> {
             .name
             .split_once(':')
             .is_some_and(|(namespace, path)| {
-                !matches!(namespace, "" | "minecraft") && !path.is_empty()
+                !matches!(namespace, "" | "minecraft" | "pumpkin") && !path.is_empty()
             });
         if !own_name {
             return Err(Refusal::Name(attribute.name.clone()));
@@ -59,11 +70,11 @@ pub fn publish(mut declared: Vec<Declaration>) -> Result<(), Refusal> {
         if !in_range {
             return Err(Refusal::Range(attribute.name.clone()));
         }
-        if index > usize::from(u8::MAX - FIRST_ID) {
+        if index >= usize::from(u8::MAX - FIRST_ID) {
             return Err(Refusal::TooMany);
         }
     }
-    for (id, attribute) in (FIRST_ID..=u8::MAX).zip(declared) {
+    for (id, attribute) in (FIRST_ID + 1..=u8::MAX).zip(declared) {
         // Items and entities keep references, and this only runs when mods are loaded.
         set.push(Box::leak(Box::new(Attributes {
             id,
@@ -78,7 +89,7 @@ pub fn publish(mut declared: Vec<Declaration>) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The mod attributes, in the order of their numbers.
+/// The attribute of the server and those of mods, in the order of their numbers.
 #[must_use]
 pub fn declared() -> Set {
     PUBLISHED
@@ -141,8 +152,8 @@ mod tests {
         }
         let new = vec![declaration("kit:reach", 4.0), declaration("kit:aim", 1.0)];
         assert_eq!(publish(new), Ok(()));
-        assert_eq!(by_name("kit:aim").map(|a| a.id), Some(FIRST_ID));
-        assert_eq!(by_id(FIRST_ID + 1).map(|a| a.name), Some("kit:reach"));
+        assert_eq!(by_name("kit:aim").map(|a| a.id), Some(FIRST_ID + 1));
+        assert_eq!(by_id(FIRST_ID + 2).map(|a| a.name), Some("kit:reach"));
         assert_eq!(by_name("armor").map(|a| a.id), Some(Attributes::ARMOR.id));
 
         // A refused list leaves the earlier one in place.
