@@ -14,11 +14,14 @@ use super::DatapackManager;
 impl DatapackManager {
     /// The dimensions that vanilla does not have. How they generate goes to `generators`.
     ///
+    /// Those with a number in `pumpkin:seed` get it as their own seed, in `seeds`.
+    ///
     /// One with a wrong file is left out. Its folder in the world stays as it is.
     pub(crate) fn own_dimensions(
         &self,
         definitions: &mut HashMap<String, Value>,
         generators: &mut Dimensions,
+        seeds: &mut HashMap<String, i64>,
     ) -> Vec<Dimension> {
         let mut names: Vec<String> = definitions.keys().cloned().collect();
         names.retain(|name| !name.starts_with("minecraft:"));
@@ -28,8 +31,12 @@ impl DatapackManager {
             let Some(definition) = definitions.remove(&name) else {
                 continue;
             };
+            let seed = own_seed(&definition);
             match self.own_dimension(&name, definition) {
                 Ok((dimension, form)) => {
+                    if let Some(seed) = seed {
+                        seeds.insert(name.clone(), seed);
+                    }
                     own.push(dimension);
                     generators.insert(name, form);
                 }
@@ -67,6 +74,10 @@ impl DatapackManager {
         };
         Ok((dimension, form))
     }
+}
+
+fn own_seed(definition: &Value) -> Option<i64> {
+    definition.get("pumpkin:seed")?.as_i64()
 }
 
 /// Whether the world can really generate like this, instead of like something else.
@@ -114,5 +125,15 @@ mod tests {
         let checkerboard = serde_json::json!({"type": "minecraft:checkerboard"});
         assert!(noise("minecraft:nether", &checkerboard).is_err());
         assert!(checked(serde_json::json!({"type": "kit:generator"})).is_err());
+    }
+
+    #[test]
+    fn a_dimension_can_have_its_own_seed() {
+        assert_eq!(
+            own_seed(&serde_json::json!({ "pumpkin:seed": -7 })),
+            Some(-7)
+        );
+        assert_eq!(own_seed(&serde_json::json!({ "pumpkin:seed": "x" })), None);
+        assert_eq!(own_seed(&serde_json::json!({})), None);
     }
 }
