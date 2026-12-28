@@ -2712,7 +2712,7 @@ async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std:
     // The chunk is saved, but the item is not marked as removed yet.
     let first = drop();
     let list: [Arc<dyn EntityBase>; 1] = [first.clone()];
-    world.save_entities_by_chunk(&list, [pos], true).await;
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
     first.on_player_collision(&player);
     assert_eq!(player.inventory.count_item(&Item::DIAMOND), 0);
     assert_eq!(saved(), 1);
@@ -2722,7 +2722,7 @@ async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std:
     second.on_player_collision(&player);
     assert_eq!(player.inventory.count_item(&Item::DIAMOND), 3);
     let list: [Arc<dyn EntityBase>; 1] = [second];
-    world.save_entities_by_chunk(&list, [pos], true).await;
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
     assert_eq!(saved(), 1);
     server.shutdown().await;
     Ok(())

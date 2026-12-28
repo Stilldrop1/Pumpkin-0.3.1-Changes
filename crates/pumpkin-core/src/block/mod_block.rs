@@ -360,9 +360,8 @@ pub mod tests {
     use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
-    use crate::entity::{Entity, living::LivingEntity};
-    use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
     use crate::entity::{Entity, ai::test_support::server, living::LivingEntity};
+    use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
@@ -424,6 +423,7 @@ pub mod tests {
             comparator: None,
             shape: None,
             fluid: Some(fluid.to_owned()),
+            sounds: None,
         };
         basin.states = vec![filled(1, "water"), filled(2, "test:oil")];
         basin
@@ -437,6 +437,7 @@ pub mod tests {
             comparator: None,
             shape: Some(vec![BoundingBox::new_array([0.0; 3], [1.0, 1.5, 1.0])]),
             sounds: None,
+            fluid: None,
         }
     }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
@@ -550,6 +551,7 @@ pub mod tests {
     fn glowing() -> Vec<StateChange> {
         vec![StateChange {
             sounds: None,
+            fluid: None,
             when: vec![Property::Level(0)],
             light: Some(7),
             power: None,

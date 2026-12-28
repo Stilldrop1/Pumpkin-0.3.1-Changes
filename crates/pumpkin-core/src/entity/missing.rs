@@ -119,8 +119,8 @@ pub mod tests {
     use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
     use pumpkin_data::data_component_impl::EntityDataImpl;
+    use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;

@@ -104,12 +104,12 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     publish_sounds(content);
     jobs::publish(content, world)?;
     mobs::publish(&mobs, world)?;
+    blocks::check_places()?;
     publish_potions(potions, world)
 }
 
 /// The name, the color and the effects of each.
 type Potions = Vec<(String, i32, Vec<Effect>)>;
-    blocks::check_places()?;
 
 fn publish_potions(mut potions: Potions, world: &Path) -> Result<(), String> {
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();

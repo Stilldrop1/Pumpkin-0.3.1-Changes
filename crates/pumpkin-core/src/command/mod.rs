@@ -189,11 +189,11 @@ pub(crate) fn run_command(server: &Server, source: &CommandSource, command: &str
         dispatcher.handle_command(source, command);
         return;
     };
-    let (from, player) = match &source.output {
+    let (from, player) = match source.output.original() {
         CommandSender::Player(player) => ("player", Some(player.gameprofile.id)),
         CommandSender::Console => ("console", None),
         CommandSender::CommandBlock(..) => ("command_block", None),
-        CommandSender::Dummy => ("other", None),
+        CommandSender::Dummy | CommandSender::Captured(_) => ("other", None),
     };
     let data = |data: crate::mods::hooks::Call| {
         let data = data.with(&from.to_owned()).with(&source.name);

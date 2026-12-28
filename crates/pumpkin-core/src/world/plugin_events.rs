@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
 use crate::mods::questions::{self, CHUNK_GENERATED, CHUNK_LEVEL, CHUNK_LOADED, CHUNK_UNLOADED};
+use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
 use pumpkin_util::math::position::BlockPos;
@@ -205,7 +205,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests1 {
     use super::*;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::mods::questions::tests::Answers;

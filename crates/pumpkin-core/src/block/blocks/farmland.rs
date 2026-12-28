@@ -340,7 +340,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests1 {
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

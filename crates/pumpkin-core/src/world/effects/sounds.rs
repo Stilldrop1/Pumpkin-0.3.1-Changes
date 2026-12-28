@@ -419,7 +419,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod joined_tests1 {
     use super::*;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::mods::questions::tests::{Answers, bytes};
