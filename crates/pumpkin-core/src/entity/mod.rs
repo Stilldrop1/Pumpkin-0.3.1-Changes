@@ -132,6 +132,7 @@ pub mod r#type;
 pub mod vehicle;
 pub mod velocity_transfer;
 pub mod weak_slot;
+mod worn;
 
 pub use lightning::LightningBoltEntity;
 
@@ -298,7 +299,7 @@ fn read_legacy_direction(nbt: &NbtCompound, key: &str) -> Option<BlockDirection>
 
 /// Maps Java entity types to Bedrock runtime entity identifiers where the naming differs.
 #[must_use]
-pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'static str {
+pub fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'static str {
     if entity_type.id == EntityType::EXPERIENCE_ORB.id {
         "minecraft:xp_orb"
     } else if entity_type.id == EntityType::FISHING_BOBBER.id {
@@ -865,6 +866,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         use pumpkin_data::item::Item;
 
         let kind = self.get_entity().entity_type;
+        if let Some(own) = kind.placed_by(|example| entity_from_egg(example.id).is_some()) {
+            return Some(ItemStack::new(1, own));
+        }
         spawn_egg_ids()
             .iter()
             .copied()
@@ -1947,6 +1951,8 @@ pub struct Entity {
     pub glowing_from_effect: AtomicBool,
     /// Indicates whether the entity is flying due to a fall
     pub fall_flying: AtomicBool,
+    /// For how many ticks a mod holds the entity still.
+    pub(crate) held_ticks: AtomicI32,
     /// The entity's current velocity vector, aka knockback
     pub velocity: EntityVelocity,
     /// Tracks a horizontal collision
@@ -2405,6 +2411,7 @@ impl Entity {
             world: ArcSwap::new(world),
             sprinting: AtomicBool::new(false),
             fall_flying: AtomicBool::new(false),
+            held_ticks: AtomicI32::new(0),
             yaw: AtomicCell::new(0.0),
             head_yaw: AtomicCell::new(0.0),
             body_yaw: AtomicCell::new(0.0),

@@ -517,6 +517,19 @@ pub fn evaluate_predicate(predicate_name: &str, params: &LootContextParameters<'
         .is_some_and(|val| evaluate_predicate_value(val, params))
 }
 
+/// Changes a stack with an item modifier of a data pack.
+#[must_use]
+pub fn modify_item(
+    modifier: &serde_json::Value,
+    stack: ItemStack,
+    params: &LootContextParameters<'_>,
+) -> ItemStack {
+    let functions = pumpkin_util::loot_table::parser::parse_item_modifier(modifier, &|name| {
+        pumpkin_data::loot_table::get_loot_predicate(name).cloned()
+    });
+    generation::modify(&functions, stack, params)
+}
+
 #[must_use]
 pub fn evaluate_predicate_value(
     value: &serde_json::Value,

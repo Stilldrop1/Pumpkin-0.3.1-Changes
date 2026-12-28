@@ -1,6 +1,6 @@
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::player::statistics::StatisticCategory;
-use crate::mods::hooks::{ItemHook, change_item};
+use crate::mods::hooks::{ItemHook, change_item, destroy_item};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -253,6 +253,24 @@ impl ItemEntity {
         from.item_count = (i16::from(from.item_count) - delta).clamp(0, i16::from(u8::MAX)) as u8;
     }
 
+    /// Writes the item for the last time and takes the stack out, so nobody can pick up what the
+    /// chunk now has. Returns whether there was anything left to save.
+    pub(crate) fn write_and_empty(&self, nbt: &mut NbtCompound) -> bool {
+        let mut stack = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = std::mem::replace(&mut *stack, ItemStack::EMPTY.clone());
+        drop(stack);
+        if last.is_empty() {
+            return false;
+        }
+        self.write_nbt(nbt);
+        if let Some(item) = last.to_nbt() {
+            nbt.put_compound("Item", item);
+        }
+        true
+    }
     /// Vanilla `ItemEntity.isMergable`.
     fn is_mergeable(&self) -> bool {
         let age = self.item_age.load(Ordering::Relaxed);
@@ -418,7 +436,13 @@ impl ItemEntity {
     /// Vanilla `Item.onDestroyed`: containers (`BlockItem`, e.g. shulker boxes and bundles
     /// spill their contents where the item died, whatever the damage type was).
     fn on_destroyed(&self, world: &Arc<World>) {
-        let contents = {
+        let destroyed = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let stays = destroy_item(self, &destroyed);
+        let mut contents = {
             let mut stack = self
                 .item_stack
                 .lock()
@@ -444,6 +468,8 @@ impl ItemEntity {
             }
             contents
         };
+
+        contents.extend(stays);
 
         // no pickup delay.
         let pos = self.entity.pos.load();
@@ -1134,6 +1160,42 @@ mod tests {
         assert!(!item.entity.removed.load(Ordering::SeqCst));
         item.ask_mod();
         assert!(item.entity.removed.load(Ordering::SeqCst));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    /// A mod leaves a stick of an item that burns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_saves_a_part_of_a_destroyed_item() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Arc, Entity, EntityType, Vector3};
+        use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+        use crate::mods::hooks::{destroy_item, tests::HookMods, wear_item};
+        use crate::mods::questions::tests::bytes;
+
+        crate::stores::moves::tests::add_test_items();
+        let ice = Item::from_registry_key("test:ice").ok_or("no ice")?;
+        let mods = HookMods(Box::new(|name, _| match name {
+            "test:ice" => bytes(&vec![ItemStack::new(1, &Item::STICK)]),
+            _ => Vec::new(),
+        }));
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let entity = Entity::new(world.clone(), place, &EntityType::ITEM);
+        let mut stack = ItemStack::new(2, ice);
+        let item = ItemEntity::new(entity, stack.clone());
+        let stays = destroy_item(&item, &stack);
+        assert_eq!(stays.len(), 1);
+        assert_eq!(stays[0].item, &Item::STICK);
+        // The same reply starts with the number 1, which is what is left to wear.
+        let (player, _peer) = java_sound_recipient(&server, &world, "worker")?;
+        assert_eq!(wear_item(&player, &mut stack, 5), 1);
+        assert_eq!(stack.item, ice);
+        assert_eq!(
+            wear_item(&player, &mut ItemStack::new(1, &Item::STICK), 5),
+            5
+        );
         server.shutdown().await;
         Ok(())
     }

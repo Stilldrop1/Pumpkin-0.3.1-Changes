@@ -10,6 +10,7 @@ use tracing::warn;
 
 pub mod anvil;
 pub mod data_files;
+pub mod save_version;
 
 pub const MINIMUM_SUPPORTED_WORLD_DATA_VERSION: i32 = pumpkin_datafix::MINIMUM_FIXABLE_DATA_VERSION;
 pub const MAXIMUM_SUPPORTED_WORLD_DATA_VERSION: i32 = pumpkin_data::game_version::WORLD_VERSION;
@@ -103,6 +104,10 @@ pub struct LevelData {
     /// Persisted to `data/minecraft/world_clocks.dat`.
     #[serde(skip_serializing, default)]
     pub day_time: i64,
+
+    /// The clocks of the dimensions by name. That of the overworld has the same time as `day_time`.
+    #[serde(skip)]
+    pub clocks: std::collections::HashMap<String, data_files::DimensionClock>,
 
     /// Remaining ticks of forced-clear weather.
     /// Persisted to `data/minecraft/weather.dat`.
@@ -609,6 +614,7 @@ impl LevelData {
             game_rules: GameRuleRegistry::default(),
             world_gen_settings: WorldGenSettings::new(seed),
             day_time: 0,
+            clocks: std::collections::HashMap::new(),
             clear_weather_time: -1,
             wandering_trader_spawn_delay: data_files::DEFAULT_WANDERING_TRADER_SPAWN_DELAY,
             wandering_trader_spawn_chance: data_files::DEFAULT_WANDERING_TRADER_SPAWN_CHANCE,
@@ -689,6 +695,11 @@ pub enum WorldInfoError {
         mc_version = CURRENT_MC_VERSION
     )]
     UnsupportedDataVersion(i32),
+    #[error(
+        "A newer version of Pumpkin saved this world (it needs save version {0}, this build has {known}); use that version, or the copy it made next to the world folder",
+        known = save_version::SAVE_VERSION
+    )]
+    NeedsNewerBuild(u32),
     #[error("Unsupported world level version: {0}")]
     UnsupportedLevelVersion(i32),
 }

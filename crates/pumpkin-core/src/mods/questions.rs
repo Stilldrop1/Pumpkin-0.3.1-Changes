@@ -58,6 +58,12 @@ names! {
     /// A hit also reaches others. The data is the player and the entity that was hit. The value is
     /// how far around it the others can be, to the sides and up.
     SWEEPING = "pumpkin:sweeping";
+    /// The server wants to know whether a player has a permission.
+    ///
+    /// The data is the player and the name of the permission, such as `minecraft:command.give`. The
+    /// value is what the files of the server say. Only one mod can listen to this, and its answers
+    /// are kept for a second.
+    PERMISSION = "pumpkin:permission";
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
@@ -99,6 +105,8 @@ names! {
     SPAWN_TRIED = "pumpkin:spawn_tried";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
+    /// An entity of a mod is about to tick. The data is the entity and its kind.
+    MOB_TICKING = "pumpkin:mob_ticking";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
     /// the usual distance.
     VISIBILITY = "pumpkin:visibility";
@@ -127,13 +135,39 @@ names! {
     /// typed in. The value is the result, the levels it costs, and how many items of the second
     /// slot are used, where 0 means all of them. With no, there is no result.
     ANVIL_WORKING = "pumpkin:anvil_working";
+    /// A chunk is loaded. The data is its position, counted in chunks. This is told once a tick, so
+    /// the chunk can be gone again.
+    CHUNK_LOADED = "pumpkin:chunk_loaded";
+    /// A chunk was made just now and not read from a file. This comes after `chunk_loaded` and has
+    /// the same data.
+    CHUNK_GENERATED = "pumpkin:chunk_generated";
+    /// A chunk is not loaded any more. The data is like for `chunk_loaded`.
+    CHUNK_UNLOADED = "pumpkin:chunk_unloaded";
+    /// Tickets changed how far a chunk is loaded. The data is its position and the old and the new
+    /// level, or nothing for a level that is not loaded. 33 is a whole chunk, and less is nearer to
+    /// what loads it.
+    CHUNK_LEVEL = "pumpkin:chunk_level";
     /// The data is the player and the position. The value is how likely the anvil gets damaged.
     ANVIL_BREAKING = "pumpkin:anvil_breaking";
+    /// A command is about to run, from a player, the console, a command block or a function.
+    ///
+    /// The data is where it comes from (`player`, `console`, `command_block` or `other`), the name
+    /// that the source has, and the player if there is one. The value is the command. With no, it
+    /// does not run.
+    COMMAND_RUNNING = "pumpkin:command_running";
     /// A grindstone works out its result, which is the value. The data is the player and both
     /// items. With no, there is no result.
     GRINDING = "pumpkin:grinding";
     /// The data is like for `grinding`. The value is the experience the player gets.
     GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
+    /// Which sounds mods want to be asked about in `sound_playing`. This is asked once, without a
+    /// world. The value is a list of names such as `entity.cow.ambient`, to which mods add theirs.
+    ASKED_SOUNDS = "pumpkin:asked_sounds";
+    /// One of the sounds in `asked_sounds` is about to be played for the players near it.
+    ///
+    /// The data is the place. The value is the name of the sound, the volume and the pitch. With no,
+    /// it is not played. This can come in the middle of other work, so only answer it.
+    SOUND_PLAYING = "pumpkin:sound_playing";
     /// A recipe has an ingredient with a `test`. The data is that name, the JSON of the ingredient
     /// and the stack, without a world. The value is whether the stack passes, and is no until a mod
     /// says yes.

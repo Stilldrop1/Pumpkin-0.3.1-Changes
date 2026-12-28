@@ -335,8 +335,11 @@ impl ItemStack {
 
     #[must_use]
     pub fn get_max_stack_size(&self) -> u8 {
-        self.get_data_component::<MaxStackSizeImpl>()
-            .map_or(1, |value| value.size)
+        let size = self
+            .get_data_component::<MaxStackSizeImpl>()
+            .map_or(1, |value| value.size);
+        let limit = mod_items::rules(self.item).and_then(|rules| rules.stack_limit(self));
+        limit.map_or(size, |limit| limit.min(size))
     }
 
     /// The stack returned to the crafting input after one item is consumed.
@@ -416,7 +419,17 @@ impl ItemStack {
 
     pub fn set_damage(&mut self, damage: i32) {
         let damage = damage.max(0);
-        if damage == 0 {
+        if !self.wear_value(damage) {
+            self.write_damage(damage);
+        }
+    }
+
+    pub(crate) fn write_damage(&mut self, damage: i32) {
+        // What the item has without a word about it, which is 0 for those of vanilla.
+        let usual = self.item.components.iter();
+        let usual = usual.filter(|(id, _)| *id == DataComponent::Damage);
+        let mut usual = usual.filter_map(|(_, value)| value.as_any().downcast_ref::<DamageImpl>());
+        if damage == usual.next().map_or(0, |usual| usual.damage) {
             self.patch.retain(|(id, _)| *id != DataComponent::Damage);
             return;
         }
@@ -522,6 +535,9 @@ impl ItemStack {
         };
 
         let new_damage = self.get_damage().saturating_add(applied);
+        if self.wear_value(new_damage) {
+            return DamageResult::Damaged;
+        }
         if new_damage >= max_damage {
             // Vanilla behavior: breaking consumes one item from the stack and resets
             // durability to 0. A single damage call never breaks more than one item,
@@ -1053,6 +1069,7 @@ impl ItemStack {
                 }
             }
         }
+        item_stack.settle_durability();
 
         Some(item_stack)
     }

@@ -1132,6 +1132,40 @@ impl LivingEntity {
         self.send_equipment_changes(&changed);
     }
 
+    /// The bonuses of an item of a mod that depend on what is in it.
+    fn apply_mod_bonuses(
+        &self,
+        slot: &EquipmentSlot,
+        stack: &ItemStack,
+        applied: &mut Vec<(u8, String)>,
+        touched: &mut Vec<Attributes>,
+    ) {
+        let rules = pumpkin_data::mod_items::rules(stack.item);
+        for (place, bonus) in rules
+            .iter()
+            .flat_map(|rules| rules.bonuses.iter().enumerate())
+        {
+            let amount = bonus.of(stack);
+            if bonus.slot != slot || amount == 0.0 {
+                continue;
+            }
+            let id = format!("{}/bonus_{place}", stack.item.registry_key);
+            self.update_attribute(&bonus.attribute, |inst| {
+                inst.add_or_replace_modifier(Modifier {
+                    id: id.clone(),
+                    amount,
+                    operation: match bonus.operation {
+                        Operation::AddValue => ModifierOperation::Add,
+                        Operation::AddMultipliedBase => ModifierOperation::MultiplyBase,
+                        Operation::AddMultipliedTotal => ModifierOperation::MultiplyTotal,
+                    },
+                });
+            });
+            applied.push((bonus.attribute.id, id));
+            push_unique_attribute(touched, &bonus.attribute);
+        }
+    }
+
     fn snapshot_equipped_stacks(&self) -> Vec<(EquipmentSlot, ItemStack)> {
         let guard = self
             .entity_equipment
@@ -1212,6 +1246,8 @@ impl LivingEntity {
                 push_unique_attribute(touched, item_mod.r#type);
             }
         }
+
+        self.apply_mod_bonuses(slot, stack, &mut applied, touched);
 
         if let Some(enchantments) = stack.active_enchantments() {
             for (enchantment, level) in enchantments.enchantment.iter() {
@@ -3004,14 +3040,26 @@ impl LivingEntity {
     /// Vanilla `LivingEntity.onClimbable` for the block at the feet. Read-only, since other
     /// entities query it from their own tick (`is_pushable`).
     pub fn on_climbable(&self) -> bool {
-        let pos = self.entity.block_pos.load();
         let world = self.entity.world.load();
+        if !world.level.full_box_ladders {
+            return self.can_climb_at(&world, self.entity.block_pos.load());
+        }
+        let touched = self.entity.bounding_box.load();
+        BlockPos::iterate(touched.min_block_pos(), touched.max_block_pos())
+            .any(|pos| self.can_climb_at(&world, pos))
+    }
+
+    fn can_climb_at(&self, world: &crate::world::World, pos: BlockPos) -> bool {
         let (block, state_id) = world.get_block_and_state_id(&pos);
 
         if self.entity.fall_flying.load(Relaxed)
             && block.has_tag(&tag::Block::MINECRAFT_CAN_GLIDE_THROUGH)
         {
             return false;
+        }
+
+        if let Some(climbable) = own_climbable(state_id) {
+            return climbable;
         }
 
         if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block.moves_like_scaffolding() {
@@ -5502,6 +5550,9 @@ impl EntityBase for LivingEntity {
     /// death-animation completion.
     #[allow(clippy::too_many_lines)]
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        if !self.is_dead_or_dying() {
+            self.tick_worn(caller);
+        }
         let is_player = self.entity.entity_type == &EntityType::PLAYER;
         // Vanilla `ServerEntity.sendChanges` runs after this tick's travel. Leave
         // `velocity_dirty` / `sync_velocity` for the tracker so knockback sends
@@ -5837,13 +5888,18 @@ impl LivingEntity {
             return;
         };
         let held = self.get_stack_in_hand(caller, hand);
-        let used = self
+        let mut used = self
             .item_in_use
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|stack| stack.item);
-        if used.is_some_and(|used| used != held.item) {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(stack) = used.as_mut() else {
+            return;
+        };
+        if stack.item == held.item {
+            // Its data can change while it is used, such as its wear.
+            *stack = held;
+        } else {
+            drop(used);
             self.clear_active_hand();
         }
     }
@@ -6272,6 +6328,11 @@ impl LivingEntity {
     }
 }
 
+/// What the map `pumpkin:climbable` of data packs says about a state of a block.
+fn own_climbable(state: pumpkin_data::BlockStateId) -> Option<bool> {
+    pumpkin_data::data_maps::state_value("pumpkin:climbable", state)?.as_bool()
+}
+
 fn random_teleport_coordinate(center: f64, diameter: f32, random: f64) -> f64 {
     center + (random - 0.5) * f64::from(diameter)
 }
@@ -6388,6 +6449,38 @@ const fn tick_down_duration(effect: &mut Effect) {
 /// Mirrors vanilla's strict `random < probability` consume-effect gate.
 const fn consume_effect_probability_applies(probability: f32, random: f32) -> bool {
     random < probability
+}
+
+#[cfg(test)]
+mod used_item_tests {
+    use super::*;
+    use pumpkin_data::item::Item;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_item_is_used_on_while_its_data_changes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "User")?;
+        let living = &player.living_entity;
+        let hold = |stack: ItemStack| player.inventory().set_held_item(stack);
+        let mut bow = ItemStack::new(1, &Item::BOW);
+        hold(bow.clone());
+        living.set_active_hand(Hand::Right, bow.clone(), 72000);
+
+        bow.set_damage(5);
+        hold(bow);
+        living.check_used_item(player.as_ref());
+        let used = living.item_in_use.lock().unwrap().clone();
+        assert_eq!(used.map(|stack| stack.get_damage()), Some(5));
+
+        hold(ItemStack::new(1, &Item::STICK));
+        living.check_used_item(player.as_ref());
+        assert!(living.item_in_use.lock().unwrap().is_none());
+        world.level.shutdown().await;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -8019,6 +8112,52 @@ mod equipment_enchantment_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn soul_speed_and_lunge_work_once() -> TestResult {
+        use pumpkin_data::Block;
+        use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+        use std::sync::atomic::Ordering::Relaxed;
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let below = BlockPos::new(8, 63, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(below.chunk_position(), chunk);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Runner")?;
+        let living = &player.living_entity;
+        living.entity.set_pos(Vector3::new(8.5, 64.0, 8.5));
+        living.entity.on_ground.store(true, Relaxed);
+        let feet = player
+            .inventory
+            .equipment_slot_index(&EquipmentSlot::FEET)
+            .ok_or("no feet slot")?;
+        let mut boots = ItemStack::new(1, &Item::IRON_BOOTS);
+        boots.enchant(&Enchantment::SOUL_SPEED, 2);
+        player.inventory.set_stack(feet, boots);
+        let speed = |block: &Block| {
+            world.set_block_state(&below, block.default_state.id, BlockFlags::empty());
+            EnchantmentHelper::run_location_changed_effects(player.as_ref());
+            // A second time changes nothing.
+            EnchantmentHelper::run_location_changed_effects(player.as_ref());
+            living.get_attribute_value(&Attributes::MOVEMENT_SPEED)
+        };
+        let usual = speed(&Block::STONE);
+        assert!((speed(&Block::SOUL_SAND) - usual - 0.051).abs() < 1.0e-6);
+        assert!((speed(&Block::STONE) - usual).abs() < 1.0e-6);
+
+        let mut spear = ItemStack::new(1, &Item::IRON_SPEAR);
+        spear.enchant(&Enchantment::LUNGE, 1);
+        player.inventory.set_held_item(spear);
+        living.entity.velocity.store(Vector3::default());
+        EnchantmentHelper::on_post_piercing_attack(player.as_ref(), living);
+        let pushed = living.entity.velocity.load().length();
+        assert!((pushed - 0.458).abs() < 1.0e-3, "{pushed}");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mending_skips_damaged_unbreakable_items() -> TestResult {
         let server = TestServer::new();
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
@@ -8125,5 +8264,31 @@ mod heal_event_tests {
         assert_eq!(living.health.load(), 8.0);
         server.shutdown().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod climbing_tests {
+    use super::own_climbable;
+    use pumpkin_data::Block;
+    use pumpkin_data::data_maps::{self, DataMap};
+    use pumpkin_data::tag::RegistryKey;
+
+    #[test]
+    fn packs_make_states_climbable() {
+        let chain = &Block::IRON_CHAIN;
+        let rule = serde_json::json!({
+            "states": [{"when": {"axis": "y"}, "value": true}], "otherwise": false
+        });
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:climbable".to_owned(),
+            for_clients: true,
+            values: [(chain.id.as_u16(), ("minecraft:iron_chain".to_owned(), rule))].into(),
+        }]);
+        let climbable = chain.states.iter().map(|state| own_climbable(state.id));
+        let climbable: Vec<_> = climbable.collect();
+        assert!(climbable.contains(&Some(true)) && climbable.contains(&Some(false)));
+        assert_eq!(own_climbable(Block::STONE.default_state.id), None);
     }
 }

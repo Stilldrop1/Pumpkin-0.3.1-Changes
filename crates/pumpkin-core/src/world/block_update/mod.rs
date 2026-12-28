@@ -14,6 +14,7 @@ mod updater;
 #[cfg(test)]
 mod edge_tests;
 
+use pumpkin_data::tag::Taggable;
 use std::sync::Arc;
 
 use pumpkin_data::fluid::Fluid;
@@ -148,7 +149,10 @@ impl World {
             let mut relative_pos = pos.offset(direction.to_offset());
             if self.is_loaded(&relative_pos) {
                 let state = self.get_block_state(&relative_pos);
-                if state.id.to_block() == &Block::COMPARATOR {
+                let block = state.id.to_block();
+                if block == &Block::COMPARATOR
+                    || block.is_tagged_with("#pumpkin:notices_comparator_signals") == Some(true)
+                {
                     self.update_neighbor(&relative_pos, changed_block);
                 } else if state.conducts_signals() {
                     relative_pos = relative_pos.offset(direction.to_offset());

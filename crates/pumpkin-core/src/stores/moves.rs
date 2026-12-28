@@ -846,9 +846,32 @@ pub mod tests {
                 unit: POWER.to_owned(),
                 capacity: 500,
             };
-            let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
+            let hooks = [ItemHook::Ground, ItemHook::Wear, ItemHook::Destroyed];
+            let hooks = hooks.iter().map(|hook| hook.bit()).sum();
+            let ice = item("test:ice", hooks, Vec::new());
             let bag = store("pocket", Holds::Items(2));
-            let bag = item("test:bag", 0, vec![bag, store("power", power)]);
+            let hooks = ItemHook::Landed.bit() | ItemHook::Worn.bit();
+            let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
+            bag.rules.bonuses.push(mod_items::Bonus {
+                attribute: pumpkin_data::attributes::Attributes::MAX_HEALTH,
+                operation: pumpkin_data::data_component_impl::Operation::AddValue,
+                slot: &pumpkin_data::data_component_impl::EquipmentSlot::CHEST,
+                per: "power".to_owned(),
+                amount: 0.1,
+                most: None,
+            });
+            bag.rules.durability = Some(mod_items::Durability {
+                per: "power".to_owned(),
+                most: 500,
+            });
+            bag.rules.throw = Some(mod_items::Throw {
+                speed: 1.5,
+                gravity: 0.03,
+                drag: 0.99,
+                damage: 4.0,
+                explosion: None,
+                sound: pumpkin_data::sound::Sound::EntitySnowballThrow,
+            });
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
             let compass = item("test:compass", ItemHook::Carried.bit(), Vec::new());
@@ -863,9 +886,43 @@ pub mod tests {
                 projectile: Some(&EntityType::SNOWBALL),
                 creative_ammunition: &Item::FLINT,
             });
-            mod_items::publish(vec![ice, bag, bucket, compass, slingshot]).unwrap();
+            let mut egg = item("test:egg", 0, Vec::new());
+            egg.like = &Item::COW_SPAWN_EGG;
+            let placing = |name: &str, like, kind: &str| {
+                let mut item = item(name, 0, Vec::new());
+                item.like = like;
+                item.rules.places = Some(kind.to_owned());
+                item
+            };
+            let raft = placing("test:raft", &Item::OAK_BOAT, "caves:raft");
+            let cart = placing("test:cart", &Item::CHEST_MINECART, "caves:cart");
+            let brute = placing("test:brute_egg", &Item::PIG_SPAWN_EGG, "caves:brute");
+            let mut hidden = item("test:hidden", 0, Vec::new());
+            hidden.rules.flag = Some("test:off");
+            let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
+            let mut items = vec![ice, bag, bucket, compass, slingshot];
+            items.extend([egg, raft, cart, brute, pail, hidden]);
+            mod_items::publish(items).unwrap();
         });
         Item::COUNT + 2
+    }
+
+    #[test]
+    fn a_hidden_item_is_not_in_commands() {
+        use pumpkin_command::argument_types::{
+            argument_type::ArgumentType, item::ItemStackArgumentType,
+        };
+        use pumpkin_command::string_reader::StringReader;
+
+        add_test_items();
+        let reads = |name: &str| {
+            let argument = ItemStackArgumentType;
+            let read =
+                ArgumentType::<crate::command::context::command_source::CommandSource>::parse;
+            read(&argument, &mut StringReader::new(name)).is_ok()
+        };
+        assert!(reads("test:bag") && !reads("test:hidden"));
+        assert!(mod_items::names().all(|name| name != "test:hidden"));
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "steps can also have none")]
@@ -1097,5 +1154,38 @@ pub mod tests {
             (8, 7)
         );
         assert!(to.is_empty());
+    }
+
+    #[test]
+    fn the_wear_of_an_item_follows_its_power() {
+        use pumpkin_data::data_component_impl::CustomDataImpl;
+        use pumpkin_data::item_stack::DamageResult;
+
+        add_test_items();
+        let bag = Item::from_registry_key("test:bag").unwrap();
+        let mut stack = ItemStack::new(1, bag);
+        let empty = stack.clone();
+        assert_eq!(
+            (stack.get_damage(), stack.get_max_damage()),
+            (499, Some(500))
+        );
+
+        let mut data = NbtCompound::new();
+        let (mut all, mut power) = (NbtCompound::new(), NbtCompound::new());
+        power.put_string("content", POWER.to_owned());
+        power.put_long("amount", 400);
+        all.put_compound("power", power);
+        data.put_compound("pumpkin:stores", all);
+        stack.set_data_component(CustomDataImpl::new(data));
+        // This is also what happens when it is loaded or something puts power into it.
+        let mut stack = ItemStack::read_item_stack(&stack.to_nbt().unwrap()).unwrap();
+        assert_eq!(stack.get_damage(), 100);
+
+        // Wear takes power, and without power it stays.
+        assert_eq!(stack.damage_item(150), DamageResult::Damaged);
+        assert_eq!(stack.get_damage(), 250);
+        assert!((mod_items::value(&stack, "power") - 250.0).abs() < f64::EPSILON);
+        let _ = stack.damage_item(1000);
+        assert!(stack.are_equal(&empty));
     }
 }

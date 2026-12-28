@@ -1,5 +1,6 @@
 use crate::block::blocks::beehive::BeehiveBlock;
 use crate::block::blocks::chests::unpack_loot_table;
+use crate::block::blocks::falling::FallingBlock;
 use crate::block::blocks::infested::InfestedBlock;
 use crate::block::entities::beacon::BeaconBlockEntity;
 use crate::block::entities::command_block::CommandBlockEntity;
@@ -9,6 +10,7 @@ use crate::block::entities::potent_sulfur::PotentSulfurBlockEntity;
 use crate::block::entities::shulker_box::ShulkerBoxBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
 use crate::server::journal;
+use crate::mods::questions::{self, MOB_TICKING};
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -40,6 +42,7 @@ use tracing::{debug, error, info, trace, warn};
 
 mod chunk_events;
 pub mod chunks;
+pub mod failing;
 pub use chunks::{chunker, generation_cache};
 pub mod entities;
 pub(crate) use entities::EntityIndex;
@@ -233,12 +236,41 @@ const WAIT_FOR_CHUNK: u8 = 20;
 /// How far a fluid looks for a way down.
 const FLUID_REACH: i32 = 5;
 
+/// Ticks the entity. If that fails, the settings can say to take it out of the world.
+fn tick_or_remove(entity: &dyn EntityBase, server: &Server) {
+    if !server.advanced_config.world.remove_failing_entities {
+        tick_entity(entity, server);
+        return;
+    }
+    if !failing::survives(|| tick_entity(entity, server)) {
+        let base = entity.get_entity();
+        let (name, place) = (base.entity_type.resource_name, base.block_pos.load());
+        let world = base.world.load();
+        let dimension = world.dimension.minecraft_name;
+        error!(
+            "Removed {name} {} at {place} in {dimension}, as its tick failed",
+            base.entity_uuid
+        );
+        base.remove();
+    }
+}
+
 fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     let base = entity.get_entity();
+    let left = base.held_ticks.load(Relaxed);
+    if left > 0 {
+        base.held_ticks.store(left - 1, Relaxed);
+        return;
+    }
     base.tick_count.fetch_add(1, Relaxed);
     // Vanilla `rideTick`: a rider starts its tick without motion.
     if base.has_vehicle() {
         base.velocity.store(Vector3::default());
+    }
+    if base.entity_type.example().id != base.entity_type.id {
+        questions::tell(&base.world.load(), MOB_TICKING, |data| {
+            data.with(&base.entity_uuid).with(&base.entity_type)
+        });
     }
     let begun = server.timings.begin();
     entity.tick(entity, server);
@@ -290,7 +322,7 @@ fn tick_passengers(vehicle: &dyn EntityBase, ticking: &FxHashSet<i32>, server: &
         } else {
             let active = ticking.contains(&rider.entity_id);
             if active {
-                tick_entity(passenger.as_ref(), server);
+                tick_or_remove(passenger.as_ref(), server);
                 if rider.is_removed() {
                     continue;
                 }
@@ -560,6 +592,8 @@ pub struct World {
     pub(crate) encoded_chunk_cache: DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
+    /// About how many nanoseconds a tick of this world takes.
+    tick_nanos: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Clone, Copy)]
@@ -771,6 +805,7 @@ impl World {
             custom_block_entity_data: DashMap::default(),
             encoded_chunk_cache: DashMap::new(),
             entity_tracker: entity_tracker::EntityTracker::new(),
+            tick_nanos: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -1116,7 +1151,8 @@ impl World {
         let mut loaded = Vec::new();
         // An active position can unload and reload between drains. Deduplicate only
         // within this pass so the replacement chunk gets its own migration.
-        for change in self.level.loaded_chunk_changes() {
+        let chunk_changes: Vec<_> = self.level.loaded_chunk_changes().collect();
+        for &change in &chunk_changes {
             tracker.changed = true;
             if let pumpkin_world::level::LoadedChunkChange::Loaded(pos) = change {
                 newly_active.push(pos);
@@ -1150,6 +1186,7 @@ impl World {
         }
         tracker.wanted = wanted;
         drop(tracker);
+        self.tell_chunk_changes(&chunk_changes);
         let spawnable_chunks = self.count_natural_spawn_chunks(
             players
                 .iter()
@@ -1476,7 +1513,13 @@ impl World {
                 continue;
             }
             let mut nbt = NbtCompound::new();
-            entity.write_nbt(&mut nbt);
+            if let Some(item) = entity.get_item_entity().filter(|_| unloading) {
+                if !item.write_and_empty(&mut nbt) {
+                    continue;
+                }
+            } else {
+                entity.write_nbt(&mut nbt);
+            }
             let pos = base_entity.chunk_pos.load();
             base_entity.saved_chunk.store(Some(pos));
             groups.entry(pos).or_default().1.push(nbt);
@@ -2000,7 +2043,7 @@ impl World {
                             #[cfg(debug_assertions)]
                             entity_islands::enter(&islands, tickable[index].get_entity().entity_id);
                             set_turn_order(index);
-                            tick_entity(tickable[index].as_ref(), server);
+                            tick_or_remove(tickable[index].as_ref(), server);
                         }
                     }
                     order::set_entity_order(None);
@@ -2047,7 +2090,7 @@ impl World {
                     continue;
                 }
                 set_turn_order(index);
-                tick_entity(entity.as_ref(), server);
+                tick_or_remove(entity.as_ref(), server);
                 if !base.is_removed() && base.has_passengers() {
                     let ticking = ticking.get_or_init(|| {
                         tickable
@@ -2531,6 +2574,9 @@ impl World {
             };
             let (block, state_id) = self.get_block_and_state_id(&pos);
             if block.id != scheduled_block.id {
+                continue;
+            }
+            if FallingBlock::has_own_rules(block) && FallingBlock::fall(self, &pos) {
                 continue;
             }
             if let Some(pumpkin_block) = self.block_registry.get_pumpkin_block(block.id) {
@@ -7397,7 +7443,9 @@ impl World {
                 .to_save_data()
         };
         let snapshot = self.snapshot_dragon_fight(save_all_entities).await;
+        let functions = self.server_wide_save_data();
         let folder = self.level.level_folder.dim_folder.clone();
+        let root_folder = self.level.level_folder.root_folder.clone();
         tokio::task::spawn_blocking(move || {
             let raids = pumpkin_world::world_info::data_files::write_raids(&folder, &raids_data)
                 .map_err(|err| format!("Failed to save raids: {err}"));
@@ -7409,10 +7457,26 @@ impl World {
                 )
                 .map_err(|err| format!("Failed to save dragon fight: {err}"))?;
             }
-            raids
+            let functions = functions.map_or(Ok(()), |data| {
+                pumpkin_world::world_info::data_files::write_saved_data(
+                    &root_folder,
+                    crate::server::scheduler::SAVE_FILE,
+                    data,
+                )
+                .map_err(|err| format!("Failed to save scheduled functions: {err}"))
+            });
+            raids.and(functions)
         })
         .await
         .map_err(|err| format!("Dimension save task failed: {err}"))?
+    }
+
+    /// The scheduled functions belong to the whole server and are saved with its overworld.
+    fn server_wide_save_data(&self) -> Option<NbtCompound> {
+        let server = self.server.upgrade()?;
+        (self.dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name
+            && Arc::ptr_eq(&self.level_info, &server.level_info))
+        .then(|| server.scheduled_functions.to_save_data())
     }
 
     pub async fn save(&self) -> Result<(), String> {

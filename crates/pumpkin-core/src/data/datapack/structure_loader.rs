@@ -129,6 +129,8 @@ fn visit_template_pool_dir(dir: &Path, namespace: &str, prefix: &str, count: &mu
                     }
                 }
             }
+            // Its conditions do not hold.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
                 error!("Failed to read template pool JSON '{resource_id}' from {path:?}: {e}");
             }
@@ -200,6 +202,8 @@ fn visit_processor_list_dir(dir: &Path, namespace: &str, prefix: &str, count: &m
                     }
                 }
             }
+            // Its conditions do not hold.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
                 error!("Failed to read processor list JSON '{resource_id}' from {path:?}: {e}");
             }

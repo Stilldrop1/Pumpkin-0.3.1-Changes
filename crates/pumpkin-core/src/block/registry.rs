@@ -745,7 +745,7 @@ impl BlockRegistry {
         world: &Arc<World>,
     ) -> BlockActionResult {
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
+        if let Some(pumpkin_block) = pumpkin_block.filter(|_| block.is_enabled()) {
             return pumpkin_block.normal_use(NormalUseArgs {
                 server,
                 world,
@@ -810,7 +810,7 @@ impl BlockRegistry {
         world: &Arc<World>,
     ) -> BlockActionResult {
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
+        if let Some(pumpkin_block) = pumpkin_block.filter(|_| block.is_enabled()) {
             return pumpkin_block.use_with_item(UseWithItemArgs {
                 server,
                 world,
@@ -954,6 +954,10 @@ impl BlockRegistry {
             {
                 world.add_block_entity(entity);
             }
+        }
+
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
         }
 
         let pumpkin_block = self.get_pumpkin_block(block.id);
@@ -1122,6 +1126,9 @@ impl BlockRegistry {
         neighbor_location: &BlockPos,
         neighbor_state_id: BlockStateId,
     ) -> BlockStateId {
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
+        }
         let soil = soil::carries(world.as_ref(), block, position);
         if soil == Some(false) {
             return BlockStateId::AIR;

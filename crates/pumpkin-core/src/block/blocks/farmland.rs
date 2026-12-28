@@ -1,3 +1,7 @@
+use pumpkin_data::entity::EntityType;
+use pumpkin_data::{data_maps, tag::RegistryKey};
+use pumpkin_util::math::vector2::Vector2;
+use pumpkin_world::level::SyncChunk;
 use std::sync::Arc;
 
 use crate::block::{
@@ -72,7 +76,7 @@ impl BlockBehaviour for FarmlandBlock {
                 && f64::from(rand::rng().random::<f32>()) < args.fall_distance - 0.5
             {
                 let can_trample = args.entity.get_player().map_or_else(
-                    || args.world.level_info.load().game_rules.mob_griefing,
+                    || mob_tramples(args.world, entity.entity_type),
                     |player| !args.world.is_in_spawn_protection(player, &pos),
                 );
                 let dim = entity.entity_dimension.load();
@@ -102,6 +106,7 @@ impl BlockBehaviour for FarmlandBlock {
         let mut props = FarmlandProperties::from_state_id(args.state_id);
         if args.world.is_raining_at(&args.position.up())
             || is_water_nearby(args.world, args.position)
+            || is_in_moist_area(args.world, *args.position)
         {
             if props.moisture < 7 {
                 let event =
@@ -171,6 +176,84 @@ fn can_place_at(world: &dyn BlockAccessor, block_pos: &BlockPos) -> bool {
         || world
             .get_block(&above_pos)
             .has_tag(&tag::Block::MINECRAFT_MAINTAINS_FARMLAND)
+}
+
+/// Whether mobs of this kind turn farmland into dirt.
+fn mob_tramples(world: &World, kind: &EntityType) -> bool {
+    world.level_info.load().game_rules.mob_griefing
+        && !world.has_live_tag(kind, "#pumpkin:spares_farmland")
+}
+
+/// The largest area, to each side.
+const MAX_MOIST_RADIUS: i32 = 16;
+
+/// Whether a block near this one waters farmland.
+///
+/// The data map `pumpkin:moist_area` of blocks says how far it reaches: `radius` to the sides, and
+/// `height` up and down.
+fn is_in_moist_area(world: &World, pos: BlockPos) -> bool {
+    let areas = data_maps::with(RegistryKey::Block, "pumpkin:moist_area", |values| {
+        let number = |value: &serde_json::Value, key| value[key].as_i64().unwrap_or(0);
+        let areas = values.iter().map(|(id, (_, value))| {
+            let limit = i64::from(MAX_MOIST_RADIUS);
+            let radius = number(value, "radius").clamp(0, limit) as i32;
+            (*id, radius, number(value, "height").clamp(0, limit) as i32)
+        });
+        areas.collect::<Vec<_>>()
+    });
+    let areas = areas.unwrap_or_default();
+    let Some(radius) = areas.iter().map(|(_, radius, _)| *radius).max() else {
+        return false;
+    };
+    let height = areas
+        .iter()
+        .map(|(_, _, height)| *height)
+        .max()
+        .unwrap_or(0);
+    let area_of = |state: BlockStateId| {
+        let block = state.to_block_id().as_u16();
+        areas.iter().find(|(id, _, _)| *id == block)
+    };
+    let (from, to) = (
+        pos.0.add_raw(-radius, -height, -radius),
+        pos.0.add_raw(radius, height, radius),
+    );
+    let waters = |chunk: &SyncChunk| {
+        let sections = chunk.section.block_sections.read();
+        let sections = sections.unwrap_or_else(std::sync::PoisonError::into_inner);
+        sections.iter().enumerate().any(|(index, section)| {
+            let bottom = chunk.section.min_y + index as i32 * 16;
+            // Most sections have none of these blocks, and this sees that at once.
+            if bottom > to.y
+                || bottom + 15 < from.y
+                || !section.contains_matching(|state| area_of(state).is_some())
+            {
+                return false;
+            }
+            let (left, back) = (chunk.x * 16, chunk.z * 16);
+            (from.y.max(bottom)..=to.y.min(bottom + 15)).any(|y| {
+                (from.z.max(back)..=to.z.min(back + 15)).any(|z| {
+                    (from.x.max(left)..=to.x.min(left + 15)).any(|x| {
+                        let [near_x, near_y, near_z] =
+                            [x - left, y - bottom, z - back].map(|at| at as usize);
+                        area_of(section.get(near_x, near_y, near_z)).is_some_and(
+                            |(_, radius, height)| {
+                                (x - pos.0.x).abs() <= *radius
+                                    && (z - pos.0.z).abs() <= *radius
+                                    && (y - pos.0.y).abs() <= *height
+                            },
+                        )
+                    })
+                })
+            })
+        })
+    };
+    (from.x >> 4..=to.x >> 4).any(|x| {
+        (from.z >> 4..=to.z >> 4).any(|z| {
+            let chunk = Vector2::new(x, z);
+            world.level.read_chunk_sync(&chunk, waters) == Some(true)
+        })
+    })
 }
 
 fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
@@ -253,5 +336,56 @@ mod tests {
         );
         assert_eq!(land(), &Block::FARMLAND);
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_mobs_that_spare_farmland() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["cow"] });
+        load_pack(
+            &server,
+            &[("pumpkin/tags/entity_type/spares_farmland.json", values)],
+        )?;
+        assert!(mob_tramples(&world, &EntityType::PIG));
+        assert!(!mob_tramples(&world, &EntityType::COW));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_let_blocks_water_farmland() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "sponge": { "radius": 6, "height": 2 } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/moist_area.json", values)],
+        )?;
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let chunk = pumpkin_world::chunk::ChunkData::empty_sync(x, z);
+                world.level.loaded_chunks.insert(Vector2::new(x, z), chunk);
+            }
+        }
+        let sprinkler = BlockPos::new(-5, 70, 3);
+        let flags = BlockFlags::NOTIFY_LISTENERS;
+        world.set_block_state(&sprinkler, Block::SPONGE.default_state.id, flags);
+        let wet = |x, y, z| is_in_moist_area(&world, BlockPos::new(x, y, z));
+        assert!(wet(1, 70, 3) && wet(-5, 68, -3));
+        assert!(!wet(2, 70, 3) && !wet(-5, 73, 3));
+        server.shutdown().await;
+        Ok(())
     }
 }

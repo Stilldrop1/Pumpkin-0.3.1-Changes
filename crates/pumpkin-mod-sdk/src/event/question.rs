@@ -187,6 +187,17 @@ events! {
         up: f64,
     }
 
+    /// The server wants to know whether a player has a permission. Only one mod can listen to this,
+    /// and its answers are kept for a second.
+    AskingPermission = "permission" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        /// Such as `minecraft:command.give`.
+        permission: Fixed<String>,
+        /// What the files of the server say.
+        allowed: bool,
+    }
+
     /// A living entity landed.
     Falling = "falling" {
         world: Fixed<String>,
@@ -296,6 +307,14 @@ events! {
         breathes: bool,
     }
 
+    /// An entity of a mod is about to tick. Listen to this only for your own.
+    MobTicking = "mob_ticking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `caves:brute`.
+        kind: Fixed<String>,
+    }
+
     /// How well mobs see an entity. They notice it from that part of the usual distance.
     Visibility = "visibility" {
         world: Fixed<String>,
@@ -343,12 +362,51 @@ events! {
         materials: i32,
     }
 
+    /// A chunk is loaded. This is told once a tick, so it can be gone again.
+    ChunkLoaded = "chunk_loaded" {
+        world: Fixed<String>,
+        /// Counted in chunks.
+        chunk: Fixed<(i32, i32)>,
+    }
+
+    /// A chunk was made just now and not read from a file. This comes after `ChunkLoaded`.
+    ChunkGenerated = "chunk_generated" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+    }
+
+    /// A chunk is not loaded any more.
+    ChunkUnloaded = "chunk_unloaded" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+    }
+
+    /// Something changed how far a chunk is loaded. 33 is a whole chunk, less is nearer to what
+    /// loads it, and nothing is not loaded.
+    ChunkLevel = "chunk_level" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+        old: Fixed<Option<i32>>,
+        new: Fixed<Option<i32>>,
+    }
+
     /// How likely an anvil gets damaged.
     AnvilBreaking = "anvil_breaking" {
         world: Fixed<String>,
         player: Fixed<Id>,
         position: Fixed<Pos>,
         chance: f32,
+    }
+
+    /// A command is about to run. With no, it does not.
+    CommandRunning = "command_running" {
+        world: Fixed<String>,
+        /// This is `player`, `console`, `command_block` or `other`.
+        from: Fixed<String>,
+        /// The name that the source of the command has.
+        name: Fixed<String>,
+        player: Fixed<Option<Id>>,
+        command: String,
     }
 
     /// A grindstone works out its result. With no, there is none.
@@ -367,6 +425,24 @@ events! {
         first: Fixed<Stack>,
         second: Fixed<Stack>,
         experience: i32,
+    }
+
+    /// Which sounds mods want to be asked about in [`SoundPlaying`]. This is asked once. Add names
+    /// such as `entity.cow.ambient`.
+    AskedSounds = "asked_sounds" {
+        names: Vec<String>,
+    }
+
+    /// A sound in [`AskedSounds`] is about to be played. With no, it is not. This can come in the
+    /// middle of other work, so only answer it.
+    SoundPlaying = "sound_playing" {
+        world: Fixed<String>,
+        x: Fixed<f64>,
+        y: Fixed<f64>,
+        z: Fixed<f64>,
+        name: String,
+        volume: f32,
+        pitch: f32,
     }
 
     /// A recipe has an ingredient with a `test`. No stack passes until a mod says so.

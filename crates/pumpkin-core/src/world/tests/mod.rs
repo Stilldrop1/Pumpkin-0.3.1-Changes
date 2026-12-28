@@ -2677,6 +2677,58 @@ async fn watching_during_entity_unload_restores_mobs_once() -> Result<(), Box<dy
 }
 
 #[tokio::test]
+async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use crate::entity::{Entity, EntityBase, item::ItemEntity};
+    use pumpkin_data::item_stack::ItemStack;
+    use pumpkin_data::{dimension::Dimension, entity::EntityType, item::Item};
+    use pumpkin_util::math::{vector2::Vector2, vector3::Vector3};
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, _peer) = java_sound_recipient(&server, &world, "Collector")?;
+    let drop = || {
+        let at = Vector3::new(8.5, 64.0, 8.5);
+        let entity = Entity::new(world.clone(), at, &EntityType::ITEM);
+        let item = Arc::new(ItemEntity::new(entity, ItemStack::new(3, &Item::DIAMOND)));
+        item.set_pickup_delay(0);
+        item
+    };
+    let pos = Vector2::new(0, 0);
+    let chunk = world.level.get_entity_chunk(pos).await;
+    let saved = || {
+        let records = chunk
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let items = records
+            .iter()
+            .filter(|record| record.get_compound("Item").is_some());
+        items.count()
+    };
+
+    // The chunk is saved, but the item is not marked as removed yet.
+    let first = drop();
+    let list: [Arc<dyn EntityBase>; 1] = [first.clone()];
+    world.save_entities_by_chunk(&list, [pos], true).await;
+    first.on_player_collision(&player);
+    assert_eq!(player.inventory.count_item(&Item::DIAMOND), 0);
+    assert_eq!(saved(), 1);
+
+    // Picked up just before, it is not saved.
+    let second = drop();
+    second.on_player_collision(&player);
+    assert_eq!(player.inventory.count_item(&Item::DIAMOND), 3);
+    let list: [Arc<dyn EntityBase>; 1] = [second];
+    world.save_entities_by_chunk(&list, [pos], true).await;
+    assert_eq!(saved(), 1);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn repeated_entity_unload_preserves_saved_records() -> Result<(), Box<dyn std::error::Error>>
 {
     use crate::entity::{

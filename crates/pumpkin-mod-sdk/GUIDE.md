@@ -168,6 +168,8 @@ Items that already exist get other default values with `data/lamps/item_changes/
 
 The file of a dimension can say what its clock does not listen to: `"pumpkin:clock": {"ignores_time_rule": true, "ignores_pause": true}`.
 
+Texts go into `data/lamps/lang/en_us.json`, one file for each language. The server uses them for Bedrock players and in the console. Java clients still need them in a resource pack.
+
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
 ```json

@@ -3,10 +3,13 @@
 use std::sync::Arc;
 
 use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
+use crate::mods::questions::{self, CHUNK_GENERATED, CHUNK_LEVEL, CHUNK_LOADED, CHUNK_UNLOADED};
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
+use pumpkin_world::chunk_system::ChunkLoading;
+use pumpkin_world::level::LoadedChunkChange;
 
 impl World {
     /// Fires the event built by `event`, or returns `None` without building it when no plugin listens.
@@ -32,6 +35,36 @@ impl World {
         !self.cancelled_by_plugin(|| {
             BlockFadeEvent::new(self.clone(), *position, self.get_block(position))
         })
+    }
+
+    /// Tells plugins and mods which chunks came and went since the last tick.
+    pub(super) fn tell_chunk_changes(&self, changes: &[LoadedChunkChange]) {
+        let watched = questions::has_listeners(self, CHUNK_LEVEL);
+        self.level.watch_levels(watched);
+        for change in changes {
+            let (news, pos) = match change {
+                LoadedChunkChange::Level(pos, old, new) => {
+                    // Vanilla calls the first level of a whole chunk 33.
+                    let number = |level: &Option<i8>| {
+                        level.map(|level| i32::from(level - ChunkLoading::FULL_CHUNK_LEVEL) + 33)
+                    };
+                    questions::tell(self, CHUNK_LEVEL, |data| {
+                        data.with(pos).with(&number(old)).with(&number(new))
+                    });
+                    continue;
+                }
+                LoadedChunkChange::Loaded(pos) => (CHUNK_LOADED, pos),
+                LoadedChunkChange::Generated(pos) => {
+                    self.populate_chunk(*pos);
+                    (CHUNK_GENERATED, pos)
+                }
+                LoadedChunkChange::Unloaded(pos) => {
+                    self.unload_chunk(*pos);
+                    (CHUNK_UNLOADED, pos)
+                }
+            };
+            questions::tell(self, news, |data| data.with(pos));
+        }
     }
 
     pub fn populate_chunk(&self, chunk_pos: Vector2<i32>) {
@@ -167,6 +200,78 @@ mod tests {
         .map(|(entity, cause)| (id(entity), cause.to_string()));
         assert_eq!(*seen, expected);
         drop(seen);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::questions::tests::Answers;
+    use pumpkin_data::dimension::Dimension;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn levels_of_chunks_are_told_while_someone_listens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let world = crate::test_support::TestWorld::new();
+        let place = Vector2::new(40, 40);
+        let change = |adds: bool| {
+            let mut loading = world
+                .level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if adds {
+                loading.add_ticket(place, ChunkLoading::FULL_CHUNK_LEVEL);
+            } else {
+                loading.remove_ticket(place, ChunkLoading::FULL_CHUNK_LEVEL);
+            }
+            loading.send_change();
+        };
+        world.level.watch_levels(true);
+        let full = Some(ChunkLoading::FULL_CHUNK_LEVEL);
+        for (adds, expected) in [(true, (None, full)), (false, (full, None))] {
+            change(adds);
+            let told = async {
+                loop {
+                    for change in world.level.loaded_chunk_changes() {
+                        if let LoadedChunkChange::Level(pos, old, new) = change
+                            && pos == place
+                        {
+                            return (old, new);
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let told = tokio::time::timeout(std::time::Duration::from_secs(10), told).await?;
+            assert_eq!(told, expected);
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_of_chunks() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: Vec::new(),
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        mods.news.lock().map_err(|_| "lock")?.clear();
+        let pos = Vector2::new(3, 4);
+        world.tell_chunk_changes(&[
+            LoadedChunkChange::Loaded(pos),
+            LoadedChunkChange::Generated(pos),
+            LoadedChunkChange::Unloaded(pos),
+        ]);
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        assert_eq!(news, [CHUNK_LOADED, CHUNK_GENERATED, CHUNK_UNLOADED]);
+        server.shutdown().await;
         Ok(())
     }
 }

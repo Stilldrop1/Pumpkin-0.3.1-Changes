@@ -10,6 +10,8 @@ pub mod operations;
 #[cfg(test)]
 mod our_calls;
 pub mod permissions;
+#[cfg(test)]
+mod permission_tests;
 pub mod questions;
 mod stores;
 pub(crate) mod teleports;

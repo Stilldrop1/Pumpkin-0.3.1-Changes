@@ -82,6 +82,7 @@ pub struct GenerationSchedule {
     new_structures: Arc<crate::level::NewStructures>,
     public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
+    levels_watched: Arc<std::sync::atomic::AtomicBool>,
     chunk_map: HashMap<ChunkPos, ChunkHolder>,
     unload_chunks: HashSetType<ChunkPos>,
 
@@ -118,6 +119,18 @@ impl GenerationSchedule {
                 .push(LoadedChunkChange::Loaded(pos));
         }
         previous
+    }
+
+    fn note_level(&self, pos: ChunkPos, old: Option<i8>, new: Option<i8>) {
+        if old != new && self.levels_watched.load(Relaxed) {
+            self.loaded_chunk_changes
+                .push(LoadedChunkChange::Level(pos, old, new));
+        }
+    }
+
+    fn note_generated(&self, pos: ChunkPos) {
+        self.loaded_chunk_changes
+            .push(LoadedChunkChange::Generated(pos));
     }
 
     fn unpublish_chunk(&self, pos: ChunkPos) -> Option<SyncChunk> {
@@ -194,6 +207,7 @@ impl GenerationSchedule {
                     new_structures: level_sched.new_structures.clone(),
                     public_chunk_map: level_sched.loaded_chunks.clone(),
                     loaded_chunk_changes: level_sched.loaded_chunk_changes.clone(),
+                    levels_watched: level_sched.levels_watched.clone(),
                     unload_chunks: HashSetType::default(),
                     waiting_for_chunks: HashSetType::default(),
                     blocked_stages: HashMapType::default(),
@@ -630,11 +644,12 @@ impl GenerationSchedule {
             return false;
         };
         for (pos, level) in new_level.1 {
-            if level >= ChunkLoading::MAX_LEVEL {
-                self.last_level.remove(&pos);
-            } else {
-                self.last_level.insert(pos, level);
-            }
+            let new = (level < ChunkLoading::MAX_LEVEL).then_some(level);
+            let old = match new {
+                Some(level) => self.last_level.insert(pos, level),
+                None => self.last_level.remove(&pos),
+            };
+            self.note_level(pos, old, new);
         }
         let mut worklist: std::collections::VecDeque<(ChunkPos, StagedChunkEnum, NodeKey)> =
             std::collections::VecDeque::new();
@@ -1355,6 +1370,7 @@ impl GenerationSchedule {
                                 let public_chunk = chunk.clone();
                                 if was_public {
                                     self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     info!(
                                         "Notifying players: regenerated chunk at {:?} (was already public)",
                                         new_pos
@@ -1367,6 +1383,7 @@ impl GenerationSchedule {
                                     }
                                     holder.chunk = Some(Chunk::Level(chunk));
                                     let result = self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     holder.public = true;
                                     if result.is_some() {
                                         warn!(

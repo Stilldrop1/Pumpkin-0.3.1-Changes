@@ -1,3 +1,4 @@
+use crate::entity::ai::own_goals;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel};
 use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::Arc;
@@ -163,12 +164,13 @@ pub fn from_type(
             uuid,
             world.clone(),
             position,
+            entity_type,
             kind,
         ));
     }
     let entity = Entity::from_uuid(uuid, world.clone(), position, entity_type);
 
-    if entity_type.is_retired() {
+    if entity_type.is_retired() || !entity_type.is_enabled() {
         return Arc::new(MissingEntity::new(entity));
     }
 
@@ -381,6 +383,9 @@ pub fn from_type(
         }
     };
 
+    if let Some(base) = mob.get_mob() {
+        own_goals::add(base.get_mob_entity(), entity_type.goals());
+    }
     mob
 }
 

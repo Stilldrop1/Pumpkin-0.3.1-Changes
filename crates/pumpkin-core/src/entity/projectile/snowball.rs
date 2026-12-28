@@ -1,4 +1,8 @@
 use crate::entity::projectile::owner::ProjectileOwner;
+use crate::item::thrown;
+use pumpkin_data::mod_items::Throw;
+use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_util::math::vector3::Vector3;
 
 use crate::entity::projectile::ProjectileHit;
 use crate::{
@@ -58,6 +62,18 @@ impl SnowballEntity {
     }
 }
 
+/// Changes the velocity so that the gravity and the drag of a snowball, which come next, end in
+/// the ones of the item.
+pub(crate) fn prepare(velocity: Vector3<f64>, rules: &Throw, falls: bool) -> Vector3<f64> {
+    let (own, usual) = if falls {
+        (rules.gravity, GRAVITY)
+    } else {
+        (0.0, 0.0)
+    };
+    let fallen = velocity - Vector3::new(0.0, own, 0.0);
+    fallen * (rules.drag / super::AIR_INERTIA) + Vector3::new(0.0, usual, 0.0)
+}
+
 impl EntityBase for SnowballEntity {
     fn get_projectile_owner(&self) -> Option<&ProjectileOwner> {
         Some(&self.thrown.owner)
@@ -70,7 +86,26 @@ impl EntityBase for SnowballEntity {
         );
     }
 
+    fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
+        if let Some(item) = self.item().to_nbt() {
+            nbt.put_compound("Item", item);
+        }
+    }
+
+    fn read_custom_nbt(&self, nbt: &NbtCompound) {
+        let item = nbt.get_compound("Item");
+        if let Some(item) = item.and_then(ItemStack::read_item_stack) {
+            self.set_item_stack(item);
+        }
+    }
+
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        if let Some(rules) = thrown::rules(&self.item()) {
+            let entity = self.get_entity();
+            let velocity = entity.velocity.load();
+            let falls = !entity.has_no_gravity();
+            entity.velocity.store(prepare(velocity, rules, falls));
+        }
         self.thrown.process_tick(caller, server);
     }
 
@@ -88,7 +123,9 @@ impl EntityBase for SnowballEntity {
     fn on_hit(&self, hit: crate::entity::projectile::ProjectileHit) {
         let world = self.get_entity().world.load();
 
-        if let ProjectileHit::Entity {
+        if let Some(rules) = thrown::rules(&self.item()) {
+            thrown::land(self, rules, &hit);
+        } else if let ProjectileHit::Entity {
             ref entity,
             hit_pos,
             ..

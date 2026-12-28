@@ -26,6 +26,7 @@ use pumpkin_data::entity::{EntityType, MobCategory};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::translation;
 use pumpkin_data::{Block, BlockDirection};
@@ -95,10 +96,23 @@ fn can_place_op_nbt(player: &Player) -> bool {
 /// (`SpawnEggItem.getType(ItemStack)` in `26.3`), falling back to the base egg mapping if stripped.
 #[must_use]
 pub(crate) fn entity_type_from_spawn_egg_stack(stack: &ItemStack) -> Option<&'static EntityType> {
-    stack
-        .get_data_component::<EntityDataImpl>()
-        .and_then(EntityDataImpl::get_entity_type)
-        .or_else(|| entity_from_egg(stack.item.id))
+    // The data of the example names its own kind, so only data of the stack itself goes first.
+    let has_data = |(id, _): &(DataComponent, _)| *id == DataComponent::EntityData;
+    let own = mod_items::places(stack.item).filter(|_| !stack.patch.iter().any(has_data));
+    own.or_else(|| {
+        stack
+            .get_data_component::<EntityDataImpl>()
+            .and_then(EntityDataImpl::get_entity_type)
+    })
+    .or_else(|| entity_from_egg(stack.item.id))
+    .filter(|kind| kind.is_enabled())
+}
+
+/// Whether the item is a spawn egg, or one of a mod that is like one.
+#[must_use]
+pub(crate) fn is_spawn_egg(item: &Item) -> bool {
+    let like = mod_items::example(item.id).map_or(item.id, |example| example.id);
+    entity_from_egg(like).is_some()
 }
 
 /// Loads the stack's `entity_data` NBT into the mob. Identity and placement stay as spawned.
@@ -460,5 +474,19 @@ impl ItemBehaviour for SpawnEggItem {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod mod_tests {
+    use super::{Item, is_spawn_egg};
+
+    #[test]
+    fn eggs_of_mods_are_spawn_eggs() {
+        crate::stores::moves::tests::add_test_items();
+        assert!(is_spawn_egg(&Item::PIG_SPAWN_EGG));
+        assert!(is_spawn_egg(Item::from_registry_key("test:egg").unwrap()));
+        assert!(!is_spawn_egg(Item::from_registry_key("test:bag").unwrap()));
+        assert!(!is_spawn_egg(&Item::EGG));
     }
 }

@@ -1,14 +1,22 @@
 //! Items declared by mods, next to the generated vanilla list.
 //!
 //! They get the numbers after vanilla's, once, before a world is opened. Items are saved by name.
+use crate::attributes::Attributes;
 use crate::data_component::DataComponent;
-use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
+use crate::data_component_impl::{
+    CustomDataImpl, DataComponentImpl, EnchantmentsImpl, EquipmentSlot, ItemNameImpl, Operation,
+    read_data,
+};
+use crate::data_component_impl::{DamageImpl, MaxDamageImpl, MaxStackSizeImpl};
 use crate::enchantment::Enchantment;
 use crate::entity::EntityType;
 use crate::item::Item;
+use crate::item_stack::ItemStack;
 use crate::mod_stores::Stores;
 use crate::tag::Taggable;
+use crate::sound::Sound;
 use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_nbt::tag::NbtTag;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -65,6 +73,70 @@ pub fn launcher(item: &Item) -> Option<&'static Launcher> {
     rules(item)?.launcher.as_ref()
 }
 
+/// A bonus for the one who wears or holds the item, which grows with a value in its data.
+#[derive(Clone)]
+pub struct Bonus {
+    pub attribute: Attributes,
+    pub operation: Operation,
+    pub slot: &'static EquipmentSlot,
+    /// A number in the custom data, or the store of the item whose content counts.
+    pub per: String,
+    /// The bonus for each one of the value.
+    pub amount: f64,
+    /// It does not get more than this.
+    pub most: Option<f64>,
+}
+
+impl Bonus {
+    #[must_use]
+    pub fn of(&self, stack: &ItemStack) -> f64 {
+        let bonus = value(stack, &self.per) * self.amount;
+        self.most.map_or(bonus, |most| bonus.clamp(-most, most))
+    }
+}
+
+/// A number in the custom data of the stack, or how much is in its store with this name. Without
+/// both this is 0.
+#[must_use]
+pub fn value(stack: &ItemStack, name: &str) -> f64 {
+    let Some(data) = stack.get_data_component::<CustomDataImpl>() else {
+        return 0.0;
+    };
+    let stored = || {
+        let stores = data.data.get_compound(IN_ITEM)?;
+        stores.get_compound(name)?.get_numeric_double("amount")
+    };
+    let value = data.data.get_numeric_double(name).or_else(stored);
+    value.filter(|value| value.is_finite()).unwrap_or(0.0)
+}
+
+/// Where the custom data of an item has what is in its stores.
+pub const IN_ITEM: &str = "pumpkin:stores";
+
+/// How an item flies when a player throws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Throw {
+    /// In blocks for each tick. A snowball has 1.5.
+    pub speed: f32,
+    /// What it falls faster in each tick. A snowball has 0.03.
+    pub gravity: f64,
+    /// The part of its speed that it keeps in each tick. A snowball has 0.99.
+    pub drag: f64,
+    pub damage: f32,
+    /// The size of the explosion where it hits. TNT has 4.
+    pub explosion: Option<f32>,
+    pub sound: Sound,
+}
+
+/// How worn an item is comes from a value in its data. It stays when nothing is left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Durability {
+    /// A number in the custom data, or the store of the item whose content counts.
+    pub per: String,
+    /// The value of an item without wear.
+    pub most: i32,
+}
+
 /// What the game asks about a mod item.
 #[derive(Clone, Default)]
 pub struct Rules {
@@ -72,14 +144,26 @@ pub struct Rules {
     pub hooks: u32,
     /// How it shoots. Its example is the bow then.
     pub launcher: Option<Launcher>,
+    /// Bonuses that depend on what is in the stack.
+    pub bonuses: Vec<Bonus>,
+    /// A click throws it.
+    pub throw: Option<Throw>,
     /// How much more than usual mending repairs.
     pub mending: Option<f32>,
+    pub durability: Option<Durability>,
     /// The bits of what it can do as a tool. Without this it can do what its example can.
     pub abilities: Option<u32>,
     /// Two damaged ones can not be crafted into one.
     pub no_combining: bool,
+    /// The kind of entity that it places. How it does this is up to the example, such as a boat or a
+    /// spawn egg.
+    pub places: Option<String>,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
     /// Grindstones do not take it.
     pub no_grindstone: bool,
+    /// How many fit in a stack that has the component, if that is less than usual.
+    pub stack_limits: Vec<(DataComponent, u8)>,
     /// Every stack has at least these levels, without showing them.
     pub enchantments: Vec<(&'static Enchantment, i32)>,
     /// Added to the levels of a stack that has them.
@@ -163,6 +247,20 @@ fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
     };
     components.retain(|(other, _)| *other != DataComponent::ItemName);
     components.push((DataComponent::ItemName, &*Box::leak(name.to_dyn())));
+    if let Some(durability) = &declared.rules.durability {
+        // A new one has none of the value.
+        let most = durability.most.max(1);
+        let most_worn = DamageImpl { damage: most - 1 };
+        let max_damage = MaxDamageImpl { max_damage: most };
+        let single = MaxStackSizeImpl { size: 1 };
+        let own: [Component; 3] = [
+            (DataComponent::Damage, &*Box::leak(most_worn.to_dyn())),
+            (DataComponent::MaxDamage, &*Box::leak(max_damage.to_dyn())),
+            (DataComponent::MaxStackSize, &*Box::leak(single.to_dyn())),
+        ];
+        components.retain(|(id, _)| own.iter().all(|(other, _)| other != id));
+        components.extend(own);
+    }
     change_components(&declared.name, &mut components, &declared.components)?;
     Ok(Box::leak(components.into_boxed_slice()))
 }
@@ -200,11 +298,13 @@ pub(crate) fn by_id(id: u16) -> Option<&'static Item> {
     all().get(usize::from(id.checked_sub(Item::COUNT)?))
 }
 
-/// The names of those whose mod is still there.
+/// The names of those whose mod is still there and whose flag is on.
 pub fn names() -> impl Iterator<Item = &'static str> {
     let table = TABLE.get().into_iter();
     let all = table.flat_map(|table| table.items.iter().zip(&table.retired));
-    all.filter_map(|(entry, retired)| (!retired).then_some(entry.registry_key))
+    all.filter_map(|(entry, retired)| {
+        (!retired && entry.is_enabled()).then_some(entry.registry_key)
+    })
 }
 
 pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
@@ -231,7 +331,70 @@ pub fn rules(item: &Item) -> Option<&'static Rules> {
     TABLE.get()?.rules.get(index)
 }
 
+/// Changes a number that [`value`] reads. An empty store stays empty, as nobody knows of what.
+fn set_value(stack: &mut ItemStack, name: &str, value: i32) {
+    let data = stack.get_data_component::<CustomDataImpl>();
+    let mut data = data.map_or_else(NbtCompound::new, |data| data.data.clone());
+    let is_store = stores(stack.item).is_some_and(|stores| {
+        let mut all = stores.list().iter();
+        all.any(|store| store.name == name)
+    });
+    if is_store {
+        let Some(NbtTag::Compound(all)) = data.child_tags.get_mut(IN_ITEM) else {
+            return;
+        };
+        if value == 0 {
+            all.child_tags.remove(name);
+        } else if let Some(NbtTag::Compound(store)) = all.child_tags.get_mut(name) {
+            store.put_long("amount", i64::from(value));
+        }
+        if all.child_tags.is_empty() {
+            data.child_tags.remove(IN_ITEM);
+        }
+    } else {
+        data.put_int(name, value);
+    }
+    let custom_data = DataComponent::CustomData;
+    stack.patch.retain(|(id, _)| *id != custom_data);
+    if !data.child_tags.is_empty() {
+        stack.set_data_component(CustomDataImpl::new(data));
+    }
+}
+
+impl ItemStack {
+    fn durability(&self) -> Option<&'static Durability> {
+        rules(self.item)?.durability.as_ref()
+    }
+
+    /// Lets the wear follow the value that it depends on, after that changed.
+    pub fn settle_durability(&mut self) {
+        if let Some(durability) = self.durability() {
+            let most = durability.most.max(1);
+            let left = value(self, &durability.per).clamp(0.0, f64::from(most)) as i32;
+            self.write_damage((most - left).min(most - 1));
+        }
+    }
+
+    /// Changes the value that the wear comes from. Nothing happens for other items.
+    pub(crate) fn wear_value(&mut self, damage: i32) -> bool {
+        let Some(durability) = self.durability() else {
+            return false;
+        };
+        let most = durability.most.max(1);
+        set_value(self, &durability.per, (most - damage).clamp(0, most));
+        self.settle_durability();
+        true
+    }
+}
+
 impl Rules {
+    /// The lowest limit that holds for the stack.
+    pub(crate) fn stack_limit(&self, stack: &ItemStack) -> Option<u8> {
+        let holds = |(component, _): &&(DataComponent, u8)| stack.has_data_component(*component);
+        let limits = self.stack_limits.iter().filter(holds);
+        limits.map(|(_, limit)| (*limit).max(1)).min()
+    }
+
     pub(crate) fn enchantments_of(&self, own: Option<&EnchantmentsImpl>) -> EnchantmentsImpl {
         let mut levels = own.map_or_else(Vec::new, |own| own.enchantment.to_vec());
         for (enchantment, least) in &self.enchantments {
@@ -251,6 +414,26 @@ impl Rules {
         EnchantmentsImpl {
             enchantment: levels.into(),
         }
+    }
+}
+
+/// The kind of entity that a mod item places instead of the one of its example.
+#[must_use]
+pub fn places(item: &Item) -> Option<&'static EntityType> {
+    EntityType::from_name(rules(item)?.places.as_ref()?)
+}
+
+impl EntityType {
+    /// The item of a mod that places this kind of a mod.
+    #[must_use]
+    pub fn placed_by(&self, example: impl Fn(&Item) -> bool) -> Option<&'static Item> {
+        if self.example_id() == self.id {
+            return None;
+        }
+        let table = TABLE.get()?;
+        let mut all = table.items.iter().zip(&table.examples);
+        let found = all.find(|(item, like)| example(like) && places(item) == Some(self));
+        found.map(|(item, _)| item)
     }
 }
 
@@ -288,7 +471,6 @@ impl Item {
 mod tests {
     use super::*;
     use crate::data_component_impl::MaxStackSizeImpl;
-    use crate::item_stack::ItemStack;
 
     fn wrench(name: &str, component: &str) -> Declaration {
         let mut components = NbtCompound::new();
@@ -301,6 +483,7 @@ mod tests {
             rules: Rules {
                 enchantments: vec![(&Enchantment::EFFICIENCY, 2)],
                 enchantment_bonus: vec![(&Enchantment::EFFICIENCY, 1)],
+                stack_limits: vec![(DataComponent::CustomName, 2)],
                 ..Rules::default()
             },
             stores: Stores::default(),

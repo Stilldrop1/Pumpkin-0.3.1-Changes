@@ -29,6 +29,7 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::sound::Sound;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionLvl;
@@ -131,6 +132,8 @@ pub struct Server {
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
 
+    /// The sounds that mods are asked about before they are played.
+    pub(crate) asked_sounds: std::sync::OnceLock<Vec<Sound>>,
     /// The mods, if this server has any.
     pub mods: Option<Arc<dyn crate::mods::Mods>>,
 
@@ -368,7 +371,8 @@ impl Server {
             }
             Err(
                 error @ (WorldInfoError::UnsupportedDataVersion(_)
-                | WorldInfoError::UnsupportedLevelVersion(_)),
+                | WorldInfoError::UnsupportedLevelVersion(_)
+                | WorldInfoError::NeedsNewerBuild(_)),
             ) => {
                 error!("Failed to load world info!");
                 error!("{error}");
@@ -394,6 +398,7 @@ impl Server {
             }
         }
 
+        pumpkin_data::mod_flags::turn_on(&level_info.enabled_features);
         let seed = level_info.world_gen_settings.seed;
         let level_info = Arc::new(ArcSwap::new(Arc::new(level_info)));
 
@@ -484,6 +489,7 @@ impl Server {
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
             recipe_manager: Arc::new(recipe::RecipeManager::with_mods(mods.clone())),
+            asked_sounds: std::sync::OnceLock::new(),
             mods,
             permission_manager,
             container_id: 0.into(),
@@ -534,7 +540,9 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
-            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::new()),
+            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::read(
+                &world_path,
+            )),
             server_guid: rand::random(),
             player_idle_timeout: AtomicI32::new(0),
             mojang_public_keys: ArcSwap::from_pointee(Vec::new()),
@@ -622,9 +630,12 @@ impl Server {
             server.accept_initial_spawn()?;
         }
         let mut generators = level_data.world_gen_settings.dimensions.clone();
-        let own = server
-            .datapack_manager
-            .own_dimensions(&mut dimension_definitions, &mut generators);
+        let mut seeds = std::collections::HashMap::new();
+        let own = server.datapack_manager.own_dimensions(
+            &mut dimension_definitions,
+            &mut generators,
+            &mut seeds,
+        );
         let dimensions = DatapackManager::resolve_dimensions(
             generators,
             dimension_definitions,
@@ -649,7 +660,7 @@ impl Server {
             let level = Level::from_root_folder_with_generator(
                 &config,
                 world_path.clone(),
-                seed,
+                seeds.get(dim.minecraft_name).copied().unwrap_or(seed),
                 dim.clone(),
                 generator,
             )
@@ -1159,6 +1170,26 @@ impl Server {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             level_data.day_time = time.time_of_day;
             level_data.time = time.world_age;
+        }
+        for world in self.worlds.load().iter() {
+            // The Nether has no clock in vanilla, which does not read a file with one.
+            if world.dimension == Dimension::THE_NETHER
+                || !Arc::ptr_eq(&world.level_info, &self.level_info)
+            {
+                continue;
+            }
+            let time = world
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let clock = pumpkin_world::world_info::data_files::DimensionClock {
+                total_ticks: time.time_of_day,
+                partial_tick: time.partial_tick,
+                rate: time.rate,
+                paused: time.paused,
+            };
+            let name = world.dimension.minecraft_name.to_owned();
+            level_data.clocks.insert(name, clock);
         }
         self.world_info_writer
             .write_world_info(&level_data, &self.basic_config.get_world_path())
@@ -2244,6 +2275,13 @@ impl Server {
         }
     }
 
+    /// The game time of the overworld, which is saved with the world.
+    #[must_use]
+    pub fn game_time(&self) -> u64 {
+        let world = self.get_world_from_dimension(&Dimension::OVERWORLD);
+        u64::try_from(world.get_world_age()).unwrap_or(0)
+    }
+
     /// Ticks the game logic for all worlds. This is the part that is affected by `/tick freeze`.
     pub fn tick_worlds(self: &Arc<Self>) {
         let source = crate::command::CommandSender::Console
@@ -2259,16 +2297,16 @@ impl Server {
         {
             mods.tick(time);
         }
-        self.scheduled_functions.tick(
-            self,
-            self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,
-        );
+        // The worlds count this tick later, vanilla counts it before running the functions.
+        self.scheduled_functions.tick(self, self.game_time() + 1);
 
         self.sync_game_time();
 
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
+            let start = std::time::Instant::now();
             world.tick(self);
+            world.add_tick_time(start.elapsed());
         });
 
         self.journal.write(self);

@@ -4,6 +4,7 @@ mod effects;
 mod jobs;
 mod kinds;
 mod mobs;
+mod sounds;
 
 use blocks::Content;
 pub use blocks::read_components;
@@ -108,6 +109,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
 
 /// The name, the color and the effects of each.
 type Potions = Vec<(String, i32, Vec<Effect>)>;
+    blocks::check_places()?;
 
 fn publish_potions(mut potions: Potions, world: &Path) -> Result<(), String> {
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();

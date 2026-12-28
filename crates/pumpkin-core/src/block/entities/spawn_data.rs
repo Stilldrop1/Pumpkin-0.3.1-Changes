@@ -13,15 +13,16 @@ use crate::{
     world::{World, loot::LootContextParameters},
 };
 
-pub(super) fn load_spawner_entity(
+pub fn load_spawner_entity(
     ty: &'static EntityType,
     pos: Vector3<f64>,
     tag: &NbtCompound,
     world: &Arc<World>,
 ) -> Option<Arc<dyn EntityBase>> {
     let peaceful = world.level_info.load().difficulty == Difficulty::Peaceful;
-    let allowed =
-        |ty: &EntityType| ty != &EntityType::PLAYER && (!peaceful || ty.allowed_in_peaceful);
+    let allowed = |ty: &EntityType| {
+        ty != &EntityType::PLAYER && (!peaceful || ty.allowed_in_peaceful) && ty.is_enabled()
+    };
     allowed(ty)
         .then(|| crate::entity::r#type::load_entity_with_passengers(ty, pos, tag, world, &allowed))
 }

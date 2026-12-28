@@ -90,6 +90,13 @@ hooks! {
         UseOnBlock: "use_on_block",
         /// More data: the entity.
         UseOnEntity: "use_on_entity",
+        /// It was thrown and hit something. More data: who threw it if someone did, the entity
+        /// that it hit if it is one, and the place. The one who has it is the thrown entity. There
+        /// is no reply.
+        Landed: "landed",
+        /// A player, a mob or an animal wears it, and not in a hand. This comes in every tick. More
+        /// data: the slot, such as `chest`, `body` or `saddle`. The reply is only the stack.
+        Worn: "worn",
         /// It is held in use. More data: how many ticks are left. There is no reply.
         UseTick: "use_tick",
         /// The player let go. There is no reply.
@@ -107,6 +114,12 @@ hooks! {
         Broken: "broken",
         /// A player holds or wears it. This is asked every tick. The reply is only the stack.
         Carried: "carried",
+        /// It wears because a player used it. More data: by how much. The reply is how much is left
+        /// to wear, and can end with the stack.
+        Wear: "wear",
+        /// It lies on the ground, and something such as fire destroys it. The reply is a list of the
+        /// stacks that stay.
+        Destroyed: "destroyed",
     }
 }
 
@@ -180,6 +193,15 @@ impl Use {
     }
 }
 
+/// Runs the code of a worn item. Returns the stack that is there now.
+pub(crate) fn tick_worn(holder: &dyn EntityBase, slot: &str, stack: &ItemStack) -> ItemStack {
+    let slot = slot.to_owned();
+    let reply = ask_item(ItemHook::Worn, holder, stack, |call| call.with(&slot));
+    let mut now = stack.clone();
+    read_stack(&reply.unwrap_or_default(), &mut now);
+    now
+}
+
 fn read_stack(reply: &[u8], stack: &mut ItemStack) {
     let mut input = Input(reply);
     if !reply.is_empty()
@@ -214,6 +236,35 @@ pub fn change_item(hook: ItemHook, holder: &dyn EntityBase, stack: &mut ItemStac
     if let Some(reply) = ask_item(hook, holder, stack, |call| call) {
         read_stack(&reply, stack);
     }
+}
+
+/// Lets the mod of an item take some of its wear, such as from a charge. Returns what is left.
+#[must_use]
+pub fn wear_item(player: &Player, stack: &mut ItemStack, amount: i32) -> i32 {
+    let reply = ask_item(ItemHook::Wear, player, stack, |call| call.with(&amount));
+    let Some(reply) = reply else {
+        return amount;
+    };
+    let mut input = Input(&reply);
+    let Some(left) = <i32 as Value>::read(&mut input) else {
+        return amount;
+    };
+    let item = stack.item;
+    let mut new = stack.clone();
+    read_stack(input.0, &mut new);
+    // The rest of the wear is for this item, so it can not become another one here.
+    if new.item == item && !new.is_empty() {
+        *stack = new;
+    }
+    left.max(0)
+}
+
+/// What stays of an item that is destroyed on the ground, if its mod has a say in it.
+#[must_use]
+pub fn destroy_item(entity: &dyn EntityBase, stack: &ItemStack) -> Vec<ItemStack> {
+    let reply = ask_item(ItemHook::Destroyed, entity, stack, |call| call);
+    let stays = reply.and_then(|reply| <Vec<ItemStack> as Value>::read(&mut Input(&reply)));
+    stays.unwrap_or_default()
 }
 
 /// Lets the mod of the used item change what is left of the stack.

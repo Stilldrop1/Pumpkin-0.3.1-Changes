@@ -12,6 +12,7 @@ use crate::item::items::{
     axe::AxeItem, hoe::HoeItem, ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem,
     shovel::ShovelItem,
 };
+use crate::item::thrown;
 use crate::item::tools::Tool;
 use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
@@ -96,6 +97,9 @@ impl ItemRegistry {
         hand: Hand,
     ) {
         let item = stack.item;
+        if !item.is_enabled() {
+            return;
+        }
         let cooldown = stack.get_use_cooldown();
         let cooldown_group = cooldown
             .and_then(|c| c.cooldown_group.clone())
@@ -117,6 +121,8 @@ impl ItemRegistry {
 
         if done == Use::Done {
             // The mod did everything.
+        } else if let Some(rules) = thrown::rules(stack) {
+            thrown::throw(rules, player, yaw, pitch, hand);
         } else if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
             pumpkin_item.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
@@ -255,6 +261,9 @@ impl ItemRegistry {
         server: &Server,
         hand: Hand,
     ) -> BlockActionResult {
+        if !stack.item.is_enabled() {
+            return BlockActionResult::Pass;
+        }
         let cooldown = stack.get_use_cooldown().cloned();
         let cooldown_group = cooldown
             .as_ref()
@@ -314,6 +323,9 @@ impl ItemRegistry {
         player: &Player,
         entity: Arc<dyn EntityBase>,
     ) -> bool {
+        if !stack.item.is_enabled() {
+            return false;
+        }
         if let Some(mob) = entity.get_mob()
             && equip_on_target(mob, player, stack)
         {

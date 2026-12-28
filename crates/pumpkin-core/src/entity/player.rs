@@ -3,13 +3,14 @@ use crate::mods::hooks::Call;
 use crate::mods::questions::CHUNK_SHOWN;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
-    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, RESULT_TAKEN, STACKING,
+    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, PERMISSION, RESULT_TAKEN, STACKING,
 };
 use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
 };
 use crate::world::portal::TeleportTransition;
 use pumpkin_data::mod_attributes::Own;
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
 mod carried_items;
@@ -35,7 +36,7 @@ use std::time::{Duration, Instant};
 use crate::enchantment::EnchantmentHelper;
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
-use crate::mods::hooks::{ItemHook, Use, ask_item};
+use crate::mods::hooks::{ItemHook, Use, ask_item, wear_item};
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, criteria::ObjectiveCriterion};
 use advancement::PlayerAdvancement;
@@ -781,6 +782,8 @@ pub struct Player {
     /// What mods said about how fast the present tool is.
     mining_answer: Mutex<Option<mining_speed::MiningAnswer>>,
     pub tick_counter: AtomicI32,
+    /// What a mod said about permissions, by the name and the usual answer, and when.
+    permission_answers: std::sync::Mutex<HashMap<(String, bool), (i32, bool)>>,
     pub mining_pos: Mutex<BlockPos>,
     /// Face of the block being mined (vanilla `Direction` ordinal), for the mining world events.
     pub mining_face: AtomicU8,
@@ -968,6 +971,20 @@ fn decode_skin_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((width, height, rgba))
 }
 
+/// How the particles look when someone lands hard on a block, and how many of the usual ones come.
+///
+/// The data map `pumpkin:landing_particles` of blocks has the `block` they look like and an
+/// `amount` up to 4.
+fn landing_particles(ground: BlockStateId) -> (BlockStateId, f64) {
+    let id = ground.to_block_id().as_u16();
+    let own = data_maps::value(RegistryKey::Block, "pumpkin:landing_particles", id);
+    let own = own.unwrap_or_default();
+    let looks = own["block"].as_str().and_then(Block::from_name);
+    let looks = looks.map_or(ground, |block| block.default_state.id);
+    let amount = own["amount"].as_f64().unwrap_or(1.0);
+    (looks, amount.clamp(0.0, 4.0) as f64)
+}
+
 impl Player {
     pub const FULL_SLEEP_TICKS: u8 = 100;
     pub const SLEEP_TIMER_RESET_TICKS: u8 = 110;
@@ -1129,6 +1146,7 @@ impl Player {
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
+            permission_answers: std::sync::Mutex::default(),
             start_mining_time: AtomicI32::new(0),
             mining_answer: Mutex::new(None),
             last_input: AtomicI8::new(0),
@@ -2453,6 +2471,7 @@ impl Player {
         } else {
             amount
         };
+        let amount = wear_item(self, stack, amount);
 
         let result = if allow_break {
             stack.damage_item(amount)
@@ -4522,13 +4541,14 @@ impl Player {
                 f64::from(pos.0.y) + 1.0,
                 f64::from(pos.0.z) + 0.5,
             );
-            let particles = (50.0 * fall_distance).clamp(0.0, 200.0) as i32;
+            let particles = (50.0 * fall_distance).clamp(0.0, 200.0);
+            let (looks, amount) = landing_particles(on_state.id);
             self.world().spawn_block_particle(
                 centered,
                 Vector3::new(0.3, 0.3, 0.3),
                 0.15,
-                particles,
-                on_state.id.as_u16(),
+                (particles * amount) as i32,
+                looks.as_u16(),
             );
             self.spawn_extra_particles_on_fall
                 .store(false, Ordering::Relaxed);
@@ -9201,6 +9221,30 @@ impl Player {
         self.has_permission_at_level(server, node, self.permission_lvl.load())
     }
 
+    /// What the mod that manages permissions says. Its answers are kept for a second, as one
+    /// command asks for many.
+    fn permission_from_mods(&self, node: &str, usual: bool) -> bool {
+        let world = self.world();
+        if !questions::has_listeners(&world, PERMISSION) {
+            return usual;
+        }
+        let now = self.tick_counter.load(Ordering::Relaxed);
+        let kept = || {
+            self.permission_answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let key = (node.to_owned(), usual);
+        let old = kept().get(&key).copied();
+        if let Some((_, answer)) = old.filter(|(asked, _)| (0..20).contains(&(now - asked))) {
+            return answer;
+        }
+        let data = |call: Call| call.with(self as &dyn EntityBase).with(&key.0);
+        let answer = questions::decide(&world, PERMISSION, data, usual);
+        kept().insert(key, (now, answer));
+        answer
+    }
+
     /// Like [`Self::has_permission`], but node defaults compare against `level`
     /// instead of the player's own permission level.
     pub fn has_permission_at_level(
@@ -9212,6 +9256,7 @@ impl Player {
         let result = server
             .permission_manager
             .has_permission(&self.gameprofile.id, node, level);
+        let result = self.permission_from_mods(node, result);
 
         let mut event = PlayerPermissionCheckEvent::new(self.clone(), node.to_string(), result);
         let server_arc = self.world().server.upgrade();
@@ -12085,6 +12130,31 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_the_particles_of_landing() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "lodestone": { "block": "sand", "amount": 9 }, "calcite": { "amount": 0 } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/landing_particles.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let sand = Block::SAND.default_state.id;
+        assert_eq!(
+            super::landing_particles(Block::LODESTONE.default_state.id),
+            (sand, 4.0)
+        );
+        let dirt = Block::CALCITE.default_state.id;
+        assert_eq!(super::landing_particles(dirt), (dirt, 0.0));
+        assert_eq!(super::landing_particles(sand), (sand, 1.0));
+        server.shutdown().await;
+        Ok(())
     }
 }
 

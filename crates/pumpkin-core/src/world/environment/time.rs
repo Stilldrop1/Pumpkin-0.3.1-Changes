@@ -1,5 +1,6 @@
 use pumpkin_data::dimension::Dimension;
 use pumpkin_protocol::{bedrock::client::set_time::CSetTime, java::client::play::CUpdateTime};
+use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 use pumpkin_world::world_info::LevelData;
 use std::collections::BTreeMap;
@@ -115,6 +116,24 @@ impl Default for LevelTime {
     }
 }
 
+impl World {
+    /// Takes the time of a tick into the average, in which about the last 100 count.
+    pub fn add_tick_time(&self, time: Duration) {
+        let now = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        let average = match self.tick_nanos.load(Relaxed) {
+            0 => now,
+            old => old - old / 100 + now / 100,
+        };
+        self.tick_nanos.store(average, Relaxed);
+    }
+
+    /// The milliseconds that a tick of this world takes.
+    #[must_use]
+    pub fn mspt(&self) -> f64 {
+        self.tick_nanos.load(Relaxed) as f64 / 1_000_000.0
+    }
+}
+
 impl LevelTime {
     #[must_use]
     pub const fn new() -> Self {
@@ -143,6 +162,14 @@ impl LevelTime {
         let clocks = CLOCKS.read().unwrap_or_else(PoisonError::into_inner);
         let rules = clocks.get(dimension.minecraft_name).copied();
         level_time.rules = rules.unwrap_or_default();
+        if let Some(clock) = level_data.clocks.get(dimension.minecraft_name) {
+            if *dimension != Dimension::OVERWORLD {
+                level_time.time_of_day = clock.total_ticks;
+            }
+            level_time.partial_tick = clock.partial_tick;
+            level_time.rate = clock.rate;
+            level_time.paused = clock.paused;
+        }
         level_time
     }
 
@@ -299,6 +326,19 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .time_of_day
+    }
+
+    /// Sets how fast the day goes and tells the players.
+    pub fn set_clock_rate(&self, rate: f32) {
+        let level_time = {
+            let mut guard = self
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.set_rate(rate);
+            guard.clone()
+        };
+        level_time.send_time(self);
     }
 
     pub fn set_time_of_day(&self, time: i64) {
@@ -539,5 +579,68 @@ mod tests {
             assert_eq!(goes_on(rules, false, false), without_rule);
             assert_eq!(goes_on(rules, true, true), while_paused);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worlds_know_how_long_their_ticks_take() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        world.add_tick_time(Duration::from_millis(10));
+        assert!((world.mspt() - 10.0).abs() < 0.01);
+        world.add_tick_time(Duration::from_millis(110));
+        assert!((world.mspt() - 11.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_speed_of_a_day_is_kept_after_a_restart() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::entity::ai::test_support::server;
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let first = server(&folder).await?;
+        let world = first.get_world_from_dimension(&Dimension::OVERWORLD);
+        let slow_down = |time: &mut super::LevelTime| {
+            time.set_time(700);
+            time.set_rate(0.5);
+            time.set_paused(true);
+        };
+        slow_down(&mut *world.level_time.lock().map_err(|_| "lock")?);
+        first.save_world_info()?;
+        first.shutdown().await;
+
+        let second = server(&folder).await?;
+        let world = second.get_world_from_dimension(&Dimension::OVERWORLD);
+        let time = world.level_time.lock().map_err(|_| "lock")?.clone();
+        assert_eq!((time.time_of_day, time.paused), (700, true));
+        assert!((time.rate - 0.5).abs() < 1e-6);
+        second.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn the_end_starts_with_its_own_clock() {
+        use super::LevelTime;
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_world::world_info::{LevelData, data_files::DimensionClock};
+
+        let mut data = LevelData::default(pumpkin_util::world_seed::Seed(1));
+        data.day_time = 5;
+        let clock = DimensionClock {
+            total_ticks: 700,
+            rate: 2.0,
+            ..DimensionClock::default()
+        };
+        data.clocks.insert("minecraft:the_end".to_owned(), clock);
+        let time = |dimension| LevelTime::for_dimension(&dimension, &data);
+        let (end, overworld) = (time(Dimension::THE_END), time(Dimension::OVERWORLD));
+        assert_eq!((end.time_of_day, overworld.time_of_day), (700, 5));
+        assert!((end.rate - 2.0).abs() < 1e-6 && (overworld.rate - 1.0).abs() < 1e-6);
     }
 }
