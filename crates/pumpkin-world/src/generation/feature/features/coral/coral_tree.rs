@@ -19,7 +19,7 @@ impl CoralTreeFeature {
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
-        let block = CoralFeature::get_random_tag_entry(tag::Block::MINECRAFT_CORAL_BLOCKS, random);
+        let block = CoralFeature::get_random_tag_entry(&tag::Block::MINECRAFT_CORAL_BLOCKS, random);
         let mut cur_pos = pos;
         let trunk_height = random.next_bounded_i32(3) + 1;
         for _ in 0..trunk_height {
