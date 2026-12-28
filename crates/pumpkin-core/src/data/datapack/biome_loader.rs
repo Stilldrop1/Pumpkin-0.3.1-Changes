@@ -24,10 +24,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use tracing::{error, warn};
 
+use super::carver_loader;
 use super::dynamic_registry_loader::load_registry_dir_recursive;
 use super::tag_loader::{self, DynamicTagEntry};
 
-type Read<T> = Result<T, String>;
+pub(super) type Read<T> = Result<T, String>;
 type Tags = HashMap<String, HashMap<String, DynamicTagEntry>>;
 
 /// The files about world generation, by name. Always in the same order, because it decides which
@@ -39,6 +40,7 @@ pub(super) struct WorldgenFiles {
     additions: BTreeMap<String, Value>,
     changes: BTreeMap<String, Value>,
     features: pack_features::Files,
+    carvers: BTreeMap<String, Value>,
 }
 
 fn load(namespace: &str, folder: &Path, files: &mut BTreeMap<String, Value>) {
@@ -55,6 +57,9 @@ impl WorldgenFiles {
         load(namespace, &additions, &mut self.additions);
         let changes = path.join("pumpkin/biome_changes");
         load(namespace, &changes, &mut self.changes);
+        for folder in ["worldgen/configured_carver", "worldgen/carver"] {
+            load(namespace, &path.join(folder), &mut self.carvers);
+        }
         let features = &mut self.features;
         let placed = path.join("worldgen/placed_feature");
         load(namespace, &placed, &mut features.placed);
@@ -71,7 +76,20 @@ impl WorldgenFiles {
                 error!("Features of data packs: {error}");
             }
         }
-        let reader = Reader { tags, numbers };
+        let mut carvers = HashMap::new();
+        for (name, json) in self.carvers {
+            match carver_loader::read(json) {
+                Ok(carver) => {
+                    carvers.insert(plain(&name).to_owned(), &*Box::leak(Box::new(carver)));
+                }
+                Err(error) => error!("The carver {name} is not used: {error}"),
+            }
+        }
+        let reader = Reader {
+            tags,
+            numbers,
+            carvers,
+        };
         let mut biomes = Vec::new();
         for (name, json) in self.biomes {
             match reader.read(&name, json) {
@@ -240,13 +258,13 @@ fn known<T>(kind: &str, name: &str, found: Option<T>) -> Read<T> {
     found.ok_or_else(|| format!("there is no {kind} {name}"))
 }
 
-fn carver(name: &str) -> Read<&'static CarverConfig> {
-    Ok(match plain(name) {
+fn vanilla_carver(name: &str) -> Option<&'static CarverConfig> {
+    Some(match name {
         "canyon" => &carver::CANYON,
         "cave" => &carver::CAVE,
         "cave_extra_underground" => &carver::CAVE_EXTRA_UNDERGROUND,
         "nether_cave" => &carver::NETHER_CAVE,
-        _ => return Err(format!("there is no carver {name}")),
+        _ => return None,
     })
 }
 
@@ -289,9 +307,16 @@ struct Reader<'a> {
     tags: &'a Tags,
     /// The number of every biome, also of those that are not read yet.
     numbers: &'a HashMap<String, u16>,
+    /// Those of packs.
+    carvers: HashMap<String, &'static CarverConfig>,
 }
 
 impl Reader<'_> {
+    fn carver(&self, name: &str) -> Read<&'static CarverConfig> {
+        let own = self.carvers.get(plain(name)).copied();
+        known("carver", name, own.or_else(|| vanilla_carver(plain(name))))
+    }
+
     fn number(&self, name: &str) -> Option<u8> {
         let number = self.numbers.get(plain(name))?;
         u8::try_from(*number).ok()
@@ -316,7 +341,7 @@ impl Reader<'_> {
             let attribute = EnvironmentAttribute::from_name(plain(name))?;
             Some((attribute, argument(value).as_bool()?))
         });
-        let carvers = form.carvers.list().iter().map(|name| carver(name));
+        let carvers = form.carvers.list().iter().map(|name| self.carver(name));
         let step = |names: &Names| placed_features(names).map(keep);
         let features = form.features.iter().map(step).collect::<Read<Vec<_>>>()?;
         let (over, chance) = match &form.generation {
@@ -376,7 +401,7 @@ impl Reader<'_> {
         let form: ChangeForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
         let gone = placed_features(&form.remove_features)?;
         let carvers = |names: &Names| {
-            let carvers = names.list().iter().map(|name| carver(name));
+            let carvers = names.list().iter().map(|name| self.carver(name));
             carvers.collect::<Read<Vec<_>>>()
         };
         let (added, removed) = (carvers(&form.add_carvers)?, carvers(&form.remove_carvers)?);
@@ -577,6 +602,7 @@ mod tests {
         let reader = Reader {
             tags: &tags,
             numbers: &numbers,
+            carvers: HashMap::new(),
         };
         for vanilla in Biome::ALL {
             let file = folder.join(format!("{}.json", vanilla.registry_id));
@@ -594,6 +620,7 @@ mod tests {
         let reader = Reader {
             tags: &tags,
             numbers: &numbers,
+            carvers: HashMap::new(),
         };
         let read = |over: &str| {
             let json = serde_json::json!({
@@ -618,6 +645,7 @@ mod tests {
         let reader = Reader {
             tags: &tags,
             numbers: &numbers,
+            carvers: HashMap::new(),
         };
         let mut biomes = Vec::new();
         let json = serde_json::json!({
@@ -644,6 +672,7 @@ mod tests {
         let reader = Reader {
             tags: &tags,
             numbers: &numbers,
+            carvers: HashMap::new(),
         };
         let mut biomes = Vec::new();
         let json = serde_json::json!({
@@ -669,6 +698,7 @@ mod tests {
         let reader = Reader {
             tags: &tags,
             numbers: &numbers,
+            carvers: HashMap::new(),
         };
         let (mut biomes, mut whole) = (Vec::new(), Vec::new());
         let mut change = |json| reader.change(&mut biomes, &mut whole, json);
