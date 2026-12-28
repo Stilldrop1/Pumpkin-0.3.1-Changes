@@ -247,6 +247,11 @@ impl BowAttackGoal {
             if event.cancelled {
                 return;
             }
+            if power > 0.0 && event.force != power {
+                let entity = arrow.get_entity();
+                let faster = f64::from(event.force / power);
+                entity.velocity.store(entity.velocity.load() * faster);
+            }
         }
         world_full.spawn_entity(arrow);
 

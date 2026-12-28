@@ -1301,8 +1301,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
                 return;
             }
         }
-        if entity.fire_ticks.load(Ordering::Relaxed) < ticks as i32 {
-            entity.fire_ticks.store(ticks as i32, Ordering::Relaxed);
+        let ticks = (event.duration_secs * 20.0).round() as i32;
+        if entity.fire_ticks.load(Ordering::Relaxed) < ticks {
+            entity.fire_ticks.store(ticks, Ordering::Relaxed);
         }
         // TODO: defrost
     }

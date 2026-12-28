@@ -1,6 +1,7 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
+use crate::plugin::api::events::entity::entity_death::{EntityDeathEvent, PlayerDeathEvent};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::BlockId;
@@ -1593,6 +1594,7 @@ impl LivingEntity {
         }
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
+        let additional_health = event.amount;
         if health > 0.0 {
             self.set_health(health + additional_health);
         }
@@ -3555,18 +3557,27 @@ impl LivingEntity {
             }
 
             // Award experience
+            let mut amount = 0;
             if perished
                 && params.killed_by_player.unwrap_or(false)
                 && world.level_info.load().game_rules.mob_drops
                 && dyn_self.should_drop_experience()
             {
-                let mut amount = dyn_self.get_experience_reward(killer);
+                amount = dyn_self.get_experience_reward(killer);
                 if let Some(killer) = killer {
                     amount = EnchantmentHelper::modify_mob_experience(killer, amount, &params);
                 }
-                if amount > 0 {
-                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
-                }
+            }
+            let event = world.plugin_event(|| {
+                let amount = i32::try_from(amount).unwrap_or(i32::MAX);
+                EntityDeathEvent::new(self.entity.entity_id, amount)
+            });
+            if let Some(event) = event {
+                amount = u32::try_from(event.dropped_exp).unwrap_or(0);
+            }
+            // The death event of players says how much they drop.
+            if amount > 0 && dyn_self.get_player().is_none() {
+                ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
             }
             if !emit_death_game_event {
                 self.entity.pose.store(EntityPose::Dying);
@@ -3585,7 +3596,7 @@ impl LivingEntity {
             }
 
             // Broadcast death message if it's a player and the gamerule is enabled
-            self.broadcast_death_message(&*dyn_self, damage_type, source, cause);
+            self.broadcast_death_message(&*dyn_self, damage_type, source, cause, amount);
 
             self.trigger_on_death_mob_effects(damage_type);
 
@@ -3702,6 +3713,7 @@ impl LivingEntity {
         damage_type: DamageType,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
+        experience: u32,
     ) {
         let world = self.entity.world.load();
         let show_death_messages = { world.level_info.load().game_rules.show_death_messages };
@@ -3709,23 +3721,30 @@ impl LivingEntity {
             let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
             let mut final_death_message = death_message;
             if let Some(player) = dyn_self.get_player() {
+                let mut experience = experience;
+                let mut keep_inventory = world.level_info.load().game_rules.keep_inventory;
                 if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id)
                     && let Some(server) = world.server.upgrade()
                 {
-                    let mut event =
-                        crate::plugin::api::events::entity::entity_death::PlayerDeathEvent::new(
-                            player_arc,
-                            final_death_message.clone(),
-                            0,
-                        );
+                    let mut event = PlayerDeathEvent::new(
+                        player_arc,
+                        final_death_message.clone(),
+                        i32::try_from(experience).unwrap_or(i32::MAX),
+                    );
+                    event.keep_inventory = keep_inventory;
                     event = server.plugin_manager.fire_blocking(&server, event);
                     if event.cancelled {
                         return;
                     }
                     final_death_message = event.death_message;
+                    experience = u32::try_from(event.dropped_exp).unwrap_or(0);
+                    keep_inventory = event.keep_inventory;
+                }
+                if experience > 0 {
+                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), experience);
                 }
 
-                player.handle_killed(&final_death_message);
+                player.handle_killed(&final_death_message, keep_inventory);
             }
 
             if show_death_messages && let Some(server) = world.server.upgrade() {
@@ -5258,14 +5277,6 @@ impl LivingEntity {
                 player.set_health(0.0);
             } else {
                 self.set_health(0.0);
-            }
-            let death_event =
-                crate::plugin::api::events::entity::entity_death::EntityDeathEvent::new(
-                    self.entity.entity_id,
-                    0,
-                );
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, death_event);
             }
             if took_full_damage {
                 self.play_secondary_hurt_sound(caller, damage_type);

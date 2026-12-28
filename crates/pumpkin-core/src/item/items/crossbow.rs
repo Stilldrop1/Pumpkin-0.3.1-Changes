@@ -427,9 +427,12 @@ impl CrossbowItem {
         cleared
     }
 
-    fn fire_mob_crossbow_shoot_event(world: &Arc<crate::world::World>, entity_id: i32) -> bool {
+    fn fire_mob_crossbow_shoot_event(
+        world: &Arc<crate::world::World>,
+        entity_id: i32,
+    ) -> Option<f32> {
         let Some(server) = world.server.upgrade() else {
-            return true;
+            return Some(1.0);
         };
         let mut event =
             crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent::new(
@@ -438,7 +441,7 @@ impl CrossbowItem {
                 1.0,
             );
         event = server.plugin_manager.fire_blocking(&server, event);
-        !event.cancelled
+        (!event.cancelled).then_some(event.force)
     }
 
     fn shot_sound_pitch(index: usize) -> f32 {
@@ -466,9 +469,10 @@ impl CrossbowItem {
         else {
             return;
         };
-        if !Self::fire_mob_crossbow_shoot_event(&world, entity.entity_id) {
+        let Some(force) = Self::fire_mob_crossbow_shoot_event(&world, entity.entity_id) else {
             return;
-        }
+        };
+        let power = power * force;
 
         if !Self::clear_charged_projectiles_if_unchanged(living, &slot, &mut weapon) {
             return;

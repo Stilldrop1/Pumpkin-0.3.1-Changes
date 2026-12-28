@@ -3,19 +3,32 @@
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use pumpkin_data::{Block, dimension::Dimension, entity::EntityType};
-use pumpkin_util::math::position::BlockPos;
+use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::{
+    Block, damage::DamageType, dimension::Dimension, entity::EntityType, item::Item,
+};
+use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
 use super::api::events::Payload;
 use super::api::events::entity::{
-    entity_change_block::EntityChangeBlockEvent, explosion_prime::ExplosionPrimeEvent,
+    entity_change_block::EntityChangeBlockEvent,
+    entity_combust::EntityCombustEvent,
+    entity_death::{EntityDeathEvent, PlayerDeathEvent},
+    entity_regain_health::EntityRegainHealthEvent,
+    entity_spawn::EntitySpawnEvent,
+    explosion_prime::ExplosionPrimeEvent,
+    projectile_hit::ProjectileHitEvent,
 };
 use super::{EventPriority, EventRwHandler};
 use crate::block::blocks::tnt::TNTBlock;
 use crate::entity::ai::test_support;
 use crate::entity::falling::FallingEntity;
+use crate::entity::projectile::ProjectileHit;
+use crate::entity::r#type::from_type;
 use crate::server::Server;
+use pumpkin_inventory::Inventory;
+use std::sync::atomic::Ordering::Relaxed;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -75,5 +88,84 @@ async fn a_changed_block_and_blast_count() -> TestResult {
     let mut saved = pumpkin_nbt::compound::NbtCompound::new();
     primed.write_nbt(&mut saved);
     assert_eq!(saved.get_float("explosion_power"), Some(7.0));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changes_to_the_events_of_entities_count() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let moved = Vector3::new(9.5, 70.0, 9.5);
+    let chunk = ChunkData::empty_sync(0, 0);
+    let place = BlockPos::floored_v(moved).chunk_position();
+    world.level.loaded_chunks.insert(place, chunk);
+    change(&server, |event: &mut EntityCombustEvent| {
+        event.duration_secs = 30.0;
+    });
+    change(&server, |event: &mut EntityRegainHealthEvent| {
+        event.amount *= 3.0;
+    });
+    change(&server, |event: &mut EntityDeathEvent| {
+        event.dropped_exp = 40;
+    });
+    change(&server, move |event: &mut EntitySpawnEvent| {
+        if event.entity_type == EntityType::COW.id.to_string() {
+            event.position = moved;
+        }
+    });
+
+    let place = Vector3::new(8.5, 64.0, 8.5);
+    let cow = from_type(&EntityType::COW, place, &world, uuid::Uuid::new_v4());
+    assert!(world.spawn_entity(cow.clone()));
+    assert_eq!(cow.get_entity().pos.load(), moved);
+    cow.set_on_fire_for(1.0);
+    assert_eq!(cow.get_entity().fire_ticks.load(Relaxed), 600);
+    let living = cow.get_living_entity().ok_or("a cow lives")?;
+    living.health.store(1.0);
+    living.heal(2.0);
+    assert_eq!(living.health.load(), 7.0);
+    let orbs = || {
+        let entities = world.entities.load();
+        let kinds = entities
+            .iter()
+            .map(|entity| entity.get_entity().entity_type);
+        kinds
+            .filter(|kind| *kind == &EntityType::EXPERIENCE_ORB)
+            .count()
+    };
+    assert_eq!(orbs(), 0);
+    living.on_death(DamageType::GENERIC, None, None);
+    assert!(orbs() > 0);
+
+    let sheep = from_type(&EntityType::SHEEP, place, &world, uuid::Uuid::new_v4());
+    let health = || sheep.get_living_entity().map(|living| living.health.load());
+    let arrow = from_type(&EntityType::ARROW, place, &world, uuid::Uuid::new_v4());
+    arrow
+        .get_entity()
+        .velocity
+        .store(Vector3::new(1.0, 0.0, 0.0));
+    let hit = || ProjectileHit::Entity {
+        entity: sheep.clone(),
+        hit_pos: place,
+        normal: Vector3::new(0.0, 1.0, 0.0),
+    };
+    change(&server, |event: &mut ProjectileHitEvent| {
+        event.cancelled = true;
+    });
+    let before = health();
+    arrow.on_hit(hit());
+    assert_eq!(health(), before);
+
+    change(&server, |event: &mut PlayerDeathEvent| {
+        event.keep_inventory = true;
+    });
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Keeper")?;
+    let inventory = player.inventory();
+    inventory.set_stack(0, ItemStack::new(3, &Item::BOOK));
+    player
+        .living_entity
+        .on_death(DamageType::GENERIC, None, None);
+    assert_eq!(inventory.count_item(&Item::BOOK), 3);
     Ok(())
 }
