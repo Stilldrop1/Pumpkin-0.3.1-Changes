@@ -396,7 +396,7 @@ fn create_entity(
     entity
 }
 
-fn entity_type_from_nbt(nbt: &NbtCompound) -> Option<&'static EntityType> {
+pub(crate) fn entity_type_from_nbt(nbt: &NbtCompound) -> Option<&'static EntityType> {
     let Some(id) = nbt.get_string("id") else {
         debug!("Entity has no ID");
         return None;
