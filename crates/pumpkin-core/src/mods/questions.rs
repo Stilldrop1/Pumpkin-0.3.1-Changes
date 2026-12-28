@@ -140,6 +140,11 @@ names! {
     /// first on, what stays there: nothing for as usual, or an item, which can be empty. With no,
     /// the recipe does not fit.
     CRAFTING = "pumpkin:crafting";
+    /// The remote control calls a method that the server does not have, such as `shop:prices`.
+    ///
+    /// The data is the name of the method and its parameters as JSON, without a world. The value is
+    /// the result as JSON. Say yes for your own methods. With no, the value says what is wrong.
+    REMOTE_CALL = "pumpkin:remote_call";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
