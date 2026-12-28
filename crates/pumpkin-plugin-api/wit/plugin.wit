@@ -19352,6 +19352,12 @@ interface %world {
         as-entity: func() -> entity;
         /// Converts to the living-entity handle.
         as-living: func() -> living-entity;
+        /// Returns whether the mob stays when no player is near, such as one with a name tag.
+        @since(version = 0.2.1)
+        is-persistent: func() -> bool;
+        /// Sets whether the mob stays when no player is near.
+        @since(version = 0.2.1)
+        set-persistent: func(persistent: bool);
         add-ai-goal: func(priority: u8, goal: builtin-ai-goal);
         add-custom-ai-goal: func(priority: u8, goal-id: u32);
         clear-ai-goals: async func();
