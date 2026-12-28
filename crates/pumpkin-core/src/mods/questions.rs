@@ -9,6 +9,8 @@ macro_rules! names {
     ($($(#[$text:meta])* $name:ident = $value:literal;)*) => {
         $($(#[$text])* pub const $name: &str = $value;)*
         pub(super) const ALL: &[&str] = &[$($name,)*];
+        #[cfg(test)]
+        pub(super) const ALL_NAMES: &[&str] = &[$(stringify!($name),)*];
     };
 }
 
