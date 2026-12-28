@@ -89,6 +89,9 @@ kinds! {
         "ground" => Ground,
         /// It wore out. There is no reply.
         "broken" => Broken,
+        /// A player holds or wears it. This comes every tick. The reply can be the stack that is
+        /// there now.
+        "carried" => Carried,
     }
 }
 

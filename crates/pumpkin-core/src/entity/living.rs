@@ -5,6 +5,7 @@ use crate::plugin::api::events::entity::entity_death::{EntityDeathEvent, PlayerD
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
+use pumpkin_data::mod_attributes::Own;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
@@ -2296,7 +2297,8 @@ impl LivingEntity {
     pub fn should_prevent_fall_damage(&self) -> bool {
         let (prevents, block) = self.is_in_fall_damage_resetting();
 
-        if block == &Block::SCAFFOLDING && !self.entity.is_sneaking() {
+        let scaffolding = block.moves_like_scaffolding();
+        if scaffolding && !self.entity.is_sneaking() {
             return false;
         }
 
@@ -2317,7 +2319,7 @@ impl LivingEntity {
             }
         }
 
-        prevents
+        prevents || scaffolding
     }
 
     pub fn should_prevent_fall_damage_in_area(&self) -> bool {
@@ -2751,6 +2753,9 @@ impl LivingEntity {
         let mut friction = rules.friction.unwrap_or(usual);
 
         let mut speed = rules.swim_speed.unwrap_or(0.02);
+        if let Some(attribute) = Own::SwimSpeed.get() {
+            speed *= self.get_attribute_value(attribute);
+        }
 
         // Apply water movement efficiency attribute
         let mut water_movement_efficiency =
@@ -2919,7 +2924,7 @@ impl LivingEntity {
             return false;
         }
 
-        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) {
+        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block.moves_like_scaffolding() {
             return true;
         }
 

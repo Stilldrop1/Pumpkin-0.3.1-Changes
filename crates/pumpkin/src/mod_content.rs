@@ -4,6 +4,7 @@ mod effects;
 mod mobs;
 
 use blocks::Content;
+pub use blocks::read_components;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
@@ -76,6 +77,9 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::Data { .. }
             | Declaration::Channel { .. } => {}
         }
+    }
+    if !content.is_empty() {
+        attributes.extend(mod_attributes::Own::declarations());
     }
     // Effects can change the attributes of mods, items can use both, and potions have effects.
     mod_attributes::publish(attributes)

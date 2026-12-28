@@ -35,6 +35,9 @@ const CONTENT: &str = "pumpkin:mod_content";
 /// The numbers of all states of blocks from mods that a new block can take the place of.
 const REPLACEABLE: &str = "pumpkin:replaceable_blocks";
 
+/// Other default values of an item: its number and the components as text.
+const ITEM_CHANGES: &str = "pumpkin:item_changes";
+
 /// Data maps, in several messages.
 ///
 /// An empty one comes first and means that the client forgets the old maps. Each of the others has
@@ -196,6 +199,15 @@ impl ClientNeeds {
         Value::write(&state, &mut message);
         message.extend(description);
         self.messages.push((CONTENT, message));
+        self.content = true;
+    }
+
+    /// Tells clients about other default values of an item. Without them they would show it wrongly,
+    /// so they need to know mods.
+    pub fn add_item_change(&mut self, item: u16, components: &str) {
+        let mut message = Vec::new();
+        Value::write(&(item, components.to_owned()), &mut message);
+        self.messages.push((ITEM_CHANGES, message));
         self.content = true;
     }
 

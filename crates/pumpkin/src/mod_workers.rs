@@ -77,7 +77,7 @@ pub fn publish_steps<'a>(roots: impl Iterator<Item = &'a Path>) {
     }
 }
 
-fn files(root: &Path, kind: &str, end: &str) -> Vec<PathBuf> {
+pub fn files(root: &Path, kind: &str, end: &str) -> Vec<PathBuf> {
     let list = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
     let spaces = list(root.join("data"));
     let files = spaces.flat_map(|space| list(space.path().join(kind)));

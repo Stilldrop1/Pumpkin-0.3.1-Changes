@@ -108,6 +108,8 @@ pub mod living;
 pub mod marker;
 pub mod missing;
 pub mod mob;
+#[cfg(test)]
+mod mob_bases_test;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
 pub mod own_mobs;
@@ -4077,7 +4079,9 @@ impl Entity {
 
     /// Vanilla `isStateClimbable`.
     fn is_state_climbable(block: &Block) -> bool {
-        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block == &Block::POWDER_SNOW
+        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE)
+            || block.moves_like_scaffolding()
+            || block == &Block::POWDER_SNOW
     }
 
     /// Vanilla `vibrationAndSoundEffectsFromBlock`.

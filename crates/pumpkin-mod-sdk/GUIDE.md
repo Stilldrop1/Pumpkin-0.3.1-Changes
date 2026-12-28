@@ -122,14 +122,20 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 
 | Thing | Parts |
 |---|---|
-| Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
+| Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `scaffolding`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
 | Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `hooks`, `stores` |
 | Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
+A block can take several fluids with a state for each: `"properties": {"level": ["0", "1", "2"]}` and `"states": [{"when": {"level": "1"}, "fluid": "minecraft:water"}, {"when": {"level": "2"}, "fluid": "lamps:oil"}]`. Buckets fill and empty it, and the fluid flows out of it like out of a waterlogged block.
+
 `hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
 
+The server adds four attributes for mods, which items, effects and mobs can use like those of vanilla: `pumpkin:swim_speed` (usually 1), `pumpkin:nametag_distance` (64), `pumpkin:creative_flight` and `pumpkin:gliding` (0, and above that it works).
+
 ## Data files
+
+A dimension of a mod is named in messages with the text `dimension.lamps.cave`, or with its id if a client has no such text.
 
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.
 
@@ -142,6 +148,14 @@ Code that changes chunks while they are made is a file of its own, because it ru
 A structure can have a step of its own for each block: `data/lamps/worldgen/processor_code/glow.wasm` is a module that uses nothing and has the function `process(config: i32, x: i32, y: i32, z: i32, block: i32, place: i32, random: i64) -> i32`. A list of processors uses it with `{"processor_type": "lamps:glow", "blocks": ["minecraft:torch", "lamps:lamp"], "config": 3}`. The function hears which of these blocks this one is and which is in that place now, or -1. It returns the number of the block that comes there, -1 to keep it or -2 to leave it out. If it takes too long, the server goes on without it.
 
 The phases of a worker are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
+
+Items that already exist get other default values with `data/lamps/item_changes/torches.json`. They count for all stacks that do not say something else, and `!` takes a value away:
+
+```json
+{"items": ["minecraft:torch"], "components": "{max_stack_size:16,rarity:'rare'}"}
+```
+
+The file of a dimension can say what its clock does not listen to: `"pumpkin:clock": {"ignores_time_rule": true, "ignores_pause": true}`.
 
 A file can have conditions. The server leaves the file out if one of them does not hold:
 

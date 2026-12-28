@@ -98,7 +98,7 @@ impl CommandExecutor for SetWorldSpawnExecutor {
                     TextComponent::text(new_position.0.z.to_string()),
                     TextComponent::text(new_yaw.to_string()),
                     TextComponent::text(new_pitch.to_string()),
-                    TextComponent::text(world.dimension.minecraft_name),
+                    world.display_name(),
                 ],
             ),
             true,

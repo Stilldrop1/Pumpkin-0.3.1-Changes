@@ -102,6 +102,8 @@ hooks! {
         Ground: "ground",
         /// It wore out. There is no reply.
         Broken: "broken",
+        /// A player holds or wears it. This is asked every tick. The reply is only the stack.
+        Carried: "carried",
     }
 }
 
