@@ -157,7 +157,9 @@ pub fn get_available_moisture(world: &World, pos: &BlockPos, block: &Block) -> f
 
             let (soil_block, block_state) =
                 world.get_block_and_state_id(&down_pos.offset(Vector3 { x: dx, y: 0, z: dz }));
-            if soil_block.has_tag(&tag::Block::MINECRAFT_GROWS_CROPS) {
+            if world.has_live_tag(soil_block, "#pumpkin:fertile_soil") {
+                local_moisture = 3.0;
+            } else if soil_block.has_tag(&tag::Block::MINECRAFT_GROWS_CROPS) {
                 local_moisture = 1.0;
                 if <FarmlandProperties as BlockProperties>::handles_block_id(soil_block.id) {
                     let props = FarmlandProperties::from_state_id(block_state);
@@ -191,4 +193,35 @@ pub fn get_available_moisture(world: &World, pos: &BlockPos, block: &Block) -> f
     }
 
     moisture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_fertile_soil() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_util::math::vector2::Vector2;
+        use pumpkin_world::chunk::ChunkData;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["mud"] });
+        load_pack(&server, &[("pumpkin/tags/block/fertile_soil.json", values)])?;
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let place = BlockPos::new(5, 80, 5);
+        let dry = get_available_moisture(&world, &place, &Block::WHEAT);
+        let mud = Block::MUD.default_state.id;
+        world.set_block_state(&place.down(), mud, BlockFlags::FORCE_STATE);
+        let moist = get_available_moisture(&world, &place, &Block::WHEAT);
+        assert_eq!(
+            (dry.to_bits(), moist.to_bits()),
+            (1.0f32.to_bits(), 4.0f32.to_bits())
+        );
+        server.shutdown().await;
+        Ok(())
+    }
 }
