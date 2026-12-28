@@ -4105,6 +4105,22 @@ interface context {
         issued-at: string,
     }
 
+    /// What happens when a command is registered under a name that is already in use.
+    @since(version = 0.2.1)
+    enum command-conflict {
+        /// Both stay usable, each with its own permission. Where both define the same
+        /// input, the plugin's version runs for everyone who may use it.
+        merge,
+        /// The plugin's command takes the name. A built-in command stays available as
+        /// `minecraft:<name>` and gets its name back when the plugin unloads.
+        replace,
+        /// Nothing is registered if the name or an alias is in use.
+        refuse,
+        /// The command that is there keeps the name. The plugin's command is called
+        /// `<plugin>:<name>` instead, and loses the aliases that are in use.
+        keep,
+    }
+
     resource context {
         /// Registers a handler for a specific event.
         ///
@@ -4120,6 +4136,10 @@ interface context {
         /// * `command`: The command definition.
         /// * `permission`: The required permission node to execute this command.
         register-command: async func(command: command, permission: string);
+        /// Registers a new command and decides what happens to names already in use.
+        /// `register-command` does the same with `merge`.
+        @since(version = 0.2.1)
+        register-command-with: async func(command: command, permission: string, on-conflict: command-conflict) -> result<_, string>;
         /// Resends the command tree to all currently connected players.
         reload-commands-for-everyone: async func();
         /// Registers a permission node with the server.
