@@ -70,9 +70,11 @@ impl PistonBlock {
         }
         match block.piston_behavior {
             pumpkin_data::block_state::PistonBehavior::Destroy => return can_break,
-            pumpkin_data::block_state::PistonBehavior::Block => return false,
+            // Vanilla `IMMOVEABLE` is generated as `Ignore`.
+            pumpkin_data::block_state::PistonBehavior::Block
+            | pumpkin_data::block_state::PistonBehavior::Ignore => return false,
             pumpkin_data::block_state::PistonBehavior::PushOnly => return dir == piston_dir,
-            _ => {}
+            pumpkin_data::block_state::PistonBehavior::Normal => {}
         }
         !block.has_block_entity()
             || mod_blocks::rules(block.id).is_some_and(|rules| rules.moves_with_stores)
@@ -640,6 +642,48 @@ mod tests {
         let new = world.get_block_entity(&target).unwrap();
         let new = new.get_inventory().unwrap();
         assert_eq!(new.get_stack(1).item_count, 7);
+    }
+
+    #[test]
+    fn immoveable_blocks_are_not_movable() {
+        for block in [
+            &Block::ANVIL,
+            &Block::CHIPPED_ANVIL,
+            &Block::DAMAGED_ANVIL,
+            &Block::GRINDSTONE,
+            &Block::LODESTONE,
+            &Block::PISTON_HEAD,
+        ] {
+            for direction in BlockDirection::all() {
+                for can_break in [false, true] {
+                    assert!(
+                        !PistonBlock::is_movable(
+                            block,
+                            block.default_state,
+                            direction,
+                            can_break,
+                            direction,
+                        ),
+                        "{} must not be movable by pistons",
+                        block.name
+                    );
+                }
+            }
+        }
+        // Only an extended piston is fixed in place.
+        for block in [&Block::PISTON, &Block::STICKY_PISTON, &Block::STONE] {
+            assert!(
+                PistonBlock::is_movable(
+                    block,
+                    block.default_state,
+                    BlockDirection::North,
+                    false,
+                    BlockDirection::North,
+                ),
+                "{} must be movable by pistons",
+                block.name
+            );
+        }
     }
 
     #[test]
