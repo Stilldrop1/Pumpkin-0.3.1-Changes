@@ -1120,6 +1120,26 @@ impl Server {
             level_data.day_time = time.time_of_day;
             level_data.time = time.world_age;
         }
+        for world in self.worlds.load().iter() {
+            // The Nether has no clock in vanilla, which does not read a file with one.
+            if world.dimension == Dimension::THE_NETHER
+                || !Arc::ptr_eq(&world.level_info, &self.level_info)
+            {
+                continue;
+            }
+            let time = world
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let clock = pumpkin_world::world_info::data_files::DimensionClock {
+                total_ticks: time.time_of_day,
+                partial_tick: time.partial_tick,
+                rate: time.rate,
+                paused: time.paused,
+            };
+            let name = world.dimension.minecraft_name.to_owned();
+            level_data.clocks.insert(name, clock);
+        }
         self.world_info_writer
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
