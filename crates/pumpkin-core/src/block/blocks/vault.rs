@@ -97,7 +97,7 @@ mod tests {
         props.vault_state = VaultState::Active;
         world.set_block_state(&POS, props.to_state_id(&Block::VAULT), BlockFlags::empty());
         let vault = Arc::new(VaultBlockEntity::new(POS));
-        world.add_block_entity(vault.clone());
+        world.add_block_entity(vault);
         let (player, _peer) = java_sound_recipient(&server, &world, "Raider")?;
         let loot = Arc::new(Loot::default());
         server

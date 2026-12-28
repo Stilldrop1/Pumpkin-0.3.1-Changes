@@ -54,6 +54,7 @@ impl CustomWasmGoal {
         (Arc::as_ptr(&self.plugin) as usize, self.goal_id)
     }
 
+    #[expect(clippy::too_many_lines)]
     fn call_guest(
         &self,
         server: &Arc<Server>,
