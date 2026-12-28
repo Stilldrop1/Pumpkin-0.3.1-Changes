@@ -229,13 +229,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 },
             },
         ),
-        23 => (
-            CHANGE_ENTITIES,
-            ModRequest::TakeEffect {
-                target: value(input)?,
-                effect: effect_kind(input)?,
-            },
-        ),
+        kind @ (23 | 29) => (CHANGE_ENTITIES, read_entity_change(kind, input)?),
         26 => (
             CHANGE_ENTITIES,
             ModRequest::KeepMob {
@@ -244,6 +238,17 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             },
         ),
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
+    })
+}
+
+fn read_entity_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    let target = value(input)?;
+    Ok(if kind == 23 {
+        let effect = effect_kind(input)?;
+        ModRequest::TakeEffect { target, effect }
+    } else {
+        let ticks = value(input)?;
+        ModRequest::Freeze { target, ticks }
     })
 }
 

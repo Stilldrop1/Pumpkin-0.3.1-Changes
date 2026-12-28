@@ -35,6 +35,11 @@ pub enum ModRequest {
         kind: &'static EntityType,
         position: Vector3<f64>,
     },
+    /// The entity does not tick for a time. With 0 it goes on. This is not for players.
+    Freeze {
+        target: Uuid,
+        ticks: i32,
+    },
     Teleport {
         target: Uuid,
         position: Vector3<f64>,
@@ -189,6 +194,7 @@ enum Checked {
         target: Arc<dyn EntityBase>,
         amount: f32,
     },
+    Freeze(Arc<dyn EntityBase>, i32),
     GiveEffect(Arc<dyn EntityBase>, Effect),
     TakeEffect(Arc<dyn EntityBase>, &'static StatusEffect),
     KeepMob(Arc<dyn EntityBase>, bool),
@@ -351,6 +357,13 @@ impl World {
                     pitch,
                 }
             }
+            ModRequest::Freeze { target, ticks } => {
+                let target = entity(target)?;
+                if target.get_player().is_some() {
+                    return Err(RequestRefusal::NoEntity);
+                }
+                Checked::Freeze(target, ticks.max(0))
+            }
             ModRequest::SetBlock { position, state } => {
                 if !self.is_in_build_limit(position) || !self.is_loaded(&position) {
                     return Err(RequestRefusal::NoPlace);
@@ -483,6 +496,9 @@ impl World {
                 yaw,
                 pitch,
             } => target.teleport(position, yaw, pitch, self.clone()),
+            Checked::Freeze(target, ticks) => {
+                target.get_entity().held_ticks.store(ticks, Relaxed);
+            }
             Checked::SetBlock { position, state } => {
                 self.set_block_state(&position, state, BlockFlags::NOTIFY_ALL);
             }
@@ -563,6 +579,33 @@ impl PlayerChange {
             }
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
+    }
+}
+
+#[cfg(test)]
+mod freeze_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_frozen_entity_does_not_tick() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let entity = crate::entity::r#type::from_type(
+            &EntityType::COW,
+            Vector3::new(0.0, 80.0, 0.0),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = entity.get_entity();
+        base.held_ticks.store(2, Relaxed);
+        for (left, ticks) in [(1, 0), (0, 0), (0, 1)] {
+            crate::world::tick_entity(entity.as_ref(), &server);
+            assert_eq!(base.held_ticks.load(Relaxed), left);
+            assert_eq!(base.tick_count.load(Relaxed), ticks);
+        }
+        server.shutdown().await;
+        Ok(())
     }
 }
 

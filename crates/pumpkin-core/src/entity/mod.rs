@@ -1913,6 +1913,8 @@ pub struct Entity {
     pub glowing_from_effect: AtomicBool,
     /// Indicates whether the entity is flying due to a fall
     pub fall_flying: AtomicBool,
+    /// For how many ticks a mod holds the entity still.
+    pub(crate) held_ticks: AtomicI32,
     /// The entity's current velocity vector, aka knockback
     pub velocity: EntityVelocity,
     /// Tracks a horizontal collision
@@ -2368,6 +2370,7 @@ impl Entity {
             world: ArcSwap::new(world),
             sprinting: AtomicBool::new(false),
             fall_flying: AtomicBool::new(false),
+            held_ticks: AtomicI32::new(0),
             yaw: AtomicCell::new(0.0),
             head_yaw: AtomicCell::new(0.0),
             body_yaw: AtomicCell::new(0.0),

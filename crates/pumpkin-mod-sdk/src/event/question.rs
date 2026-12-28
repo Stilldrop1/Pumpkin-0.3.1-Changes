@@ -204,6 +204,14 @@ events! {
         breathes: bool,
     }
 
+    /// An entity of a mod is about to tick. Listen to this only for your own.
+    MobTicking = "mob_ticking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `caves:brute`.
+        kind: Fixed<String>,
+    }
+
     /// How well mobs see an entity. They notice it from that part of the usual distance.
     Visibility = "visibility" {
         world: Fixed<String>,

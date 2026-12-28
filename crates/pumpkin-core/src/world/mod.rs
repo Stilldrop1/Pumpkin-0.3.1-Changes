@@ -7,6 +7,7 @@ use crate::block::entities::decorated_pot::DecoratedPotBlockEntity;
 use crate::block::entities::piston::PistonBlockEntity;
 use crate::block::entities::potent_sulfur::PotentSulfurBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
+use crate::mods::questions::{self, MOB_TICKING};
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -222,10 +223,20 @@ fn bedrock_chest_block_actor(state_id: BlockStateId, position: BlockPos) -> Opti
 
 fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     let base = entity.get_entity();
+    let left = base.held_ticks.load(Relaxed);
+    if left > 0 {
+        base.held_ticks.store(left - 1, Relaxed);
+        return;
+    }
     base.tick_count.fetch_add(1, Relaxed);
     // Vanilla `rideTick`: a rider starts its tick without motion.
     if base.has_vehicle() {
         base.velocity.store(Vector3::default());
+    }
+    if base.entity_type.example().id != base.entity_type.id {
+        questions::tell(&base.world.load(), MOB_TICKING, |data| {
+            data.with(&base.entity_uuid).with(&base.entity_type)
+        });
     }
     let begun = server.timings.begin();
     entity.tick(entity, server);
