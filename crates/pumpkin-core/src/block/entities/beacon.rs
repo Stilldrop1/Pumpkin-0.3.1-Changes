@@ -1,3 +1,4 @@
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -41,7 +42,12 @@ struct BeamScan {
 }
 
 impl BeamScan {
+    /// The data map `pumpkin:beam_colors` of blocks can give a block a color, as a number.
     fn beam_color(block: &Block) -> Option<u32> {
+        let own = data_maps::value(RegistryKey::Block, "pumpkin:beam_colors", block.id.as_u16());
+        if let Some(color) = own.and_then(|own| u32::try_from(own.as_u64()?).ok()) {
+            return Some(0xff00_0000 | color);
+        }
         let dye = if block == &Block::BEACON {
             DyeColor::White
         } else {
