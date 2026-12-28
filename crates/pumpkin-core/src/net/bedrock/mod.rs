@@ -1828,9 +1828,13 @@ impl BedrockClient {
                 let client = self.clone();
                 let player_c = player.clone();
                 let server_c = server.clone();
-                player.spawn_task(async move {
+                let run = player.said.push(async move {
                     client.handle_chat_message(&server_c, &player_c, text).await;
                 });
+                if run {
+                    let said = player.said.clone();
+                    player.spawn_task(async move { said.run().await });
+                }
             }
             SCommandRequest::PACKET_ID => {
                 let req = SCommandRequest::read(reader)?;
@@ -1838,9 +1842,13 @@ impl BedrockClient {
                 let player_c = player.clone();
                 let server_c = server.clone();
                 // TODO: commands write the world off-tick, racing tick read-then-write, run them in the tick
-                player.spawn_task(async move {
+                let run = player.said.push(async move {
                     client.handle_chat_command(&player_c, &server_c, req).await;
                 });
+                if run {
+                    let said = player.said.clone();
+                    player.spawn_task(async move { said.run().await });
+                }
             }
             SSetLocalPlayerAsInitialized::PACKET_ID => {
                 self.handle_set_local_player_as_initialized(
