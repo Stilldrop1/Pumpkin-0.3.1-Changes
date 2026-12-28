@@ -37,8 +37,13 @@ impl crate::ClientPacket for SDebugSubscriptionRequest {
 
 /// Everything that the client wants from now on. The packet above only knows the first number,
 /// and plugins see it like that.
-#[java_packet(DEBUG_SUBSCRIPTION_REQUEST)]
 pub struct SDebugSubscriptions(pub Vec<VarInt>);
+
+impl crate::packet::MultiVersionJavaPacket for SDebugSubscriptions {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        SDebugSubscriptionRequest::to_id(version)
+    }
+}
 
 impl SDebugSubscriptions {
     const MAX: i32 = 32;
