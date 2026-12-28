@@ -185,6 +185,16 @@ events! {
         saved: Fixed<bool>,
     }
 
+    /// Whether an entity of a saved chunk comes back. If not, it is gone for good, with everything
+    /// that rides it. It is not in the world yet. New ones have the plugin event `EntitySpawn`.
+    EntityLoading = "entity_loading" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        kind: Fixed<String>,
+        position: Fixed<Vec3>,
+        comes: bool,
+    }
+
     /// An entity is not in the world any more. This is told once a tick.
     EntityRemoved = "entity_removed" {
         world: Fixed<String>,
