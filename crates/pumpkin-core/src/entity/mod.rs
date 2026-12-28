@@ -28,6 +28,7 @@ use pumpkin_data::biome::Biome;
 use pumpkin_data::block_properties::blocks_movement;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::data_component_impl::EquipmentSlot;
+use pumpkin_data::data_maps;
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityAttachments, EntityStatus};
@@ -35,6 +36,7 @@ use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_data::{Block, BlockDirection};
@@ -2192,6 +2194,48 @@ impl Collision {
     }
 }
 
+/// What the map `pumpkin:sizes` of data packs says about a kind of entity in a pose.
+fn own_dimensions(
+    entity_type: &EntityType,
+    pose: EntityPose,
+    baby: bool,
+) -> Option<EntityDimensions> {
+    let own = data_maps::value(RegistryKey::EntityType, "pumpkin:sizes", entity_type.id)?;
+    let own = if baby { own.get("baby")? } else { &own };
+    let size = own.get(pose_name(pose))?;
+    let number = |name| {
+        let number = size.get(name)?.as_f64()? as f32;
+        (number.is_finite() && number > 0.0).then_some(number)
+    };
+    let (width, height) = (number("width")?, number("height")?);
+    // Like in vanilla, if the pack does not say it.
+    let eye_height = number("eye_height").unwrap_or(height * 0.85);
+    Some(EntityDimensions::new(width, height, eye_height))
+}
+
+const fn pose_name(pose: EntityPose) -> &'static str {
+    match pose {
+        EntityPose::Standing => "standing",
+        EntityPose::FallFlying => "fall_flying",
+        EntityPose::Sleeping => "sleeping",
+        EntityPose::Swimming => "swimming",
+        EntityPose::SpinAttack => "spin_attack",
+        EntityPose::Crouching => "crouching",
+        EntityPose::LongJumping => "long_jumping",
+        EntityPose::Dying => "dying",
+        EntityPose::Croaking => "croaking",
+        EntityPose::UsingTongue => "using_tongue",
+        EntityPose::Sitting => "sitting",
+        EntityPose::Roaring => "roaring",
+        EntityPose::Sniffing => "sniffing",
+        EntityPose::Emerging => "emerging",
+        EntityPose::Digging => "digging",
+        EntityPose::Sliding => "sliding",
+        EntityPose::Shooting => "shooting",
+        EntityPose::Inhaling => "inhaling",
+    }
+}
+
 impl Entity {
     #[must_use]
     pub fn get_server(&self) -> Option<std::sync::Arc<Server>> {
@@ -2745,6 +2789,9 @@ impl Entity {
     #[must_use]
     pub fn get_dimensions(&self, pose: EntityPose) -> EntityDimensions {
         let baby = self.age.load(Relaxed) < 0;
+        if let Some(own) = own_dimensions(self.entity_type, pose, baby) {
+            return own.scale(self.scale.load());
+        }
         if let Some(pose_dimensions) = self.entity_type.pose_dimensions(pose, baby) {
             // Vanilla `SLEEPING_DIMENSIONS` is fixed, so it ignores the scale
             if pose == EntityPose::Sleeping {
@@ -8820,5 +8867,30 @@ mod cross_dimension_teleport_tests {
         overworld.level.shutdown().await;
         end_world.level.shutdown().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::{EntityPose, EntityType, own_dimensions};
+    use pumpkin_data::data_maps::{self, DataMap};
+    use pumpkin_data::tag::RegistryKey;
+
+    #[test]
+    fn packs_give_poses_a_size() {
+        let kind = &EntityType::TADPOLE;
+        let size = serde_json::json!({"sitting": {"width": 2.0, "height": 1.0},
+            "standing": {"width": 0.0, "height": 1.0}});
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::EntityType,
+            name: "pumpkin:sizes".to_owned(),
+            for_clients: false,
+            values: [(kind.id, ("minecraft:tadpole".to_owned(), size))].into(),
+        }]);
+        let own = |kind, pose, baby| own_dimensions(kind, pose, baby).map(|size| size.width);
+        assert_eq!(own(kind, EntityPose::Sitting, false), Some(2.0));
+        assert_eq!(own(kind, EntityPose::Sitting, true), None);
+        assert_eq!(own(kind, EntityPose::Standing, false), None);
+        assert_eq!(own(&EntityType::COD, EntityPose::Sitting, false), None);
     }
 }
