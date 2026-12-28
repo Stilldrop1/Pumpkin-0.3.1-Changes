@@ -2966,8 +2966,16 @@ impl LivingEntity {
     /// Vanilla `LivingEntity.onClimbable` for the block at the feet. Read-only, since other
     /// entities query it from their own tick (`is_pushable`).
     pub fn on_climbable(&self) -> bool {
-        let pos = self.entity.block_pos.load();
         let world = self.entity.world.load();
+        if !world.level.full_box_ladders {
+            return self.can_climb_at(&world, self.entity.block_pos.load());
+        }
+        let touched = self.entity.bounding_box.load();
+        BlockPos::iterate(touched.min_block_pos(), touched.max_block_pos())
+            .any(|pos| self.can_climb_at(&world, pos))
+    }
+
+    fn can_climb_at(&self, world: &crate::world::World, pos: BlockPos) -> bool {
         let (block, state_id) = world.get_block_and_state_id(&pos);
 
         if self.entity.fall_flying.load(Relaxed)

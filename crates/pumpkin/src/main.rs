@@ -138,6 +138,11 @@ fn handle_signal(action: SignalAction) {
 }
 
 fn handle_panic(panic_info: &PanicHookInfo<'_>) {
+    if pumpkin_core::world::failing::is_survived() {
+        tracing::error!("{panic_info}\n{}", Backtrace::capture());
+        return;
+    }
+
     // Generate a crash report.
     let crash_report = {
         // We capture the backtraces here, and not in the
