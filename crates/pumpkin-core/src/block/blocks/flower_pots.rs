@@ -9,13 +9,33 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{Block, BlockId, BlockState};
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_macros::pumpkin_block_from_tag;
 use pumpkin_world::world::BlockFlags;
 
 #[pumpkin_block_from_tag("minecraft:flower_pots")]
 pub struct FlowerPotBlock;
 
+/// Which potted block belongs to an item, by name.
+const POTTED_PLANTS: &str = "pumpkin:potted_plants";
+
+fn potted_by_packs(item: &Item) -> Option<BlockId> {
+    let own = data_maps::value(RegistryKey::Item, POTTED_PLANTS, item.id)?;
+    Block::from_name(own.as_str()?).map(|block| block.id)
+}
+
 fn get_plant_item_from_potted_block(block: &Block) -> Option<&'static Item> {
+    let own = data_maps::with(RegistryKey::Item, POTTED_PLANTS, |values| {
+        let mut values = values.iter();
+        let own = values.find(|(_, (_, potted))| {
+            let potted = potted.as_str().and_then(Block::from_name);
+            potted.is_some_and(|potted| potted.id == block.id)
+        });
+        own.and_then(|(item, _)| Item::from_id(*item))
+    });
+    if let Some(own) = own.flatten() {
+        return Some(own);
+    }
     let suffix = block.name.strip_prefix("potted_")?;
     let item_key = match suffix {
         "azalea_bush" => "azalea",
@@ -28,7 +48,7 @@ fn get_plant_item_from_potted_block(block: &Block) -> Option<&'static Item> {
 impl BlockBehaviour for FlowerPotBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         let item = args.item_stack.item;
-        let potted_block_id = get_potted_item(item.id);
+        let potted_block_id = potted_by_packs(item).unwrap_or_else(|| get_potted_item(item.id));
         if potted_block_id == BlockId::AIR {
             return BlockActionResult::PassToDefaultBlockAction;
         }
@@ -122,5 +142,31 @@ impl BlockBehaviour for FlowerPotBlock {
 
     fn is_pathfindable(&self, _state: &BlockState, _computation_type: PathComputationType) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_fits_into_a_pot() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "stick": "potted_dead_bush" } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/item/potted_plants.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let potted = &Block::POTTED_DEAD_BUSH;
+        assert_eq!(potted_by_packs(&Item::STICK), Some(potted.id));
+        assert_eq!(get_plant_item_from_potted_block(potted), Some(&Item::STICK));
+        assert_eq!(potted_by_packs(&Item::DIAMOND), None);
+        server.shutdown().await;
+        Ok(())
     }
 }
