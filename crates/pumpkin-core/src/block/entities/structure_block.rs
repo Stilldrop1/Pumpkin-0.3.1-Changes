@@ -14,7 +14,7 @@ use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::random::{RandomImpl, legacy_rand::LegacyRand};
 use pumpkin_world::generation::structure::template::{
     BlockPlacer, BlockStateResolver, Palette, PaletteEntry, StructureBlockInfo, StructureTemplate,
-    global_cache,
+    global_cache, mark_turned,
 };
 use pumpkin_world::world::BlockFlags;
 
@@ -446,6 +446,7 @@ pub fn place_structure_template_in_world(
             if placed_nbt.get_string("LootTable").is_some() {
                 placed_nbt.put_long("LootTableSeed", rng.next_i64());
             }
+            mark_turned(&mut placed_nbt, final_block, rotation, mirror);
             placer.add_block_entity(placed_nbt);
         }
     }
