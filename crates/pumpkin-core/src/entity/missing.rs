@@ -274,6 +274,7 @@ mod tests {
         )
         .unwrap();
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        crate::stores::menu::tests::look_into_a_bag(&server, &world).unwrap();
         let ram = EntityType::from_name("caves:ram").unwrap();
         let ram = from_type(ram, Vector3::default(), &world, Uuid::new_v4());
         let selectors = ram.get_mob().unwrap().get_mob_entity();
