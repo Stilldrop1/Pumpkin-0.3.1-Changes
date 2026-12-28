@@ -181,7 +181,7 @@ fn find_color_mix_in_recipes(
     color2: DyeColor,
 ) -> Option<DyeColor> {
     let dye_items = |color: DyeColor| {
-        tag::Item::C_DYES
+        pumpkin_data::pack_tags::current(&tag::Item::C_DYES)
             .1
             .iter()
             .filter_map(|id| Item::from_id(*id))
