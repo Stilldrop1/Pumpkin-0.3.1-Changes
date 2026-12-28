@@ -222,6 +222,10 @@ struct ItemForm {
     /// for clients, as the server goes on anyway.
     #[serde(default)]
     keep_mining_on: Vec<String>,
+    /// How a client shows that it is used, such as `drink` or an animation of the client half.
+    use_animation: Option<String>,
+    /// The tab for its recipes in the recipe book of clients, such as `kit:machines`.
+    recipe_tab: Option<String>,
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
@@ -369,8 +373,31 @@ pub fn read_components(text: &str) -> Result<NbtCompound, String> {
     read.ok_or_else(|| "the components can not be read".to_owned())
 }
 
+/// Checks what only clients use. The names of a mod start with its id.
+fn check_shown(form: &ItemForm) -> Result<(), String> {
+    let own = |name: &str| {
+        name.split_once(':')
+            .is_some_and(|(id, name)| !id.is_empty() && !name.is_empty())
+    };
+    if let Some(name) = &form.use_animation
+        && !own(name)
+        && name
+            .parse::<pumpkin_data::data_component_impl::ConsumeAnimation>()
+            .is_err()
+    {
+        return Err(format!("there is no animation {name}"));
+    }
+    if let Some(name) = &form.recipe_tab
+        && !own(name)
+    {
+        return Err(format!("the recipe tab {name} should be like mod:name"));
+    }
+    Ok(())
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
+    check_shown(&form)?;
     let like = Item::from_registry_key(&form.like);
     for component in &form.keep_mining_on {
         let known = DataComponent::try_from_name(component);
@@ -794,6 +821,18 @@ mod tests {
         assert!(refused(bomb).contains("inherit from tnt"));
         let slime = r#"{"like": "stone", "fluid": {}}"#;
         assert!(refused(slime).contains("like water or lava"));
+    }
+
+    #[test]
+    fn items_say_how_clients_show_them() {
+        let good = r#"{"like": "potion", "use_animation": "kit:stir", "recipe_tab": "kit:drinks"}"#;
+        assert!(content(&[], &[("kit:tea", good)]).is_ok());
+        for bad in [
+            r#"{"like": "potion", "use_animation": "stir"}"#,
+            r#"{"like": "potion", "recipe_tab": "drinks"}"#,
+        ] {
+            assert!(content(&[], &[("kit:tea", bad)]).is_err(), "{bad}");
+        }
     }
 
     #[test]
