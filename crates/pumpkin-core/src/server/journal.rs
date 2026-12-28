@@ -15,7 +15,7 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
 use pumpkin_world::block::BlockStateCodec;
 use pumpkin_world::chunk::{ChunkData, ChunkEntityData};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -25,9 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const FILE: &str = "pumpkin_moves.dat";
-/// Where a chunk and a player remember the last entry that they contain.
-pub(crate) const OWNER: &str = "pumpkin";
-pub(crate) const LAST: &str = "last_move";
+pub(crate) use pumpkin_world::chunk::format::{LAST, OWNER};
 /// The file is written anew when it is larger than this and mostly old.
 const LARGE: u64 = 16 << 20;
 
@@ -50,6 +48,8 @@ struct State {
     picked: [HashMap<Uuid, Vec<Living>>; 2],
     blocks: HashMap<(usize, BlockPos), Arc<World>>,
     players: HashMap<Uuid, Arc<Player>>,
+    /// The chunks that entries were written for since all of them were saved.
+    chunks: HashSet<(usize, Vector2<i32>)>,
     /// The newest entry of each place that may not be saved yet.
     open: BTreeMap<Place, (i64, NbtCompound)>,
     last: i64,
@@ -121,6 +121,14 @@ impl Journal {
     /// The number of the last entry.
     pub(crate) fn last(&self) -> i64 {
         self.state().last
+    }
+
+    /// The last entry that a chunk surely contains if its contents are read now for a save. Ask
+    /// this before reading them, as mods go on in the meantime.
+    pub(crate) fn contained(&self, world: &World, chunk: Vector2<i32>) -> Option<i64> {
+        let state = self.state();
+        let key = (std::ptr::from_ref(world) as usize, chunk);
+        state.chunks.contains(&key).then_some(state.last)
     }
 
     /// Writes down what was changed in this tick.
@@ -215,11 +223,12 @@ impl Journal {
         if state.size > state.full.max(LARGE) {
             rewrite(&file, &mut state);
         }
+        state.chunks.extend(chunks);
         drop(state);
         for ((_, position), world) in blocks {
             let chunk = position.chunk_position();
             world.level.read_chunk_sync(&chunk, |chunk| {
-                chunk.set_custom_data(OWNER, LAST, NbtTag::Long(last));
+                chunk.dirty.store(true, Ordering::Relaxed);
             });
         }
     }
@@ -286,6 +295,9 @@ impl Journal {
             if state.open.get(place).is_some_and(|(now, _)| now == number) {
                 state.open.remove(place);
             }
+        }
+        if state.open.is_empty() {
+            state.chunks.clear();
         }
         if let Some(folder) = folder(server) {
             rewrite(&folder.join(FILE), &mut state);
@@ -603,6 +615,9 @@ fn read_entry(tag: &NbtTag) -> Option<Entry> {
     let data = nbt.get_compound("data")?.clone();
     Some((place, (nbt.get_long("number")?, data)))
 }
+
+#[cfg(test)]
+mod crash_tests;
 
 #[cfg(test)]
 mod tests {

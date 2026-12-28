@@ -6,6 +6,7 @@ use crate::block::entities::decorated_pot::DecoratedPotBlockEntity;
 use crate::block::entities::piston::PistonBlockEntity;
 use crate::block::entities::potent_sulfur::PotentSulfurBlockEntity;
 use crate::block::entities::{BlockEntity, block_entity_from_nbt};
+use crate::server::journal;
 use crate::world::redstone::moving_blocks::MovingBlocks;
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -7522,7 +7523,13 @@ fn spawn_list_for_tick(
 
 impl ChunkSaveHook for World {
     fn before_chunk_save(&self, chunk: &Arc<ChunkData>, unloading: bool) {
+        let server = self.server.upgrade();
+        let position = Vector2::new(chunk.x, chunk.z);
+        let contained = server.and_then(|server| server.journal.contained(self, position));
         self.sync_block_entities_to_chunk(chunk, unloading);
+        if let Some(last) = contained {
+            chunk.set_custom_data(journal::OWNER, journal::LAST, NbtTag::Long(last));
+        }
         if chunk.is_dirty() {
             self.tell_chunk_save(chunk);
         }
