@@ -1,4 +1,3 @@
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_util::Hand;
 use rand::RngExt;
@@ -47,11 +46,11 @@ impl CrossbowAttack {
     fn holding_crossbow(mob: &dyn Mob) -> Option<(Hand, ItemStack)> {
         let living = &mob.get_mob_entity().living_entity;
         let main_hand = living.held_item(mob);
-        if main_hand.item.id == Item::CROSSBOW.id {
+        if crate::entity::mob::equipment::is_crossbow(main_hand.item) {
             return Some((Hand::Right, main_hand));
         }
         let off_hand = living.off_hand_item(mob);
-        if off_hand.item.id == Item::CROSSBOW.id {
+        if crate::entity::mob::equipment::is_crossbow(off_hand.item) {
             return Some((Hand::Left, off_hand));
         }
         None
@@ -215,6 +214,7 @@ mod tests {
     };
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
+    use pumpkin_data::item::Item;
     use pumpkin_util::math::vector2::Vector2;
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_world::chunk::ChunkData;
