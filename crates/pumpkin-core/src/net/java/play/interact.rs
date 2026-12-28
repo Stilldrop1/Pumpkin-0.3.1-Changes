@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::entity::mob_parts;
 
 impl JavaClient {
     #[expect(clippy::too_many_lines)]
@@ -118,6 +119,7 @@ impl JavaClient {
                             let Ok(hand) = pumpkin_util::Hand::from_packet_id(packet_hand) else {
                                 return;
                             };
+                            let used = mob_parts::whole(&event.target);
                             let mut stack = player.inventory().get_stack_in_hand(hand);
                             let group = stack
                                 .get_use_cooldown()
@@ -128,20 +130,17 @@ impl JavaClient {
                             }
                             let before = stack.clone();
                             let native_interaction =
-                                event.target.interact_at(player, &mut stack, hand, interact.target_position);
+                                used.interact_at(player, &mut stack, hand, interact.target_position);
                             let mut interacted = native_interaction
-                                .unwrap_or_else(|| event.target.interact(player, &mut stack));
+                                .unwrap_or_else(|| used.interact(player, &mut stack));
                             let item_id = before.item.id;
                             if !interacted {
                                 interacted = server
                                     .item_registry
-                                    .use_on_entity(&mut stack, player, event.target.clone());
+                                    .use_on_entity(&mut stack, player, used.clone());
                             }
                             if interacted || !stack.are_equal(&before) {
-                                player.trigger_interacted_with_entity(
-                                    event.target.get_entity(),
-                                    &before,
-                                );
+                                player.trigger_interacted_with_entity(used.get_entity(), &before);
                             }
                             if native_interaction.is_none() && !stack.are_equal(&before) {
                                 player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
