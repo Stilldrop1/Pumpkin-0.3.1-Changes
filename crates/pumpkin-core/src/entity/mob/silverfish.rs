@@ -78,7 +78,7 @@ impl SilverfishEntity {
 
 impl Mob for SilverfishEntity {
     fn get_walk_target_value_in(&self, pos: &BlockPos, level: &dyn SpawnRuleLevel) -> f32 {
-        if level.get_block(&pos.down()).id.infested_by_host().is_some() {
+        if InfestedBlock::infested_by_host(level.get_block(&pos.down())).is_some() {
             10.0
         } else {
             crate::entity::mob::monster_walk_target_value(level, pos)
@@ -308,7 +308,7 @@ impl Goal for SilverfishMergeWithStoneGoal {
             if let Some(direction) = direction {
                 let pos = Self::host_position(mob, direction);
                 if let Some(state) = world.get_block_state_if_loaded(&pos) {
-                    if state.id.to_block().id.infested_by_host().is_some() {
+                    if InfestedBlock::infested_by_host(state.id.to_block()).is_some() {
                         self.merge_direction = Some(direction);
                         return true;
                     }
