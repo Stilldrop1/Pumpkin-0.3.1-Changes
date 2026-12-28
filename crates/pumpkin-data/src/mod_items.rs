@@ -7,6 +7,7 @@ use crate::data_component_impl::{
     CustomDataImpl, DataComponentImpl, EnchantmentsImpl, EquipmentSlot, ItemNameImpl, Operation,
     read_data,
 };
+use crate::data_component_impl::{DamageImpl, MaxDamageImpl, MaxStackSizeImpl};
 use crate::enchantment::Enchantment;
 use crate::entity::EntityType;
 use crate::item::Item;
@@ -14,6 +15,7 @@ use crate::item_stack::ItemStack;
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
 use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_nbt::tag::NbtTag;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -86,6 +88,15 @@ pub struct Throw {
     pub sound: Sound,
 }
 
+/// How worn an item is comes from a value in its data. It stays when nothing is left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Durability {
+    /// A number in the custom data, or the store of the item whose content counts.
+    pub per: String,
+    /// The value of an item without wear.
+    pub most: i32,
+}
+
 /// What the game asks about a mod item.
 #[derive(Clone, Default)]
 pub struct Rules {
@@ -97,6 +108,7 @@ pub struct Rules {
     pub throw: Option<Throw>,
     /// How much more than usual mending repairs.
     pub mending: Option<f32>,
+    pub durability: Option<Durability>,
     /// The bits of what it can do as a tool. Without this it can do what its example can.
     pub abilities: Option<u32>,
     /// Two damaged ones can not be crafted into one.
@@ -194,6 +206,20 @@ fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
         name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
     };
     set(DataComponent::ItemName, Some(&*Box::leak(name.to_dyn())));
+    if let Some(durability) = &declared.rules.durability {
+        // A new one has none of the value.
+        let most = durability.most.max(1);
+        let most_worn = DamageImpl { damage: most - 1 };
+        let max_damage = MaxDamageImpl { max_damage: most };
+        let single = MaxStackSizeImpl { size: 1 };
+        set(DataComponent::Damage, Some(&*Box::leak(most_worn.to_dyn())));
+        let max_damage = Box::leak(max_damage.to_dyn());
+        set(DataComponent::MaxDamage, Some(&*max_damage));
+        set(
+            DataComponent::MaxStackSize,
+            Some(&*Box::leak(single.to_dyn())),
+        );
+    }
     for (name, data) in &declared.components.child_tags {
         let bad = || Refusal::BadComponent(declared.name.clone(), name.to_string());
         if let Some(name) = name.strip_prefix('!') {
@@ -246,6 +272,62 @@ pub fn stores(item: &Item) -> Option<&'static Stores> {
 pub fn rules(item: &Item) -> Option<&'static Rules> {
     let index = usize::from(item.id.checked_sub(Item::COUNT)?);
     TABLE.get()?.rules.get(index)
+}
+
+/// Changes a number that [`value`] reads. An empty store stays empty, as nobody knows of what.
+fn set_value(stack: &mut ItemStack, name: &str, value: i32) {
+    let data = stack.get_data_component::<CustomDataImpl>();
+    let mut data = data.map_or_else(NbtCompound::new, |data| data.data.clone());
+    let is_store = stores(stack.item).is_some_and(|stores| {
+        let mut all = stores.list().iter();
+        all.any(|store| store.name == name)
+    });
+    if is_store {
+        let Some(NbtTag::Compound(all)) = data.child_tags.get_mut(IN_ITEM) else {
+            return;
+        };
+        if value == 0 {
+            all.child_tags.remove(name);
+        } else if let Some(NbtTag::Compound(store)) = all.child_tags.get_mut(name) {
+            store.put_long("amount", i64::from(value));
+        }
+        if all.child_tags.is_empty() {
+            data.child_tags.remove(IN_ITEM);
+        }
+    } else {
+        data.put_int(name, value);
+    }
+    let custom_data = DataComponent::CustomData;
+    stack.patch.retain(|(id, _)| *id != custom_data);
+    if !data.child_tags.is_empty() {
+        stack.set_data_component(CustomDataImpl::new(data));
+    }
+}
+
+impl ItemStack {
+    fn durability(&self) -> Option<&'static Durability> {
+        rules(self.item)?.durability.as_ref()
+    }
+
+    /// Lets the wear follow the value that it depends on, after that changed.
+    pub fn settle_durability(&mut self) {
+        if let Some(durability) = self.durability() {
+            let most = durability.most.max(1);
+            let left = value(self, &durability.per).clamp(0.0, f64::from(most)) as i32;
+            self.write_damage((most - left).min(most - 1));
+        }
+    }
+
+    /// Changes the value that the wear comes from. Nothing happens for other items.
+    pub(crate) fn wear_value(&mut self, damage: i32) -> bool {
+        let Some(durability) = self.durability() else {
+            return false;
+        };
+        let most = durability.most.max(1);
+        set_value(self, &durability.per, (most - damage).clamp(0, most));
+        self.settle_durability();
+        true
+    }
 }
 
 impl Rules {

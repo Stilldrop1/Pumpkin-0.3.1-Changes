@@ -855,6 +855,10 @@ pub mod tests {
                 amount: 0.1,
                 most: None,
             });
+            bag.rules.durability = Some(mod_items::Durability {
+                per: "power".to_owned(),
+                most: 500,
+            });
             bag.rules.throw = Some(mod_items::Throw {
                 speed: 1.5,
                 gravity: 0.03,
@@ -1111,5 +1115,38 @@ pub mod tests {
             (8, 7)
         );
         assert!(to.is_empty());
+    }
+
+    #[test]
+    fn the_wear_of_an_item_follows_its_power() {
+        use pumpkin_data::data_component_impl::CustomDataImpl;
+        use pumpkin_data::item_stack::DamageResult;
+
+        add_test_items();
+        let bag = Item::from_registry_key("test:bag").unwrap();
+        let mut stack = ItemStack::new(1, bag);
+        let empty = stack.clone();
+        assert_eq!(
+            (stack.get_damage(), stack.get_max_damage()),
+            (499, Some(500))
+        );
+
+        let mut data = NbtCompound::new();
+        let (mut all, mut power) = (NbtCompound::new(), NbtCompound::new());
+        power.put_string("content", POWER.to_owned());
+        power.put_long("amount", 400);
+        all.put_compound("power", power);
+        data.put_compound("pumpkin:stores", all);
+        stack.set_data_component(CustomDataImpl::new(data));
+        // This is also what happens when it is loaded or something puts power into it.
+        let mut stack = ItemStack::read_item_stack(&stack.to_nbt().unwrap()).unwrap();
+        assert_eq!(stack.get_damage(), 100);
+
+        // Wear takes power, and without power it stays.
+        assert_eq!(stack.damage_item(150), DamageResult::Damaged);
+        assert_eq!(stack.get_damage(), 250);
+        assert!((mod_items::value(&stack, "power") - 250.0).abs() < f64::EPSILON);
+        let _ = stack.damage_item(1000);
+        assert!(stack.are_equal(&empty));
     }
 }

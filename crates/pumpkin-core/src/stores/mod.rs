@@ -137,6 +137,7 @@ impl Contents {
         if !data.child_tags.is_empty() {
             stack.set_data_component(CustomDataImpl::new(data));
         }
+        stack.settle_durability();
     }
 
     /// Stores with nothing in them are left out.
