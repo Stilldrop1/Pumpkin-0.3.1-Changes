@@ -473,6 +473,9 @@ impl DatapackManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
         // All servers of a process share these, and many tests run in one.
         if !cfg!(test) {
+            if registries_changed {
+                pumpkin_data::pack_banner_patterns::publish(self.banner_patterns());
+            }
             pumpkin_data::pack_tags::replace(tag_loader::changed_tags(&all_tags));
             if registries_changed {
                 let biomes = self.numbers_of("minecraft:worldgen/biome");
@@ -1008,6 +1011,32 @@ impl DatapackManager {
         registries
     }
 
+    /// The banner patterns that are not vanilla's.
+    fn banner_patterns(&self) -> Vec<pumpkin_data::pack_banner_patterns::PackPattern> {
+        let registry = "minecraft:banner_pattern";
+        let names = self.dynamic_registry_manager.get_all_entry_ids(registry);
+        let own = names.into_iter().zip(0..).filter_map(|(name, id)| {
+            if pumpkin_data::banner_pattern::BannerPattern::from_name(&name).is_some() {
+                return None;
+            }
+            let bytes = self
+                .dynamic_registry_manager
+                .get_entry_data(registry, &name)?;
+            let mut cursor = std::io::Cursor::new(&bytes[..]);
+            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
+                pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+            );
+            let data = pumpkin_nbt::Nbt::read_unnamed(&mut reader).ok()?.root_tag;
+            Some(pumpkin_data::pack_banner_patterns::PackPattern {
+                asset_id: pumpkin_util::identifier::Identifier::parse(data.get_string("asset_id")?)
+                    .ok()?,
+                translation_key: data.get_string("translation_key")?.to_owned(),
+                name,
+                id,
+            })
+        });
+        own.collect()
+    }
     /// The number of every entry of a registry. Names of vanilla have no namespace here.
     fn numbers_of(&self, registry: &str) -> HashMap<String, u16> {
         let names = self.dynamic_registry_manager.get_all_entry_ids(registry);
@@ -3701,6 +3730,27 @@ mod tests {
             manager.get_dynamic_registry_raw_id(registry, "test:added"),
             None
         );
+    }
+
+    #[test]
+    fn a_pack_adds_a_banner_pattern() {
+        let world = tempfile::tempdir().unwrap();
+        let pack = world.path().join("datapacks/banners");
+        std::fs::create_dir_all(pack.join("data/kit/banner_pattern")).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+        std::fs::write(
+            pack.join("data/kit/banner_pattern/gear.json"),
+            r#"{"asset_id":"kit:gear","translation_key":"block.kit.gear"}"#,
+        )
+        .unwrap();
+        let manager = DatapackManager::new();
+        let enabled = ["file/banners".to_owned()];
+        manager.load_all(world.path(), &enabled, &super::RecipeManager::new());
+        let own = manager.banner_patterns();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].name, "kit:gear");
+        assert_eq!(own[0].asset_id.to_string(), "kit:gear");
+        assert_eq!(own[0].translation_key, "block.kit.gear");
     }
 
     #[test]

@@ -306,6 +306,8 @@ pub mod bedrock_voxel_shape;
 #[cfg(feature = "tag")]
 #[cfg(feature = "game_event")]
 pub mod own_game_events;
+#[cfg(feature = "banner_pattern")]
+pub mod pack_banner_patterns;
 pub mod pack_biomes;
 pub mod pack_damage;
 pub mod pack_dimensions;
