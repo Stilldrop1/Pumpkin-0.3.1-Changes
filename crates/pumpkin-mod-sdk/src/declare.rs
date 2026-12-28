@@ -21,6 +21,7 @@ const LIST_ENTRY: u32 = 1062;
 const COMMAND: u32 = 1063;
 const DATA: u32 = 1064;
 const CHANNEL: u32 = 1065;
+const SOUND: u32 = 1066;
 
 fn declare(operation: u32, name: &str, more: impl FnOnce(&mut Vec<u8>)) -> Result {
     let mut request = Vec::new();
@@ -54,6 +55,13 @@ pub fn mob(name: &str, description: &str) -> Result {
 /// Adds a status effect. The description is JSON.
 pub fn effect(name: &str, description: &str) -> Result {
     declare(EFFECT, name, |out| out.extend(description.as_bytes()))
+}
+
+/// Adds a sound that mobs and [`Changes::play`](crate::changes::Changes::play) can use. The client
+/// half of the mod has its files. It is heard from up to `range` blocks away, or further away the
+/// louder it is.
+pub fn sound(name: &str, range: Option<f32>) -> Result {
+    declare(SOUND, name, |out| range.write(out))
 }
 
 /// How a statistic is shown.

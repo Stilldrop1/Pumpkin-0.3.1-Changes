@@ -4,6 +4,7 @@
 use crate::attributes::Attributes;
 use crate::biome::Spawner;
 use crate::chunk::Biome;
+use crate::data_component_impl::{IdOr, SoundEvent};
 use crate::entity::{EntityType, MobCategory};
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
@@ -23,9 +24,9 @@ pub struct Declaration {
     pub attributes: Vec<(Attributes, f64)>,
     pub fire_immune: Option<bool>,
     pub experience: Option<u32>,
-    pub hurt_sound: Option<Sound>,
-    pub death_sound: Option<Sound>,
-    pub ambient_sound: Option<Sound>,
+    pub hurt_sound: Option<IdOr<SoundEvent>>,
+    pub death_sound: Option<IdOr<SoundEvent>>,
+    pub ambient_sound: Option<IdOr<SoundEvent>>,
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     pub without: Vec<String>,
     pub spawns: Vec<Spawn>,
@@ -65,6 +66,14 @@ pub struct Part {
     pub damage: f32,
 }
 
+/// When a mob makes a sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Voice {
+    Hurt,
+    Death,
+    Ambient,
+}
+
 /// Where it appears by itself.
 #[derive(Clone, Debug)]
 pub struct Spawn {
@@ -93,6 +102,8 @@ struct Table {
     stores: Vec<Stores>,
     code: Vec<Code>,
     parts: Vec<Vec<Part>>,
+    /// In the order of [`Voice`].
+    voices: Vec<[Option<IdOr<SoundEvent>>; 3]>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -129,6 +140,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         stores: Vec::new(),
         code: Vec::new(),
         parts: Vec::new(),
+        voices: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -156,6 +168,11 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.stores.push(declared.stores);
         table.code.push(declared.code);
         table.parts.push(declared.parts);
+        table.voices.push([
+            declared.hurt_sound,
+            declared.death_sound,
+            declared.ambient_sound,
+        ]);
     }
     Ok(table)
 }
@@ -190,10 +207,17 @@ fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
     }
     kind.fire_immune = declared.fire_immune.unwrap_or(like.fire_immune);
     kind.experience_reward = declared.experience.unwrap_or(like.experience_reward);
-    kind.hurt_sound = declared.hurt_sound.or(like.hurt_sound);
-    kind.death_sound = declared.death_sound.or(like.death_sound);
-    kind.ambient_sound = declared.ambient_sound.or(like.ambient_sound);
+    kind.hurt_sound = vanilla_sound(declared.hurt_sound.as_ref()).or(like.hurt_sound);
+    kind.death_sound = vanilla_sound(declared.death_sound.as_ref()).or(like.death_sound);
+    kind.ambient_sound = vanilla_sound(declared.ambient_sound.as_ref()).or(like.ambient_sound);
     kind
+}
+
+const fn vanilla_sound(sound: Option<&IdOr<SoundEvent>>) -> Option<Sound> {
+    match sound {
+        Some(IdOr::Id(sound)) => Some(*sound),
+        _ => None,
+    }
 }
 
 fn add_spawn(
@@ -298,6 +322,13 @@ impl EntityType {
         self.mod_index()
             .and_then(|index| TABLE.get()?.code.get(index).copied())
             .unwrap_or_default()
+    }
+
+    /// The sound that its mod chose for this, whatever the vanilla mob does.
+    #[must_use]
+    pub fn own_sound(&self, voice: Voice) -> Option<&'static IdOr<SoundEvent>> {
+        let index = self.mod_index()?;
+        TABLE.get()?.voices.get(index)?[voice as usize].as_ref()
     }
 
     /// The boxes that can be hit besides its body.

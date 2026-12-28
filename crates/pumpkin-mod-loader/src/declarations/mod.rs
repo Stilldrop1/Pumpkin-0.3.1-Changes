@@ -35,6 +35,7 @@ pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
 pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
 pub(crate) const DATA: u32 = FIRST_OPERATION + 40;
 const CHANNEL: u32 = FIRST_OPERATION + 41;
+const SOUND: u32 = FIRST_OPERATION + 42;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -115,6 +116,12 @@ pub enum Declaration {
         name: String,
         /// Whether both have to finish something on it before a player joins.
         joining: bool,
+    },
+    /// A sound that the clients of the mod have files for.
+    Sound {
+        name: String,
+        /// From how many blocks away it is heard, if that does not depend on the volume.
+        range: Option<f32>,
     },
 }
 
@@ -366,6 +373,10 @@ impl Declaration {
                 name,
                 joining: data.flag()?,
             },
+            SOUND => Self::Sound {
+                name,
+                range: data.optional_f32()?,
+            },
             DATA => Self::Data {
                 name,
                 version: data.u32()?,
@@ -391,7 +402,8 @@ impl Declaration {
             | Self::ListEntry { name, .. }
             | Self::Command(Command { name, .. })
             | Self::Data { name, .. }
-            | Self::Channel { name, .. } => name,
+            | Self::Channel { name, .. }
+            | Self::Sound { name, .. } => name,
         }
     }
 
@@ -414,6 +426,7 @@ impl Declaration {
             Self::Command(_) => "command",
             Self::Data { .. } => "data",
             Self::Channel { .. } => "channel",
+            Self::Sound { .. } => "sound",
         }
     }
 
@@ -428,6 +441,10 @@ impl Declaration {
             | Self::ListEntry { .. }
             | Self::Channel { .. } => None,
             Self::Command(command) => command.problem(),
+            Self::Sound { range, .. } => {
+                let good = range.is_none_or(|range| range > 0.0 && range <= 1024.0);
+                (!good).then_some("the range is not possible")
+            }
             Self::Data { version, .. } => {
                 (i32::try_from(*version).is_err()).then_some("the version is too high")
             }
@@ -604,7 +621,7 @@ pub(crate) fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareErr
 
 #[cfg(test)]
 mod tests {
-    use super::{ATTRIBUTE, Declaration, POTION, STATISTIC, declare};
+    use super::{ATTRIBUTE, Declaration, POTION, SOUND, STATISTIC, declare};
     use crate::runtime::{RunLimits, Runtime};
     use crate::test_guest::{guest, text};
 
@@ -664,6 +681,14 @@ mod tests {
     fn bad_values_and_unknown_things_are_named() {
         let outside = declared("kit", &[attribute("kit:reach", 9.0)]).unwrap_err();
         assert!(outside.contains("attribute kit:reach, but the default"));
+        let endless = [
+            text("kit:horn"),
+            vec![1],
+            f32::INFINITY.to_be_bytes().to_vec(),
+        ]
+        .concat();
+        let endless = declared("kit", &[(SOUND, endless)]).unwrap_err();
+        assert!(endless.contains("the range is not possible"));
         let (kind, mut data) = statistic("kit:a");
         data.push(0);
         let longer = declared("kit", &[(kind, data)]).unwrap_err();

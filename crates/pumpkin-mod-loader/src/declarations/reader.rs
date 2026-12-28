@@ -41,6 +41,13 @@ impl<'a> Reader<'a> {
         Ok(i64::from_be_bytes(self.bytes()?))
     }
 
+    pub(super) fn optional_f32(&mut self) -> Result<Option<f32>, Status> {
+        let there = self.flag()?;
+        there
+            .then(|| self.bytes().map(f32::from_be_bytes))
+            .transpose()
+    }
+
     pub(super) fn f64(&mut self) -> Result<f64, Status> {
         let value = f64::from_be_bytes(self.bytes()?);
         value.is_finite().then_some(value).ok_or(Status::Malformed)

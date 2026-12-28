@@ -54,6 +54,24 @@ impl World {
         self.broadcast_packet_all(&packet);
     }
 
+    /// Plays a sound of vanilla or of a mod. Those of vanilla only go to players near it.
+    pub(crate) fn play_any_sound(
+        &self,
+        sound: &pumpkin_data::data_component_impl::IdOr<
+            pumpkin_data::data_component_impl::SoundEvent,
+        >,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        if let pumpkin_data::data_component_impl::IdOr::Id(sound) = sound {
+            self.play_sound_fine(*sound, category, position, volume, pitch);
+        } else {
+            self.play_sound_event_fine(sound, category, position, volume, pitch);
+        }
+    }
+
     pub fn play_sound_event_expect(
         &self,
         player: &Player,
@@ -272,5 +290,59 @@ impl World {
             f64::from(position.0.z) + 0.5,
         );
         self.play_sound_expect(player, sound, category, &new_vec);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::ai::test_support::{java_sound_recipient, server, wait_for_java_packets};
+    use crate::entity::{missing::tests::add_test_mobs, r#type::from_type};
+    use crate::plugin::api::events::{EventPriority, server::packet::PacketSentEvent};
+    use crate::plugin::{BoxFuture, EventRwHandler};
+    use crate::server::Server;
+    use pumpkin_data::packet::clientbound::play::SOUND;
+    use pumpkin_data::{damage::DamageType, dimension::Dimension, entity::EntityType};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use uuid::Uuid;
+
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<bool>>);
+
+    impl EventRwHandler<PacketSentEvent> for Heard {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            if event.packet_id == SOUND.0 {
+                let own = event.payload.windows(8).any(|part| part == b"own:hiss");
+                let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                heard.push(own);
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mob_makes_the_sound_of_its_mod() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_mobs();
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, mut peer) = java_sound_recipient(&server, &world, "Listener")?;
+        let heard = Arc::new(Heard::default());
+        let manager = &server.plugin_manager;
+        manager.register_blocking::<PacketSentEvent, _>(heard.clone(), EventPriority::Normal, None);
+        for (name, own) in [("own:hydra", true), ("pig", false)] {
+            let kind = EntityType::from_name(name).ok_or("no mob")?;
+            let mob = from_type(kind, player.position(), &world, Uuid::new_v4());
+            assert!(mob.damage(mob.as_ref(), 1.0, DamageType::GENERIC));
+            wait_for_java_packets(&player, &mut peer).await?;
+            let mut heard = heard.0.lock().map_err(|_| "lock")?;
+            assert_eq!(*heard, [own], "{name}");
+            heard.clear();
+        }
+        server.shutdown().await;
+        Ok(())
     }
 }

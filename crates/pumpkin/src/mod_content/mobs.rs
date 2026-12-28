@@ -5,8 +5,8 @@ use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::mod_entities::{self, Code, Declaration, Part, Size, Spawn};
+use pumpkin_data::mod_sounds;
 use pumpkin_data::mod_stores::Stores;
-use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
 use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
@@ -127,10 +127,8 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
 fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
     let like = EntityType::from_name(&form.like).filter(|kind| mod_entities::can_be_example(kind));
     let sound = |name: Option<String>| {
-        let found = name.map(|name| {
-            let sound = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(&name));
-            sound.ok_or_else(|| format!("there is no sound {name}"))
-        });
+        let found = name
+            .map(|name| mod_sounds::find(&name).ok_or_else(|| format!("there is no sound {name}")));
         found.transpose()
     };
     let attributes = form.attributes.iter().map(|(name, value)| {

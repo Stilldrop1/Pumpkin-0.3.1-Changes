@@ -16,7 +16,7 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
 use pumpkin_inventory::crafting::own_recipes::{Grid, match_fluids, match_own};
@@ -168,7 +168,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
         2 => (
             CHANGE_WORLD,
             ModRequest::Sound {
-                sound: named(input, Sound::from_name)?,
+                sound: named(input, pumpkin_data::mod_sounds::find)?,
                 category: named(input, SoundCategory::from_name)?,
                 position: value(input)?,
                 volume: value(input)?,

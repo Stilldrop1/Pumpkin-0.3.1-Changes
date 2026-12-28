@@ -133,6 +133,8 @@ A block can take several fluids with a state for each: `"properties": {"level": 
 
 The server adds four attributes for mods, which items, effects and mobs can use like those of vanilla: `pumpkin:swim_speed` (usually 1), `pumpkin:nametag_distance` (64), `pumpkin:creative_flight` and `pumpkin:gliding` (0, and above that it works).
 
+`declare::sound` adds a sound, which a mob can use as its `hurt_sound`, `death_sound` or `ambient_sound`. The files for it are in the client half of the mod.
+
 ## Data files
 
 A dimension of a mod is named in messages with the text `dimension.lamps.cave`, or with its id if a client has no such text.

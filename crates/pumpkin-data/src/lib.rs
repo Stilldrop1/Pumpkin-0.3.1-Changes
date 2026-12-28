@@ -580,6 +580,7 @@ pub mod mod_effects;
 pub mod mod_entities;
 pub mod mod_fluids;
 pub mod mod_items;
+pub mod mod_sounds;
 pub mod mod_stores;
 
 #[cfg(feature = "entity_variant")]
