@@ -288,6 +288,10 @@ impl Generator {
                     LootFunctionKind::Code { ref name, .. } => {
                         panic!("vanilla has no function {name}")
                     }
+                    LootFunctionKind::Data(ref function) => {
+                        let function = self.predicate(function);
+                        quote! { LootFunctionKind::Data(LootFunctionData::Static(#function)) }
+                    }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();
                         quote! { LootFunctionKind::SetPotion(std::borrow::Cow::Borrowed(#potion)) }
@@ -315,6 +319,31 @@ impl Generator {
                                 name: std::borrow::Cow::Borrowed(#name),
                                 is_translate: #is_translate,
                                 target_item_name: #target_item_name,
+                            }
+                        }
+                    }
+                    LootFunctionKind::CopyBlockEntityComponents {
+                        ref include,
+                        ref exclude,
+                    } => {
+                        let list = |names: &[std::borrow::Cow<'static, str>]| {
+                            let names = names.iter().map(AsRef::as_ref);
+                            quote! {
+                                std::borrow::Cow::Borrowed(&[#(std::borrow::Cow::Borrowed(#names)),*])
+                            }
+                        };
+                        let include = include.as_deref().map_or_else(
+                            || quote! { None },
+                            |include| {
+                                let include = list(include);
+                                quote! { Some(#include) }
+                            },
+                        );
+                        let exclude = list(exclude);
+                        quote! {
+                            LootFunctionKind::CopyBlockEntityComponents {
+                                include: #include,
+                                exclude: #exclude,
                             }
                         }
                     }

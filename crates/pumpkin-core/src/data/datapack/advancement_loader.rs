@@ -262,35 +262,33 @@ fn load_advancements_recursive<S: std::hash::BuildHasher>(
             let stem_path = stem_path.replace('\\', "/");
             let adv_id = format!("{namespace}:{stem_path}");
 
-            if let Ok(content) = super::read_json_file(&path) {
-                if let Ok(val) = serde_json::from_str::<Value>(&content) {
-                    let mut criteria = HashMap::new();
-                    if let Some(crit_obj) = val.get("criteria").and_then(Value::as_object) {
-                        for (name, c_val) in crit_obj {
-                            let trigger = c_val
-                                .get("trigger")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string();
-                            let cond_str = c_val
-                                .get("conditions")
-                                .map_or_else(|| "{}".to_string(), ToString::to_string);
-                            let parsed = Arc::new(CriterionConditions::parse(&trigger, &cond_str));
-                            criteria.insert(name.clone(), (trigger, parsed));
-                        }
+            if let Ok(content) = super::read_json_file(&path)
+                && let Ok(val) = serde_json::from_str::<Value>(&content)
+            {
+                let mut criteria = HashMap::new();
+                if let Some(crit_obj) = val.get("criteria").and_then(Value::as_object) {
+                    for (name, c_val) in crit_obj {
+                        let trigger = c_val
+                            .get("trigger")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let cond_str = c_val
+                            .get("conditions")
+                            .map_or_else(|| "{}".to_string(), ToString::to_string);
+                        let parsed = Arc::new(CriterionConditions::parse(&trigger, &cond_str));
+                        criteria.insert(name.clone(), (trigger, parsed));
                     }
-
-                    registry.insert(
-                        adv_id.clone(),
-                        DynamicAdvancementDefinition {
-                            id: adv_id,
-                            json: content,
-                            criteria,
-                        },
-                    );
-                } else {
-                    warn!("Failed to parse advancement JSON at {}", path.display());
                 }
+
+                registry.insert(
+                    adv_id.clone(),
+                    DynamicAdvancementDefinition {
+                        id: adv_id,
+                        json: content,
+                        criteria,
+                    },
+                );
             }
         }
     }

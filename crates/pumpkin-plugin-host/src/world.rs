@@ -1224,6 +1224,29 @@ impl WorldHandle {
         }
     }
 
+    /// Keeps a chunk loaded and ticking for this plugin, for a number of ticks or, without one,
+    /// until it is released. Holding it again replaces the time. This lasts through a restart, and
+    /// ends when the plugin is unloaded.
+    #[api(since = "0.2.1")]
+    pub fn hold_chunk(
+        &self,
+        ctx: &HostContext<'_>,
+        x: i32,
+        z: i32,
+        ticks: Option<u32>,
+    ) -> HostResult<()> {
+        let owner = ctx.name.ok_or("Plugin name not available")?;
+        self.0.hold_chunk(owner, Vector2::new(x, z), ticks);
+        Ok(())
+    }
+
+    /// Releases a chunk that this plugin holds. Returns whether it held the chunk.
+    #[api(since = "0.2.1")]
+    pub fn release_chunk(&self, ctx: &HostContext<'_>, x: i32, z: i32) -> HostResult<bool> {
+        let owner = ctx.name.ok_or("Plugin name not available")?;
+        Ok(self.0.release_chunk(owner, Vector2::new(x, z)))
+    }
+
     /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
     #[must_use]
     pub fn get_force_loaded_chunks(&self) -> Vec<(i32, i32)> {
@@ -1608,8 +1631,10 @@ impl WorldHandle {
         create_fire: bool,
         interaction: ExplosionInteraction,
     ) {
-        let _ = create_fire;
-        self.0.explode(pos.into(), power, interaction.into());
+        let interaction = self.0.get_block_interaction(interaction.into());
+        let explosion = pumpkin_core::world::Explosion::new(power, pos.into(), interaction)
+            .with_fire(create_fire);
+        self.0.run_explosion(&explosion);
     }
 
     /// Returns the sea level of this world.

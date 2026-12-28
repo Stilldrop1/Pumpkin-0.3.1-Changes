@@ -490,6 +490,7 @@ impl PumpkinServer {
     pub async fn init_plugins(&self) -> std::time::Duration {
         if !self.server.advanced_config.plugins.enabled {
             info!("Plugin system is disabled in configuration.");
+            self.server.release_missing_chunk_owners().await;
             return std::time::Duration::ZERO;
         }
 
@@ -500,6 +501,8 @@ impl PumpkinServer {
                 std::time::Duration::ZERO
             }
         };
+
+        self.server.release_missing_chunk_owners().await;
 
         if self.server.advanced_config.plugins.hot_reload {
             if let Err(err) = self.server.plugin_manager.start_watcher(&self.server).await {
@@ -522,6 +525,11 @@ impl PumpkinServer {
     }
 
     pub async fn start(&self) {
+        // Not while loading the packs, because plugins can still add commands after that.
+        self.server
+            .datapack_manager
+            .log_wrong_commands(&self.server);
+
         // Console input belongs to the process, so an embedded server leaves it to the host
         if self.standalone
             && self.server.advanced_config.commands.use_console

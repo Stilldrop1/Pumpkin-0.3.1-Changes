@@ -556,7 +556,8 @@ macro_rules! sdk_exports {
     };
     (scheduler) => {
         sdk_exports!(types scheduler); pub use $crate::host::scheduler:: {
-        schedule_delayed_task, schedule_repeating_task, cancel_task };
+        schedule_delayed_task, schedule_repeating_task, cancel_task, schedule_saved_task,
+        cancel_saved_task, on_saved_task };
     };
     (types game_events) => {
         pub use $crate::host::game_events:: { GameEvent };

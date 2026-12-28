@@ -9,6 +9,7 @@ mod dimension_type;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 mod enchantment_loader;
+mod function_check;
 pub mod function_loader;
 mod game_event_loader;
 mod initial_spawn;
@@ -18,6 +19,7 @@ pub mod loot_table_loader;
 mod mod_check;
 mod mod_texts;
 pub mod predicate_loader;
+mod problems;
 pub mod recipe_loader;
 pub mod slot_source_loader;
 mod structure_files;
@@ -41,7 +43,7 @@ use pumpkin_world::world_info::{
     feature_flags,
 };
 use std::sync::{Arc, RwLock};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::registry::RegistryEntryData;
@@ -1833,6 +1835,7 @@ impl DatapackManager {
             return Err(no_flags_error(&resolved_name, &missing));
         }
 
+        let before = server.level_info.load_full();
         let target = resolved_name;
         match position {
             DatapackEnablePosition::First => {
@@ -1903,11 +1906,7 @@ impl DatapackManager {
             }
         }
 
-        if let Err(err) = server.save_world_info() {
-            tracing::error!("Failed to save world info: {err}");
-        }
-
-        server.reload_datapacks(server)
+        Self::reload_selection(server, &before)
     }
 
     pub fn disable_pack(server: &Arc<Server>, name: &str) -> Result<(), String> {
@@ -1937,6 +1936,7 @@ impl DatapackManager {
             return Err(no_flags_error(&target_pack, &missing));
         }
 
+        let before = server.level_info.load_full();
         let target = target_pack;
         server.level_info.rcu(|level_info| {
             let mut new_info = (**level_info).clone();
@@ -1947,15 +1947,26 @@ impl DatapackManager {
             new_info
         });
 
-        if let Err(err) = server.save_world_info() {
-            tracing::error!("Failed to save world info: {err}");
-        }
-
-        server.reload_datapacks(server)
+        Self::reload_selection(server, &before)
     }
 
     pub fn reload(server: &Arc<Server>) -> Result<(), String> {
         server.reload_datapacks(server)
+    }
+
+    /// Loads newly selected packs. If that fails, the packs selected in `before` stay.
+    pub(crate) fn reload_selection(server: &Arc<Server>, before: &LevelData) -> Result<(), String> {
+        let result = server.reload_datapacks(server);
+        if result.is_err() {
+            server.level_info.rcu(|level_info| {
+                let mut new_info = (**level_info).clone();
+                new_info.data_packs = before.data_packs.clone();
+                new_info
+            });
+        } else if let Err(err) = server.save_world_info() {
+            error!("Failed to save world info: {err}");
+        }
+        result
     }
 
     pub fn execute_function_from_console(
@@ -2183,6 +2194,19 @@ fn world_pack_dirs(datapacks_dir: &Path) -> Vec<(String, PathBuf)> {
 /// overrides an earlier one like in vanilla `MultiPackResourceManager`.
 // TODO: recipes don't follow that yet: every pack's recipes are appended and lookups take the
 // first match, so an earlier pack wins a duplicate recipe id.
+/// The files that cannot be loaded in the enabled packs of a world.
+pub(crate) fn find_enabled_problems(world_path: &Path, enabled_packs: &[String]) -> Vec<String> {
+    world_pack_dirs(&world_path.join("datapacks"))
+        .iter()
+        .filter(|(name, _)| {
+            enabled_packs
+                .iter()
+                .any(|id| id.strip_prefix("file/") == Some(name))
+        })
+        .flat_map(|(_, path)| problems::find_problems(path))
+        .collect()
+}
+
 fn load_enabled_packs(
     datapacks_dir: &Path,
     enabled_packs: &[String],
@@ -2213,6 +2237,9 @@ fn load_enabled_packs(
         };
 
         let (description, pack_format, known_packs) = read_pack_mcmeta(&pack_path);
+        for problem in problems::find_problems(&pack_path) {
+            error!("Failed to load data pack file {problem}");
+        }
         let counts = load_pack_contents(&pack_path, acc);
         info!(
             "Loaded {kind} '{name}': {} recipe(s), {} function(s), {} test instance(s), {} damage type(s), {} int provider(s), {} float provider(s), {} loot table(s), {} structure(s), {} template pool(s), {} processor list(s), {} dynamic registry entry/entries, {} trade set(s), {} trade(s), {} advancement(s), {} predicate(s), {} tag(s)",
@@ -3836,6 +3863,83 @@ mod tests {
         assert_eq!(pack.map(|number| number + 1), Some(plugin));
         // After a start without the pack the plugin has its number. Chunks save names.
         assert_eq!(start(&[]), (None, plugin - 1));
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_old_data() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::block::entities::command_block::CommandBlockEntity;
+        use crate::command::CommandSender;
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_util::math::position::BlockPos;
+
+        let server = TestServer::new();
+        let datapacks = server.basic_config.get_world_path().join("datapacks");
+        let write = |file: &str, text: &str| {
+            let path = datapacks.join(file);
+            std::fs::create_dir_all(path.parent().unwrap_or(&datapacks))?;
+            std::fs::write(path, text)
+        };
+        let function = || {
+            server
+                .datapack_manager
+                .functions
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get("test:f")
+                .map(|lines| lines.to_vec())
+        };
+        for pack in ["first", "second"] {
+            write(
+                &format!("{pack}/pack.mcmeta"),
+                r#"{"pack":{"description":""}}"#,
+            )?;
+        }
+        write("first/data/test/function/f.mcfunction", "say old")?;
+        DatapackManager::enable_pack(&server, "first", super::DatapackEnablePosition::Last)?;
+        assert_eq!(function(), Some(vec!["say old".to_owned()]));
+
+        // `/reload` with three mistakes in the enabled pack.
+        write("first/data/test/function/f.mcfunction", "say new")?;
+        for name in ["a", "b", "c"] {
+            write(&format!("first/data/test/predicate/{name}.json"), "{")?;
+        }
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let block = std::sync::Arc::new(CommandBlockEntity::new(
+            BlockPos::new(0, 64, 0),
+            true,
+            false,
+        ));
+        let source = CommandSender::command_block(block.clone(), world).into_source(&server);
+        server
+            .command_dispatcher
+            .load()
+            .handle_command(&source, "reload");
+        let output = block
+            .get_last_output()
+            .map(pumpkin_util::text::TextComponent::to_pretty_console)
+            .unwrap_or_default();
+        assert!(output.contains("Reload failed"), "{output}");
+        let error = DatapackManager::reload(&server).err().unwrap_or_default();
+        for name in ["a.json", "b.json", "c.json"] {
+            assert!(error.contains(name), "{error}");
+        }
+        assert_eq!(function(), Some(vec!["say old".to_owned()]));
+
+        // A broken pack is not enabled.
+        for name in ["a", "b", "c"] {
+            std::fs::remove_file(datapacks.join(format!("first/data/test/predicate/{name}.json")))?;
+        }
+        write("second/data/test/predicate/broken.json", "{")?;
+        let selected = server.level_info.load().data_packs.enabled.clone();
+        assert!(
+            DatapackManager::enable_pack(&server, "second", super::DatapackEnablePosition::Last)
+                .is_err()
+        );
+        assert_eq!(server.level_info.load().data_packs.enabled, selected);
+
+        DatapackManager::reload(&server)?;
+        assert_eq!(function(), Some(vec!["say new".to_owned()]));
+        Ok(())
     }
 
     #[test]

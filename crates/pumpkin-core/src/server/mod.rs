@@ -12,10 +12,10 @@ use crate::mods::hooks::Call;
 use crate::mods::questions::{self, CHANGING_OPERATOR, DIFFICULTY};
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
-use crate::plugin::PluginManager;
 use crate::plugin::loader::PluginLoader;
 use crate::plugin::player::player_login::PlayerLoginEvent;
 use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
+use crate::plugin::{PluginManager, PluginStatus};
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
 use crate::world::custom_bossbar::CustomBossbars;
@@ -31,7 +31,6 @@ use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig}
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::sound::Sound;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
-use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionLvl;
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
@@ -82,6 +81,7 @@ pub mod journal;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
+pub mod saved_tasks;
 pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
@@ -221,6 +221,8 @@ pub struct Server {
     pub player_idle_timeout: AtomicI32,
     /// Manages scheduled tasks (e.g. from plugins)
     /// Manages scheduled datapack functions (`/schedule`)
+    /// Plugin tasks that are saved with the world
+    pub saved_tasks: saved_tasks::SavedTasks,
     pub scheduled_functions: Arc<crate::server::scheduler::ScheduledFunctionQueue>,
     tasks: TaskTracker,
     pub runtime: tokio::runtime::Handle,
@@ -540,6 +542,7 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
+            saved_tasks: saved_tasks::SavedTasks::read(&world_path),
             scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::read(
                 &world_path,
             )),
@@ -1195,7 +1198,8 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    /// If a file of a mod is broken, everything stays as it is and the error names the file.
+    /// Loads the enabled data packs again. If a file cannot be loaded, the old data stays and the
+    /// error names every such file.
     pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
         use crate::mods::clients::{DATA_MAPS, data_map_messages};
         use pumpkin_protocol::java::client::play::CCustomPayload;
@@ -1206,8 +1210,17 @@ impl Server {
             .iter()
             .any(|map| map.for_clients);
         self.datapack_manager.check_mods()?;
+        let problems = crate::data::datapack::find_enabled_problems(&world_path, &enabled_packs);
+        if !problems.is_empty() {
+            for problem in &problems {
+                error!("Failed to load data pack file {problem}");
+            }
+            error!("Failed to reload data packs, keeping the old data");
+            return Err(problems.join("\n"));
+        }
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
+        self.datapack_manager.log_wrong_commands(server);
 
         let source = crate::command::CommandSender::Console.into_source(server);
         let _ = self
@@ -1249,14 +1262,33 @@ impl Server {
         }
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes();
         let hidden = self.recipe_manager.hidden_recipes();
-        let book = RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
         for player in self.get_all_players() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
                 && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
-                && let Ok(data) = java_client.serialize_packet(&book)
             {
-                java_client.try_enqueue_packet(data);
+                let book = player
+                    .recipe_book
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .encode(&dynamic_recipes, &hidden, java_client);
+                if let Some(data) = book {
+                    java_client.try_enqueue_packet(data);
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// Releases the chunks held by plugins that are gone since the last start.
+    pub(crate) async fn release_missing_chunk_owners(&self) {
+        let plugins = self.plugin_manager.plugin_entries().await;
+        for world in self.worlds.load().iter() {
+            world.retain_chunk_owners(|owner| {
+                plugins.iter().any(|plugin| {
+                    matches!(plugin.status, PluginStatus::Active | PluginStatus::Loading)
+                        && plugin.name() == owner
+                })
+            });
         }
     }
 
@@ -2291,6 +2323,7 @@ impl Server {
             .datapack_manager
             .execute_function(self, &source, "#minecraft:tick");
 
+        self.saved_tasks.tick();
         self.plugin_manager.tick_loaders(self);
         if let Some(mods) = &self.mods
             && let Some(time) = self.overworld_time()

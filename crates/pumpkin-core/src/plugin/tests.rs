@@ -977,6 +977,34 @@ fn unloading_an_old_load_does_not_wait_on_a_new_one() {
 }
 
 #[test]
+fn held_chunks_go_with_their_plugin() -> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_util::math::vector2::Vector2;
+
+    let loader = Arc::new(TestLoader::default());
+    let path = loader.add("a", ok(), ok());
+    let server = test_server(Arc::clone(&loader));
+    server.runtime.block_on(async {
+        server
+            .plugin_manager
+            .try_load_plugin(&server, &path)
+            .await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let pos = Vector2::new(100, 100);
+        world.hold_chunk("a", pos, None);
+        world.hold_chunk("gone", pos, None);
+
+        server.release_missing_chunk_owners().await;
+        assert!(!world.release_chunk("gone", pos));
+        assert!(world.release_chunk("a", pos));
+
+        world.hold_chunk("a", pos, None);
+        server.plugin_manager.unload_plugin("a").await?;
+        assert!(!world.release_chunk("a", pos));
+        Ok(())
+    })
+}
+
+#[test]
 fn replacement_unloading_its_predecessor_is_not_a_deadlock() {
     let loader = Arc::new(TestLoader::default());
     let old: Arc<SyncMutex<Option<PluginId>>> = Arc::default();

@@ -149,6 +149,173 @@ fn tnt_minecart_rail_protection_covers_every_rail_type() {
     assert!(!Explosion::is_rail(&Block::STONE));
 }
 
+/// Lays a floor that survives explosions. Returns a function that counts and clears the fires.
+fn fireproof_floor(
+    world: &Arc<crate::world::World>,
+    floor: &'static Block,
+) -> impl Fn(&Block) -> usize {
+    for x in -1..=1 {
+        for z in -1..=1 {
+            let pos = pumpkin_util::math::vector2::Vector2::new(x, z);
+            world
+                .level
+                .loaded_chunks
+                .insert(pos, ChunkData::empty_sync(x, z));
+        }
+    }
+    let area = || (0..16).flat_map(|x| (0..16).map(move |z| BlockPos::new(x, 65, z)));
+    let state = floor.default_state.id;
+    for pos in area() {
+        world.set_block_state(&pos.down(), state, BlockFlags::FORCE_STATE);
+    }
+    let world = world.clone();
+    move |fire| {
+        let mut count = 0;
+        for pos in area() {
+            count += usize::from(world.get_block(&pos) == fire);
+            world.set_block_state(&pos.down(), state, BlockFlags::FORCE_STATE);
+            world.set_block_state(&pos, Block::AIR.default_state.id, BlockFlags::FORCE_STATE);
+        }
+        count
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explosions_light_fires_only_when_they_should() -> Result<(), Box<dyn std::error::Error>> {
+    let server = crate::test_support::TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let center = Vector3::new(8.0, 66.0, 8.0);
+    for (floor, fire) in [
+        (&Block::OBSIDIAN, &Block::FIRE),
+        (&Block::SOUL_SOIL, &Block::SOUL_FIRE),
+    ] {
+        let fires = fireproof_floor(&world, floor);
+        // Fires are lit even when the explosion breaks no blocks.
+        for lights in [true, false] {
+            Explosion::new(4.0, center, BlockInteraction::Keep)
+                .with_fire(lights)
+                .explode(&world);
+            assert_eq!(fires(fire) > 0, lights, "{}", floor.name);
+        }
+    }
+    Ok(())
+}
+
+struct SeenBlocks(std::sync::Mutex<Vec<BlockPos>>);
+
+impl EventRwHandler<crate::plugin::block::block_explode::BlockExplodeEvent> for SeenBlocks {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a mut crate::plugin::block::block_explode::BlockExplodeEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.clone_from(&event.affected_blocks);
+            }
+        })
+    }
+}
+
+/// The air an explosion reaches is counted for the client, but isn't a block for plugins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_only_see_the_blocks_an_explosion_reaches() {
+    let server = crate::test_support::TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let seen = Arc::new(SeenBlocks(std::sync::Mutex::default()));
+    server
+        .plugin_manager
+        .register_blocking::<crate::plugin::block::block_explode::BlockExplodeEvent, _>(
+            seen.clone(),
+            EventPriority::Normal,
+            None,
+        );
+    drop(fireproof_floor(&world, &Block::OBSIDIAN));
+    let stone = BlockPos::new(8, 65, 8);
+    world.set_block_state(
+        &stone,
+        Block::STONE.default_state.id,
+        BlockFlags::FORCE_STATE,
+    );
+    let center = Vector3::new(8.5, 66.5, 8.5);
+    let count = Explosion::new(2.0, center, BlockInteraction::Destroy).explode(&world);
+    assert!(count > 1);
+    assert!(seen.0.lock().is_ok_and(|seen| *seen == [stone]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn beds_anchors_and_ghast_fireballs_light_fires() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::block::{BlockHitResult, NormalUseArgs};
+    use crate::entity::{
+        ai::test_support::java_sound_recipient, projectile::fireball::FireballEntity,
+    };
+    use pumpkin_data::{
+        BlockDirection,
+        block_properties::{BedPart, RespawnAnchorLikeProperties, WhiteBedLikeProperties},
+    };
+
+    let server = crate::test_support::TestServer::new();
+    let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let nether = crate::test_support::TestWorld::in_dimension(Dimension::THE_NETHER);
+    let (player, _peer) = java_sound_recipient(&server, &overworld, "Sleeper")?;
+    let pos = BlockPos::new(8, 65, 8);
+
+    let mut anchor = RespawnAnchorLikeProperties::default(&Block::RESPAWN_ANCHOR);
+    anchor.charges = 1;
+    let mut bed = WhiteBedLikeProperties::default(&Block::WHITE_BED);
+    bed.part = BedPart::Head;
+    for (world, block, state) in [
+        (
+            &overworld,
+            &Block::RESPAWN_ANCHOR,
+            anchor.to_state_id(&Block::RESPAWN_ANCHOR),
+        ),
+        (
+            &*nether,
+            &Block::WHITE_BED,
+            bed.to_state_id(&Block::WHITE_BED),
+        ),
+    ] {
+        let fires = fireproof_floor(world, &Block::OBSIDIAN);
+        world.set_block_state(&pos, state, BlockFlags::FORCE_STATE);
+        let behavior = world
+            .block_registry
+            .get_pumpkin_block(block.id)
+            .ok_or("no behavior")?;
+        behavior.normal_use(NormalUseArgs {
+            server: &server,
+            world,
+            block,
+            position: &pos,
+            player: &player,
+            hit: &BlockHitResult {
+                face: &BlockDirection::Up,
+                cursor_pos: &Vector3::new(0.5, 0.5, 0.5),
+            },
+        });
+        assert!(fires(&Block::FIRE) > 0, "{}", block.name);
+    }
+
+    let fires = fireproof_floor(&overworld, &Block::OBSIDIAN);
+    for mob_griefing in [true, false] {
+        overworld.level_info.rcu(|info| {
+            let mut info = (**info).clone();
+            info.game_rules.mob_griefing = mob_griefing;
+            info
+        });
+        let entity = Entity::new(
+            overworld.clone(),
+            Vector3::new(8.0, 66.0, 8.0),
+            &EntityType::FIREBALL,
+        );
+        let fireball = FireballEntity::new(entity);
+        fireball.set_explosion_power(4.0);
+        fireball.explode();
+        assert_eq!(fires(&Block::FIRE) > 0, mob_griefing);
+    }
+    Ok(())
+}
+
 #[test]
 fn explosion_drops_merge_into_piles_of_16() {
     let mut drops = Vec::new();
@@ -248,28 +415,29 @@ fn stepwise_positions(
                     let state_id = world.get_block_state_id(&block_pos);
                     let (block, state) = BlockState::from_id_with_block(state_id);
                     let (_fluid, fluid_state) = Fluid::fluid_state_of(state_id);
-                    if !state.is_air() || !fluid_state.is_empty {
-                        let protects_rail = explosion.protects_rail(world, &block_pos, block);
-                        let resistance = if protects_rail {
-                            Some(0.0)
-                        } else {
-                            calc.get_block_explosion_resistance(
-                                explosion,
-                                world,
-                                &block_pos,
-                                block,
-                                &fluid_state,
-                            )
-                        };
-                        if let Some(resistance) = resistance {
-                            h -= (resistance + 0.3) * 0.3;
-                        }
-                        if h > 0.0
-                            && !protects_rail
-                            && calc.should_block_explode(explosion, world, &block_pos, block, h)
-                        {
-                            positions.insert(block_pos);
-                        }
+                    let empty = state.is_air() && fluid_state.is_empty;
+                    let protects_rail = explosion.protects_rail(world, &block_pos, block);
+                    let resistance = if empty {
+                        None
+                    } else if protects_rail {
+                        Some(0.0)
+                    } else {
+                        calc.get_block_explosion_resistance(
+                            explosion,
+                            world,
+                            &block_pos,
+                            block,
+                            &fluid_state,
+                        )
+                    };
+                    if let Some(resistance) = resistance {
+                        h -= (resistance + 0.3) * 0.3;
+                    }
+                    if h > 0.0
+                        && !protects_rail
+                        && calc.should_block_explode(explosion, world, &block_pos, block, h)
+                    {
+                        positions.insert(block_pos);
                     }
                     pos_x += dir_x * 0.3;
                     pos_y += dir_y * 0.3;

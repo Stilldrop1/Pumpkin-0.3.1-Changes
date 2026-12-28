@@ -14,6 +14,7 @@ use std::{
 };
 
 use crate::codec::item_stack_seralizer::ItemStackTemplateSerializer;
+use crate::packet::MultiVersionJavaPacket;
 use crate::{ClientPacket, VarInt, WritingError, ser::NetworkWriteExt};
 
 // Recipe Display type IDs
@@ -46,6 +47,46 @@ const CATEGORY_CAMPFIRE: i32 = 12;
 
 use crate::codec::recipe::DynamicRecipe;
 
+/// Every recipe the recipe book can show, with the display id the client knows it by.
+pub fn recipe_displays<'a>(
+    dynamic_recipes: &'a [DynamicRecipe],
+) -> impl Iterator<Item = (i32, &'a str)> {
+    let crafting = RECIPES_CRAFTING
+        .iter()
+        .zip(RECIPES_CRAFTING_IDS)
+        .filter(|(recipe, _)| has_display(recipe))
+        .map(|(_, id)| -> &'a str { id });
+    let cooking = RECIPES_COOKING
+        .iter()
+        .map(|recipe| -> &'a str { cooking_recipe_id(recipe) });
+    let dynamic = dynamic_recipes
+        .iter()
+        .filter(|recipe| {
+            matches!(
+                recipe,
+                DynamicRecipe::Crafting(_) | DynamicRecipe::Cooking(_)
+            )
+        })
+        .map(DynamicRecipe::name);
+    (0..).zip(crafting.chain(cooking).chain(dynamic))
+}
+
+const fn has_display(recipe: &CraftingRecipeTypes) -> bool {
+    !matches!(
+        recipe,
+        CraftingRecipeTypes::CraftingSpecial(_) | CraftingRecipeTypes::CraftingDecoratedPot { .. }
+    )
+}
+
+const fn cooking_recipe_id(recipe: &CookingRecipeType) -> &'static str {
+    match recipe {
+        CookingRecipeType::Smelting(r)
+        | CookingRecipeType::Blasting(r)
+        | CookingRecipeType::Smoking(r)
+        | CookingRecipeType::CampfireCooking(r) => r.recipe_id,
+    }
+}
+
 /// Clientbound packet that adds recipes to the client's recipe book.
 /// `replace = true` means the client replaces its current recipe list.
 #[java_packet(RECIPE_BOOK_ADD)]
@@ -64,33 +105,37 @@ impl<'a> CRecipeBookAdd<'a> {
     }
 }
 
-/// [`CRecipeBookAdd`] without the vanilla recipes with these ids, which were removed or replaced.
-///
-/// The display ids stay those of the whole list, which is where the server looks them up.
-pub struct RecipeBookContents<'a>(pub CRecipeBookAdd<'a>, pub &'a HashSet<String>);
-
-impl crate::MultiVersionJavaPacket for RecipeBookContents<'_> {
-    fn to_id(version: JavaMinecraftVersion) -> i32 {
-        RECIPE_BOOK_ADD.to_id(version)
-    }
-}
-
 impl ClientPacket for CRecipeBookAdd<'_> {
     fn write_packet_data(
         &self,
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        let all = CRecipeBookAdd::new(self.replace, self.dynamic_recipes);
-        RecipeBookContents(all, &HashSet::new()).write_packet_data(write, version)
+        ChosenRecipes {
+            replace: self.replace,
+            dynamic_recipes: self.dynamic_recipes,
+            shown: &|_| true,
+            highlighted: &|_| !self.replace,
+        }
+        .write_packet_data(write, version)
     }
 }
 
-const fn has_display(recipe: &CraftingRecipeTypes) -> bool {
-    !matches!(
-        recipe,
-        CraftingRecipeTypes::CraftingSpecial(_) | CraftingRecipeTypes::CraftingDecoratedPot { .. }
-    )
+/// [`CRecipeBookAdd`] with only some of the recipes. Each keeps the display id it has
+/// in the full book.
+pub struct ChosenRecipes<'a> {
+    pub replace: bool,
+    pub dynamic_recipes: &'a [DynamicRecipe],
+    /// Whether to send the recipe with this name.
+    pub shown: &'a (dyn Fn(&str) -> bool + Sync),
+    /// Whether the client marks the recipe with this name as new.
+    pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
+}
+
+impl MultiVersionJavaPacket for ChosenRecipes<'_> {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        CRecipeBookAdd::to_id(version)
+    }
 }
 
 fn write_item_slot_display(
@@ -308,11 +353,7 @@ fn write_optional_var_int(write: &mut impl Write, value: Option<i32>) -> Result<
     Ok(())
 }
 const fn entry_flags(replace: bool, notification: bool, highlight: bool) -> u8 {
-    if replace {
-        return 0;
-    }
-
-    (if notification {
+    (if notification && !replace {
         ENTRY_FLAG_NOTIFICATION
     } else {
         0
@@ -501,14 +542,13 @@ fn write_entry(
 }
 
 #[allow(clippy::too_many_lines)]
-impl ClientPacket for RecipeBookContents<'_> {
+impl ClientPacket for ChosenRecipes<'_> {
     fn write_packet_data(
         &self,
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         let mut write = write;
-        let Self(book, hidden) = self;
 
         // Station items (these IDs are stable across all versions we support)
         let crafting_table = Item::from_registry_key("crafting_table")
@@ -522,22 +562,9 @@ impl ClientPacket for RecipeBookContents<'_> {
         let campfire = Item::from_registry_key("campfire")
             .ok_or_else(|| WritingError::Message("campfire item must exist".into()))?;
 
-        // First pass - count and skip CraftingSpecial and CraftingDecoratedPot entries.
-        let crafting_count = RECIPES_CRAFTING
-            .iter()
-            .zip(RECIPES_CRAFTING_IDS)
-            .filter(|(recipe, id)| has_display(recipe) && !hidden.contains(**id))
+        let total = recipe_displays(self.dynamic_recipes)
+            .filter(|(_, name)| (self.shown)(name))
             .count();
-        let cooking_count = RECIPES_COOKING
-            .iter()
-            .filter(|recipe| !hidden.contains(recipe.recipe().recipe_id))
-            .count();
-        let dynamic_count = book
-            .dynamic_recipes
-            .iter()
-            .filter(|r| matches!(r, DynamicRecipe::Crafting(_) | DynamicRecipe::Cooking(_)))
-            .count();
-        let total = crafting_count + cooking_count + dynamic_count;
 
         // Entry count (VarInt)
         write.write_var_int(&VarInt(total as i32))?;
@@ -545,14 +572,9 @@ impl ClientPacket for RecipeBookContents<'_> {
         let mut display_id: i32 = 0;
         let mut group_ids: HashMap<Cow<'_, str>, i32> = HashMap::new();
         let mut next_group_id: i32 = 0;
-        let highlight = !book.replace;
 
         // Write crafting recipes
-        for (recipe, id) in RECIPES_CRAFTING.iter().zip(RECIPES_CRAFTING_IDS) {
-            if hidden.contains(*id) {
-                display_id += i32::from(has_display(recipe));
-                continue;
-            }
+        for (recipe, name) in RECIPES_CRAFTING.iter().zip(RECIPES_CRAFTING_IDS) {
             let (group, notification) = match recipe {
                 CraftingRecipeTypes::CraftingShaped {
                     group,
@@ -567,8 +589,15 @@ impl ClientPacket for RecipeBookContents<'_> {
                 | CraftingRecipeTypes::CraftingSpecial(_) => (None, true),
             };
             let group_id = resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
-            let flags = entry_flags(book.replace, notification, highlight);
-            let written = write_entry(
+            if !has_display(recipe) {
+                continue;
+            }
+            if !(self.shown)(name) {
+                display_id += 1;
+                continue;
+            }
+            let flags = entry_flags(self.replace, notification, (self.highlighted)(name));
+            write_entry(
                 &mut write,
                 display_id,
                 *version,
@@ -582,17 +611,11 @@ impl ClientPacket for RecipeBookContents<'_> {
                 Some(recipe),
                 None,
             )?;
-            if written {
-                display_id += 1;
-            }
+            display_id += 1;
         }
 
         // Write cooking recipes
         for recipe in RECIPES_COOKING {
-            if hidden.contains(recipe.recipe().recipe_id) {
-                display_id += 1;
-                continue;
-            }
             let (book_category, group) = match recipe {
                 CookingRecipeType::Smelting(r) => (
                     match r.category {
@@ -617,7 +640,15 @@ impl ClientPacket for RecipeBookContents<'_> {
                 &mut next_group_id,
                 group.map(Cow::Borrowed),
             );
-            let flags = entry_flags(book.replace, true, highlight);
+            if !(self.shown)(cooking_recipe_id(recipe)) {
+                display_id += 1;
+                continue;
+            }
+            let flags = entry_flags(
+                self.replace,
+                true,
+                (self.highlighted)(cooking_recipe_id(recipe)),
+            );
             write_entry(
                 &mut write,
                 display_id,
@@ -636,7 +667,9 @@ impl ClientPacket for RecipeBookContents<'_> {
         }
 
         // Write dynamic recipes
-        for recipe in book.dynamic_recipes {
+        for recipe in self.dynamic_recipes {
+            let shown = (self.shown)(recipe.name());
+            let highlight = (self.highlighted)(recipe.name());
             match recipe {
                 DynamicRecipe::Crafting(crafting) => {
                     let (group, flags) = match crafting {
@@ -646,15 +679,19 @@ impl ClientPacket for RecipeBookContents<'_> {
                             ..
                         } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(book.replace, *show_notification, highlight),
+                            entry_flags(self.replace, *show_notification, highlight),
                         ),
                         crate::codec::recipe::OwnedCraftingRecipe::Shapeless { group, .. } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(book.replace, true, highlight),
+                            entry_flags(self.replace, true, highlight),
                         ),
                     };
                     let group_id =
                         resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
+                    if !shown {
+                        display_id += 1;
+                        continue;
+                    }
                     write_dynamic_crafting_entry(
                         &mut write,
                         display_id,
@@ -704,7 +741,11 @@ impl ClientPacket for RecipeBookContents<'_> {
 
                     let group_id =
                         resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
-                    let flags = entry_flags(book.replace, true, highlight);
+                    if !shown {
+                        display_id += 1;
+                        continue;
+                    }
+                    let flags = entry_flags(self.replace, true, highlight);
                     write_dynamic_cooking_entry(
                         &mut write,
                         display_id,
@@ -730,7 +771,7 @@ impl ClientPacket for RecipeBookContents<'_> {
         }
 
         // replace flag
-        write.write_bool(book.replace)?;
+        write.write_bool(self.replace)?;
         Ok(())
     }
 }
@@ -990,6 +1031,7 @@ fn write_dynamic_cooking_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ser::NetworkReadExt;
 
     #[test]
     fn air_result_writes_the_empty_slot_display() {
@@ -1003,6 +1045,29 @@ mod tests {
             write_result_slot_display(&mut bytes, &result, version).unwrap();
             assert_eq!(bytes, [SLOT_DISPLAY_EMPTY as u8]);
         }
+    }
+
+    #[test]
+    fn a_given_recipe_is_sent_alone_under_its_own_display_id() {
+        let name = "minecraft:cake";
+        let packet = ChosenRecipes {
+            replace: false,
+            dynamic_recipes: &[],
+            shown: &|recipe| recipe == name,
+            highlighted: &|_| true,
+        };
+        let mut bytes = Vec::new();
+        packet
+            .write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_4)
+            .unwrap();
+        let (id, _) = recipe_displays(&[])
+            .find(|(_, other)| *other == name)
+            .unwrap();
+
+        let mut read = bytes.as_slice();
+        assert_eq!(read.get_var_int().unwrap(), VarInt(1));
+        assert_eq!(read.get_var_int().unwrap(), VarInt(id));
+        assert_eq!(RECIPES_CRAFTING.len(), RECIPES_CRAFTING_IDS.len());
     }
 
     #[test]

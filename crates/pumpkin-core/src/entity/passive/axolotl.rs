@@ -477,6 +477,10 @@ impl Mob for AxolotlEntity {
     }
 
     // Without AI the living air rules run instead, so the air of an axolotl on land refills.
+    fn handles_own_air_supply(&self) -> bool {
+        true
+    }
+
     fn base_tick(&self) {
         if self.mob_entity.is_no_ai() {
             self.mob_entity.living_entity.tick_air_supply(self);

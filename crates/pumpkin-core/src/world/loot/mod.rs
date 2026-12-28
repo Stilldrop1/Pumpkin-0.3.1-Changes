@@ -16,7 +16,10 @@ pub use pumpkin_util::loot_table::{
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
 mod by_mods;
+mod components;
+mod functions;
 mod generation;
+mod modifiers;
 mod predicates;
 
 #[derive(Default, Clone)]
@@ -24,6 +27,8 @@ pub struct LootContextParameters<'a> {
     pub world: Option<&'a World>,
     pub explosion_radius: Option<f32>,
     pub block_state: Option<&'static BlockState>,
+    /// The entity of the broken block, still readable once the block is gone.
+    pub block_entity: Option<std::sync::Arc<dyn crate::block::entities::BlockEntity>>,
     pub killed_by_player: Option<bool>,
     pub luck: f32,
     pub this_entity: Option<&'a dyn EntityBase>,
@@ -817,5 +822,7 @@ pub(crate) fn add_stew_effect(
     }
 }
 
+#[cfg(test)]
+mod function_tests;
 #[cfg(test)]
 mod tests;

@@ -463,6 +463,22 @@ impl<S: CommandSource> CommandDispatcher<S> {
         Err(Self::unknown_command_error(reader))
     }
 
+    /// Whether `input` is a complete command that `source` could run, without running it.
+    pub fn check_input(&self, input: &str, source: &S) -> Result<(), CommandSyntaxError> {
+        if self.is_disabled(Self::command_name(input)) {
+            return Err(Self::unknown_command_error(&StringReader::new(input)));
+        }
+        let parsed = self.parse_input(input, source);
+        if parsed.reader.peek().is_some() {
+            return Err(Self::unparsed_input_error(&parsed));
+        }
+        let context = parsed.context.build(parsed.reader.string());
+        if ContextChain::try_flatten(&context).is_none() {
+            return Err(Self::unknown_command_error(&parsed.reader));
+        }
+        Ok(())
+    }
+
     /// Only parses a given source with the specified source.
     #[must_use]
     pub fn parse_input(&self, command: &str, source: &S) -> ParsingResult<'_, S> {

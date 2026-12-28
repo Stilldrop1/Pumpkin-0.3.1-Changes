@@ -340,6 +340,10 @@ impl Mob for DolphinEntity {
         TOTAL_AIR_SUPPLY
     }
 
+    fn handles_own_air_supply(&self) -> bool {
+        true
+    }
+
     fn base_tick(&self) {
         self.mob_entity.living_entity.tick_air_supply(self);
     }

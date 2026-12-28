@@ -1641,6 +1641,22 @@ impl LivingEntity {
         health > 0.0 && health < self.get_max_health()
     }
 
+    /// Whether the worn headgear hides the gaze from endermen and creakings.
+    #[must_use]
+    pub fn is_wearing_gaze_disguise(&self) -> bool {
+        let head = self
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&EquipmentSlot::HEAD);
+        !head.is_empty()
+            && self
+                .entity
+                .world
+                .load()
+                .has_live_tag(head.item, "minecraft:gaze_disguise_equipment")
+    }
+
     #[must_use]
     pub fn is_wearing_freeze_immune_wearables(&self) -> bool {
         self.entity_equipment.try_lock().is_ok_and(|equipment| {
@@ -2398,15 +2414,6 @@ impl LivingEntity {
             .cloned()
     }
 
-    pub fn is_in_fall_damage_resetting(&self) -> (bool, &Block) {
-        let block_pos = self.entity.block_pos.load();
-        let block = self.entity.world.load().get_block(&block_pos);
-        (
-            block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING),
-            block,
-        )
-    }
-
     // Check if the entity is in water
     pub fn is_in_water(&self) -> bool {
         self.entity.touching_water.load(Ordering::Relaxed)
@@ -2418,13 +2425,22 @@ impl LivingEntity {
     }
 
     pub fn should_prevent_fall_damage(&self) -> bool {
-        let (prevents, block) = self.is_in_fall_damage_resetting();
+        let block = self
+            .entity
+            .world
+            .load()
+            .get_block(&self.entity.block_pos.load());
 
         let scaffolding = block.moves_like_scaffolding();
         if scaffolding && !self.entity.is_sneaking() {
             return false;
         }
 
+        self.is_fall_resetting_block(block)
+    }
+
+    /// Whether being inside `block` ends the current fall.
+    pub(crate) fn is_fall_resetting_block(&self, block: &Block) -> bool {
         if block == &Block::WATER {
             return true;
         }
@@ -2442,7 +2458,7 @@ impl LivingEntity {
             }
         }
 
-        prevents || scaffolding
+        block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING)
     }
 
     pub fn is_immune_to_fall_damage(&self) -> bool {
@@ -4499,6 +4515,21 @@ impl LivingEntity {
         }
     }
 
+    /// Vanilla `MobEffectUtil.hasWaterBreathing`.
+    pub(crate) fn has_water_breathing(&self) -> bool {
+        self.has_effect(&StatusEffect::WATER_BREATHING)
+            || self.has_effect(&StatusEffect::CONDUIT_POWER)
+            || self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS)
+    }
+
+    /// Vanilla `MobEffectUtil.shouldEffectsRefillAirsupply`: the nautilus effect alone only
+    /// keeps the air.
+    pub(crate) fn should_effects_refill_air_supply(&self) -> bool {
+        !self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS)
+            || self.has_effect(&StatusEffect::WATER_BREATHING)
+            || self.has_effect(&StatusEffect::CONDUIT_POWER)
+    }
+
     pub(crate) fn tick_air_supply(&self, caller: &dyn crate::entity::mob::Mob) {
         if !self.is_alive() {
             return;
@@ -4506,16 +4537,11 @@ impl LivingEntity {
         let entity = &self.entity;
         let current = entity.air_supply.load(Relaxed);
         let max_air = caller.get_max_air_supply();
-        let water_breathing = self.has_effect(&StatusEffect::WATER_BREATHING)
-            || self.has_effect(&StatusEffect::CONDUIT_POWER);
-        let nautilus_breathing = self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
         let world = entity.world.load_full();
         let under_water = entity.loses_air()
             && world.get_block(&entity.get_eye_pos().to_block_pos()) != &Block::BUBBLE_COLUMN;
-        let breathes = !under_water
-            || caller.can_breathe_underwater()
-            || water_breathing
-            || nautilus_breathing;
+        let breathes =
+            !under_water || caller.can_breathe_underwater() || self.has_water_breathing();
         let data = |data: Call| data.with(&entity.entity_uuid);
         let breathes = questions::decide(&world, BREATHING, data, breathes);
         if under_water || !breathes {
@@ -4534,7 +4560,7 @@ impl LivingEntity {
                         DamageType::DROWN,
                     );
                 }
-            } else if current < max_air && (!nautilus_breathing || water_breathing) {
+            } else if current < max_air && self.should_effects_refill_air_supply() {
                 entity.set_air_supply(caller.increase_air_supply(current));
             }
         } else if current < max_air {
@@ -5515,6 +5541,9 @@ impl EntityBase for LivingEntity {
         self.tick_last_hurt_by_mob();
         if let Some(mob) = caller.get_mob() {
             mob.tick_ambient_sound(caller);
+            if !mob.handles_own_air_supply() {
+                self.tick_air_supply(mob);
+            }
             mob.base_tick();
         }
         self.leave_sunken_vehicle();
@@ -7577,6 +7606,40 @@ mod fall_damage_tests {
             assert_eq!(living.entity.fall_distance.load(), 0.0);
         }
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_passing_a_ladder_cancels_a_fall() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        world.level.loaded_chunks.insert(
+            pumpkin_util::math::vector2::Vector2::new(0, 0),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        let flags = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        let stone = pumpkin_data::Block::STONE.default_state.id;
+        let ladder = pumpkin_data::Block::LADDER.default_state.id;
+        world.set_block_state(&BlockPos::new(4, 63, 4), stone, flags);
+        // Beside the landing block, like the top of a shaft.
+        world.set_block_state(&BlockPos::new(5, 63, 4), ladder, flags);
+        world.set_block_state(&BlockPos::new(8, 63, 8), stone, flags);
+        world.set_block_state(&BlockPos::new(8, 65, 8), ladder, flags);
+        let (player, _peer) =
+            crate::entity::ai::test_support::java_sound_recipient(&server, &world, "Faller")?;
+        player.set_client_loaded(true);
+
+        for (x, expected_health) in [(8.5, 20.0), (4.5, 10.0)] {
+            player.living_entity.entity.fall_distance.store(10.0);
+            player
+                .living_entity
+                .entity
+                .set_pos(Vector3::new(x, 64.0, x));
+            player.do_check_fall_damage(Vector3::new(0.0, -3.0, 0.0), true, false);
+            assert_eq!(player.living_entity.health.load(), expected_health, "{x}");
+        }
+        server.shutdown().await;
         Ok(())
     }
 }
