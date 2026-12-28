@@ -4,10 +4,11 @@ use super::remember;
 use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::mod_entities::{self, Code, Declaration, Size, Spawn};
+use pumpkin_data::mod_entities::{self, Code, Declaration, Part, Size, Spawn};
 use pumpkin_data::mod_stores::Stores;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
+use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -38,6 +39,9 @@ struct MobForm {
     hooks: Vec<String>,
     /// How many ticks pass between two `mob_tick`.
     every: Option<u16>,
+    /// Boxes of their own that can be hit, such as a head.
+    #[serde(default)]
+    parts: Vec<PartForm>,
     /// Whether those who ride on it stand instead of sitting. This is for clients.
     #[serde(default)]
     #[expect(dead_code, reason = "clients get the whole description")]
@@ -46,6 +50,23 @@ struct MobForm {
     #[serde(default)]
     #[expect(dead_code, reason = "clients get the whole description")]
     rider_can_click: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartForm {
+    name: String,
+    /// In blocks from the feet: to its left, up and forward.
+    offset: [f64; 3],
+    width: f32,
+    height: f32,
+    /// A hit there does this many times the damage.
+    #[serde(default = "whole")]
+    damage: f32,
+}
+
+const fn whole() -> f32 {
+    1.0
 }
 
 /// In blocks.
@@ -93,6 +114,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         spawns: Vec::new(),
         stores: Stores::default(),
         code: Code::default(),
+        parts: Vec::new(),
         retired: true,
     }));
     if all.is_empty() {
@@ -146,8 +168,39 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
             })?,
             every: form.every.unwrap_or(1).into(),
         },
+        parts: parts(form.parts)?,
         retired: false,
     })
+}
+
+fn parts(forms: Vec<PartForm>) -> Result<Vec<Part>, String> {
+    let mut names = BTreeSet::new();
+    let parts = forms.into_iter().map(|form| {
+        let possible = |length: f32| length > 0.0 && length <= 64.0;
+        let near = form.offset.iter().all(|way| way.abs() <= 64.0);
+        if !names.insert(form.name.clone()) {
+            return Err(format!("the part {} is there twice", form.name));
+        }
+        if !near
+            || !possible(form.width)
+            || !possible(form.height)
+            || !(0.0..=1000.0).contains(&form.damage)
+        {
+            return Err(format!(
+                "the numbers of the part {} are not possible",
+                form.name
+            ));
+        }
+        let [left, up, forward] = form.offset;
+        Ok(Part {
+            name: form.name,
+            offset: Vector3::new(left, up, forward),
+            width: form.width,
+            height: form.height,
+            damage: form.damage,
+        })
+    });
+    parts.collect()
 }
 
 fn spawn(form: &SpawnForm) -> Result<Spawn, String> {
@@ -198,6 +251,9 @@ mod tests {
             refused(r#"{"like": "pig", "attributes": {"max_health": -1}}"#).contains("max_health")
         );
         assert!(refused(r#"{"like": "pig", "hooks": ["use"]}"#).contains("no hook use"));
+        let part = r#"{"name": "head", "offset": [0, 1, 1], "width": 0, "height": 1}"#;
+        let part = refused(&format!(r#"{{"like": "pig", "parts": [{part}]}}"#));
+        assert!(part.contains("the part head"));
         let nowhere = r##"{"like": "pig", "spawns": [{"biomes": ["#a:b"], "weight": 1, "min": 1, "max": 1}]}"##;
         assert!(refused(nowhere).contains("a:b"));
 
@@ -209,6 +265,7 @@ mod tests {
             "without": ["tempt"],
             "hooks": ["mob_tick"],
             "every": 20,
+            "parts": [{"name": "head", "offset": [0, 0.5, 1], "width": 0.5, "height": 0.5, "damage": 2}],
             "stores": {"cheeks": {"items": 2}},
             "spawns": [{"biomes": ["forest", "#minecraft:is_forest"], "weight": 8, "min": 1, "max": 2}]
         }"##;
@@ -216,6 +273,7 @@ mod tests {
         let mole = EntityType::from_name("kit:mole").unwrap();
         assert_eq!((mole.width(), mole.without().len()), (0.5, 1));
         assert_eq!(mole.stores().unwrap().slots(), 2);
+        assert_eq!((mole.parts().len(), mole.parts()[0].damage), (1, 2.0));
         assert_eq!(
             (mole.code().hooks, mole.code().every),
             (MobHook::Tick.bit(), 20)

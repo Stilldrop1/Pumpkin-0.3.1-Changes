@@ -40,6 +40,9 @@ names! {
     /// Armor, effects and enchantments made a hit weaker. The data is like for `immune`, and then
     /// the damage before that. The value is what is left. With no, there is none.
     HIT_REDUCED = "pumpkin:hit_reduced";
+    /// A part of a mob of a mod is hit. The data is like for `immune`, and then the name of the part.
+    /// The value is the damage. With no, nothing happens.
+    PART_HIT = "pumpkin:part_hit";
     /// A hit landed. The data is like for `immune`, and then the lost health.
     HIT_LANDED = "pumpkin:hit_landed";
     /// A teleport of a player ended, and the client of the player is there too. The data is the

@@ -124,7 +124,7 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 |---|---|
 | Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `scaffolding`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
 | Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `hooks`, `stores` |
-| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every` |
+| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every`, `parts`, `rider_stands`, `rider_can_click` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
 A block can take several fluids with a state for each: `"properties": {"level": ["0", "1", "2"]}` and `"states": [{"when": {"level": "1"}, "fluid": "minecraft:water"}, {"when": {"level": "2"}, "fluid": "lamps:oil"}]`. Buckets fill and empty it, and the fluid flows out of it like out of a waterlogged block.

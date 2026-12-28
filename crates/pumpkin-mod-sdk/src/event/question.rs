@@ -142,6 +142,16 @@ events! {
         left: f32,
     }
 
+    /// A part of a mob is hit, such as its head. With no, nothing happens.
+    PartHit = "part_hit" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        part: Fixed<String>,
+        damage: f32,
+    }
+
     /// A hit landed.
     HitLanded = "hit_landed" {
         world: Fixed<String>,

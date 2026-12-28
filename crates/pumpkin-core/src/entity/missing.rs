@@ -118,7 +118,7 @@ pub mod tests {
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_entities::{Code, Declaration, can_be_example, publish};
+    use pumpkin_data::mod_entities::{Code, Declaration, Part, can_be_example, publish};
     use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
@@ -139,6 +139,7 @@ pub mod tests {
             spawns: Vec::new(),
             stores: Stores::default(),
             code: Code::default(),
+            parts: Vec::new(),
             retired,
         }
     }
@@ -171,7 +172,17 @@ pub mod tests {
                 hooks: u32::MAX,
                 every: 1,
             };
-            let mut mobs = vec![brute, declaration("caves:gone", true), ram, golem];
+            let mut hydra = declaration("own:hydra", false);
+            hydra.like = &EntityType::PIG;
+            hydra.parts = vec![Part {
+                name: "head".to_owned(),
+                offset: Vector3::new(1.0, 1.5, 3.0),
+                width: 1.0,
+                height: 1.0,
+                damage: 2.0,
+            }];
+            let gone = declaration("caves:gone", true);
+            let mut mobs = vec![brute, gone, ram, golem, hydra];
             let bases = EntityType::ALL.iter().copied();
             mobs.extend(bases.filter(|base| can_be_example(base)).map(|like| {
                 let name = format!("base:{}", like.resource_name);
