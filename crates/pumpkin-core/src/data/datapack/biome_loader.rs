@@ -16,7 +16,9 @@ use pumpkin_data::entity::{EntityType, MobCategory};
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
 use pumpkin_data::mod_entities;
 use pumpkin_data::pack_biomes;
+use pumpkin_data::pack_structures;
 use pumpkin_data::placed_feature::PlacedFeature;
+use pumpkin_data::structures::{BoundingBoxType, SpawnOverride, Structure, StructureKeys};
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_util::biome::{TemperatureModifier, Weather};
 use pumpkin_world::generation::feature::pack_features;
@@ -39,6 +41,7 @@ pub(super) struct WorldgenFiles {
     /// What to add to biomes.
     additions: BTreeMap<String, Value>,
     changes: BTreeMap<String, Value>,
+    structures: BTreeMap<String, Value>,
     features: pack_features::Files,
     carvers: BTreeMap<String, Value>,
 }
@@ -57,6 +60,8 @@ impl WorldgenFiles {
         load(namespace, &additions, &mut self.additions);
         let changes = path.join("pumpkin/biome_changes");
         load(namespace, &changes, &mut self.changes);
+        let structures = path.join("pumpkin/structure_spawns");
+        load(namespace, &structures, &mut self.structures);
         for folder in ["worldgen/configured_carver", "worldgen/carver"] {
             load(namespace, &path.join(folder), &mut self.carvers);
         }
@@ -108,6 +113,13 @@ impl WorldgenFiles {
                 error!("{name} changes no biomes: {error}");
             }
         }
+        let mut changed = HashMap::new();
+        for (name, json) in self.structures {
+            if let Err(error) = reader.change_structures(&mut changed, json) {
+                error!("{name} changes no structures: {error}");
+            }
+        }
+        pack_structures::replace(changed);
         if biomes.is_empty() {
             return;
         }
@@ -199,6 +211,19 @@ struct ChangeForm {
     spawn_costs: BTreeMap<String, CostForm>,
     #[serde(default)]
     remove_spawn_costs: Names,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StructureForm {
+    structures: Names,
+    /// The categories that lose all their spawns first.
+    #[serde(default)]
+    clear: Names,
+    #[serde(default)]
+    add_spawns: BTreeMap<String, Vec<SpawnerForm>>,
+    #[serde(default)]
+    remove_spawns: Names,
 }
 
 /// The steps of generation, in order.
@@ -442,6 +467,51 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// Changes the spawns in structures. Without spawns of its own, a structure has those of the
+    /// biome.
+    fn change_structures(
+        &self,
+        changed: &mut HashMap<StructureKeys, &'static [SpawnOverride]>,
+        json: Value,
+    ) -> Read<()> {
+        let form: StructureForm =
+            serde_json::from_value(json).map_err(|error| error.to_string())?;
+        let mut cleared = Vec::new();
+        for name in form.clear.list() {
+            let mut categories = CATEGORIES.iter().copied();
+            let category = categories.find(|(known, _)| known == name);
+            cleared.push(known("kind of mob", name, category)?.1);
+        }
+        let removed = self.mobs(&form.remove_spawns)?;
+        let mut added = groups(form.add_spawns)?;
+        let added = lists(&mut added).map(|(list, category)| (*list, category));
+        for name in form.structures.list() {
+            let key = known("structure", name, StructureKeys::from_name(name))?;
+            let old = changed.get(&key).copied();
+            let mut all = old
+                .unwrap_or_else(|| Structure::get(&key).spawn_overrides)
+                .to_vec();
+            all.retain(|own| !cleared.contains(&own.category));
+            for (new, category) in added.iter().filter(|(new, _)| !new.is_empty()) {
+                if let Some(own) = all.iter_mut().find(|own| own.category == *category) {
+                    let both = own.spawns.iter().chain(*new);
+                    own.spawns = keep(both.map(|spawner| Spawner { ..*spawner }).collect());
+                } else {
+                    all.push(SpawnOverride {
+                        category,
+                        bounding_box: BoundingBoxType::Piece,
+                        spawns: new,
+                    });
+                }
+            }
+            for own in &mut all {
+                own.spawns = without(own.spawns, &removed);
+            }
+            changed.insert(key, keep(all));
+        }
+        Ok(())
+    }
+
     /// The names of kinds of entities, without that of vanilla in front.
     fn mobs(&self, names: &Names) -> Read<Vec<String>> {
         let mut found = Vec::new();
@@ -492,11 +562,8 @@ impl SpawnChange {
         let added = lists(&mut added).map(|(list, _)| *list);
         for ((list, _), new) in lists(&mut biome.spawners).into_iter().zip(added) {
             let all = list.iter().chain(new);
-            let stays = all.filter(|spawner| {
-                let mut removed = self.removed.iter();
-                !removed.any(|name| name == plain(spawner.r#type))
-            });
-            *list = keep(stays.map(|spawner| Spawner { ..*spawner }).collect());
+            let all = all.map(|spawner| Spawner { ..*spawner });
+            *list = without(&all.collect::<Vec<_>>(), &self.removed);
         }
         let is_new = |name: &str| self.costs.iter().any(|(new, _)| *new == name);
         let old = biome.spawn_costs.iter().filter(|(name, _)| !is_new(name));
@@ -516,6 +583,27 @@ impl SpawnChange {
         biome.spawn_costs = keep(stays.map(copy).collect());
     }
 }
+
+fn without(spawners: &[Spawner], removed: &[String]) -> &'static [Spawner] {
+    let stays = spawners
+        .iter()
+        .filter(|spawner| !removed.iter().any(|name| name == plain(spawner.r#type)));
+    keep(stays.map(|spawner| Spawner { ..*spawner }).collect())
+}
+
+const CATEGORIES: [(&str, &MobCategory); 8] = [
+    ("monster", &MobCategory::MONSTER),
+    ("ambient", &MobCategory::AMBIENT),
+    ("axolotls", &MobCategory::AXOLOTLS),
+    ("creature", &MobCategory::CREATURE),
+    ("misc", &MobCategory::MISC),
+    (
+        "underground_water_creature",
+        &MobCategory::UNDERGROUND_WATER_CREATURE,
+    ),
+    ("water_ambient", &MobCategory::WATER_AMBIENT),
+    ("water_creature", &MobCategory::WATER_CREATURE),
+];
 
 /// The lists of a biome with their categories.
 const fn lists(groups: &mut SpawnGroups) -> [(&mut &'static [Spawner], &'static MobCategory); 8] {
@@ -723,5 +811,36 @@ mod tests {
         assert!(has(&Biome::PLAINS, "creeper") && !has(plains, "creeper"));
         assert!(has(&Biome::PLAINS, "skeleton") && !has(plains, "skeleton"));
         assert!(plains.spawn_cost("blaze").is_some());
+    }
+
+    #[test]
+    fn the_spawns_of_structures_can_change() {
+        let (tags, numbers) = (HashMap::new(), numbers());
+        let reader = Reader {
+            tags: &tags,
+            numbers: &numbers,
+            carvers: HashMap::new(),
+        };
+        let mut changed = HashMap::new();
+        let mut change = |json| reader.change_structures(&mut changed, json);
+        change(serde_json::json!({
+            "structures": "minecraft:fortress", "remove_spawns": "blaze",
+            "add_spawns": {"creature": [{"type": "minecraft:pig", "count": 1, "weight": 1}]}
+        }))
+        .unwrap();
+        let outpost = serde_json::json!({"structures": "pillager_outpost", "clear": "monster"});
+        change(outpost).unwrap();
+        assert!(change(serde_json::json!({"structures": "kit:none"})).is_err());
+        let names = |key: StructureKeys, category: &MobCategory| {
+            let mut own = changed[&key].iter();
+            let own = own.find(|own| own.category == category)?;
+            let names = own.spawns.iter().map(|spawner| plain(spawner.r#type));
+            Some(names.collect::<Vec<_>>())
+        };
+        let monsters = names(StructureKeys::Fortress, &MobCategory::MONSTER).unwrap();
+        assert!(!monsters.contains(&"blaze") && monsters.contains(&"wither_skeleton"));
+        let pigs = names(StructureKeys::Fortress, &MobCategory::CREATURE);
+        assert_eq!(pigs.unwrap(), ["pig"]);
+        assert!(names(StructureKeys::PillagerOutpost, &MobCategory::MONSTER).is_none());
     }
 }

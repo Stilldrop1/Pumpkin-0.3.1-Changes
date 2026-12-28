@@ -1621,11 +1621,7 @@ impl Level {
                     chunk.z,
                     chunk.section.min_y,
                     (chunk.section.count * crate::chunk::palette::BlockPalette::SIZE) as u16,
-                    |key| {
-                        !pumpkin_data::structures::Structure::get(&key)
-                            .spawn_overrides
-                            .is_empty()
-                    },
+                    |key| !pumpkin_data::pack_structures::spawn_overrides(&key).is_empty(),
                 );
                 failed = lookup.failed();
                 crate::chunk::ChunkStructureBounds::from_collectors(
