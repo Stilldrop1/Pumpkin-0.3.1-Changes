@@ -614,7 +614,7 @@ impl Mob for BeeEntity {
             id if id == Item::WITHER_ROSE.id => Some(WitherRoseBlock::bee_interaction_effect()),
             _ => None,
         };
-        if self.is_food(item_stack)
+        if self.eats(item_stack)
             && let Some(effect) = effect
         {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);

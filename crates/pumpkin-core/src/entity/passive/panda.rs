@@ -858,7 +858,7 @@ impl Mob for PandaEntity {
             self.set_on_back(false);
             return true;
         }
-        let is_food = self.is_food(item_stack);
+        let is_food = self.eats(item_stack);
         if is_food && self.mob_entity.get_target().is_some() {
             self.got_bamboo.store(true, Ordering::Relaxed);
         }

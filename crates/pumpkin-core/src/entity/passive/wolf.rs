@@ -710,7 +710,7 @@ impl Mob for WolfEntity {
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
         if self.is_tame() {
-            if self.is_food(item_stack) && self.mob_entity.living_entity.can_heal_naturally() {
+            if self.eats(item_stack) && self.mob_entity.living_entity.can_heal_naturally() {
                 self.feed(player, item_stack, 2.0, 2.0);
                 return true;
             }

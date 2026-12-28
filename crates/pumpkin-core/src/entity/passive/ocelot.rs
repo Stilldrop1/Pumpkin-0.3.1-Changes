@@ -193,7 +193,7 @@ impl Mob for OcelotEntity {
             .goals_selector
             .is_running::<OcelotTemptGoal>()
             && !self.is_trusting()
-            && self.is_food(item_stack)
+            && self.eats(item_stack)
             && player
                 .get_entity()
                 .pos
