@@ -17,6 +17,7 @@ pub mod fluid;
 pub mod mod_block;
 pub mod placement;
 pub mod registry;
+mod soil;
 pub mod viewer;
 
 use crate::block::registry::BlockActionResult;
