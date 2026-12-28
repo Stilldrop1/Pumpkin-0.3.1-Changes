@@ -3368,6 +3368,7 @@ impl LivingEntity {
         {
             if let Some(mob) = dyn_self.get_mob() {
                 mob.on_die(cause.or(source));
+                super::own_mobs::died(&*dyn_self, damage_type, cause.or(source));
             }
             self.movement_input.store(Vector3::default());
             self.jumping.store(false, Relaxed);
@@ -5273,6 +5274,7 @@ impl LivingEntity {
             }
         }
         hit.landed(dmg_to_health);
+        super::own_mobs::hurt(caller, damage_type, cause.or(source), dmg_to_health);
     }
 
     pub fn damage(&self, caller: &dyn EntityBase, amount: f32, damage_type: DamageType) -> bool {

@@ -78,7 +78,7 @@ The code implements `Mod`. `declare` runs once at the start and says what the mo
 |---|---|
 | `on_event` | Something happened that nobody can change |
 | `on_question` | Something is about to happen. Read it with `event::answer` |
-| `on_hook` | Something happens to a block, item, effect, menu or channel of the mod |
+| `on_hook` | Something happens to a block, item, mob, effect, menu or channel of the mod |
 | `on_command` | Someone uses a command |
 | `on_task` | A planned task is due |
 | `on_call` | Another mod calls a function |
@@ -124,10 +124,10 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 |---|---|
 | Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
 | Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `hooks`, `stores` |
-| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores` |
+| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
-`hooks` are the names in the documentation of `hook::BlockEvent` and `hook::ItemEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
+`hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
 
 ## Data files
 

@@ -3,6 +3,7 @@ use super::World;
 use super::mod_particles::ModParticles;
 use super::mod_things::ModAction;
 use crate::entity::living::INFINITE_DURATION;
+use crate::entity::own_mobs::MobOrder;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
 use crate::world::game_event::GameEventContext;
@@ -145,6 +146,10 @@ pub enum ModRequest {
         criterion: Option<String>,
     },
     Particles(ModParticles),
+    Order {
+        mob: Uuid,
+        order: MobOrder,
+    },
     Action(ModAction),
 }
 
@@ -221,6 +226,7 @@ enum Checked {
     },
     Player(Arc<Player>, PlayerChange),
     Particles(ModParticles),
+    Order(Arc<dyn EntityBase>, MobOrder),
     Action(ModAction),
 }
 
@@ -339,6 +345,19 @@ impl World {
             ModRequest::Action(action) => {
                 self.check_mod_action(owner, &action)?;
                 Checked::Action(action)
+            }
+            ModRequest::Order { mob, order } => {
+                let mob = entity(mob)?;
+                if mob.get_mob().is_none() {
+                    return Err(RequestRefusal::NoEntity);
+                }
+                if !order.is_possible() {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                if let MobOrder::Fight(Some(target)) = order {
+                    entity(target)?;
+                }
+                Checked::Order(mob, order)
             }
             ModRequest::Particles(particles) => {
                 particles.check(owner)?;
@@ -516,6 +535,7 @@ impl World {
     fn run_mod_request(self: &Arc<Self>, owner: &str, request: Checked) {
         match request {
             Checked::Action(action) => self.run_mod_action(owner, action),
+            Checked::Order(mob, order) => order.run(mob.as_ref()),
             Checked::Particles(particles) => self.show_mod_particles(&particles),
             Checked::Damage {
                 target,

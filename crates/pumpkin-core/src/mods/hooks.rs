@@ -117,6 +117,23 @@ hooks! {
     }
 }
 
+hooks! {
+    /// What a mob can have code for. All data starts with the world and the mob. Only `Use` has a
+    /// reply.
+    MobHook {
+        /// It is new in the world, and was not loaded with it.
+        Spawned: "mob_spawned",
+        Tick: "mob_tick",
+        /// More data: the kind of damage, who did it and how much health it lost.
+        Hurt: "mob_hurt",
+        /// More data: the kind of damage and who did it.
+        Died: "mob_died",
+        /// A player clicks it. More data: the player, the hand and the stack. The reply is a
+        /// [`Use`], and it can end with the stack that is there now.
+        Use: "mob_use",
+    }
+}
+
 /// What a mod did with a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {

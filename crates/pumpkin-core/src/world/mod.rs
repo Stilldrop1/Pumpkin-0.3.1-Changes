@@ -4721,6 +4721,7 @@ impl World {
     }
 
     /// Runs the final placement check after plugin approval and before tracking the entity.
+    #[expect(clippy::needless_pass_by_value)]
     pub(crate) fn spawn_entity_with(
         self: &Arc<Self>,
         entity: Arc<dyn EntityBase>,
@@ -4753,7 +4754,12 @@ impl World {
         }
 
         entity.init_data_tracker();
-        self.add_entity_with(entity, before_spawn)
+        let added = self.add_entity_with(entity.clone(), before_spawn);
+        if added {
+            use crate::{entity::own_mobs, mods::hooks::MobHook};
+            own_mobs::run(entity.as_ref(), MobHook::Spawned, |call| call);
+        }
+        added
     }
 
     /// Fires [`CreatureSpawnEvent`], then spawns the entity; `false` if either event is cancelled.

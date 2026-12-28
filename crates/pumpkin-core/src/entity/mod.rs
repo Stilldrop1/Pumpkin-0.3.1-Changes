@@ -110,6 +110,7 @@ pub mod missing;
 pub mod mob;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
+pub mod own_mobs;
 pub mod passive;
 pub mod player;
 pub mod projectile;
