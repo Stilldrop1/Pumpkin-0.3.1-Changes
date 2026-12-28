@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::mods::questions::{self, CLIENT_SETTINGS};
 
 impl JavaClient {
     pub fn handle_client_information(
@@ -59,6 +60,13 @@ impl JavaClient {
                     locale_changed,
                 )
             };
+
+            questions::tell(&player.world(), CLIENT_SETTINGS, |data| {
+                data.with(player.as_ref())
+                    .with(&client_information.locale.to_string())
+                    .with(&(client_information.view_distance as u8))
+                    .with(&(main_hand == Hand::Right))
+            });
 
             if update_watched {
                 chunker::update_position(player);
