@@ -265,6 +265,9 @@ fn vanilla_spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner]
 /// What can appear by itself in a biome, from vanilla and from mods.
 #[must_use]
 pub fn spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner] {
+    if crate::pack_biomes::has_whole_spawns(biome.id) {
+        return vanilla_spawners(biome, category);
+    }
     TABLE
         .get()
         .and_then(|table| table.spawners.get(&(biome.id, category.id)))
