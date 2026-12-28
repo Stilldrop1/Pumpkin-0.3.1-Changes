@@ -9068,12 +9068,15 @@ impl Player {
                 .load(Ordering::Relaxed) as i32);
 
         screen_handler.disable_sync();
+        let click_locks =
+            pumpkin_inventory::click_lock::lock_inventories(&screen_handler.get_behaviour().slots);
         screen_handler.on_slot_click(
             i32::from(slot),
             i32::from(packet.button),
             packet.mode.clone(),
             self.as_ref(),
         );
+        drop(click_locks);
 
         for (key, value) in packet.array_of_changed_slots {
             screen_handler.set_received_hash(key as usize, value);
@@ -11442,6 +11445,76 @@ mod tests {
     };
     use tokio::sync::Notify;
     use uuid::Uuid;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_players_in_one_chest_never_copy_or_lose_items()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use pumpkin_data::{item::Item, item_stack::ItemStack};
+        use pumpkin_inventory::{
+            Inventory, SimpleInventory, generic_container_screen_handler::create_generic_9x3,
+            screen_handler::ScreenHandler,
+        };
+        use pumpkin_protocol::{
+            codec::{item_stack_seralizer::OptionalItemStackHash, var_int::VarInt},
+            java::server::play::{SClickSlot, SlotActionType},
+        };
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let chest: Arc<dyn Inventory> = Arc::new(SimpleInventory::new(27));
+        let items = [&Item::DIAMOND, &Item::EMERALD];
+        let mut handlers = Vec::new();
+        let mut clicks = Vec::new();
+        for (name, item) in ["First", "Second"].into_iter().zip(items) {
+            let (player, mut peer) = test_support::java_sound_recipient(&server, &world, name)?;
+            tokio::spawn(async move { tokio::io::copy(&mut peer, &mut tokio::io::sink()).await });
+            let handler = create_generic_9x3(1, player.inventory(), chest.clone(), player.as_ref());
+            *handler.get_behaviour().cursor_stack.lock().unwrap() = ItemStack::new(64, item);
+            let handler: Arc<std::sync::Mutex<dyn ScreenHandler>> =
+                Arc::new(std::sync::Mutex::new(handler));
+            *player.current_screen_handler.lock().unwrap() = handler.clone();
+            handlers.push(handler);
+            let server = server.clone();
+            clicks.push(tokio::spawn(async move {
+                for _ in 0..3000 {
+                    player.on_slot_click(
+                        SClickSlot {
+                            sync_id: VarInt(1),
+                            revision: VarInt(0),
+                            slot: 0,
+                            button: SClickSlot::BUTTON_LEFT,
+                            mode: SlotActionType::Pickup,
+                            length_of_array: VarInt(0),
+                            array_of_changed_slots: Vec::new(),
+                            carried_item: OptionalItemStackHash(None),
+                        },
+                        &server,
+                    );
+                }
+            }));
+        }
+        for click in clicks {
+            click.await?;
+        }
+
+        let mut stacks = vec![chest.get_stack(0)];
+        for handler in &handlers {
+            let handler = handler.lock().unwrap();
+            stacks.push(handler.get_behaviour().cursor_stack.lock().unwrap().clone());
+        }
+        for item in items {
+            let count: u32 = stacks
+                .iter()
+                .filter(|stack| !stack.is_empty() && stack.item == item)
+                .map(|stack| u32::from(stack.item_count))
+                .sum();
+            assert_eq!(count, 64, "{}", item.registry_key);
+        }
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn teleport_on_bed_leave_finishes_the_wake_once() -> Result<(), Box<dyn std::error::Error>>
