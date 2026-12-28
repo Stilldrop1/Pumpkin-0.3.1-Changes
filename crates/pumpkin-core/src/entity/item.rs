@@ -113,7 +113,7 @@ impl ItemEntity {
             rand::random::<f64>().mul_add(0.2, -0.1),
         ));
         entity.yaw.store(rand::random::<f32>() * 360.0);
-        Self::update_fire_immune(&entity, &item_stack);
+        Self::apply_item_rules(&entity, &item_stack);
 
         Self {
             entity,
@@ -135,7 +135,7 @@ impl ItemEntity {
         entity.velocity.store(velocity);
         // TODO: vanilla rolls yaw from the entity `random`; same odds, not seed-reproducible.
         entity.yaw.store(rand::random::<f32>() * 360.0);
-        Self::update_fire_immune(&entity, &item_stack);
+        Self::apply_item_rules(&entity, &item_stack);
 
         Self {
             entity,
@@ -219,12 +219,20 @@ impl ItemEntity {
         }
     }
 
-    /// Vanilla `ItemEntity.fireImmune`, cached since the item only changes on load.
-    fn update_fire_immune(entity: &Entity, stack: &ItemStack) {
+    /// Vanilla `ItemEntity.fireImmune`, cached since the item only changes on load, and what data
+    /// packs say about the item on the ground.
+    fn apply_item_rules(entity: &Entity, stack: &ItemStack) {
         entity.fire_immune.store(
             !stack.can_be_hurt_by(DamageType::IN_FIRE),
             Ordering::Relaxed,
         );
+        let world = entity.world.load();
+        if world.has_live_tag(stack.item, "#pumpkin:floats_when_dropped") {
+            entity.set_has_no_gravity(true);
+        }
+        if world.has_live_tag(stack.item, "#pumpkin:glows_when_dropped") {
+            entity.set_glowing(true);
+        }
     }
 
     /// Vanilla `ItemEntity.areMergable`.
@@ -999,7 +1007,7 @@ impl EntityBase for ItemEntity {
             && let Some(stack) = ItemStack::read_item_stack(item_compound)
         {
             // `new_empty` had no item yet to derive this from.
-            Self::update_fire_immune(&self.entity, &stack);
+            Self::apply_item_rules(&self.entity, &stack);
             *self
                 .item_stack
                 .lock()
@@ -1183,5 +1191,29 @@ mod tests {
         let star = ItemStack::new(1, &Item::NETHER_STAR);
         assert!(!star.can_be_hurt_by(DamageType::EXPLOSION));
         assert!(star.can_be_hurt_by(DamageType::LAVA));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_glows_on_the_ground() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Entity, EntityType, Ordering, Vector3};
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["diamond"] });
+        load_pack(
+            &server,
+            &[("pumpkin/tags/item/glows_when_dropped.json", values)],
+        )?;
+        let glows = |item| {
+            let place = Vector3::new(0.0, 80.0, 0.0);
+            let entity = Entity::new(world.clone(), place, &EntityType::ITEM);
+            let item = ItemEntity::new(entity, ItemStack::new(1, item));
+            item.entity.glowing.load(Ordering::Relaxed)
+        };
+        assert!(glows(&Item::DIAMOND) && !glows(&Item::STICK));
+        server.shutdown().await;
+        Ok(())
     }
 }
