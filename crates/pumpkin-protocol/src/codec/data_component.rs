@@ -2732,14 +2732,15 @@ impl DataComponentCodec<Self> for TrimImpl {
 }
 
 impl DataComponentCodec<Self> for DebugStickStateImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            properties: Vec::new(),
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid debug_stick_state".to_string()))
     }
 }
 
@@ -2954,14 +2955,15 @@ impl DataComponentCodec<Self> for ProvidesBannerPatternsImpl {
 }
 
 impl DataComponentCodec<Self> for RecipesImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            recipes: Cow::Borrowed(&[]),
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid recipes".to_string()))
     }
 }
 
@@ -4439,7 +4441,7 @@ mod nbt_component_tests {
     use super::*;
 
     #[test]
-    fn loot_and_map_marks_are_sent_as_nbt() -> Result<(), Box<dyn std::error::Error>> {
+    fn components_without_an_own_form_are_sent_as_nbt() -> Result<(), Box<dyn std::error::Error>> {
         let loot = ContainerLootImpl {
             loot_table: "minecraft:chests/igloo_chest".to_owned(),
             seed: 11,
@@ -4452,6 +4454,19 @@ mod nbt_component_tests {
         assert_eq!((back.loot_table, back.seed), (loot.loot_table, loot.seed));
         assert!(!read.is_empty());
         MapDecorationsImpl::deserialize(&mut read)?;
+
+        let recipes = RecipesImpl {
+            recipes: vec!["minecraft:cake".into()].into(),
+        };
+        let stick = DebugStickStateImpl {
+            properties: vec![("minecraft:oak_log".to_owned(), "axis".to_owned())],
+        };
+        let mut bytes = Vec::new();
+        recipes.serialize(&mut bytes)?;
+        stick.serialize(&mut bytes)?;
+        let mut read = bytes.as_slice();
+        assert_eq!(RecipesImpl::deserialize(&mut read)?, recipes);
+        assert_eq!(DebugStickStateImpl::deserialize(&mut read)?, stick);
         assert!(read.is_empty());
         Ok(())
     }
