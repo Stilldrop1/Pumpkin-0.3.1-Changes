@@ -63,6 +63,9 @@ names! {
     FINDING_AMMO = "pumpkin:finding_ammo";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
+    /// A living entity wears or holds something else than a tick ago. The data is the entity, the
+    /// slot such as `mainhand`, and the old and the new stack.
+    EQUIPMENT_CHANGED = "pumpkin:equipment_changed";
     /// An entity is in another section of 16 by 16 by 16 blocks than a tick ago.
     ///
     /// The data is the entity, and the old and the new place of the section, counted in sections.
