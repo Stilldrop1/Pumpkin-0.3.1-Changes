@@ -800,6 +800,7 @@ mod tests {
             data: Mutex::new(Vec::new()),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(true),
+            last_move: 0.into(),
         }
     }
 
@@ -1031,6 +1032,7 @@ mod tests {
             data: Mutex::new(Vec::new()),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(true),
+            last_move: 0.into(),
         });
         manager
             .save_chunks(&folder, vec![(pos, chunk)])

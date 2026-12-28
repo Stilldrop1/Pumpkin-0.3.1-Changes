@@ -663,6 +663,8 @@ impl Holders {
                 Key::Entity(id) => {
                     if let Some(player) = space.world.get_player_by_uuid(id) {
                         server.journal.player(&player);
+                    } else if let Some(entity) = space.world.get_entity_by_uuid(id) {
+                        server.journal.entity(&space.world, &entity);
                     }
                 }
                 Key::Slot(..) | Key::Loose(_) => {}

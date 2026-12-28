@@ -526,6 +526,7 @@ impl Level {
                     data: std::sync::Mutex::new(Vec::new()),
                     live: AtomicBool::new(false),
                     dirty: AtomicBool::new(false),
+                    last_move: 0.into(),
                 })
             })
             .clone();
@@ -1272,6 +1273,7 @@ impl Level {
                 data: std::sync::Mutex::new(Vec::new()),
                 live: AtomicBool::new(false),
                 dirty: AtomicBool::new(false),
+                last_move: 0.into(),
             })
         })
     }
@@ -1314,6 +1316,7 @@ impl Level {
                             data: std::sync::Mutex::new(Vec::new()),
                             live: AtomicBool::new(false),
                             dirty: AtomicBool::new(false),
+                            last_move: 0.into(),
                         }),
                     )
                 })
@@ -1929,6 +1932,7 @@ mod tests {
                     data: std::sync::Mutex::new(Vec::new()),
                     live: AtomicBool::new(false),
                     dirty: AtomicBool::new(false),
+                    last_move: 0.into(),
                 })
             })
             .clone();

@@ -298,10 +298,14 @@ impl World {
                                     server.journal.block(self, *position);
                                 }
                                 Checked::Player(player, _) => server.journal.player(player),
+                                Checked::Order(mob, _) => server.journal.entity(self, mob),
                                 _ => {}
                             }
                         }
                         self.run_mod_request(&group.owner, request);
+                    }
+                    if let Some(server) = &server {
+                        server.journal.keep_spawned(self);
                     }
                     (group.answer)(Ok(()));
                 }

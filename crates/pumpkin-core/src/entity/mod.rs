@@ -1896,6 +1896,8 @@ pub struct Entity {
     on_ground_no_blocks: AtomicBool,
     /// The chunk coordinates of the entity's current position
     pub chunk_pos: AtomicCell<Vector2<i32>>,
+    /// The chunk that it was last saved in or loaded from.
+    pub saved_chunk: AtomicCell<Option<Vector2<i32>>>,
     /// Indicates whether the entity is sneaking
     pub sneaking: AtomicBool,
     /// Indicates whether the entity is sprinting
@@ -2310,6 +2312,7 @@ impl Entity {
             block_pos: AtomicCell::new(BlockPos(Vector3::new(floor_x, floor_y, floor_z))),
             supporting_block_pos: AtomicCell::new(None),
             on_ground_no_blocks: AtomicBool::new(false),
+            saved_chunk: AtomicCell::new(None),
             chunk_pos: AtomicCell::new(Vector2::new(
                 get_section_cord(floor_x),
                 get_section_cord(floor_z),

@@ -199,6 +199,8 @@ pub struct ChunkEntityData {
     pub live: AtomicBool,
 
     pub dirty: AtomicBool,
+    /// The last entry of the journal for mods that these records contain.
+    pub last_move: std::sync::atomic::AtomicI64,
 }
 
 impl ChunkEntityData {

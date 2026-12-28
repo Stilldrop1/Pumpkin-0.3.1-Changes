@@ -1378,6 +1378,12 @@ impl World {
         }
     }
 
+    /// The entities contain what was written down up to here.
+    fn last_move(&self) -> i64 {
+        let server = self.server.upgrade();
+        server.map_or(0, |server| server.journal.last())
+    }
+
     /// Writes `entities` into the saved data of the chunks they are in. A live chunk is
     /// rebuilt from scratch, so `snapshot_chunks` lists the live chunks that must be rewritten
     /// even when nothing is left in them; a chunk that never went live keeps its records.
@@ -1386,6 +1392,7 @@ impl World {
         entities: &[Arc<dyn EntityBase>],
         snapshot_chunks: impl IntoIterator<Item = Vector2<i32>>,
         unloading: bool,
+        last_move: i64,
     ) {
         let mut groups: FxHashMap<Vector2<i32>, (bool, Vec<NbtCompound>)> = FxHashMap::default();
         for entity in entities {
@@ -1395,11 +1402,9 @@ impl World {
             }
             let mut nbt = NbtCompound::new();
             entity.write_nbt(&mut nbt);
-            groups
-                .entry(base_entity.chunk_pos.load())
-                .or_default()
-                .1
-                .push(nbt);
+            let pos = base_entity.chunk_pos.load();
+            base_entity.saved_chunk.store(Some(pos));
+            groups.entry(pos).or_default().1.push(nbt);
         }
         for pos in snapshot_chunks {
             groups.entry(pos).or_default().0 = true;
@@ -1425,6 +1430,9 @@ impl World {
             let count = records.len();
             // Activation during the snapshot can publish entities absent from this list.
             merge_entity_records(&mut data, live && was_live, records);
+            if live && was_live {
+                chunk.last_move.store(last_move, Relaxed);
+            }
             chunk.mark_dirty(true);
             if unloading {
                 // The records are now authoritative, even while the chunk stays cached for I/O.
@@ -4168,6 +4176,8 @@ impl World {
                 }
 
                 entity.clear_motion_on_chunk_load();
+                let saved = Vector2::new(chunk.x, chunk.z);
+                entity.get_entity().saved_chunk.store(Some(saved));
                 let is_restored_raider = entity
                     .get_mob()
                     .and_then(|mob| mob.as_raider())
@@ -4757,6 +4767,9 @@ impl World {
         let added = self.add_entity_with(entity.clone(), before_spawn);
         if added {
             use crate::{entity::own_mobs, mods::hooks::MobHook};
+            if let Some(server) = self.server.upgrade().filter(|server| server.mods.is_some()) {
+                server.journal.spawned(self, &entity);
+            }
             own_mobs::run(entity.as_ref(), MobHook::Spawned, |call| call);
         }
         added
@@ -4957,6 +4970,7 @@ impl World {
             return;
         }
         let mut entities_to_remove = Vec::new();
+        let last_move = self.last_move();
 
         self.entities.rcu(|current_entities| {
             entities_to_remove.clear();
@@ -4973,8 +4987,13 @@ impl World {
             new_entities
         });
 
-        self.save_entities_by_chunk(&entities_to_remove, chunks_set.iter().copied(), true)
-            .await;
+        self.save_entities_by_chunk(
+            &entities_to_remove,
+            chunks_set.iter().copied(),
+            true,
+            last_move,
+        )
+        .await;
         drop(save_guard);
 
         for entity in entities_to_remove {
@@ -7067,6 +7086,7 @@ impl World {
                     .collect()
             }
         };
+        let last_move = self.last_move();
         // Validate the live set around the registry read, before writing any records.
         // An entity can move across chunks, so retry the entire scope together.
         let mut live = live_chunks();
@@ -7088,14 +7108,15 @@ impl World {
         };
 
         if save_all_entities {
-            self.save_entities_by_chunk(&entities, live, false).await;
+            self.save_entities_by_chunk(&entities, live, false, last_move)
+                .await;
         } else {
             let arena_entities: Vec<_> = entities
                 .iter()
                 .filter(|e| positions.contains(&e.get_entity().chunk_pos.load()))
                 .cloned()
                 .collect();
-            self.save_entities_by_chunk(&arena_entities, live, false)
+            self.save_entities_by_chunk(&arena_entities, live, false, last_move)
                 .await;
         }
         Ok(())
