@@ -544,7 +544,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
         {
             return None;
         }
-        if self.is_food(stack) {
+        if self.eats(stack) {
             return Some(self.fed_food(player, stack));
         }
         if !self.is_tamed() {

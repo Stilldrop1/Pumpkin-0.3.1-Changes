@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use pumpkin_data::data_maps;
 use pumpkin_data::dye_color::DyeColor;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::particle::Particle;
-use pumpkin_data::tag;
+use pumpkin_data::tag::{self, RegistryKey};
 use pumpkin_inventory::Inventory;
 use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
 use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
@@ -19,8 +21,34 @@ use rand::RngExt;
 
 pub const DEFAULT_AMBIENT_SOUND_INTERVAL: i32 = 120;
 
+/// What packs say about an item as food: the map has an item or a tag, or a list of them.
+fn own_food(world: &World, kind: &EntityType, stack: &ItemStack) -> Option<bool> {
+    let food = data_maps::value(RegistryKey::EntityType, "pumpkin:food", kind.id)?;
+    let fits = |food: &serde_json::Value| {
+        food.as_str().is_some_and(|name| {
+            if name.starts_with('#') {
+                world.has_live_tag(stack.item, name)
+            } else {
+                Item::from_registry_key(name).is_some_and(|item| item.id == stack.item.id)
+            }
+        })
+    };
+    let list = food.as_array();
+    Some(list.map_or_else(|| fits(&food), |list| list.iter().any(fits)))
+}
+
 pub trait Animal: Mob {
     fn is_food(&self, item_stack: &ItemStack) -> bool;
+
+    /// Like [`Self::is_food`], but the data map `pumpkin:food` can name other food for the animal.
+    fn eats(&self, item_stack: &ItemStack) -> bool {
+        own_food(
+            &self.get_entity().world.load(),
+            self.get_entity().entity_type,
+            item_stack,
+        )
+        .unwrap_or_else(|| self.is_food(item_stack))
+    }
 
     fn get_breed_offspring(&self, _partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
         let entity = self.get_entity();
@@ -120,7 +148,7 @@ pub trait Animal: Mob {
 
     fn animal_feed(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> Option<bool> {
         let mob_entity = self.get_mob_entity();
-        if self.is_food(item_stack) {
+        if self.eats(item_stack) {
             let age = mob_entity
                 .living_entity
                 .entity
@@ -221,4 +249,32 @@ pub fn get_mixed_color(world: &World, color1: DyeColor, color2: DyeColor) -> Dye
 /// Base experience of animals and water creatures, rolled on every death.
 pub fn experience_reward<M: Mob + ?Sized>(mob: &M) -> u32 {
     1 + mob.get_random().random_range(0..3)
+}
+
+#[cfg(test)]
+mod food_tests {
+    use super::{EntityType, Item, ItemStack, RegistryKey, data_maps, own_food};
+    use pumpkin_data::data_maps::DataMap;
+
+    #[test]
+    fn packs_name_the_food_of_animals() {
+        let food = serde_json::json!(["minecraft:brick", "#minecraft:planks"]);
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::EntityType,
+            name: "pumpkin:food".to_owned(),
+            for_clients: false,
+            values: [(
+                EntityType::DOLPHIN.id,
+                ("minecraft:dolphin".to_owned(), food),
+            )]
+            .into(),
+        }]);
+        let world = crate::test_support::TestWorld::new();
+        let eats = |item| own_food(&world, &EntityType::DOLPHIN, &ItemStack::new(1, item));
+        assert_eq!(eats(&Item::BRICK), Some(true));
+        assert_eq!(eats(&Item::OAK_PLANKS), Some(true));
+        assert_eq!(eats(&Item::WHEAT), Some(false));
+        let cow = own_food(&world, &EntityType::COW, &ItemStack::new(1, &Item::BRICK));
+        assert_eq!(cow, None);
+    }
 }

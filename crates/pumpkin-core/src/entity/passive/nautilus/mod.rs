@@ -347,7 +347,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
     }
 
     if !item_stack.is_empty() {
-        if !is_tame && mob.is_food(item_stack) {
+        if !is_tame && mob.eats(item_stack) {
             mob.use_player_item(player, item_stack);
             let world = entity.world.load();
             if mob.get_random().random_range(0..3) == 0 && mob.approve_taming(player) {
@@ -373,7 +373,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
             return true;
         }
 
-        if mob.is_food(item_stack)
+        if mob.eats(item_stack)
             && mob_entity.living_entity.health.load() < mob_entity.living_entity.get_max_health()
         {
             let heal = item_stack
@@ -390,7 +390,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
         }
     }
 
-    if is_tame && !player.get_entity().is_sneaking() && !mob.is_food(item_stack) {
+    if is_tame && !player.get_entity().is_sneaking() && !mob.eats(item_stack) {
         let world = player.world();
         if let Some(vehicle) = world.get_entity_by_id(entity.entity_id)
             && let Some(passenger) = world.get_player_by_id(player.entity_id())

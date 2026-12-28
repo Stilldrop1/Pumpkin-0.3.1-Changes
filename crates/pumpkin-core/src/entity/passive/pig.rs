@@ -363,7 +363,7 @@ impl Mob for PigEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if !self.is_food(item_stack)
+        if !self.eats(item_stack)
             && self.is_saddled()
             && !self.get_entity().has_passengers()
             && !player.get_entity().is_sneaking()
