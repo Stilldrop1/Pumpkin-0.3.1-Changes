@@ -2050,6 +2050,7 @@ impl Player {
 
         let pos = victim_entity.pos.load();
         let attack_type = AttackType::new(self, attack_cooldown_progress as f32);
+        let (attack_type, critical_factor) = attack_type.after_mods(self, victim.as_ref());
 
         // Vanilla adds the weapon's damage bonus before the critical hit multiplier.
         if is_mace_smash {
@@ -2064,7 +2065,7 @@ impl Player {
         }
 
         if matches!(attack_type, AttackType::Critical) {
-            damage *= 1.5;
+            damage *= critical_factor;
         }
 
         let magic_boost = extra_ench_damage * attack_cooldown_progress;
