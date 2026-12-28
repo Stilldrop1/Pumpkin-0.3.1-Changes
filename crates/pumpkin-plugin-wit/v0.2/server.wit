@@ -122,6 +122,15 @@ interface server {
         description: string,
     }
 
+    /// Figures about the process of the server.
+    @since(version = 0.2.1)
+    record process-info {
+        /// The memory in use, in bytes.
+        used-memory: option<u64>,
+        /// How long the server has been running, in seconds.
+        uptime-seconds: option<u64>,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -186,6 +195,10 @@ interface server {
         /// Returns system information (CPU, Memory, OS).
         /// Fields are returned only if the plugin has the corresponding permissions.
         get-sys-info: func() -> sys-info;
+        /// Returns figures about the process of the server.
+        /// The memory needs the same permission as in `get-sys-info`.
+        @since(version = 0.2.1)
+        get-process-info: async func() -> process-info;
         /// Returns the current difficulty level of the server.
         get-difficulty: func() -> difficulty;
         /// Sets the difficulty level of the server and broadcasts the change to all worlds.
