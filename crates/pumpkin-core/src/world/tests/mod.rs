@@ -4039,3 +4039,88 @@ async fn every_block_entity_of_a_chunk_is_counted_once() {
     }
     assert_eq!(world.count_block_entities(&chunk), 3);
 }
+
+#[tokio::test]
+async fn slow_blocks_wait_as_long_as_in_vanilla() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::block::{OnScheduledTickArgs, RandomTickArgs};
+    use pumpkin_data::block_properties::DriedGhastLikeProperties;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let pos = BlockPos::new(4, 64, 4);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+    // Takes the waiting ticks out of the chunk and returns their delays.
+    let take_delays = || {
+        world
+            .level
+            .read_chunk_sync(&pos.chunk_position(), |chunk| {
+                let ticks = chunk.block_ticks.to_vec();
+                chunk.block_ticks.clear_area(&pos, &pos.add(1, 1, 1));
+                ticks.iter().map(|tick| tick.delay).collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let place = |state| {
+        world.set_block_state(&pos, Block::AIR.default_state.id, BlockFlags::empty());
+        world.set_block_state(&pos, state, BlockFlags::empty());
+    };
+    let behaviour = |block: &Block| {
+        world
+            .block_registry
+            .get_pumpkin_block(block.id)
+            .ok_or("missing block behaviour")
+    };
+
+    place(Block::FROGSPAWN.default_state.id);
+    let delays = take_delays();
+    assert!(
+        matches!(delays[..], [3600..=11999]),
+        "frogspawn: {delays:?}"
+    );
+
+    let egg = &Block::SNIFFER_EGG;
+    for (below, expected) in [
+        (&Block::STONE, 8000..=8299),
+        (&Block::MOSS_BLOCK, 4000..=4299),
+    ] {
+        world.set_block_state(&pos.down(), below.default_state.id, BlockFlags::empty());
+        place(egg.default_state.id);
+        // The first stage waits after placing, the other two after a crack.
+        for stage in 0..3 {
+            if stage > 0 {
+                behaviour(egg)?.on_scheduled_tick(OnScheduledTickArgs {
+                    world: &world,
+                    block: egg,
+                    state_id: world.get_block_state_id(&pos),
+                    position: &pos,
+                });
+            }
+            let delays = take_delays();
+            assert!(
+                delays.len() == 1 && expected.contains(&delays[0]),
+                "sniffer egg on {}, stage {stage}: {delays:?}",
+                below.name
+            );
+        }
+    }
+
+    let ghast = &Block::DRIED_GHAST;
+    let mut props = DriedGhastLikeProperties::default(ghast);
+    props.waterlogged = true;
+    let state_id = props.to_state_id(ghast);
+    place(state_id);
+    behaviour(ghast)?.random_tick(RandomTickArgs {
+        world: &world,
+        block: ghast,
+        state_id,
+        position: &pos,
+    });
+    assert_eq!(take_delays(), [5000]);
+    server.shutdown().await;
+    Ok(())
+}
