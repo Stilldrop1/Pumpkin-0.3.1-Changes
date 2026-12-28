@@ -145,6 +145,11 @@ names! {
     /// The data is the player, the language, the view
     /// distance and whether the right hand is the main one.
     CLIENT_SETTINGS = "pumpkin:client_settings";
+    /// Someone is about to become an operator, get another level or lose it.
+    ///
+    /// The data is the name, the UUID and the new level, which is 0 for no operator, without a
+    /// world. The value is whether it happens.
+    CHANGING_OPERATOR = "pumpkin:changing_operator";
 }
 
 /// Whether it is worth to put a question together.
@@ -161,9 +166,13 @@ pub(crate) fn decide(
     data: impl FnOnce(Call) -> Call,
     usual: bool,
 ) -> bool {
-    match ask(world, question, data, usual) {
-        (Answer::Usual, value) => value,
-        (answer, _) => answer == Answer::Yes,
+    decided(ask(world, question, data, usual))
+}
+
+pub(crate) fn decided((answer, value): (Answer, bool)) -> bool {
+    match answer {
+        Answer::Usual => value,
+        answer => answer == Answer::Yes,
     }
 }
 
@@ -231,6 +240,7 @@ pub mod tests {
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::loot_table::parser::parse_loot_table;
     use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_util::permission::PermissionLvl;
     use std::sync::{Arc, Mutex, Weak};
 
     /// Answers with these ends of the data, and keeps the news.
@@ -528,6 +538,21 @@ pub mod tests {
         let orb = ExperienceOrbEntity::new(orb, 7);
         orb.on_player_collision(&player);
         assert!(!orb.get_entity().is_removed());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_refuses_operators() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(CHANGING_OPERATOR, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let changed = server.may_change_operator("someone", uuid::Uuid::nil(), PermissionLvl::Four);
+        assert!(world.server.upgrade().is_some() && !changed);
         server.shutdown().await;
         Ok(())
     }
