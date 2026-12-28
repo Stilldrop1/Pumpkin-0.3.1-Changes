@@ -145,6 +145,10 @@ A file can have conditions. The server leaves the file out if one of them does n
 }
 ```
 
+## Tests
+
+Tests are built in the game with test blocks and a test instance block. Put the saved structure into `data/lamps/structure` and the test into `data/lamps/test_instance`. Then run them all with `pumpkin --tests=lamps:* --mods .` in the folder of a server that has the mod. The server says which ones failed and why, and ends with an error if one did.
+
 ## Settings
 
 The owner of the server finds the settings of a mod in `mods/settings/lamps.toml` after the first start. They count from the next start on.

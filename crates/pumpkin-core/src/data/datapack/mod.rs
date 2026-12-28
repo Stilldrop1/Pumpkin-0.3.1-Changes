@@ -3671,6 +3671,21 @@ mod tests {
     }
 
     #[test]
+    fn mods_bring_tests() {
+        let folder = tempfile::tempdir().unwrap();
+        let tests = folder.path().join("data/lamps/test_instance");
+        std::fs::create_dir_all(&tests).unwrap();
+        let test = r#"{"type":"minecraft:block_based","environment":"minecraft:default","structure":"lamps:lit","max_ticks":20}"#;
+        std::fs::write(tests.join("lit.json"), test).unwrap();
+        std::fs::write(tests.join("broken.json"), "{}").unwrap();
+        let (id, root) = ("lamps".to_owned(), folder.path().to_owned());
+        let manager = DatapackManager::with_mod_packs(vec![crate::mods::ModPack { id, root }]);
+        manager.load_all(folder.path(), &[], &super::RecipeManager::new());
+        assert!(manager.get_test_instance("lamps:lit").is_some());
+        assert!(manager.get_test_instance("lamps:broken").is_none());
+    }
+
+    #[test]
     fn reload_keeps_plugin_biome_raw_ids() {
         let world = tempfile::tempdir().unwrap();
         let pack = world.path().join("datapacks/biomes");
