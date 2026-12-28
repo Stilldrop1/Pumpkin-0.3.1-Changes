@@ -4,9 +4,10 @@ use pumpkin_util::HeightMap;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_world::chunk::ChunkHeightmapType;
-use pumpkin_world::generation::structure::template::BlockPlacer;
+use pumpkin_world::generation::structure::template::{BlockPlacer, TURNED};
 use pumpkin_world::level::Level;
 
+use crate::block::mod_block;
 use crate::world::World;
 
 impl World {
@@ -49,7 +50,11 @@ impl<'a> WorldBlockPlacer<'a> {
     pub fn finalize(&self) {
         for nbt in &self.block_entity_nbts {
             if let Some(block_entity) = crate::block::entities::block_entity_from_nbt(nbt) {
+                let position = block_entity.get_position();
                 self.world.add_block_entity(block_entity);
+                if let Some(turned) = nbt.get_string(TURNED) {
+                    mod_block::tell_turned(self.world, &position, turned);
+                }
             }
         }
         if let Some(world) = self.world.weak_self().and_then(|weak| weak.upgrade()) {

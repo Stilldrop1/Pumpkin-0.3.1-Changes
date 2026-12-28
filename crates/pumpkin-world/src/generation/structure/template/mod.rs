@@ -66,6 +66,34 @@ pub trait BlockPlacer {
     fn get_height(&self, heightmap: HeightMap, x: i32, z: i32) -> Option<i32>;
 }
 
+/// Says how a structure turned a block of a mod, until the mod hears of it.
+pub const TURNED: &str = "pumpkin:turned";
+
+/// Notes in the data of a block of a mod how the structure around it is turned.
+pub fn mark_turned(
+    nbt: &mut NbtCompound,
+    block: &pumpkin_data::Block,
+    rotation: Rotation,
+    mirror: Mirror,
+) {
+    let has_code = pumpkin_data::mod_blocks::rules(block.id).is_some_and(|rules| rules.hooks != 0);
+    if !has_code || (rotation, mirror) == (Rotation::None, Mirror::None) {
+        return;
+    }
+    let rotation = match rotation {
+        Rotation::None => "none",
+        Rotation::Clockwise90 => "clockwise_90",
+        Rotation::Rotate180 => "180",
+        Rotation::CounterClockwise90 => "counterclockwise_90",
+    };
+    let mirror = match mirror {
+        Mirror::None => "none",
+        Mirror::LeftRight => "left_right",
+        Mirror::FrontBack => "front_back",
+    };
+    nbt.put_string(TURNED, format!("{rotation} {mirror}"));
+}
+
 /// Places a template at a world origin with an un-rotated XZ offset.
 ///
 /// All rotation is handled internally:
@@ -251,6 +279,7 @@ pub fn place_template_with_options(
                 placed_nbt.put_long("LootTableSeed", random.next_i64());
             }
 
+            mark_turned(&mut placed_nbt, final_block, rotation, Mirror::None);
             placer.add_block_entity(placed_nbt);
         }
     }
