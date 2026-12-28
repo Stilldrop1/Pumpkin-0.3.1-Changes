@@ -1,6 +1,7 @@
 use super::{Entity, EntityBase, living::LivingEntity, projectile::owner::EntityReference};
 use crate::server::Server;
-use crate::world::World;
+use crate::world::explosion::Explosion;
+use crate::world::{ExplosionInteraction, World};
 use core::f32;
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::Block;
@@ -14,7 +15,7 @@ use std::{
     sync::{
         Arc,
         atomic::{
-            AtomicU32,
+            AtomicBool, AtomicU32,
             Ordering::{self, Relaxed},
         },
     },
@@ -28,6 +29,8 @@ const AIR_DRAG: f32 = 0.98;
 pub struct TNTEntity {
     entity: Entity,
     power: AtomicCell<f32>,
+    /// Whether the explosion lights fires. Only plugins ask for this.
+    lights_fires: AtomicBool,
     fuse: AtomicU32,
     /// Whoever lit it, credited for the explosion.
     pub owner: EntityReference,
@@ -44,9 +47,14 @@ impl TNTEntity {
         Self {
             entity,
             power: AtomicCell::new(power),
+            lights_fires: AtomicBool::new(false),
             fuse: AtomicU32::new(fuse),
             owner: EntityReference::none(),
         }
+    }
+
+    pub fn set_lights_fires(&self, lights: bool) {
+        self.lights_fires.store(lights, Relaxed);
     }
 
     pub(crate) fn is_about_to_explode(&self) -> bool {
@@ -96,6 +104,9 @@ impl EntityBase for TNTEntity {
         if (power - Self::DEFAULT_POWER).abs() > f32::EPSILON {
             nbt.put_float("explosion_power", power);
         }
+        if self.lights_fires.load(Relaxed) {
+            nbt.put_bool("pumpkin:lights_fires", true);
+        }
         self.owner.write_nbt(nbt, "owner");
     }
 
@@ -110,6 +121,7 @@ impl EntityBase for TNTEntity {
                 .unwrap_or(Self::DEFAULT_POWER)
                 .clamp(0.0, 128.0),
         );
+        self.set_lights_fires(nbt.get_bool("pumpkin:lights_fires").unwrap_or(false));
         self.owner.read_nbt(nbt, "owner");
     }
 
@@ -150,12 +162,12 @@ impl EntityBase for TNTEntity {
                 // Vanilla `PrimedTnt.explode`: `getY(0.0625)`.
                 let pos = entity.pos.load();
                 let y = f64::from(entity.entity_type.dimension[1]).mul_add(0.0625, pos.y);
-                world.explode_from(
-                    caller,
-                    Vector3::new(pos.x, y, pos.z),
-                    self.power.load(),
-                    crate::world::ExplosionInteraction::Tnt,
-                );
+                let interaction = world.get_block_interaction(ExplosionInteraction::Tnt);
+                let center = Vector3::new(pos.x, y, pos.z);
+                let explosion = Explosion::new(self.power.load(), center, interaction)
+                    .with_source(caller)
+                    .with_fire(self.lights_fires.load(Relaxed));
+                world.run_explosion(&explosion);
             }
         } else {
             entity.update_fluid_state(caller);
