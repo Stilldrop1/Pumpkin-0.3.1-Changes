@@ -103,7 +103,8 @@ pub enum Refusal {
     BadName(String),
     NameTwice(String),
     BadProperties(String),
-    /// Air and fluids are no good example for a block. One with stores can not inherit.
+    /// Fluids are no good example for a block, and air only for one without properties and stores.
+    /// One with stores can not inherit.
     BadExample(String),
 }
 
@@ -165,7 +166,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         }
         let holds = !declared.stores.list().is_empty();
         if (holds && declared.inherits)
-            || declared.like.is_air()
+            || (declared.like.is_air() && (holds || !declared.properties.is_empty()))
             || declared.like.default_state.is_liquid() != declared.fluid.is_some()
             || (declared.fluid.is_some() && !declared.inherits)
         {
@@ -640,6 +641,11 @@ mod tests {
         let bad = refusal(&|lamp| {
             lamp.name = other();
             lamp.like = &Block::WATER;
+        });
+        assert_eq!(bad, Refusal::BadExample(other()));
+        let bad = refusal(&|lamp| {
+            lamp.name = other();
+            lamp.like = &Block::AIR;
         });
         assert_eq!(bad, Refusal::BadExample(other()));
 
