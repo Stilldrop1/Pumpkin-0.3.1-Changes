@@ -89,6 +89,12 @@ kinds! {
         "ground" => Ground,
         /// It wore out. There is no reply.
         "broken" => Broken,
+        /// It wears because a player used it. Reply with how much is left to wear, and the stack if
+        /// it changed.
+        "wear" => Wear { amount: i32 },
+        /// It lies on the ground, and something such as fire destroys it. Reply with a list of the
+        /// stacks that stay.
+        "destroyed" => Destroyed,
     }
 }
 

@@ -841,7 +841,9 @@ pub mod tests {
                 unit: POWER.to_owned(),
                 capacity: 500,
             };
-            let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
+            let hooks = [ItemHook::Ground, ItemHook::Wear, ItemHook::Destroyed];
+            let hooks = hooks.iter().map(|hook| hook.bit()).sum();
+            let ice = item("test:ice", hooks, Vec::new());
             let bag = store("pocket", Holds::Items(2));
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
