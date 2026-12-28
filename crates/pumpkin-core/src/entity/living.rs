@@ -125,6 +125,8 @@ pub struct LivingEntity {
     pairing_effects: std::sync::Mutex<FxHashMap<u8, Arc<()>>>,
     pub active_location_effects: std::sync::Mutex<ActiveLocationEffects>,
     reported_equipment: std::sync::Mutex<FxHashMap<EquipmentSlot, ItemStack>>,
+    /// The equipment that mods know of.
+    told_equipment: std::sync::Mutex<FxHashMap<EquipmentSlot, ItemStack>>,
     refreshing_location_effects: AtomicBool,
     pending_location_refresh: std::sync::Mutex<Vec<EquipmentSlot>>,
     /// Effects queued behind the active one of the same type, nearest first. Lock after `active_effects`.
@@ -565,6 +567,7 @@ impl LivingEntity {
             pairing_effects: std::sync::Mutex::default(),
             active_location_effects: std::sync::Mutex::new(FxHashMap::default()),
             reported_equipment: std::sync::Mutex::new(FxHashMap::default()),
+            told_equipment: std::sync::Mutex::new(FxHashMap::default()),
             refreshing_location_effects: AtomicBool::new(false),
             pending_location_refresh: std::sync::Mutex::default(),
             hidden_effects: std::sync::Mutex::new(FxHashMap::default()),
@@ -1053,6 +1056,31 @@ impl LivingEntity {
             }
         }
         self.apply_and_send_equipment_attribute_modifiers(&equipment);
+    }
+
+    /// The slots that changed since the last call, with the old and the new stack.
+    pub(crate) fn take_equipment_news(&self) -> Vec<(EquipmentSlot, ItemStack, ItemStack)> {
+        let reported = self
+            .reported_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut told = self
+            .told_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut news = Vec::new();
+        for (slot, new) in reported.iter() {
+            let old = told.get(slot).unwrap_or(ItemStack::EMPTY);
+            if !new.are_equal(old) {
+                news.push((slot.clone(), old.clone(), new.clone()));
+            }
+        }
+        for (slot, _, new) in &news {
+            told.insert(slot.clone(), new.clone());
+        }
+        drop(told);
+        drop(reported);
+        news
     }
 
     pub(crate) fn report_equipment_changes(&self, player: &crate::entity::player::Player) {
