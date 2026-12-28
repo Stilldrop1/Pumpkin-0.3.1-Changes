@@ -36,6 +36,12 @@ names! {
     FALLING = "pumpkin:falling";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
+    /// An entity is in another section of 16 by 16 by 16 blocks than a tick ago.
+    ///
+    /// The data is the entity, and the old and the new place of the section, counted in sections.
+    /// The world is the new one. This is told for players and for kinds of entities with the tag
+    /// `pumpkin:tells_sections`.
+    SECTION_CHANGED = "pumpkin:section_changed";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
