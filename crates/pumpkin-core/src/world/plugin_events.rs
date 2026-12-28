@@ -91,36 +91,6 @@ impl World {
         }
     }
 
-    pub fn trigger_raid(&self, pos: BlockPos) {
-        let raid_event = crate::plugin::api::events::raid::raid_trigger::RaidTriggerEvent::new(pos);
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, raid_event);
-        }
-    }
-
-    pub fn spawn_raid_wave(&self, wave: u32, pos: BlockPos) {
-        let wave_event =
-            crate::plugin::api::events::raid::raid_spawn_wave::RaidSpawnWaveEvent::new(wave, pos);
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, wave_event);
-        }
-    }
-
-    pub fn finish_raid(&self, victory: bool) {
-        let raid_event =
-            crate::plugin::api::events::raid::raid_finish::RaidFinishEvent::new(victory);
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, raid_event);
-        }
-    }
-
-    pub fn stop_raid(&self, reason: String) {
-        let raid_event = crate::plugin::api::events::raid::raid_stop::RaidStopEvent::new(reason);
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, raid_event);
-        }
-    }
-
     pub fn async_structure_generate(
         &self,
         world_name: String,

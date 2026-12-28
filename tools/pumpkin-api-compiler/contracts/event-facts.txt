@@ -129,10 +129,7 @@ PrepareInventoryResultEvent: player result_item
 PrepareItemCraftEvent: player recipe_id
 PrepareItemEnchantEvent: bookshelf_count item player
 PrepareSmithingEvent: player result_item
-RaidFinishEvent: cancelled
-RaidSpawnWaveEvent: cancelled
-RaidStopEvent: cancelled reason
-RaidTriggerEvent: cancelled
+RaidStopEvent: reason
 ServerLoadEvent: load_type
 ServerTickEndEvent: duration_nanos tick
 ServerTickStartEvent: tick
