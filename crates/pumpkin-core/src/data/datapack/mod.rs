@@ -18,6 +18,7 @@ pub mod load_conditions;
 pub mod loot_table_loader;
 mod mod_check;
 mod mod_texts;
+mod pack_filter;
 pub mod predicate_loader;
 mod problems;
 pub mod recipe_loader;
@@ -52,6 +53,7 @@ use pumpkin_nbt::tag::NbtTag;
 use pumpkin_nbt::{NbtCompound, nbt_compress::read_gzip_compound_tag};
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_util::loot_table::DynamicLootTable;
+use tempfile::TempDir;
 
 use crate::command::context::command_source::CommandSource;
 use crate::mods::ModPack;
@@ -61,6 +63,7 @@ use crate::world::loot::LootTableHandle;
 
 use self::context_provider_loader::ContextProviderRegistry;
 use self::damage_type_loader::{DamageTypeDefinition, DamageTypeEntry, DamageTypeRegistry};
+use self::pack_filter::PackFilter;
 use self::test_loader::{
     TestInstance, TestInstanceRegistry, load_test_instances_from_dir, to_registry_entry,
 };
@@ -2214,7 +2217,23 @@ fn load_enabled_packs(
 ) {
     let world_packs = world_pack_dirs(datapacks_dir);
     let feature_packs = feature_packs();
-    for id in enabled_packs {
+    let folder = |id: &String| {
+        let (packs, name) = id
+            .strip_prefix("file/")
+            .map_or((None, id.as_str()), |name| (Some(&world_packs), name));
+        packs.map_or_else(
+            || {
+                let pack = feature_packs.iter().find(|pack| pack.id == name)?;
+                pack.path.clone()
+            },
+            |packs| Some(packs.iter().find(|(dir, _)| dir == name)?.1.clone()),
+        )
+    };
+    let filters: Vec<_> = enabled_packs
+        .iter()
+        .map(|id| folder(id).map_or_else(PackFilter::default, |path| PackFilter::read(&path)))
+        .collect();
+    for (index, id) in enabled_packs.iter().enumerate() {
         // Vanilla ids: `minecart_improvements` is a feature pack, `file/minecart_improvements`
         // a world pack.
         let (name, pack_path, kind) = if let Some(name) = id.strip_prefix("file/") {
@@ -2239,7 +2258,15 @@ fn load_enabled_packs(
         for problem in problems::find_problems(&pack_path) {
             error!("Failed to load data pack file {problem}");
         }
-        let counts = load_pack_contents(&pack_path, acc);
+        let visible = match pack_filter::without_hidden(&pack_path, &filters[index + 1..]) {
+            Ok(visible) => visible,
+            Err(error) => {
+                warn!("Failed to use the filters of other packs on '{name}': {error}");
+                None
+            }
+        };
+        let contents = visible.as_ref().map_or(pack_path.as_path(), TempDir::path);
+        let counts = load_pack_contents(contents, acc);
         info!(
             "Loaded {kind} '{name}': {} recipe(s), {} function(s), {} test instance(s), {} damage type(s), {} int provider(s), {} float provider(s), {} loot table(s), {} structure(s), {} template pool(s), {} processor list(s), {} dynamic registry entry/entries, {} trade set(s), {} trade(s), {} advancement(s), {} predicate(s), {} tag(s)",
             counts.recipes,
