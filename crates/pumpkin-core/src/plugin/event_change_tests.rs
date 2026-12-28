@@ -11,6 +11,7 @@ use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
 use super::api::events::Payload;
+use super::api::events::block::sculk_bloom::SculkBloomEvent;
 use super::api::events::block::vault_display_item::VaultDisplayItemEvent;
 use super::api::events::entity::{
     entity_change_block::EntityChangeBlockEvent,
@@ -40,7 +41,9 @@ use super::api::events::vehicle::{
 use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
-use crate::block::entities::{BlockEntity, vault::VaultBlockEntity};
+use crate::block::entities::{
+    BlockEntity, sculk_catalyst::SculkCatalystBlockEntity, vault::VaultBlockEntity,
+};
 use crate::block::{OnEntityCollisionArgs, blocks::tnt::TNTBlock};
 use crate::entity::ai::test_support;
 use crate::entity::falling::FallingEntity;
@@ -52,9 +55,12 @@ use crate::entity::vehicle::boat::BoatEntity;
 use crate::item::{ItemBehaviour, items::dye::DyeItem};
 use crate::server::Server;
 use crate::world::raid::Raids;
-use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
+use pumpkin_data::block_properties::{
+    SculkCatalystLikeProperties, VaultLikeProperties, VaultState,
+};
 use pumpkin_inventory::Inventory;
 use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_util::math::vector2::Vector2;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -479,5 +485,67 @@ async fn a_vault_shows_items_and_throws_out_its_loot() -> TestResult {
         .get_compound("server_data")
         .and_then(|data| data.get_list("rewarded_players"));
     assert_eq!(rewarded.map(<[_]>::len), Some(1));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_catalyst_turns_experience_into_sculk() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    for (x, z) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let chunk = Vector2::new(x, z);
+        let empty = ChunkData::empty_sync(x, z);
+        world.level.loaded_chunks.insert(chunk, empty);
+        test_support::load_entities(&world, chunk);
+    }
+    let chunks = (0..4).map(|i| Vector2::new(i % 2, i / 2));
+    *world.active_chunks.write().map_err(|_| "lock")? = Arc::new(chunks.collect());
+    for (x, z) in (8..25).flat_map(|x| (8..25).map(move |z| (x, z))) {
+        let floor = Block::DIRT.default_state.id;
+        world.set_block_state(&BlockPos::new(x, 63, z), floor, BlockFlags::empty());
+    }
+    let (near, far) = (BlockPos::new(16, 64, 16), BlockPos::new(20, 64, 16));
+    for pos in [near, far] {
+        let state = Block::SCULK_CATALYST.default_state.id;
+        world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+    }
+    let blooms = |pos: &BlockPos| {
+        SculkCatalystLikeProperties::from_state_id(world.get_block_state_id(pos)).bloom
+    };
+    let refuse = Arc::new(AtomicBool::new(true));
+    let refused = refuse.clone();
+    change(&server, move |event: &mut SculkBloomEvent| {
+        event.cancelled = refused.load(Relaxed);
+        event.charge = 500;
+    });
+    let kill = || {
+        let place = Vector3::new(15.5, 64.0, 14.5);
+        let cow = from_type(&EntityType::COW, place, &world, uuid::Uuid::new_v4());
+        world.spawn_entity(cow.clone());
+        let living = cow.get_living_entity()?;
+        living.on_death(DamageType::GENERIC, None, None);
+        Some(living.experience_consumed.load(Relaxed))
+    };
+    assert_eq!(kill(), Some(false));
+    assert!(!blooms(&near));
+    refuse.store(false, Relaxed);
+    assert_eq!(kill(), Some(true));
+    assert!(blooms(&near) && !blooms(&far));
+
+    let catalyst = world.get_block_entity(&near).ok_or("no catalyst")?;
+    let mut saved = NbtCompound::new();
+    catalyst.write_nbt(&mut saved);
+    assert_eq!(saved.get_list("cursors").map(<[_]>::len), Some(1));
+    let loaded = SculkCatalystBlockEntity::from_nbt(&saved, near);
+    let mut saved_again = NbtCompound::new();
+    loaded.write_nbt(&mut saved_again);
+    assert_eq!(saved, saved_again);
+    for _ in 0..200 {
+        catalyst.tick(&world);
+    }
+    let floor = (8..25).flat_map(|x| (8..25).map(move |z| BlockPos::new(x, 63, z)));
+    let sculk = floor.filter(|pos| world.get_block(pos) == &Block::SCULK);
+    assert!(sculk.count() > 3);
     Ok(())
 }
