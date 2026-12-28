@@ -2,6 +2,7 @@ pub mod behavior;
 pub mod brain;
 pub mod control;
 pub mod goal;
+pub(crate) mod own_goals;
 pub mod pathfinder;
 pub mod random_pos;
 pub mod sensing;

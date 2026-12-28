@@ -27,6 +27,8 @@ pub struct Declaration {
     pub ambient_sound: Option<Sound>,
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     pub without: Vec<String>,
+    /// Parts of the behavior that it has on top.
+    pub goals: Vec<Goal>,
     pub spawns: Vec<Spawn>,
     /// What each one carries. The sides mean nothing here.
     pub stores: Stores,
@@ -39,6 +41,59 @@ pub struct Size {
     pub width: f32,
     pub height: f32,
     pub eye_height: f32,
+}
+
+/// A part of the behavior of vanilla mobs, with its own numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal {
+    pub kind: GoalKind,
+    /// Lower ones go first.
+    pub priority: u8,
+    /// Compared to how fast the mob usually is.
+    pub speed: f64,
+    /// In blocks.
+    pub range: f32,
+    /// The kind of entity it is about. Without one these are players.
+    pub target: Option<String>,
+}
+
+macro_rules! goal_kinds {
+    ($($(#[$text:meta])* $kind:ident = $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum GoalKind {
+            $($(#[$text])* $kind,)*
+        }
+
+        impl GoalKind {
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$kind),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+goal_kinds! {
+    Swim = "swim",
+    /// Runs away after a hit or from fire.
+    Panic = "panic",
+    Wander = "wander",
+    LookAround = "look_around",
+    LookAt = "look_at",
+    /// Keeps away from the target.
+    Avoid = "avoid",
+    FleeSun = "flee_sun",
+    OpenDoor = "open_door",
+    /// Goes to the one it wants to attack, and hits it.
+    MeleeAttack = "melee_attack",
+    Leap = "leap",
+    /// Wants to attack the nearest target.
+    Hunt = "hunt",
+    /// Wants to attack who hurt it.
+    FightBack = "fight_back",
 }
 
 /// Where it appears by itself.
@@ -59,12 +114,15 @@ pub enum Refusal {
     NameTwice(String),
     /// The vanilla thing is not a mob that others can be like.
     NotAMob(String),
+    /// The mob, and the target of a goal that does not exist.
+    NoTarget(String, String),
 }
 
 struct Table {
     kinds: Vec<EntityType>,
     examples: Vec<&'static EntityType>,
     without: Vec<Vec<String>>,
+    goals: Vec<Vec<Goal>>,
     retired: Vec<bool>,
     stores: Vec<Stores>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
@@ -99,6 +157,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         kinds: Vec::new(),
         examples: Vec::new(),
         without: Vec::new(),
+        goals: Vec::new(),
         retired: Vec::new(),
         stores: Vec::new(),
         spawners: HashMap::new(),
@@ -124,10 +183,27 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.kinds.push(kind(id, name, &declared));
         table.examples.push(declared.like);
         table.without.push(declared.without);
+        table.goals.push(declared.goals);
         table.retired.push(declared.retired);
         table.stores.push(declared.stores);
     }
+    check_targets(&table)?;
     Ok(table)
+}
+
+/// Goals can also be about the mobs of other mods, so this comes after all of them are there.
+fn check_targets(table: &Table) -> Result<(), Refusal> {
+    for (mob, goals) in table.kinds.iter().zip(&table.goals) {
+        for target in goals.iter().filter_map(|goal| goal.target.as_ref()) {
+            let own = || table.kinds.iter().any(|kind| kind.resource_name == target);
+            let vanilla = target.strip_prefix("minecraft:").unwrap_or(target);
+            if EntityType::from_name(vanilla).is_none() && !own() {
+                let mob = mob.resource_name.to_owned();
+                return Err(Refusal::NoTarget(mob, target.clone()));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
@@ -274,6 +350,14 @@ impl EntityType {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// What a mob of a mod does on top of its example.
+    #[must_use]
+    pub fn goals(&self) -> &'static [Goal] {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.goals.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+
     fn owner_and_path(&self) -> (&'static str, &'static str) {
         let name = self.resource_name;
         name.split_once(':').unwrap_or(("minecraft", name))
@@ -328,6 +412,7 @@ mod tests {
             death_sound: None,
             ambient_sound: None,
             without: vec!["zombie_attack".to_owned()],
+            goals: Vec::new(),
             spawns: vec![Spawn {
                 biomes: vec![&Biome::PLAINS],
                 weight: 10,
@@ -352,6 +437,22 @@ mod tests {
             refused(vec![boat]),
             Some(Refusal::NotAMob("caves:boat".into()))
         );
+
+        let hunter = |target: &str| {
+            let mut mob = brute("caves:brute");
+            mob.goals.push(Goal {
+                kind: GoalKind::Hunt,
+                priority: 1,
+                speed: 1.0,
+                range: 8.0,
+                target: Some(target.to_owned()),
+            });
+            refused(vec![mob])
+        };
+        assert_eq!(hunter("minecraft:cow"), None);
+        assert_eq!(hunter("caves:brute"), None);
+        let nobody = Refusal::NoTarget("caves:brute".into(), "caves:moth".into());
+        assert_eq!(hunter("caves:moth"), Some(nobody));
 
         let mut gone = brute("caves:gone");
         gone.retired = true;

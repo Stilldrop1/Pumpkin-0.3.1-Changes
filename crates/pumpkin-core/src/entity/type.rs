@@ -1,3 +1,4 @@
+use crate::entity::ai::own_goals;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel};
 use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::Arc;
@@ -381,6 +382,9 @@ pub fn from_type(
         }
     };
 
+    if let Some(base) = mob.get_mob() {
+        own_goals::add(base.get_mob_entity(), entity_type.goals());
+    }
     mob
 }
 
