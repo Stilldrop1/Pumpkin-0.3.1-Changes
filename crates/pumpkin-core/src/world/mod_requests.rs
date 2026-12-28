@@ -14,6 +14,7 @@ use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::text::TextComponent;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
 use uuid::Uuid;
@@ -59,6 +60,11 @@ pub enum ModRequest {
     TakeEffect {
         target: Uuid,
         effect: &'static StatusEffect,
+    },
+    /// Whether a mob stays when no player is near.
+    KeepMob {
+        target: Uuid,
+        stays: bool,
     },
     /// Adds to the movement of an entity.
     Push {
@@ -172,6 +178,7 @@ enum Checked {
     },
     GiveEffect(Arc<dyn EntityBase>, Effect),
     TakeEffect(Arc<dyn EntityBase>, &'static StatusEffect),
+    KeepMob(Arc<dyn EntityBase>, bool),
     Push {
         target: Arc<dyn EntityBase>,
         velocity: Vector3<f64>,
@@ -359,6 +366,7 @@ impl World {
             ModRequest::TakeEffect { target, effect } => {
                 Checked::TakeEffect(entity(target)?, effect)
             }
+            ModRequest::KeepMob { target, stays } => Checked::KeepMob(entity(target)?, stays),
             ModRequest::Push { target, velocity } => {
                 let parts = [velocity.x, velocity.y, velocity.z];
                 if parts.iter().any(|part| !part.is_finite()) {
@@ -465,6 +473,12 @@ impl World {
             Checked::TakeEffect(target, effect) => {
                 if let Some(living) = target.get_living_entity() {
                     living.remove_effect(effect);
+                }
+            }
+            Checked::KeepMob(target, stays) => {
+                if let Some(mob) = target.get_mob() {
+                    let mob = mob.get_mob_entity();
+                    mob.persistence_required.store(stays, Relaxed);
                 }
             }
             Checked::Push { target, velocity } => {
