@@ -8,6 +8,7 @@ use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
 };
 use crate::world::portal::TeleportTransition;
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
 pub mod client_move;
@@ -959,6 +960,20 @@ fn decode_skin_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     }
 
     Some((width, height, rgba))
+}
+
+/// How the particles look when someone lands hard on a block, and how many of the usual ones come.
+///
+/// The data map `pumpkin:landing_particles` of blocks has the `block` they look like and an
+/// `amount` up to 4.
+fn landing_particles(ground: BlockStateId) -> (BlockStateId, f64) {
+    let id = ground.to_block_id().as_u16();
+    let own = data_maps::value(RegistryKey::Block, "pumpkin:landing_particles", id);
+    let own = own.unwrap_or_default();
+    let looks = own["block"].as_str().and_then(Block::from_name);
+    let looks = looks.map_or(ground, |block| block.default_state.id);
+    let amount = own["amount"].as_f64().unwrap_or(1.0);
+    (looks, amount.clamp(0.0, 4.0) as f64)
 }
 
 impl Player {
@@ -4480,13 +4495,14 @@ impl Player {
                 f64::from(pos.0.y) + 1.0,
                 f64::from(pos.0.z) + 0.5,
             );
-            let particles = (50.0 * fall_distance).clamp(0.0, 200.0) as i32;
+            let particles = (50.0 * fall_distance).clamp(0.0, 200.0);
+            let (looks, amount) = landing_particles(on_state.id);
             self.world().spawn_block_particle(
                 centered,
                 Vector3::new(0.3, 0.3, 0.3),
                 0.15,
-                particles,
-                on_state.id.as_u16(),
+                (particles * amount) as i32,
+                looks.as_u16(),
             );
             self.spawn_extra_particles_on_fall
                 .store(false, Ordering::Relaxed);
@@ -11881,5 +11897,30 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_the_particles_of_landing() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "lodestone": { "block": "sand", "amount": 9 }, "calcite": { "amount": 0 } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/landing_particles.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let sand = Block::SAND.default_state.id;
+        assert_eq!(
+            super::landing_particles(Block::LODESTONE.default_state.id),
+            (sand, 4.0)
+        );
+        let dirt = Block::CALCITE.default_state.id;
+        assert_eq!(super::landing_particles(dirt), (dirt, 0.0));
+        assert_eq!(super::landing_particles(sand), (sand, 1.0));
+        server.shutdown().await;
+        Ok(())
     }
 }
