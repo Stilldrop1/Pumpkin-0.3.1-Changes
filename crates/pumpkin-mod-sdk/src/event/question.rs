@@ -141,6 +141,28 @@ events! {
         new: Fixed<Pos>,
     }
 
+    /// An entity came into the world. This is told once a tick, so it can be gone again. Players
+    /// have their own events.
+    EntityAdded = "entity_added" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `minecraft:cow`.
+        kind: Fixed<String>,
+        position: Fixed<Vec3>,
+        /// Whether it comes from a saved chunk and is not new.
+        saved: Fixed<bool>,
+    }
+
+    /// An entity is not in the world any more. This is told once a tick.
+    EntityRemoved = "entity_removed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        kind: Fixed<String>,
+        position: Fixed<Vec3>,
+        /// Such as `killed`, `discarded`, `unloaded` or `changed_dimension`.
+        reason: Fixed<String>,
+    }
+
     /// A mob is ready to be put into the world. Nobody sees it yet.
     MobSpawning = "mob_spawning" {
         world: Fixed<String>,
