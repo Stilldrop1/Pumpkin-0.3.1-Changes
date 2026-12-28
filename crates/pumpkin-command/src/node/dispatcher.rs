@@ -556,7 +556,14 @@ impl<S: CommandSource> CommandDispatcher<S> {
     ///
     /// If the input starts with one slash (`/`), it is removed
     /// inside the call itself.
-    pub fn handle_command<'a>(&'a self, source: &S, mut input: &'a str) {
+    pub fn handle_command(&self, source: &S, input: &str) {
+        let _ = self.run_command(source, input);
+    }
+
+    /// Does what [`Self::handle_command`] does and returns the result of the command,
+    /// or `None` if it failed.
+    #[must_use]
+    pub fn run_command<'a>(&'a self, source: &S, mut input: &'a str) -> Option<i32> {
         // If input starts with '/', but the command with that leading slash is NOT
         // registered, while the stripped command IS registered (or if it's an unknown command
         // starting with a single slash, e.g. from console input), strip one leading slash.
@@ -578,13 +585,15 @@ impl<S: CommandSource> CommandDispatcher<S> {
         if self.is_disabled(Self::command_name(input)) {
             let reader = StringReader::new(input);
             Self::send_error_to_source(source, Self::unknown_command_error(&reader), input);
-            return;
+            return None;
         }
 
-        let output = self.execute_input(input, source);
-
-        if let Err(error) = output {
-            Self::send_error_to_source(source, error, input);
+        match self.execute_input(input, source) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                Self::send_error_to_source(source, error, input);
+                None
+            }
         }
     }
 
