@@ -2661,7 +2661,7 @@ impl LivingEntity {
                     .world
                     .load()
                     .get_block(&self.entity.get_block_pos_below_that_affects_my_movement())
-                    .slipperiness,
+                    .get_slipperiness(),
                 self.get_attribute_value(&Attributes::FRICTION_MODIFIER) as f32,
             )
         } else {

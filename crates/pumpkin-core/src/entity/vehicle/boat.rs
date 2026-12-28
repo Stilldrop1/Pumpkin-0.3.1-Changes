@@ -269,7 +269,7 @@ impl BoatEntity {
                             && state.get_block_collision_shapes_at(&pos).any(supports)
                     };
                     if supported {
-                        friction += block.slipperiness;
+                        friction += block.get_slipperiness();
                         count += 1;
                     }
                 }
