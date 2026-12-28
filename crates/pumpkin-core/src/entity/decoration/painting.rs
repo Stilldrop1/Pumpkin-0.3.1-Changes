@@ -8,6 +8,7 @@ use crate::server::Server;
 use crate::world::World;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::data_component_impl::CustomNameImpl;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -234,9 +235,13 @@ impl PaintingEntity {
         fitting_variants.choose(&mut rng).copied()
     }
 
+    /// Vanilla `Painting.dropItem`.
     fn drop_painting(&self, caused_by: Option<&dyn EntityBase>) {
         let entity = &self.entity;
         let world = entity.world.load();
+        if !world.level_info.load().game_rules.entity_drops {
+            return;
+        }
         world.play_sound(
             Sound::EntityPaintingBreak,
             SoundCategory::Blocks,
@@ -250,7 +255,11 @@ impl PaintingEntity {
         });
 
         if !is_creative {
-            world.drop_stack(&entity.block_pos.load(), ItemStack::new(1, &Item::PAINTING));
+            let mut stack = ItemStack::new(1, &Item::PAINTING);
+            if let Some(name) = entity.custom_name.load().as_ref().clone() {
+                stack.set_data_component(CustomNameImpl { name });
+            }
+            world.drop_stack(&entity.block_pos.load(), stack);
         }
     }
 }
@@ -499,5 +508,57 @@ mod tests {
         );
         assert_eq!(PaintingVariant::from_name("invalid"), None);
         assert_eq!(PaintingVariant::Kebab.asset_id(), "minecraft:kebab");
+    }
+
+    #[test]
+    fn a_broken_painting_drops_itself_with_its_name() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::item::ItemEntity;
+
+        use pumpkin_util::text::{TextComponent, color::NamedColor};
+
+        let world = crate::test_support::TestWorld::new();
+        let pos = Vector3::new(8.5, 65.5, 8.031_25);
+        for drops in [true, false] {
+            world.level_info.rcu(|info| {
+                let mut info = (**info).clone();
+                info.game_rules.entity_drops = drops;
+                info
+            });
+            let painting = Arc::new(PaintingEntity::new(Entity::new(
+                world.clone(),
+                pos,
+                &EntityType::PAINTING,
+            )));
+            let name = TextComponent::text("Sunset").color_named(NamedColor::Gold);
+            painting.set_custom_name(name.clone());
+            assert!(world.add_entity_silent(painting.clone()));
+            painting.damage_with_context(
+                painting.as_ref(),
+                1.0,
+                DamageType::GENERIC,
+                None,
+                None,
+                None,
+            );
+            assert!(painting.entity.is_removed());
+            let entities = world.entities.load();
+            if !drops {
+                assert!(entities.is_empty());
+                continue;
+            }
+            let item = entities
+                .first()
+                .and_then(|entity| entity.cast_any().downcast_ref::<ItemEntity>())
+                .ok_or("nothing dropped")?;
+            let stack = item
+                .get_item_stack()
+                .lock()
+                .map_err(|error| error.to_string())?
+                .clone();
+            assert_eq!(stack.item, &Item::PAINTING);
+            assert_eq!(stack.get_custom_name(), Some(&name));
+            world.entities.store(Arc::new(Vec::new()));
+        }
+        Ok(())
     }
 }
