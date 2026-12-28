@@ -45,6 +45,7 @@ mod block_update;
 mod broadcast;
 mod checked_reads;
 mod collision;
+mod dimension_name;
 mod effects;
 pub mod explosion;
 pub mod game_event;

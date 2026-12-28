@@ -135,6 +135,8 @@ The server adds four attributes for mods, which items, effects and mobs can use 
 
 ## Data files
 
+A dimension of a mod is named in messages with the text `dimension.lamps.cave`, or with its id if a client has no such text.
+
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.
 
 Code that changes chunks while they are made is a file of its own, because it runs on other threads and can not ask the server anything. It is built with `pumpkin-worldgen-api`, and lies as `data/lamps/worldgen_worker/caves.wasm` next to `caves.json`:
