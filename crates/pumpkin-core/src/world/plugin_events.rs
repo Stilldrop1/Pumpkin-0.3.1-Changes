@@ -94,6 +94,28 @@ impl World {
         }
     }
 
+    /// The state that an entity puts at `pos`, or `None` when a plugin cancels the change.
+    pub fn entity_changes_block(
+        &self,
+        entity: &crate::entity::Entity,
+        pos: BlockPos,
+        new: pumpkin_data::BlockStateId,
+    ) -> Option<pumpkin_data::BlockStateId> {
+        use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
+        use pumpkin_data::Block;
+        use pumpkin_util::resource_location::ToResourceLocation;
+
+        let name = Block::from_state_id(new).to_resource_location();
+        let event =
+            self.plugin_event(|| EntityChangeBlockEvent::new(entity.entity_id, pos, name.clone()));
+        let Some(event) = event else {
+            return Some(new);
+        };
+        let other = (event.new_block != name).then(|| Block::from_name(&event.new_block));
+        let other = other.flatten().map(|block| block.default_state.id);
+        (!event.cancelled).then(|| other.unwrap_or(new))
+    }
+
     pub fn skip_time(&self, skip_amount: i64) {
         let time_event =
             crate::plugin::api::events::world::time_skip::TimeSkipEvent::new(skip_amount);

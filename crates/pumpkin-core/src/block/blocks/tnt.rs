@@ -115,6 +115,7 @@ impl TNTBlock {
         if prime_event.cancelled {
             return None;
         }
+        tnt.set_power(prime_event.radius);
 
         Some(tnt)
     }
