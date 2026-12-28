@@ -163,6 +163,30 @@ impl Rail {
     }
 }
 
+/// The shape for this kind of rail.
+///
+/// Those with the tag `pumpkin:straight_rails` never curve, and those with
+/// `pumpkin:flat_rails` never climb.
+pub(super) fn fitting_shape(block: &Block, shape: RailShape, flat: RailShape) -> RailShape {
+    let is = |tag| block.is_tagged_with(tag) == Some(true);
+    match shape {
+        RailShape::NorthSouth | RailShape::EastWest => shape,
+        RailShape::AscendingNorth | RailShape::AscendingSouth if is("#pumpkin:flat_rails") => {
+            RailShape::NorthSouth
+        }
+        RailShape::AscendingEast | RailShape::AscendingWest if is("#pumpkin:flat_rails") => {
+            RailShape::EastWest
+        }
+        _ if !shape.is_ascending() && is("#pumpkin:straight_rails") => match flat {
+            RailShape::EastWest | RailShape::AscendingEast | RailShape::AscendingWest => {
+                RailShape::EastWest
+            }
+            _ => RailShape::NorthSouth,
+        },
+        _ => shape,
+    }
+}
+
 /// Vanilla `BaseRailBlock.isRail` + `getShapeProperty`: the shape, `None` for a non-rail.
 #[must_use]
 pub fn rail_shape(block: &Block, state_id: BlockStateId) -> Option<RailShape> {
@@ -189,7 +213,7 @@ enum RailProperties {
 
 impl RailProperties {
     pub fn default(block: &Block) -> Self {
-        if block == &Block::RAIL {
+        if RailLikeProperties::handles_block_id(block.id) {
             Self::Rail(RailLikeProperties::default(block))
         } else {
             Self::StraightRail(PoweredRailLikeProperties::default(block))
@@ -197,7 +221,7 @@ impl RailProperties {
     }
 
     pub fn new(state_id: BlockStateId, block: &Block) -> Self {
-        if block == &Block::RAIL {
+        if RailLikeProperties::handles_block_id(block.id) {
             Self::Rail(RailLikeProperties::from_state_id(state_id))
         } else {
             Self::StraightRail(PoweredRailLikeProperties::from_state_id(state_id))
@@ -297,13 +321,6 @@ impl RailProperties {
         }
     }
 
-    fn set_straight_shape(&mut self, shape: RailShapeStraight) {
-        match self {
-            Self::Rail(props) => props.shape = shape.as_shape(),
-            Self::StraightRail(props) => props.shape = shape,
-        }
-    }
-
     const fn is_powered(&self) -> bool {
         match self {
             Self::Rail(_) => false,
@@ -362,6 +379,19 @@ impl HorizontalFacingRailExt for HorizontalFacing {
             Self::South => RailShapeStraight::AscendingSouth,
             Self::East => RailShapeStraight::AscendingEast,
             Self::West => RailShapeStraight::AscendingWest,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vanilla_rails_take_every_shape() {
+        for shape in [RailShape::SouthEast, RailShape::AscendingWest] {
+            let fit = fitting_shape(&Block::RAIL, shape, RailShape::NorthSouth);
+            assert_eq!(fit, shape);
         }
     }
 }
