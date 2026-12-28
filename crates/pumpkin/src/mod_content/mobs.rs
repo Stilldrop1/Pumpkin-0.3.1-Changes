@@ -38,6 +38,14 @@ struct MobForm {
     hooks: Vec<String>,
     /// How many ticks pass between two `mob_tick`.
     every: Option<u16>,
+    /// Whether those who ride on it stand instead of sitting. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_stands: bool,
+    /// Whether players can click it while they ride on it. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_can_click: bool,
 }
 
 /// In blocks.

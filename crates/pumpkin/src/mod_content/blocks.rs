@@ -6,6 +6,7 @@ use pumpkin_core::entity::ai::pathfinder::node::PathType;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
+use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
@@ -217,6 +218,10 @@ struct ItemForm {
     /// Added to the levels of a stack that has them.
     #[serde(default)]
     enchantment_bonus: BTreeMap<String, i32>,
+    /// Its own data that can change without starting to mine again, such as `custom_data`. This is
+    /// for clients, as the server goes on anyway.
+    #[serde(default)]
+    keep_mining_on: Vec<String>,
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
@@ -351,6 +356,10 @@ pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Resu
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
     let like = Item::from_registry_key(&form.like);
+    for component in &form.keep_mining_on {
+        let known = DataComponent::try_from_name(component);
+        known.ok_or_else(|| format!("there is no component {component}"))?;
+    }
     let components = if form.components.is_empty() {
         NbtCompound::new()
     } else {
