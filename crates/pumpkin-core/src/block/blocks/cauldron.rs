@@ -251,7 +251,7 @@ pub(crate) fn remove_cauldron_dye(stack: &mut ItemStack) -> bool {
     }
     if stack
         .item
-        .components
+        .defaults()
         .iter()
         .any(|(id, _)| *id == DataComponent::DyedColor)
     {

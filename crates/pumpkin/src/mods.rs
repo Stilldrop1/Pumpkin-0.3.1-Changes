@@ -1,5 +1,6 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
+use crate::mod_item_changes;
 use crate::mod_tasks::{self, Tasks};
 use crate::mod_workers;
 use pumpkin_config::ModsConfig;
@@ -139,7 +140,13 @@ pub fn load(
     let Some(loaded) = loaded else {
         return Ok(None);
     };
-    let needs = client_needs(&loaded);
+    let mut needs = client_needs(&loaded);
+    let roots = loaded.data.iter().map(|(_, root)| root.as_path());
+    let changed = mod_item_changes::publish(roots)
+        .map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    for (item, components) in changed {
+        needs.add_item_change(item.id, &components);
+    }
     let LoadedFolder {
         host,
         versions,

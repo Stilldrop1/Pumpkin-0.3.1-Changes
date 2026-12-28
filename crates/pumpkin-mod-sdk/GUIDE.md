@@ -147,6 +147,12 @@ A structure can have a step of its own for each block: `data/lamps/worldgen/proc
 
 The phases of a worker are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
 
+Items that already exist get other default values with `data/lamps/item_changes/torches.json`. They count for all stacks that do not say something else, and `!` takes a value away:
+
+```json
+{"items": ["minecraft:torch"], "components": "{max_stack_size:16,rarity:'rare'}"}
+```
+
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
 ```json
