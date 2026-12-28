@@ -16,7 +16,7 @@ use pumpkin_data::data_component_impl::{
     DataComponentImpl, WolfCollarImpl, WolfSoundVariantImpl, WolfVariantImpl,
 };
 use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::entity::{EntityStatus, EntityType, entity_from_egg};
+use pumpkin_data::entity::{EntityStatus, EntityType};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -61,7 +61,7 @@ use crate::entity::{
     },
     player::Player,
 };
-use crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack;
+use crate::item::items::spawn_egg::{entity_type_from_spawn_egg_stack, is_spawn_egg};
 use crate::plugin::api::events::entity::entity_target::TargetReason;
 
 const WOLF_PREY: TargetMatch =
@@ -716,7 +716,7 @@ impl Mob for WolfEntity {
 
             if self.is_owned_by(&player.gameprofile.id) {
                 // Let the spawn egg create offspring before handling the sit command.
-                if entity_from_egg(item.id).is_some()
+                if is_spawn_egg(item)
                     && entity_type_from_spawn_egg_stack(item_stack) == Some(&EntityType::WOLF)
                 {
                     return false;

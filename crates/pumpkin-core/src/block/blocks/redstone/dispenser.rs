@@ -59,7 +59,7 @@ use pumpkin_data::block_properties::{
 };
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{EquippableImpl, IDSet, PotionContentsImpl};
-use pumpkin_data::entity::{EntityType, entity_from_egg};
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -422,7 +422,7 @@ impl DispenserBlock {
             DispenseBehaviorKind::TransformBlock => Self::dispense_honeycomb(ctx, item).into(),
             DispenseBehaviorKind::SpawnMob => {
                 (crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack(item).is_some()
-                    && entity_from_egg(item.item.id).is_some()
+                    && crate::item::items::spawn_egg::is_spawn_egg(item.item)
                     && Self::dispense_spawn_egg(ctx, item))
                 .into()
             }

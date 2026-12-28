@@ -848,7 +848,9 @@ pub mod tests {
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let mut egg = item("test:egg", 0, Vec::new());
+            egg.like = &Item::COW_SPAWN_EGG;
+            mod_items::publish(vec![ice, bag, bucket, egg]).unwrap();
         });
         Item::COUNT + 2
     }
