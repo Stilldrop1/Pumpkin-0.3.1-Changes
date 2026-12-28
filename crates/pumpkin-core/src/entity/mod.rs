@@ -2028,6 +2028,8 @@ pub struct Entity {
 
     pub current_biome: ArcSwap<&'static Biome>,
     pub last_biome_update_pos: AtomicCell<BlockPos>,
+    /// The section that mods know of.
+    pub(crate) told_section: AtomicCell<Option<Vector3<i32>>>,
 
     pub portal_cooldown: AtomicU32,
 
@@ -2404,6 +2406,7 @@ impl Entity {
             tick_count: AtomicI32::new(0),
             current_biome: ArcSwap::new(Arc::new(current_biome)),
             last_biome_update_pos: AtomicCell::new(BlockPos::new(floor_x, floor_y, floor_z)),
+            told_section: AtomicCell::new(None),
             portal_cooldown: AtomicU32::new(0),
             portal_manager: std::sync::Mutex::new(None),
             custom_name: ArcSwap::new(Arc::new(None)),

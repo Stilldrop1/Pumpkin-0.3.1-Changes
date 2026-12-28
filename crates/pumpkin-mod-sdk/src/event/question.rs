@@ -203,6 +203,16 @@ events! {
         entity: Fixed<Id>,
     }
 
+    /// An entity is in another section of 16 by 16 by 16 blocks than a tick ago. This is told for
+    /// players and for kinds of entities with the tag `pumpkin:tells_sections`.
+    SectionChanged = "section_changed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Both are counted in sections and not in blocks.
+        old: Fixed<Pos>,
+        new: Fixed<Pos>,
+    }
+
     /// Whether a living entity can breathe where it is.
     Breathing = "breathing" {
         world: Fixed<String>,
