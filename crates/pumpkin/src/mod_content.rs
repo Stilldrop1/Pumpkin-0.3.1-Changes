@@ -4,8 +4,8 @@ mod effects;
 mod jobs;
 mod kinds;
 mod mobs;
-mod sounds;
 mod old_world;
+mod sounds;
 
 use blocks::Content;
 pub use blocks::read_components;
