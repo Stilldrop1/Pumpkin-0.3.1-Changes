@@ -87,7 +87,7 @@ pub async fn run(options: DedicatedServerOptions) {
             TextComponent::text("Pumpkin")
                 .color_named(NamedColor::Gold)
                 .to_pretty_console(),
-            TextComponent::text(CARGO_PKG_VERSION.to_string())
+            TextComponent::text(format!("{CARGO_PKG_VERSION} {}", pumpkin_core::BUILD_MARK))
                 .color_named(NamedColor::Green)
                 .to_pretty_console(),
             TextComponent::text(CURRENT_MC_VERSION.protocol_version().to_string())

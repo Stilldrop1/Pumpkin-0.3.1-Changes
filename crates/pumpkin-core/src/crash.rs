@@ -286,8 +286,9 @@ impl CrashReport {
             "release"
         };
         format!(
-            "{} (Commit: {}/{})",
+            "{} {} (Commit: {}/{})",
             env!("CARGO_PKG_VERSION"),
+            crate::BUILD_MARK,
             env!("GIT_HASH"),
             profile
         )

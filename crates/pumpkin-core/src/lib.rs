@@ -69,6 +69,8 @@ mod test_support;
 pub mod update_checker;
 pub mod world;
 
+/// Tells this build apart from the public one, next to its version.
+pub const BUILD_MARK: &str = "modded";
 pub const GIT_HASH: &str = env!("GIT_HASH");
 pub const GIT_HASH_FULL: &str = env!("GIT_HASH_FULL");
 
