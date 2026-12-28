@@ -1153,7 +1153,9 @@ pub fn is_valid_spawn_position_for_type(
         f64::from(block_pos.0.y),
         f64::from(block_pos.0.z) + 0.5,
     );
-    world.is_space_empty(spawn_bb) && world.no_entity_collision(None, spawn_bb)
+    world.is_space_empty(spawn_bb)
+        && world.no_entity_collision(None, spawn_bb)
+        && mods_let_spawn(world, entity_type, block_pos)
 }
 
 #[must_use]
@@ -1204,6 +1206,19 @@ pub fn is_spawn_position_ok(
         }
         SpawnLocation::Unrestricted => true,
     }
+}
+
+/// How often mods are asked about natural spawns in one tick of a world. The rest spawn as usual.
+const MAX_SPAWN_QUESTIONS: u32 = 200;
+
+/// Asks mods about a natural spawn that passed all other checks of the place.
+fn mods_let_spawn(world: &World, kind: &'static EntityType, pos: &BlockPos) -> bool {
+    use crate::mods::questions::{SPAWN_TRIED, decide};
+    use std::sync::atomic::Ordering;
+    if world.spawn_questions.fetch_add(1, Ordering::Relaxed) >= MAX_SPAWN_QUESTIONS {
+        return true;
+    }
+    decide(world, SPAWN_TRIED, |data| data.with(&kind).with(pos), true)
 }
 
 #[must_use]
@@ -1324,6 +1339,36 @@ fn is_burning_block(block: &Block, state: &BlockState) -> bool {
         || block.id == Block::LAVA_CAULDRON.id
         || (block.has_tag(&MINECRAFT_CAMPFIRES)
             && CampfireLikeProperties::from_state_id(state.id).lit)
+}
+
+#[cfg(test)]
+mod mod_tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::Answer;
+    use crate::mods::questions::{SPAWN_TRIED, tests::Answers};
+    use std::sync::Mutex;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_stop_a_natural_spawn() -> Result<(), Box<dyn std::error::Error>> {
+        let pos = BlockPos::new(0, 80, 0);
+        for (answer, may) in [(Answer::No, false), (Answer::Usual, true)] {
+            let mods = Arc::new(Answers {
+                answers: vec![(SPAWN_TRIED, answer, vec![1])],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world =
+                server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+            assert_eq!(mods_let_spawn(&world, &EntityType::COW, &pos), may);
+            let asked = &world.spawn_questions;
+            asked.store(MAX_SPAWN_QUESTIONS, std::sync::atomic::Ordering::Relaxed);
+            assert!(mods_let_spawn(&world, &EntityType::COW, &pos));
+            server.shutdown().await;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

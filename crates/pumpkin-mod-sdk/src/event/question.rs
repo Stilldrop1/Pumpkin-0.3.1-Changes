@@ -245,6 +245,16 @@ events! {
         reason: Fixed<String>,
     }
 
+    /// A mob is about to spawn by itself, and the place fits it. This does not come for spawners,
+    /// eggs, commands and new chunks.
+    SpawnTried = "spawn_tried" {
+        world: Fixed<String>,
+        /// Such as `minecraft:cow`.
+        kind: Fixed<String>,
+        position: Fixed<Pos>,
+        may: bool,
+    }
+
     /// A mob is ready to be put into the world. Nobody sees it yet.
     MobSpawning = "mob_spawning" {
         world: Fixed<String>,

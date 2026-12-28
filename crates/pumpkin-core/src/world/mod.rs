@@ -531,6 +531,8 @@ pub struct World {
     tick_spawns: std::sync::Mutex<Vec<(u64, i32)>>,
     /// Entities that came or left and that no mod was told of yet.
     entity_moves: std::sync::Mutex<Vec<entity_news::Move>>,
+    /// How often mods were asked about natural spawns in this tick.
+    pub(crate) spawn_questions: std::sync::atomic::AtomicU32,
     active_chunk_tracker: std::sync::Mutex<ActiveChunkTracker>,
     pending_forced_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pending_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
@@ -751,6 +753,7 @@ impl World {
             navigation_change_sequence: std::sync::atomic::AtomicU64::new(0),
             tick_spawns: std::sync::Mutex::new(Vec::new()),
             entity_moves: std::sync::Mutex::new(Vec::new()),
+            spawn_questions: std::sync::atomic::AtomicU32::new(0),
             active_chunk_tracker: std::sync::Mutex::new(ActiveChunkTracker::default()),
             pending_forced_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
             pending_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
@@ -2058,6 +2061,7 @@ impl World {
         }
         self.order_tick_spawns();
         self.tell_entity_moves();
+        self.spawn_questions.store(0, Ordering::Relaxed);
         let entity_elapsed = t_entities.elapsed();
 
         // Like vanilla `sendChanges`: before the next tick's packets
