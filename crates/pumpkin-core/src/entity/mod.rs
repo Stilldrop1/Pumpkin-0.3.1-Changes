@@ -124,6 +124,7 @@ pub mod r#type;
 pub mod vehicle;
 pub mod velocity_transfer;
 pub mod weak_slot;
+mod worn;
 
 pub use lightning::LightningBoltEntity;
 
