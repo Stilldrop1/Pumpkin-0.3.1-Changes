@@ -45,6 +45,8 @@ enum Action {
     Pause,
     Resume,
     Rate,
+    /// Sets the rate by how many minutes a day lasts. Without a number, the command gives it.
+    Length(Option<f32>),
 }
 
 #[derive(Clone, Copy)]
@@ -163,6 +165,13 @@ impl CommandExecutor for QueryExecutor {
     }
 }
 
+/// The minutes that a day lasts at rate one.
+const DAY_MINUTES: f32 = 20.0;
+
+const fn rate_of_day(minutes: f32) -> f32 {
+    DAY_MINUTES / minutes
+}
+
 struct ActionExecutor {
     action: Action,
     has_clock: bool,
@@ -270,8 +279,14 @@ impl CommandExecutor for ActionExecutor {
                 );
                 Ok(1)
             }
-            Action::Rate => {
-                let rate = FloatArgumentType::get(context, "rate")?;
+            Action::Rate | Action::Length(_) => {
+                let rate = match self.action {
+                    Action::Length(Some(minutes)) => rate_of_day(minutes),
+                    Action::Length(None) => {
+                        rate_of_day(FloatArgumentType::get(context, "minutes")?)
+                    }
+                    _ => FloatArgumentType::get(context, "rate")?,
+                };
                 let level_time = {
                     let mut guard = world
                         .level_time
@@ -345,6 +360,18 @@ macro_rules! build_branches {
             }),
         );
 
+        let length = |minutes| ActionExecutor {
+            action: Action::Length(minutes),
+            has_clock: $has_clock,
+        };
+        let length_node = literal("length")
+            .then(literal("default").executes(length(Some(DAY_MINUTES))))
+            .then(literal("realtime").executes(length(Some(24.0 * 60.0))))
+            .then(
+                argument("minutes", FloatArgumentType::new(0.02, 1_000_000.0))
+                    .executes(length(None)),
+            );
+
         let query_node = literal("query")
             .then(literal("time").executes(QueryExecutor {
                 mode: QueryMode::Time,
@@ -369,6 +396,7 @@ macro_rules! build_branches {
             .then(pause_node)
             .then(resume_node)
             .then(rate_node)
+            .then(length_node)
             .then(query_node)
     }};
 }
@@ -392,4 +420,32 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
         .then(of_clock_node);
 
     dispatcher.register(time_cmd);
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_length_of_a_day_sets_the_rate() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::command::CommandSender;
+        use crate::entity::ai::test_support::server;
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let source = CommandSender::Console.into_source(&server);
+        for (command, rate) in [
+            ("time length 40", 0.5),
+            ("time length realtime", 20.0 / 1440.0),
+            ("time length default", 1.0),
+        ] {
+            let dispatcher = server.command_dispatcher.load();
+            let done = dispatcher.execute_input(command, &source);
+            assert!(done.is_ok(), "{command}: {done:?}");
+            let now = world.level_time.lock().map_err(|_| "lock")?.rate;
+            assert!((now - rate).abs() < 1e-6, "{command}");
+        }
+        server.shutdown().await;
+        Ok(())
+    }
 }
