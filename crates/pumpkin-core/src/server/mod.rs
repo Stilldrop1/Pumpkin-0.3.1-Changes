@@ -370,6 +370,7 @@ impl Server {
             }
         }
 
+        pumpkin_data::mod_flags::turn_on(&level_info.enabled_features);
         let seed = level_info.world_gen_settings.seed;
         let level_info = Arc::new(ArcSwap::new(Arc::new(level_info)));
 

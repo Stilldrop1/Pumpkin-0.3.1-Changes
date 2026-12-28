@@ -71,6 +71,8 @@ pub struct Rules {
     pub adjacent_path_type: Option<u8>,
     /// Pistons move it although it holds something, and that moves along.
     pub moves_with_stores: bool,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
 }
 
 /// How a block explodes that is like TNT.
@@ -544,11 +546,11 @@ pub(crate) fn state_count() -> u16 {
     TABLE.get().map_or(0, |table| table.states.len() as u16)
 }
 
-/// The names of those whose mod is still there.
+/// The names of those whose mod is still there and whose flag is on.
 pub fn names() -> impl Iterator<Item = &'static str> {
     let table = TABLE.get().into_iter();
     let all = table.flat_map(|table| table.blocks.iter().zip(&table.retired));
-    all.filter_map(|(entry, retired)| (!retired).then_some(entry.name))
+    all.filter_map(|(entry, retired)| (!retired && entry.is_enabled()).then_some(entry.name))
 }
 
 pub(crate) fn by_name(name: &str) -> Option<&'static Block> {

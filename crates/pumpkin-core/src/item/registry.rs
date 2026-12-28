@@ -96,6 +96,9 @@ impl ItemRegistry {
         hand: Hand,
     ) {
         let item = stack.item;
+        if !item.is_enabled() {
+            return;
+        }
         let cooldown = stack.get_use_cooldown();
         let cooldown_group = cooldown
             .and_then(|c| c.cooldown_group.clone())
@@ -257,6 +260,9 @@ impl ItemRegistry {
         server: &Server,
         hand: Hand,
     ) -> BlockActionResult {
+        if !stack.item.is_enabled() {
+            return BlockActionResult::Pass;
+        }
         let cooldown = stack.get_use_cooldown().cloned();
         let cooldown_group = cooldown
             .as_ref()
@@ -316,6 +322,9 @@ impl ItemRegistry {
         player: &Player,
         entity: Arc<dyn EntityBase>,
     ) -> bool {
+        if !stack.item.is_enabled() {
+            return false;
+        }
         if let Some(mob) = entity.get_mob()
             && equip_on_target(mob, player, stack)
         {

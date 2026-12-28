@@ -32,6 +32,9 @@ struct MobForm {
     goals: Vec<GoalForm>,
     #[serde(default)]
     spawns: Vec<SpawnForm>,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     /// What each one carries, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
@@ -108,6 +111,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         spawns: Vec::new(),
         stores: Stores::default(),
         retired: true,
+        flag: None,
     }));
     if all.is_empty() {
         return Ok(());
@@ -156,6 +160,7 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         spawns: form.spawns.iter().map(spawn).collect::<Result<_, _>>()?,
         stores: stores(&form.stores)?,
         retired: false,
+        flag: super::blocks::flag(form.flag)?,
     })
 }
 

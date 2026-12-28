@@ -880,10 +880,31 @@ pub mod tests {
             let raft = placing("test:raft", &Item::OAK_BOAT, "caves:raft");
             let cart = placing("test:cart", &Item::CHEST_MINECART, "caves:cart");
             let brute = placing("test:brute_egg", &Item::PIG_SPAWN_EGG, "caves:brute");
+            let mut hidden = item("test:hidden", 0, Vec::new());
+            hidden.rules.flag = Some("test:off");
             let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
-            mod_items::publish(vec![ice, bag, bucket, egg, raft, cart, brute, pail]).unwrap();
+            mod_items::publish(vec![ice, bag, bucket, egg, raft, cart, brute, pail, hidden])
+                .unwrap();
         });
         Item::COUNT + 2
+    }
+
+    #[test]
+    fn a_hidden_item_is_not_in_commands() {
+        use pumpkin_command::argument_types::{
+            argument_type::ArgumentType, item::ItemStackArgumentType,
+        };
+        use pumpkin_command::string_reader::StringReader;
+
+        add_test_items();
+        let reads = |name: &str| {
+            let argument = ItemStackArgumentType;
+            let read =
+                ArgumentType::<crate::command::context::command_source::CommandSource>::parse;
+            read(&argument, &mut StringReader::new(name)).is_ok()
+        };
+        assert!(reads("test:bag") && !reads("test:hidden"));
+        assert!(mod_items::names().all(|name| name != "test:hidden"));
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "steps can also have none")]

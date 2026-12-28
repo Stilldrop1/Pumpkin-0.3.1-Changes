@@ -391,6 +391,7 @@ pub mod tests {
                 adjacent_path_type: Some(PathType::DangerOther.number()),
                 enchanting_power: Some(2.5),
                 moves_with_stores: false,
+                flag: None,
                 hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
             };
             lamp.random_ticks = true;

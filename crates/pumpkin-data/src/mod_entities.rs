@@ -34,6 +34,8 @@ pub struct Declaration {
     pub stores: Stores,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +126,7 @@ struct Table {
     without: Vec<Vec<String>>,
     goals: Vec<Vec<Goal>>,
     retired: Vec<bool>,
+    flags: Vec<Option<&'static str>>,
     stores: Vec<Stores>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
@@ -161,6 +164,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         without: Vec::new(),
         goals: Vec::new(),
         retired: Vec::new(),
+        flags: Vec::new(),
         stores: Vec::new(),
         spawners: HashMap::new(),
     };
@@ -187,6 +191,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.without.push(declared.without);
         table.goals.push(declared.goals);
         table.retired.push(declared.retired);
+        table.flags.push(declared.flag);
         table.stores.push(declared.stores);
     }
     check_targets(&table)?;
@@ -345,6 +350,10 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    pub(crate) fn flag(&self) -> Option<&'static str> {
+        *TABLE.get()?.flags.get(self.mod_index()?)?
+    }
+
     /// What each mob of this type carries.
     #[must_use]
     pub fn stores(&self) -> Option<&'static Stores> {
@@ -432,6 +441,7 @@ mod tests {
             }],
             stores: Stores::default(),
             retired: false,
+            flag: None,
         }
     }
 

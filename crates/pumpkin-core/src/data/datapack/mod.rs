@@ -1257,15 +1257,15 @@ impl DatapackManager {
             .enabled_features
             .iter()
             .filter_map(|feature| {
-                let flag = feature_flags::ALL.iter().find(|flag| **flag == feature);
+                let flag = known_flags().into_iter().find(|flag| flag == feature);
                 if flag.is_none() {
                     warn!("Unknown feature flag: {feature}");
                 }
-                flag.copied()
+                flag
             })
             .collect();
         let allowed: Vec<&'static str> = if new_world {
-            feature_flags::ALL.to_vec()
+            known_flags()
         } else {
             saved.clone()
         };
@@ -2788,6 +2788,13 @@ fn read_pack_features(pack_id: &str, pack_path: &Path) -> Option<Vec<&'static st
     }
 }
 
+/// The flags of vanilla and of mods.
+fn known_flags() -> Vec<&'static str> {
+    let mut all = feature_flags::ALL.to_vec();
+    all.extend(pumpkin_data::mod_flags::all());
+    all
+}
+
 /// Bounds reading a `pack.mcmeta`, far above any real one.
 const MAX_PACK_MCMETA_BYTES: u64 = 1024 * 1024;
 
@@ -2851,8 +2858,8 @@ fn mcmeta_features(pack_path: &Path) -> Result<Vec<&'static str>, PackMetaError>
         } else {
             format!("minecraft:{id}")
         };
-        match feature_flags::ALL.iter().find(|flag| **flag == full) {
-            Some(flag) => features.push(*flag),
+        match known_flags().into_iter().find(|flag| *flag == full) {
+            Some(flag) => features.push(flag),
             None => unknown.push(id.to_owned()),
         }
     }
@@ -2972,6 +2979,7 @@ fn load_recipes_recursive(
 
             if let Ok(content) = read_json_file(&path)
                 && let Some(recipe) = recipe_loader::parse_recipe(namespace, &recipe_name, &content)
+                && recipe_loader::is_enabled(&recipe)
             {
                 all_recipes.push(recipe);
                 *count += 1;
@@ -3397,6 +3405,8 @@ mod tests {
             .unwrap();
         };
         write_pack("carts", r#""minecraft:minecart_improvements""#);
+        crate::stores::moves::tests::add_test_items();
+        write_pack("hidden", r#""test:off""#);
         write_pack("broken", r#""minecraft:no_such_flag""#);
         let level =
             || pumpkin_world::world_info::LevelData::default(pumpkin_util::world_seed::Seed(0));
@@ -3407,9 +3417,11 @@ mod tests {
         DatapackManager::configure_world_packs(world.path(), &mut created, true);
         assert!(created.data_packs.enabled.contains(&pack("file/carts")));
         assert_eq!(
-            created.enabled_features,
+            created.enabled_features[..2],
             ["minecraft:vanilla", "minecraft:minecart_improvements"]
         );
+        assert!(created.data_packs.enabled.contains(&pack("file/hidden")));
+        assert!(created.enabled_features.contains(&pack("test:off")));
         // An unreadable pack is neither enabled nor disabled.
         assert!(!created.data_packs.enabled.contains(&pack("file/broken")));
         assert!(!created.data_packs.disabled.contains(&pack("file/broken")));

@@ -35,6 +35,7 @@ impl JavaClient {
 
         let is_legal =
             item_stack.is_empty() || item_stack.item_count <= item_stack.get_max_stack_size();
+        let is_legal = is_legal && item_stack.item.is_enabled();
 
         if valid_slot && is_legal {
             let mut player_screen_handler = player
