@@ -32,7 +32,7 @@ mod world_type;
 use biome_loader::WorldgenFiles;
 use data_map_loader::DataMapFiles;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -400,6 +400,7 @@ impl DatapackManager {
         }
 
         recipe_manager.set_priorities(all_recipe_priorities);
+        keep_last_recipes(&mut all_recipes);
         recipe_manager.set_recipes(all_recipes);
         *self
             .loaded_packs
@@ -2190,10 +2191,6 @@ fn world_pack_dirs(datapacks_dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Loads the enabled world and feature packs in `DataPacks.Enabled` order, so a later pack
-/// overrides an earlier one like in vanilla `MultiPackResourceManager`.
-// TODO: recipes don't follow that yet: every pack's recipes are appended and lookups take the
-// first match, so an earlier pack wins a duplicate recipe id.
 /// The files that cannot be loaded in the enabled packs of a world.
 pub(crate) fn find_enabled_problems(world_path: &Path, enabled_packs: &[String]) -> Vec<String> {
     world_pack_dirs(&world_path.join("datapacks"))
@@ -2207,6 +2204,8 @@ pub(crate) fn find_enabled_problems(world_path: &Path, enabled_packs: &[String])
         .collect()
 }
 
+/// Loads the enabled world and feature packs in `DataPacks.Enabled` order, so a later pack
+/// overrides an earlier one like in vanilla `MultiPackResourceManager`.
 fn load_enabled_packs(
     datapacks_dir: &Path,
     enabled_packs: &[String],
@@ -3094,6 +3093,18 @@ fn load_recipes_recursive(
     }
 }
 
+/// Of the recipes with the same id, only the one of the last pack stays.
+fn keep_last_recipes(recipes: &mut Vec<DynamicRecipe>) {
+    let mut seen = HashSet::new();
+    recipes.reverse();
+    recipes.retain(|recipe| {
+        recipe
+            .recipe_id()
+            .is_none_or(|id| seen.insert(id.to_owned()))
+    });
+    recipes.reverse();
+}
+
 fn load_recipes_from_dir(
     namespace: &str,
     dir: &Path,
@@ -3940,6 +3951,27 @@ mod tests {
         DatapackManager::reload(&server)?;
         assert_eq!(function(), Some(vec!["say new".to_owned()]));
         Ok(())
+    }
+
+    #[test]
+    fn a_later_pack_replaces_a_recipe() {
+        let world = tempfile::tempdir().unwrap();
+        for (name, result) in [("first", "stick"), ("second", "bowl")] {
+            let pack = world.path().join("datapacks").join(name);
+            std::fs::create_dir_all(pack.join("data/test/recipe")).unwrap();
+            std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+            let recipe = format!(
+                r#"{{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt"],"result":{{"id":"minecraft:{result}"}}}}"#
+            );
+            std::fs::write(pack.join("data/test/recipe/same.json"), recipe).unwrap();
+        }
+        let recipes = super::RecipeManager::new();
+        let packs = ["file/first".to_owned(), "file/second".to_owned()];
+        DatapackManager::new().load_all(world.path(), &packs, &recipes);
+        let loaded = recipes.get_dynamic_recipes_internal();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].recipe_id(), Some("test:same"));
+        assert!(format!("{:?}", loaded[0]).contains("bowl"));
     }
 
     #[test]
