@@ -1013,6 +1013,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn the_files_of_vanilla_give_the_built_in_enchantments() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/datapack/data/minecraft/enchantment");
