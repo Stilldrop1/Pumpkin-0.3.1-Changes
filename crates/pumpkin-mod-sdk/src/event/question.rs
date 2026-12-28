@@ -231,6 +231,25 @@ events! {
         materials: i32,
     }
 
+    /// A chunk is loaded. This is told once a tick, so it can be gone again.
+    ChunkLoaded = "chunk_loaded" {
+        world: Fixed<String>,
+        /// Counted in chunks.
+        chunk: Fixed<(i32, i32)>,
+    }
+
+    /// A chunk was made just now and not read from a file. This comes after `ChunkLoaded`.
+    ChunkGenerated = "chunk_generated" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+    }
+
+    /// A chunk is not loaded any more.
+    ChunkUnloaded = "chunk_unloaded" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+    }
+
     /// How likely an anvil gets damaged.
     AnvilBreaking = "anvil_breaking" {
         world: Fixed<String>,

@@ -1,9 +1,11 @@
 //! Plugin event helpers on `World`.
 
+use crate::mods::questions::{self, CHUNK_GENERATED, CHUNK_LOADED, CHUNK_UNLOADED};
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
+use pumpkin_world::level::LoadedChunkChange;
 
 impl World {
     /// Fires the event built by `event`, or returns `None` without building it when no plugin listens.
@@ -22,6 +24,24 @@ impl World {
     ) -> bool {
         self.plugin_event(event)
             .is_some_and(|event| event.cancelled())
+    }
+
+    /// Tells plugins and mods which chunks came and went since the last tick.
+    pub(super) fn tell_chunk_changes(&self, changes: &[LoadedChunkChange]) {
+        for change in changes {
+            let (news, pos) = match change {
+                LoadedChunkChange::Loaded(pos) => (CHUNK_LOADED, pos),
+                LoadedChunkChange::Generated(pos) => {
+                    self.populate_chunk(*pos);
+                    (CHUNK_GENERATED, pos)
+                }
+                LoadedChunkChange::Unloaded(pos) => {
+                    self.unload_chunk(*pos);
+                    (CHUNK_UNLOADED, pos)
+                }
+            };
+            questions::tell(self, news, |data| data.with(pos));
+        }
     }
 
     pub fn populate_chunk(&self, chunk_pos: Vector2<i32>) {
@@ -125,5 +145,36 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::questions::tests::Answers;
+    use pumpkin_data::dimension::Dimension;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_of_chunks() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: Vec::new(),
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        mods.news.lock().map_err(|_| "lock")?.clear();
+        let pos = Vector2::new(3, 4);
+        world.tell_chunk_changes(&[
+            LoadedChunkChange::Loaded(pos),
+            LoadedChunkChange::Generated(pos),
+            LoadedChunkChange::Unloaded(pos),
+        ]);
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        assert_eq!(news, [CHUNK_LOADED, CHUNK_GENERATED, CHUNK_UNLOADED]);
+        server.shutdown().await;
+        Ok(())
     }
 }

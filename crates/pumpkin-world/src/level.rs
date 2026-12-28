@@ -64,6 +64,8 @@ pub trait ChunkSaveHook: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadedChunkChange {
     Loaded(Vector2<i32>),
+    /// The chunk was just made. This comes right after `Loaded`.
+    Generated(Vector2<i32>),
     Unloaded(Vector2<i32>),
 }
 
