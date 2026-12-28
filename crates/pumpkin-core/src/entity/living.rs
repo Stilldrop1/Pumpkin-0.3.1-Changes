@@ -5823,13 +5823,18 @@ impl LivingEntity {
             return;
         };
         let held = self.get_stack_in_hand(caller, hand);
-        let used = self
+        let mut used = self
             .item_in_use
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|stack| stack.item);
-        if used.is_some_and(|used| used != held.item) {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(stack) = used.as_mut() else {
+            return;
+        };
+        if stack.item == held.item {
+            // Its data can change while it is used, such as its wear.
+            *stack = held;
+        } else {
+            drop(used);
             self.clear_active_hand();
         }
     }
@@ -6379,6 +6384,38 @@ const fn tick_down_duration(effect: &mut Effect) {
 /// Mirrors vanilla's strict `random < probability` consume-effect gate.
 const fn consume_effect_probability_applies(probability: f32, random: f32) -> bool {
     random < probability
+}
+
+#[cfg(test)]
+mod used_item_tests {
+    use super::*;
+    use pumpkin_data::item::Item;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_item_is_used_on_while_its_data_changes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "User")?;
+        let living = &player.living_entity;
+        let hold = |stack: ItemStack| player.inventory().set_held_item(stack);
+        let mut bow = ItemStack::new(1, &Item::BOW);
+        hold(bow.clone());
+        living.set_active_hand(Hand::Right, bow.clone(), 72000);
+
+        bow.set_damage(5);
+        hold(bow);
+        living.check_used_item(player.as_ref());
+        let used = living.item_in_use.lock().unwrap().clone();
+        assert_eq!(used.map(|stack| stack.get_damage()), Some(5));
+
+        hold(ItemStack::new(1, &Item::STICK));
+        living.check_used_item(player.as_ref());
+        assert!(living.item_in_use.lock().unwrap().is_none());
+        world.level.shutdown().await;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
