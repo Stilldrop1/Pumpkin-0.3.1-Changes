@@ -4,7 +4,11 @@ use crate::entity::player::advancement::predicate::{matches_any_tag_or_id, match
 use crate::world::World;
 use pumpkin_data::biome::Spawner;
 use pumpkin_data::structures::StructureKeys;
-use pumpkin_data::{data_maps, entity::EntityType, tag::RegistryKey};
+use pumpkin_data::{
+    data_maps,
+    entity::{EntityType, MobCategory},
+    tag::RegistryKey,
+};
 use pumpkin_util::math::position::BlockPos;
 use rand::RngExt;
 use serde_json::Value;
@@ -72,6 +76,29 @@ pub fn allow(world: &World, kind: &EntityType, pos: &BlockPos) -> bool {
     PackRules::of(kind).is_none_or(|rules| rules.allow(world, pos))
 }
 
+/// The group whose limit counts for this kind of mob.
+///
+/// The data map `pumpkin:spawn_group` of entities gives one of vanilla's, such as `creature`.
+#[must_use]
+pub fn group(kind: &EntityType) -> &'static MobCategory {
+    let own = data_maps::value(RegistryKey::EntityType, "pumpkin:spawn_group", kind.id);
+    let group = own.and_then(|name| {
+        let name = name.as_str()?;
+        Some(match name.strip_prefix("minecraft:").unwrap_or(name) {
+            "monster" => &MobCategory::MONSTER,
+            "creature" => &MobCategory::CREATURE,
+            "ambient" => &MobCategory::AMBIENT,
+            "axolotls" => &MobCategory::AXOLOTLS,
+            "underground_water_creature" => &MobCategory::UNDERGROUND_WATER_CREATURE,
+            "water_creature" => &MobCategory::WATER_CREATURE,
+            "water_ambient" => &MobCategory::WATER_AMBIENT,
+            "misc" => &MobCategory::MISC,
+            _ => return None,
+        })
+    });
+    group.unwrap_or(kind.category)
+}
+
 /// How many come at once.
 pub fn group_size<R: rand::Rng + ?Sized>(kind: &EntityType, spawner: &Spawner, rng: &mut R) -> i32 {
     let own = PackRules::of(kind).and_then(|rules| rules.group);
@@ -116,6 +143,26 @@ mod tests {
         };
         assert_eq!(group_size(&EntityType::COW, &spawner, &mut rand::rng()), 7);
         assert!(group_size(&EntityType::CHICKEN, &spawner, &mut rand::rng()) <= 2);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_the_limit_a_mob_counts_for() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "polar_bear": "minecraft:monster", "wolf": "nothing" } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/entity_type/spawn_group.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert_eq!(group(&EntityType::POLAR_BEAR), &MobCategory::MONSTER);
+        assert_eq!(group(&EntityType::WOLF), &MobCategory::CREATURE);
+        assert_eq!(group(&EntityType::CREEPER), &MobCategory::MONSTER);
         server.shutdown().await;
         Ok(())
     }

@@ -388,7 +388,8 @@ impl SpawnState {
         }
         let base_entity = entity.get_entity();
         let entity_type = base_entity.entity_type;
-        if entity_type.category == &MobCategory::MISC {
+        let group = pack_rules::group(entity_type);
+        if group == &MobCategory::MISC {
             return;
         }
         let entity_pos = base_entity.block_pos.load();
@@ -399,13 +400,10 @@ impl SpawnState {
             self.spawn_potential.add_charge(&entity_pos, cost.charge);
         }
         if entity.get_mob().is_some() || entity_type.mob {
-            self.local_mob_cap_calculator.add_mob(
-                base_entity.chunk_pos.load(),
-                world,
-                entity_type.category,
-            );
+            self.local_mob_cap_calculator
+                .add_mob(base_entity.chunk_pos.load(), world, group);
         }
-        self.mob_category_counts.add(entity_type.category);
+        self.mob_category_counts.add(group);
     }
 
     pub fn remove_entity(&self, world: &World, entity: &dyn EntityBase) {
@@ -417,7 +415,8 @@ impl SpawnState {
         }
         let base_entity = entity.get_entity();
         let entity_type = base_entity.entity_type;
-        if entity_type.category == &MobCategory::MISC {
+        let group = pack_rules::group(entity_type);
+        if group == &MobCategory::MISC {
             return;
         }
         let entity_pos = base_entity.block_pos.load();
@@ -428,13 +427,10 @@ impl SpawnState {
             self.spawn_potential.remove_charge(&entity_pos, cost.charge);
         }
         if entity.get_mob().is_some() || entity_type.mob {
-            self.local_mob_cap_calculator.remove_mob(
-                base_entity.chunk_pos.load(),
-                world,
-                entity_type.category,
-            );
+            self.local_mob_cap_calculator
+                .remove_mob(base_entity.chunk_pos.load(), world, group);
         }
-        self.mob_category_counts.remove(entity_type.category);
+        self.mob_category_counts.remove(group);
     }
 
     pub fn new(
@@ -454,7 +450,8 @@ impl SpawnState {
             }
             let base_entity = entity.get_entity();
             let entity_type = base_entity.entity_type;
-            if entity_type.category == &MobCategory::MISC {
+            let group = pack_rules::group(entity_type);
+            if group == &MobCategory::MISC {
                 continue;
             }
             let chunk_pos = base_entity.chunk_pos.load();
@@ -466,9 +463,9 @@ impl SpawnState {
                 potential.add_charge(&entity_pos, cost.charge);
             }
             if entity.get_mob().is_some() || entity_type.mob {
-                local_mob_cap.add_mob(chunk_pos, world, entity_type.category);
+                local_mob_cap.add_mob(chunk_pos, world, group);
             }
-            counter.add(entity_type.category);
+            counter.add(group);
         }
         Self {
             spawnable_chunk_count: chunk_count,
@@ -819,6 +816,20 @@ pub fn adjust_spawn_position(
     pos
 }
 
+/// Whether the group that a pack chose for this mob has room for one more.
+fn has_room(
+    spawn_state: &SpawnState,
+    world: &Arc<World>,
+    category: &'static MobCategory,
+    entity_type: &EntityType,
+    chunk: Vector2<i32>,
+) -> bool {
+    let group = pack_rules::group(entity_type);
+    group == category
+        || (spawn_state.can_spawn_for_category_global(group)
+            && spawn_state.can_spawn_for_category_local(world, group, chunk))
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn spawn_category_for_position(
     category: &'static MobCategory,
@@ -893,7 +904,8 @@ pub fn spawn_category_for_position(
                     spawner,
                     player_distance_sq,
                     is_thundering,
-                ) && spawn_state.can_spawn(entity_type, &check_pos, world)
+                ) && has_room(spawn_state, world, category, entity_type, *chunk_pos)
+                    && spawn_state.can_spawn(entity_type, &check_pos, world)
                 {
                     let spawn_pos_f64 = Vector3::new(xx, f64::from(y_start), zz);
                     let entity = from_type(entity_type, spawn_pos_f64, world, Uuid::new_v4());
