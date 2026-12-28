@@ -110,12 +110,14 @@ mod view_tests {
 
     use pumpkin_data::Block;
     use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::effect::StatusEffect;
     use pumpkin_data::game_rules::{GameRule, GameRuleValue};
     use pumpkin_data::packet::CURRENT_MC_VERSION;
+    use pumpkin_data::potion::Effect;
     use pumpkin_protocol::java::client::play::{
         CDisguisedChatMessage, CGameEvent, CKeepAlive, CPlayerChatMessage, CPlayerInfoUpdate,
-        CPlayerPosition, CRemovePlayerInfo, CRespawn, GameEvent, InitChat, PlayerAction,
-        PlayerInfoFlags,
+        CPlayerPosition, CRemovePlayerInfo, CRespawn, CUpdateMobEffect, CUpdateTime, GameEvent,
+        InitChat, PlayerAction, PlayerInfoFlags,
     };
     use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
     use pumpkin_protocol::java::server::play::{SChatMessage, SClientCommand, SConfirmTeleport};
@@ -616,6 +618,40 @@ mod view_tests {
         assert_eq!(left.load(Ordering::Relaxed), 1);
         assert!(end.players_in_credits.load().is_empty());
         assert!(server.get_player_by_uuid(player.gameprofile.id).is_none());
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_world_gets_the_clock_and_the_effects() -> TestResult<()> {
+        let (server, _nether, player, peer) = java_player_in(&Dimension::THE_NETHER)?;
+        let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        overworld
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+        player.add_effect(Effect {
+            effect_type: &StatusEffect::SPEED,
+            duration: 600,
+            amplifier: 0,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+            blend: false,
+        });
+        let place = Vector3::new(8.5, 80.0, 8.5);
+        player.teleport_world(overworld, place, None, None).await;
+
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let packets = received_packets(&player, &mut decoder).await?;
+        let respawn_id = CRespawn::to_id(CURRENT_MC_VERSION);
+        let respawn = packets.iter().position(|(id, _)| *id == respawn_id);
+        let after = &packets[respawn.ok_or("no respawn")?..];
+        for id in [
+            CUpdateTime::to_id(CURRENT_MC_VERSION),
+            CUpdateMobEffect::to_id(CURRENT_MC_VERSION),
+        ] {
+            assert!(after.iter().any(|(own, _)| *own == id));
+        }
         Ok(())
     }
 
