@@ -27,10 +27,15 @@ impl CommandExecutor for TpsExecutor {
             NamedColor::Red
         };
 
-        let message = TextComponent::text("TPS: ")
+        let mut message = TextComponent::text("TPS: ")
             .add_child(TextComponent::text(format!("{tps:.1}")).color_named(tps_color))
             .add_child(TextComponent::text(" MSPT: "))
             .add_child(TextComponent::text(format!("{mspt:.2}ms")).color_named(tps_color));
+
+        for world in server.worlds.load().iter() {
+            let line = format!("\n{}: {:.2}ms", world.get_world_name(), world.mspt());
+            message = message.add_child(TextComponent::text(line));
+        }
 
         context.source.send_message(message);
 

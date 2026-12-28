@@ -487,6 +487,8 @@ pub struct World {
     pub(crate) encoded_chunk_cache: DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
+    /// About how many nanoseconds a tick of this world takes.
+    tick_nanos: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Clone, Copy)]
@@ -695,6 +697,7 @@ impl World {
             custom_block_entity_data: DashMap::default(),
             encoded_chunk_cache: DashMap::new(),
             entity_tracker: entity_tracker::EntityTracker::new(),
+            tick_nanos: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
