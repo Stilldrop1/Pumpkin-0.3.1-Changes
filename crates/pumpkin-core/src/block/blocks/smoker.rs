@@ -17,7 +17,7 @@ use pumpkin_macros::pumpkin_block;
 use crate::{
     block::{
         BlockBehaviour, BrokenArgs, GetComparatorOutputArgs, GetScreenHandlerFactoryArgs,
-        NormalUseArgs, OnPlaceArgs, registry::BlockActionResult,
+        NormalUseArgs, OnPlaceArgs, OnStateReplacedArgs, registry::BlockActionResult,
     },
     entity::experience_orb::ExperienceOrbEntity,
 };
@@ -137,6 +137,11 @@ impl BlockBehaviour for SmokerBlock {
             }
         }
         args.world.remove_block_entity(args.position);
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
