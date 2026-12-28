@@ -1,6 +1,6 @@
 # Writing mods
 
-A mod is WebAssembly code and data files in one ZIP file. It adds blocks, items, mobs, effects and recipes, and it runs code when something happens. This guide shows how to make one. The documentation of the kit has the rest, and `cargo doc -p pumpkin-mod-sdk --open` shows it.
+A mod is WebAssembly code and data files in one ZIP file. It adds blocks, items, mobs, effects and recipes, and it runs code when something happens. This guide shows how to make one, and `HOWTO.md` has short answers and explains the errors. The documentation of the kit has the rest, and `cargo doc -p pumpkin-mod-sdk --open` shows it.
 
 Write a plugin instead if nothing new has to exist in the game, as plugins can be loaded and unloaded while the server runs.
 
