@@ -3754,6 +3754,34 @@ mod tests {
     }
 
     #[test]
+    fn biomes_of_packs_and_plugins_share_the_numbers() {
+        let world = tempfile::tempdir().unwrap();
+        let pack = world.path().join("datapacks/biomes");
+        std::fs::create_dir_all(pack.join("data/kit/worldgen/biome")).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+        std::fs::write(
+            pack.join("data/kit/worldgen/biome/meadow.json"),
+            r#"{"temperature":0.5,"downfall":0.5,"has_precipitation":true,"effects":{"water_color":0},"carvers":[],"features":[]}"#,
+        )
+        .unwrap();
+        let registry = "minecraft:worldgen/biome";
+        let start = |enabled: &[String]| {
+            let manager = DatapackManager::new();
+            manager.load_all(world.path(), enabled, &super::RecipeManager::new());
+            let plugin = manager
+                .register_dynamic_registry_entry(registry, "plugin:swamp".into(), Box::new([]), 255)
+                .unwrap();
+            let pack = manager.get_dynamic_registry_raw_id(registry, "kit:meadow");
+            (pack, plugin)
+        };
+        // The one of the pack comes first, and the plugin takes the next number.
+        let (pack, plugin) = start(&["file/biomes".to_owned()]);
+        assert_eq!(pack.map(|number| number + 1), Some(plugin));
+        // After a start without the pack the plugin has its number. Chunks save names.
+        assert_eq!(start(&[]), (None, plugin - 1));
+    }
+
+    #[test]
     fn vanilla_datapack_coverage_test() {
         let datapack_path = std::env::current_exe()
             .unwrap()
