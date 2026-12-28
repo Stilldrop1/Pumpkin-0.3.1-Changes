@@ -558,7 +558,7 @@ impl ItemEntity {
         let mut velo = entity.velocity.load();
         if on_ground {
             let block_affecting_velo = entity.get_block_with_y_offset(0.999_999).1;
-            friction *= f64::from(block_affecting_velo.slipperiness);
+            friction *= f64::from(block_affecting_velo.get_slipperiness());
         }
 
         velo = velo.multiply(friction, air_drag, friction);
