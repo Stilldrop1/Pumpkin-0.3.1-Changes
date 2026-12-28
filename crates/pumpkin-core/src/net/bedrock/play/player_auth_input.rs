@@ -210,6 +210,7 @@ impl BedrockClient {
             drop(awaiting);
             // Bedrock sends no `PlayerLoaded` after a respawn, reaching the spawn stands in
             player.set_client_loaded(true);
+            crate::mods::teleports::ended(player);
             // Vanilla `handleAcceptTeleportPacket` -> `getChunkSource().move(player)`
             chunker::update_position(player);
         } else if self

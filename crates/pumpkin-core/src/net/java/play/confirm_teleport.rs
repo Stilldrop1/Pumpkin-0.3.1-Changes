@@ -64,6 +64,7 @@ impl JavaClient {
             ));
             return;
         }
+        crate::mods::teleports::ended(player);
         // Vanilla `handlePlayerPositionChange` -> `getChunkSource().move(player)`.
         // Without it the view only follows the next client move, which never comes
         // while the client stands in chunks it does not have.
