@@ -2019,6 +2019,12 @@ impl Server {
         None
     }
 
+    /// Finds an online player by the entity number that events and packets use.
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Arc<Player>> {
+        let worlds = self.worlds.load();
+        worlds.iter().find_map(|world| world.get_player_by_id(id))
+    }
+
     /// Counts connected players across all worlds, excluding simulated players.
     ///
     /// This function iterates through each world and counts connected network players.
@@ -2922,5 +2928,30 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod player_lookup_tests {
+    use std::sync::Arc;
+
+    use pumpkin_data::dimension::Dimension;
+
+    use crate::entity::{EntityBase, ai::test_support};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn players_are_found_by_entity_number() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (steve, _steve_peer) = test_support::java_sound_recipient(&server, &world, "Steve")?;
+        let (alex, _alex_peer) = test_support::java_sound_recipient(&server, &world, "Alex")?;
+        for player in [&steve, &alex] {
+            let found = server.get_player_by_entity_id(player.get_entity().entity_id);
+            assert!(found.is_some_and(|found| Arc::ptr_eq(&found, player)));
+        }
+        assert!(server.get_player_by_entity_id(-1).is_none());
+        server.shutdown().await;
+        Ok(())
     }
 }
