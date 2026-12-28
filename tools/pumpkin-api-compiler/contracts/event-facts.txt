@@ -139,7 +139,7 @@ SmithItemEvent: player recipe_id
 SpawnChangeEvent: previous_pitch previous_position previous_yaw world
 SpongeAbsorbEvent: block_pos world
 TNTPrimeEvent: block_pos prime_reason
-TabCompleteEvent: buffer cancelled completions
+TabCompleteEvent: buffer
 ThunderChangeEvent: world
 TradeSelectEvent: player
 VehicleBlockCollisionEvent: block_pos cancelled

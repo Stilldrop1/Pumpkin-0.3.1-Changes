@@ -1,3 +1,4 @@
+use crate::plugin::api::events::server::service_register::ServiceRegisterEvent;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -172,7 +173,11 @@ impl Context {
         if self.is_closed() {
             return;
         }
-        services.insert(name.into(), service);
+        let name = name.into();
+        services.insert(name.clone(), service);
+        drop(services);
+        let event = ServiceRegisterEvent::new(name);
+        self.plugin_manager.fire(&self.server, event).await;
     }
 
     /// Admits these Java client versions for this plugin, replacing its earlier set.

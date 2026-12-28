@@ -1,3 +1,4 @@
+use crate::plugin::api::events::server::plugin_enable::PluginEnableEvent;
 use arc_swap::ArcSwap;
 use futures::{FutureExt, future::join_all};
 use loader::{HashedPluginData, LoaderError, PluginLoader, native::NativePluginLoader};
@@ -432,6 +433,14 @@ impl Services {
 
     pub(crate) fn get(&self, name: &str) -> Option<&Arc<dyn Payload>> {
         self.active.get(name).map(|service| &service.payload)
+    }
+
+    /// The names of the services that `owner` offers.
+    fn names_of(&self, owner: &str) -> Vec<String> {
+        let own = self.active.iter();
+        own.filter(|(_, service)| service.owner == owner)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Takes every service `owner` registered, replaced ones included.
@@ -1220,6 +1229,8 @@ impl PluginManager {
                     state_notify.notify_waiters();
 
                     info!("Loaded {} ({})", metadata.name, metadata.version);
+                    let event = PluginEnableEvent::new(plugin_name.clone());
+                    self_ref_clone.fire(&context.server, event).await;
 
                     if !metadata.permissions.is_empty() {
                         warn!(
