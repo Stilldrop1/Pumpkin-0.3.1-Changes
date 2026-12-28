@@ -2,7 +2,7 @@ use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
-    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, MINING_SPEED, RESULT_TAKEN, STACKING,
+    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, RESULT_TAKEN, STACKING,
 };
 use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
@@ -13,6 +13,7 @@ pub mod advancement;
 mod carried_items;
 pub mod client_move;
 pub mod client_push;
+mod mining_speed;
 mod shoulders;
 pub mod simulated_player;
 pub mod statistics;
@@ -774,6 +775,8 @@ pub struct Player {
     /// Indicates if the player is currently mining a block.
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
+    /// What mods said about how fast the present tool is.
+    mining_answer: Mutex<Option<mining_speed::MiningAnswer>>,
     pub tick_counter: AtomicI32,
     pub mining_pos: Mutex<BlockPos>,
     /// Face of the block being mined (vanilla `Direction` ordinal), for the mining world events.
@@ -1124,6 +1127,7 @@ impl Player {
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
             start_mining_time: AtomicI32::new(0),
+            mining_answer: Mutex::new(None),
             last_input: AtomicI8::new(0),
             carried_item: Mutex::new(None),
             experience_pick_up_delay: Mutex::new(0),
@@ -7652,11 +7656,7 @@ impl Player {
         if !self.living_entity.entity.on_ground.load(Ordering::Relaxed) {
             speed /= 5.0;
         }
-        let data = |data: Call| data.with(self).with(&block);
-        match questions::ask(&self.world(), MINING_SPEED, data, speed) {
-            (Answer::No, _) => 0.0,
-            (_, speed) => speed,
-        }
+        self.ask_mining_speed(block, &held_item, speed)
     }
 
     fn get_haste_amplifier(&self) -> u32 {
