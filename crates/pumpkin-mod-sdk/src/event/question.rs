@@ -300,6 +300,15 @@ events! {
         chunk: Fixed<(i32, i32)>,
     }
 
+    /// Something changed how far a chunk is loaded. 33 is a whole chunk, less is nearer to what
+    /// loads it, and nothing is not loaded.
+    ChunkLevel = "chunk_level" {
+        world: Fixed<String>,
+        chunk: Fixed<(i32, i32)>,
+        old: Fixed<Option<i32>>,
+        new: Fixed<Option<i32>>,
+    }
+
     /// How likely an anvil gets damaged.
     AnvilBreaking = "anvil_breaking" {
         world: Fixed<String>,
