@@ -135,6 +135,8 @@ The server adds four attributes for mods, which items, effects and mobs can use 
 
 `declare::rarity` adds a rarity with a color, for the `rarity` component of items. `declare::mob_group` adds a `group` for mobs with a limit of its own for how many appear by themselves.
 
+`declare::job` adds a job for villagers, with the blocks where they do it. Their trades are in the data files: `data/kit/trade_set/baker/level_1.json` up to level 5 for `kit:baker`. Without the mod they keep the job, but can not do it.
+
 `declare::sound` adds a sound, which a mob can use as its `hurt_sound`, `death_sound` or `ambient_sound`. The files for it are in the client half of the mod.
 
 ## Data files
