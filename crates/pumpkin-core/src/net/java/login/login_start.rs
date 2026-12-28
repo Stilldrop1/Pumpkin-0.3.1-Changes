@@ -18,7 +18,7 @@ impl PendingConnection {
         }
         self.login_started = true;
 
-        let max_players = server.advanced_config.networking.java.max_players;
+        let max_players = server.max_players();
         if max_players > 0 && server.get_player_count() >= max_players as usize {
             self.kick(TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_SERVER_FULL,

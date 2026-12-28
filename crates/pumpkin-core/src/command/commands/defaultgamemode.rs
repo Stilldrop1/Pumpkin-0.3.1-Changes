@@ -23,7 +23,7 @@ impl CommandExecutor for DefaultGamemodeExecutor {
         let server = context.source.server();
 
         let mut successful_changes: i32 = 0;
-        if server.basic_config.force_gamemode {
+        if server.forces_gamemode() {
             for player in server.get_all_players() {
                 if player.gamemode.load() != gamemode {
                     player.set_gamemode(gamemode);

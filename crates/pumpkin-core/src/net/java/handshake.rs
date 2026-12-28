@@ -18,9 +18,7 @@ impl PendingConnection {
 
         debug!("Handshake: next state is {:?}", &handshake.next_state);
         self.connection_state.store(handshake.next_state);
-        if handshake.next_state == ConnectionState::Transfer
-            && !server.basic_config.accepts_transfers
-        {
+        if handshake.next_state == ConnectionState::Transfer && !server.accepts_transfers() {
             self.kick(TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_TRANSFERS_DISABLED,
                 translation::java::MULTIPLAYER_DISCONNECT_TRANSFERS_DISABLED,
