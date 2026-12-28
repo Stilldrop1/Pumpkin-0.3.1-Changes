@@ -630,9 +630,17 @@ impl Mob for WitherEntity {
         cause: Option<&dyn EntityBase>,
     ) -> bool {
         if self.is_invulnerable_to(&damage_type, source, cause)
-            || damage_type.has_tag(&tag::DamageType::MINECRAFT_WITHER_IMMUNE_TO)
+            || self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:wither_immune_to")
             || (self.get_invulnerable_ticks() > 0
-                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY))
+                && !self
+                    .get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability"))
             || cause.or(source).is_some_and(|attacker| {
                 let kind = attacker.get_entity().entity_type;
                 kind == &EntityType::WITHER

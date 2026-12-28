@@ -893,11 +893,23 @@ impl Hash for RepairableImpl {
 impl RepairableImpl {
     #[must_use]
     pub fn is_valid_repair_item(&self, repair_item: &ItemStack) -> bool {
+        self.is_valid_repair_item_by(repair_item, |tag| {
+            repair_item.item.is_tagged_with(tag).unwrap_or(false)
+        })
+    }
+
+    /// [`Self::is_valid_repair_item`] with `in_tag` deciding which tags the item is in.
+    #[must_use]
+    pub fn is_valid_repair_item_by(
+        &self,
+        repair_item: &ItemStack,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
         if repair_item.is_empty() {
             return false;
         }
         match &self.items {
-            IDSet::Tag(tag) => repair_item.item.is_tagged_with(tag).unwrap_or(false),
+            IDSet::Tag(tag) => in_tag(tag),
             IDSet::IDs(items) => items.iter().any(|item| item.id == repair_item.item.id),
         }
     }

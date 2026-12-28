@@ -585,7 +585,7 @@ impl ZombieEntityBase {
             && entity.is_on_fire()
             && mob.get_random().random::<f32>() < difficulty * 0.3
         {
-            target.set_on_fire_for((2 * difficulty as i32) as f32);
+            target.set_on_fire_by_entity((2 * difficulty as i32) as f32, entity);
         }
         true
     }

@@ -6,7 +6,6 @@ use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 use rand::RngExt;
@@ -54,7 +53,7 @@ impl ZombieHorseEntity {
             3,
             Box::new(TemptGoal::with_tag(
                 1.25,
-                &tag::Item::MINECRAFT_ZOMBIE_HORSE_FOOD,
+                "minecraft:zombie_horse_food",
                 false,
             )),
         );
@@ -132,9 +131,10 @@ crate::impl_abstract_horse!(
 
 impl Animal for ZombieHorseEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_ZOMBIE_HORSE_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:zombie_horse_food")
     }
 
     fn can_mate(&self, _partner: &dyn EntityBase) -> bool {

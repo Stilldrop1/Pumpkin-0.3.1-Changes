@@ -218,9 +218,13 @@ impl WolfEntity {
             .get(&EquipmentSlot::BODY)
     }
 
-    fn can_armor_absorb(armor: &ItemStack, damage_type: DamageType) -> bool {
+    fn can_armor_absorb(&self, armor: &ItemStack, damage_type: DamageType) -> bool {
         armor.get_item() == &Item::WOLF_ARMOR
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_WOLF_ARMOR)
+            && !self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:bypasses_wolf_armor")
     }
 
     fn interact_with_armor(&self, player: &Arc<Player>, stack: &mut ItemStack) -> bool {
@@ -246,7 +250,9 @@ impl WolfEntity {
         };
         if !self.is_in_sitting_pose()
             || armor.get_damage() <= 0
-            || !armor.is_valid_repair_item(stack)
+            || !armor.is_valid_repair_item_by(stack, |tag| {
+                self.get_entity().world.load().has_live_tag(stack.item, tag)
+            })
         {
             return false;
         }
@@ -280,9 +286,10 @@ impl AgeableMob for WolfEntity {
 
 impl Animal for WolfEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .get_item()
-            .has_tag(&tag::Item::MINECRAFT_WOLF_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.get_item(), "minecraft:wolf_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {
@@ -492,7 +499,7 @@ impl Mob for WolfEntity {
     ) {
         let living = &self.mob_entity.living_entity;
         let mut armor = self.body_armor();
-        if !Self::can_armor_absorb(&armor, damage_type) {
+        if !self.can_armor_absorb(&armor, damage_type) {
             self.mob_entity.reset_love_ticks();
             living.actually_hurt(caller, damage_type, source, cause, damage);
             return;
@@ -781,7 +788,7 @@ impl CustomSound for WolfEntity {
     }
 
     fn hurt_sound_for_damage(&self, damage_type: DamageType) -> Option<Sound> {
-        if Self::can_armor_absorb(&self.body_armor(), damage_type) {
+        if self.can_armor_absorb(&self.body_armor(), damage_type) {
             Some(Sound::ItemWolfArmorDamage)
         } else {
             self.hurt_sound()

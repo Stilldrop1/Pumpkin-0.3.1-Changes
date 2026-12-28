@@ -89,11 +89,7 @@ impl ChickenEntity {
             goal_selector.add_goal(2, BreedGoal::new(1.0));
             goal_selector.add_goal(
                 3,
-                Box::new(TemptGoal::with_tag(
-                    1.0,
-                    &pumpkin_data::tag::Item::MINECRAFT_CHICKEN_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.0, "minecraft:chicken_food", false)),
             );
             goal_selector.add_goal(4, Box::new(FollowParentGoal::new(1.1)));
             goal_selector.add_goal(5, Box::new(WanderAroundGoal::water_avoiding(1.0)));
@@ -177,10 +173,10 @@ impl AgeableMob for ChickenEntity {
 
 impl Animal for ChickenEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        use pumpkin_data::tag::Taggable;
-        item_stack
-            .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_CHICKEN_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:chicken_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {

@@ -37,6 +37,11 @@ use crate::entity::{
     experience_orb::ExperienceOrbEntity,
     mob::{Mob, MobEntity},
 };
+use crate::plugin::api::events::entity::{
+    villager_acquire_trade::VillagerAcquireTradeEvent,
+    villager_career_change::VillagerCareerChangeEvent,
+    villager_replenish_trade::VillagerReplenishTradeEvent,
+};
 use crate::world::World;
 use rand::RngExt;
 
@@ -49,6 +54,9 @@ pub mod gossip;
 mod mod_job_tests;
 pub mod reputation;
 pub mod sleep;
+
+#[cfg(test)]
+mod plugin_event_tests;
 pub use data::{
     BREEDING_FOOD_THRESHOLD, GossipType, VillagerData, VillagerProfession, VillagerType,
     can_level_up, get_food_points, get_max_xp_per_level,
@@ -535,6 +543,29 @@ impl VillagerEntity {
         self.set_villager_data_finalized(true);
     }
 
+    /// Asks plugins about a new profession, `None` when one cancelled the change.
+    pub(crate) fn approve_career_change(
+        &self,
+        profession: VillagerProfession,
+        reason: &str,
+    ) -> Option<VillagerProfession> {
+        let entity = self.get_entity();
+        let Some(event) = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerCareerChangeEvent {
+                entity_id: entity.entity_id,
+                profession: profession.to_name().to_owned(),
+                reason: reason.to_owned(),
+                cancelled: false,
+            })
+        else {
+            return Some(profession);
+        };
+        (!event.cancelled)
+            .then(|| VillagerProfession::from_name(&event.profession).unwrap_or(profession))
+    }
+
     pub fn set_villager_data(&self, data: VillagerData) {
         let old_profession = {
             let mut villager_data = self
@@ -705,10 +736,35 @@ impl VillagerEntity {
             }
         }
 
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(new_offers);
+        for offer in new_offers {
+            self.acquire_trade(offer);
+        }
+    }
+
+    /// Adds one new trade unless a plugin cancels it. Plugins can move it to another place.
+    fn acquire_trade(&self, offer: pumpkin_protocol::java::client::play::MerchantOffer) {
+        let lock_offers = || {
+            self.offers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerAcquireTradeEvent {
+                entity_id: entity.entity_id,
+                recipe_index: lock_offers().len() as i32,
+                cancelled: false,
+            });
+        let mut offers = lock_offers();
+        let end = offers.len();
+        let index = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.recipe_index).unwrap_or(0).min(end),
+            None => end,
+        };
+        offers.insert(index, offer);
     }
 
     pub fn generate_trades(&self, profession: VillagerProfession, level: i32) {
@@ -941,13 +997,37 @@ impl VillagerEntity {
     }
 
     pub fn restock(&self, game_time: i64) {
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerReplenishTradeEvent {
+                entity_id: entity.entity_id,
+                restock_quantity: self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .filter(|offer| offer.needs_restock())
+                    .count() as i32,
+                cancelled: false,
+            });
+        let quantity = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.restock_quantity).unwrap_or(0),
+            None => usize::MAX,
+        };
         self.update_demand();
         {
             let mut offers = self
                 .offers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for offer in offers.iter_mut() {
+            for offer in offers
+                .iter_mut()
+                .filter(|offer| offer.needs_restock())
+                .take(quantity)
+            {
                 offer.reset_uses();
             }
         }

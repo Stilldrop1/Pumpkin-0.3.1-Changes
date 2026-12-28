@@ -971,26 +971,13 @@ pub(super) fn matches_time(
 }
 
 pub(super) fn matches_value(
-    value: LootNumberProvider,
+    value: &LootNumberProvider,
     range: &Value,
-    _params: &LootContextParameters<'_>,
+    params: &LootContextParameters<'_>,
     rng: &mut impl RandomImpl,
 ) -> bool {
-    let num = match value {
-        LootNumberProvider::Constant(c) => c as f32,
-        LootNumberProvider::Uniform { min, max } => {
-            let (min, max) = (min as f32, max as f32);
-            if min >= max {
-                min
-            } else {
-                min + rng.next_f32() * (max - min)
-            }
-        }
-        LootNumberProvider::Binomial { n, probability } => {
-            (0..n).filter(|_| rng.next_f32() < probability).count() as f32
-        }
-    };
-    float_matches(f64::from(num), range)
+    let number = super::numbers::Roll::new(params, rng).provider_float(value);
+    float_matches(f64::from(number), range)
 }
 
 #[cfg(test)]

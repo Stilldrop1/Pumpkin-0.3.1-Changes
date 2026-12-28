@@ -25,11 +25,16 @@ use crate::plugin::api::events::block::block_physics::BlockPhysicsEvent;
 use crate::plugin::api::events::{
     block::entity_block_form::EntityBlockFormEvent,
     entity::{
-        BatToggleSleepEvent, EntityBreedEvent, EntityChangeBlockEvent, EntityMountEvent,
-        EntityPortalEnterEvent, EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent,
-        EntityTargetEvent, EntityTargetLivingEntityEvent, EntityToggleSitEvent, ExpBottleEvent,
-        PigZapEvent, PigZombieAngerEvent, SheepRegrowWoolEvent, StriderTemperatureChangeEvent,
+        ArrowBodyCountChangeEvent, BatToggleSleepEvent, EnderDragonChangePhaseEvent,
+        EntityBreedEvent, EntityChangeBlockEvent, EntityCombustByBlockEvent,
+        EntityCombustByEntityEvent, EntityMountEvent, EntityPortalEnterEvent,
+        EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent, EntitySpellCastEvent,
+        EntityTargetBlockEvent, EntityTargetEvent, EntityTargetLivingEntityEvent,
+        EntityToggleSitEvent, ExpBottleEvent, PigZapEvent, PigZombieAngerEvent,
+        SheepRegrowWoolEvent, StriderTemperatureChangeEvent, VillagerAcquireTradeEvent,
+        VillagerCareerChangeEvent, VillagerReplenishTradeEvent, VillagerReputationChangeEvent,
     },
+    server::map_initialize::MapInitializeEvent,
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
 };
@@ -149,6 +154,17 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<MapInitializeEvent>()
+        || plugins.has_handlers::<EntityCombustByEntityEvent>()
+        || plugins.has_handlers::<EntityCombustByBlockEvent>()
+        || plugins.has_handlers::<ArrowBodyCountChangeEvent>()
+        || plugins.has_handlers::<EnderDragonChangePhaseEvent>()
+        || plugins.has_handlers::<EntityTargetBlockEvent>()
+        || plugins.has_handlers::<EntitySpellCastEvent>()
+        || plugins.has_handlers::<VillagerReputationChangeEvent>()
+        || plugins.has_handlers::<VillagerReplenishTradeEvent>()
+        || plugins.has_handlers::<VillagerAcquireTradeEvent>()
+        || plugins.has_handlers::<VillagerCareerChangeEvent>()
         || plugins.has_handlers::<PigZapEvent>()
         || plugins.has_handlers::<ExpBottleEvent>()
         || plugins.has_handlers::<BatToggleSleepEvent>()

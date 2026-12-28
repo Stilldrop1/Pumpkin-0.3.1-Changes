@@ -1,6 +1,8 @@
 use super::BlockEntity;
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
+use crate::plugin::api::events::block::campfire_start::CampfireStartEvent;
+use crate::plugin::api::events::block::inventory_block_start::InventoryBlockStartEvent;
 use crate::world::World;
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::CampfireLikeProperties;
@@ -118,29 +120,9 @@ impl BlockEntity for CampfireBlockEntity {
                 continue;
             };
 
-            let total = {
-                let mut total = self.cooking_total_times[slot]
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *total <= 0 {
-                    let mut cooking_time = recipe.cooking_time;
-                    if let Some(server) = world.server.upgrade() {
-                        let mut event = crate::plugin::api::events::block::campfire_start::CampfireStartEvent::new(
-                            self.position,
-                            world.clone(),
-                            stack.clone(),
-                            slot as u8,
-                            cooking_time,
-                        );
-                        event = server.plugin_manager.fire_blocking(&server, event);
-                        if event.cancelled {
-                            continue;
-                        }
-                        cooking_time = event.cooking_time;
-                    }
-                    *total = cooking_time;
-                }
-                *total
+            let Some(total) = self.cooking_total_time(world, slot, &stack, recipe.cooking_time)
+            else {
+                continue;
             };
 
             let finished = {
@@ -248,6 +230,42 @@ impl BlockEntity for CampfireBlockEntity {
 }
 
 impl CampfireBlockEntity {
+    /// The time this slot cooks for, set when it starts. `None` if a plugin stopped the start.
+    fn cooking_total_time(
+        &self,
+        world: &Arc<World>,
+        slot: usize,
+        stack: &ItemStack,
+        mut cooking_time: i32,
+    ) -> Option<i32> {
+        let total = || {
+            self.cooking_total_times[slot]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let current = *total();
+        if current > 0 {
+            return Some(current);
+        }
+        if let Some(event) = world.plugin_event(|| {
+            CampfireStartEvent::new(
+                self.position,
+                world.clone(),
+                stack.clone(),
+                slot as u8,
+                cooking_time,
+            )
+        }) {
+            if event.cancelled {
+                return None;
+            }
+            cooking_time = event.cooking_time;
+        }
+        *total() = cooking_time;
+        world.plugin_event(|| InventoryBlockStartEvent::new(self.position, world.clone()));
+        Some(cooking_time)
+    }
+
     pub const ID: &'static str = "minecraft:campfire";
     pub const SLOT_COUNT: usize = 4;
 

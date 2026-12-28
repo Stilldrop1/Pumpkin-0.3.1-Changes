@@ -9,13 +9,14 @@ use serde_json::Value;
 
 use super::LootContextParameters;
 use super::components::{change_list, component_nbt, get_compound, get_list, set, set_nbt};
+use super::copied_functions::{copy_components, copy_custom_data};
 use super::predicates::json_to_nbt;
 use crate::entity::EntityBase;
 
 const MAX_LORE: usize = 256;
 const MAX_WRITABLE_PAGES: usize = 100;
 
-fn bare(name: &str) -> &str {
+pub(super) fn bare(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
@@ -27,7 +28,7 @@ pub(super) fn kind(value: &Value) -> &str {
     )
 }
 
-fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
+pub(super) fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
     value.get(key)?.as_str()
 }
 
@@ -35,7 +36,7 @@ fn flag(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn many(value: &Value) -> &[Value] {
+pub(super) fn many(value: &Value) -> &[Value] {
     value
         .as_array()
         .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
@@ -49,7 +50,10 @@ fn parse_snbt(text: &str) -> Option<NbtTag> {
     SnbtParser::parse_for_commands(&mut StringReader::new(text)).ok()
 }
 
-fn entity<'b>(params: &LootContextParameters<'b>, name: &str) -> Option<&'b dyn EntityBase> {
+pub(super) fn entity<'b>(
+    params: &LootContextParameters<'b>,
+    name: &str,
+) -> Option<&'b dyn EntityBase> {
     match name {
         "this" => params.this_entity,
         "attacker" | "killer" => params.killer_entity,
@@ -76,6 +80,10 @@ pub(super) fn set_data(value: &Value, params: &LootContextParameters<'_>, stack:
         }
         "set_components" => set_components(value, stack),
         "copy_name" => copy_name(value, params, stack),
+        "copy_components" => copy_components(value, params, stack),
+        "copy_custom_data" => {
+            let _ = copy_custom_data(value, params, stack);
+        }
         "set_custom_data" => {
             let tag = match value.get("tag") {
                 Some(Value::String(text)) => parse_snbt(text),
@@ -343,7 +351,7 @@ fn set_book_or_firework(value: &Value, stack: &mut ItemStack) {
 }
 
 /// Vanilla `CompoundTag.merge`: compounds are joined, anything else is replaced.
-fn merge(target: &mut NbtCompound, from: &NbtCompound) {
+pub(super) fn merge(target: &mut NbtCompound, from: &NbtCompound) {
     for (key, value) in &from.child_tags {
         if let NbtTag::Compound(value) = value
             && let Some(NbtTag::Compound(own)) = target.child_tags.get_mut(key)

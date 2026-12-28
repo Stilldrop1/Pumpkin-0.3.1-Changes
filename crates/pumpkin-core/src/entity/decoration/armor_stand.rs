@@ -19,7 +19,6 @@ use pumpkin_data::{
     game_event::GameEvent,
     item::Item,
     sound::{Sound, SoundCategory},
-    tag::{self, Taggable},
 };
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use pumpkin_protocol::bedrock::server::actor_event::ActorEventID;
@@ -558,7 +557,12 @@ impl EntityBase for ArmorStandEntity {
             return false;
         }
 
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY) {
+        if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability")
+        {
             super::kill_with_damage(self, &self.last_damage, cause);
             return false;
         }
@@ -568,7 +572,12 @@ impl EntityBase for ArmorStandEntity {
             return false;
         }
 
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+        if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:is_explosion")
+        {
             self.on_break();
             super::kill_with_damage(self, &self.last_damage, cause);
             return false;
@@ -577,9 +586,16 @@ impl EntityBase for ArmorStandEntity {
         // TODO: IGNITES_ARMOR_STANDS (in_fire, campfire) - set on fire
         // TODO: BURNS_ARMOR_STANDS (on_fire) - reduce health
 
-        let can_break = damage_type.has_tag(&tag::DamageType::MINECRAFT_CAN_BREAK_ARMOR_STAND);
-        let always_kills =
-            damage_type.has_tag(&tag::DamageType::MINECRAFT_ALWAYS_KILLS_ARMOR_STANDS);
+        let can_break = self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:can_break_armor_stand");
+        let always_kills = self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:always_kills_armor_stands");
 
         if !can_break && !always_kills {
             return false;

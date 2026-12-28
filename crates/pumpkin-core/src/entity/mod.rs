@@ -1,6 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::{
+    entity_combust_by_block::EntityCombustByBlockEvent,
+    entity_combust_by_entity::EntityCombustByEntityEvent,
     entity_portal_enter::EntityPortalEnterEvent, entity_portal_exit::EntityPortalExitEvent,
     entity_remove::EntityRemoveEvent, entity_teleport::EntityTeleportEvent,
 };
@@ -762,7 +764,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         lightning: &lightning::LightningBoltEntity,
     ) {
         // Vanilla `Entity.thunderHit` hits entities with 5 damage and sets them on fire for 8 seconds.
-        self.set_on_fire_for(8.0);
+        self.set_on_fire_by_entity(8.0, lightning.get_entity());
         let cause = lightning.get_cause();
         self.damage_with_context(
             caller,
@@ -1298,6 +1300,39 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         // Exclude fire-immune entities (ex. certain items) from burn damage
         if !entity.is_fire_immune() {
             self.set_on_fire_for_ticks((seconds * 20.0).floor() as u32);
+        }
+    }
+
+    /// [`Self::set_on_fire_for`] by a block, which plugins can cancel or change.
+    fn set_on_fire_by_block(&self, seconds: f32, block: &dyn Fn() -> BlockPos) {
+        let entity = self.get_entity();
+        if entity.is_fire_immune() {
+            return;
+        }
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| EntityCombustByBlockEvent::new(entity.entity_id, block(), seconds));
+        match event {
+            Some(event) if event.cancelled => {}
+            Some(event) => self.set_on_fire_for(event.duration),
+            None => self.set_on_fire_for(seconds),
+        }
+    }
+
+    /// [`Self::set_on_fire_for`] by another entity, which plugins can cancel or change.
+    fn set_on_fire_by_entity(&self, seconds: f32, combuster: &Entity) {
+        let entity = self.get_entity();
+        if entity.is_fire_immune() {
+            return;
+        }
+        let event = entity.world.load().plugin_event(|| {
+            EntityCombustByEntityEvent::new(entity.entity_id, combuster.entity_id, seconds)
+        });
+        match event {
+            Some(event) if event.cancelled => {}
+            Some(event) => self.set_on_fire_for(event.duration),
+            None => self.set_on_fire_for(seconds),
         }
     }
 
@@ -5720,15 +5755,16 @@ impl Entity {
         damage_type: &DamageType,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        let bypasses = damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY);
+        let world = self.world.load();
+        let bypasses = world.has_live_tag(damage_type, "minecraft:bypasses_invulnerability");
         let creative_cause = cause
             .and_then(EntityBase::get_player)
             .is_some_and(Player::is_creative);
 
         self.removed.load(Ordering::SeqCst)
             || (self.invulnerable.load(Ordering::Relaxed) && !bypasses && !creative_cause)
-            || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE) && self.is_fire_immune())
-            || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FALL)
+            || (world.has_live_tag(damage_type, "minecraft:is_fire") && self.is_fire_immune())
+            || (world.has_live_tag(damage_type, "minecraft:is_fall")
                 && self
                     .entity_type
                     .has_tag(&tag::EntityType::MINECRAFT_FALL_DAMAGE_IMMUNE))
@@ -8249,6 +8285,9 @@ fn interact_with_shears(
 }
 
 #[cfg(test)]
+mod combust_event_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -9209,6 +9248,60 @@ mod portal_event_tests {
         enter_portal(&world, &cow, Vector3::new(30.5, 64.0, 0.5));
         assert_eq!(cow.get_entity().pos.load(), Vector3::new(40.5, 70.0, 0.5));
     }
+
+    /// Keeps the entity with this id out of the portal.
+    struct Barrier(i32);
+
+    impl EventRwHandler<EntityPortalEnterEvent> for Barrier {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityPortalEnterEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.location == PORTAL && event.entity_id == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_keep_an_entity_out_of_a_portal() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let cow = || {
+            let pos = PORTAL.to_centered_f64();
+            from_type(&EntityType::COW, pos, &world, uuid::Uuid::new_v4())
+        };
+        let (kept_out, other) = (cow(), cow());
+        server.plugin_manager.register_blocking(
+            Arc::new(Barrier(kept_out.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        for (cow, enters) in [(&kept_out, false), (&other, true)] {
+            let entity = cow.get_entity();
+            let entered =
+                entity.try_use_portal(cow.as_ref(), world.clone(), PORTAL, PortalType::Nether);
+            assert_eq!(entered, enters);
+            let manager = entity
+                .portal_manager
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(manager.is_some(), enters);
+        }
+    }
+}
+
+#[cfg(test)]
+mod joined_tests1 {
+    use super::*;
+    use crate::{
+        entity::r#type::from_type,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        test_support::TestServer,
+    };
+
+    const PORTAL: BlockPos = BlockPos::new(8, 64, 8);
 
     /// Keeps the entity with this id out of the portal.
     struct Barrier(i32);

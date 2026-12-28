@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 
 use crate::inventory::Inventory;
+use crate::screen_handler::{ItemTagLookup, built_in_item_tags};
 use pumpkin_data::Enchantment;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{EnchantmentsImpl, StoredEnchantmentsImpl};
@@ -109,6 +110,7 @@ pub struct AnvilScreenHandler {
     pub repair_cost: Arc<AtomicI32>,
     pub repair_item_count_cost: Arc<AtomicI32>,
     pub only_renaming: Arc<AtomicBool>,
+    item_tags: ItemTagLookup,
 }
 
 #[must_use]
@@ -208,6 +210,7 @@ impl AnvilScreenHandler {
             repair_cost: cost.clone(),
             repair_item_count_cost: repair_item_count_cost.clone(),
             only_renaming: only_renaming.clone(),
+            item_tags: built_in_item_tags(),
         };
 
         // Slot 0: Input slot
@@ -230,6 +233,13 @@ impl AnvilScreenHandler {
     }
 
     /// Names the result. The caller makes the result again with [`Self::create_result_for`].
+    /// Decides which materials repair an item by these tags.
+    #[must_use]
+    pub fn with_item_tags(mut self, item_tags: ItemTagLookup) -> Self {
+        self.item_tags = item_tags;
+        self
+    }
+
     pub fn set_item_name(&mut self, name: &str, has_infinite_materials: bool) -> bool {
         let validated_name = validate_name(name);
         if let Some(validated_name) = validated_name
@@ -331,7 +341,11 @@ impl AnvilScreenHandler {
                         .get_data_component::<StoredEnchantmentsImpl>()
                         .is_some_and(|s| !s.enchantment.is_empty());
 
-                if result.is_damageable() && input.is_valid_repair_item(&addition) {
+                if result.is_damageable()
+                    && input.is_valid_repair_item_by(&addition, |tag| {
+                        (self.item_tags)(addition.item, tag)
+                    })
+                {
                     let max_damage = result.get_max_damage().unwrap_or(0);
                     let mut repair_amount = result.get_damage().min(max_damage / 4);
                     if repair_amount <= 0 {

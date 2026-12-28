@@ -166,7 +166,7 @@ impl StriderEntity {
             3,
             Box::new(TemptGoal::with_tag(
                 1.4,
-                &tag::Item::MINECRAFT_STRIDER_TEMPT_ITEMS,
+                "minecraft:strider_tempt_items",
                 false,
             )),
         );
@@ -328,7 +328,10 @@ impl AgeableMob for StriderEntity {
 
 impl Animal for StriderEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_STRIDER_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:strider_food")
     }
 
     fn animal_walk_target_value(&self, pos: &BlockPos, level: &dyn SpawnRuleLevel) -> f32 {

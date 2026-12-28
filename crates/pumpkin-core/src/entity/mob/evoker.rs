@@ -44,6 +44,7 @@ use crate::entity::{
     },
     projectile::evoker_fangs::EvokerFangsEntity,
 };
+use crate::plugin::api::events::entity::entity_spell_cast::EntitySpellCastEvent;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
@@ -70,7 +71,34 @@ impl IllagerSpell {
             _ => Self::None,
         }
     }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::SummonVex => "summon_vex",
+            Self::Fangs => "fangs",
+            Self::Wololo => "wololo",
+            Self::Disappear => "disappear",
+            Self::Blindness => "blindness",
+        }
+    }
+
+    /// Asks plugins whether `mob` may cast this spell now.
+    pub(super) fn may_be_cast_by(self, mob: &dyn Mob) -> bool {
+        let entity = mob.get_entity();
+        !entity
+            .world
+            .load()
+            .cancelled_by_plugin(|| EntitySpellCastEvent {
+                entity_id: entity.entity_id,
+                spell: self.name().to_owned(),
+                cancelled: false,
+            })
+    }
 }
+
+#[cfg(test)]
+mod tests;
 
 const EVOKER_FLEES: &[Flee] = &[
     Flee::new(2, TargetMatch::Type(&EntityType::PLAYER), 8.0, 0.6, 1.0),
@@ -523,6 +551,9 @@ impl Goal for EvokerAttackSpellGoal {
         let Some(target) = living_target(mob) else {
             return;
         };
+        if !IllagerSpell::Fangs.may_be_cast_by(mob) {
+            return;
+        }
 
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
@@ -655,6 +686,9 @@ impl Goal for EvokerSummonSpellGoal {
         let Some(evoker) = self.evoker.upgrade() else {
             return;
         };
+        if !IllagerSpell::SummonVex.may_be_cast_by(mob) {
+            return;
+        }
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
         let evoker_ent = &evoker.mob_entity.living_entity.entity;
@@ -808,6 +842,9 @@ impl Goal for EvokerWololoSpellGoal {
         let Some(evoker) = self.evoker.upgrade() else {
             return;
         };
+        if !IllagerSpell::Wololo.may_be_cast_by(mob) {
+            return;
+        }
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
         if let Some(target) = evoker.wololo_target()

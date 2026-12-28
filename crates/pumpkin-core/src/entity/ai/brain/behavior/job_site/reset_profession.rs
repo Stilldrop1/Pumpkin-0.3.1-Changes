@@ -23,12 +23,22 @@ pub fn create() -> OneShot {
             let can_be_fired =
                 profession != VillagerProfession::None && profession != VillagerProfession::Nitwit;
             if can_be_fired && villager.xp.load(Ordering::Relaxed) == 0 && data.level.0 <= 1 {
-                villager.set_villager_data(VillagerData::new(
-                    data.type_enum(),
-                    VillagerProfession::None,
-                    data.level.0,
-                ));
-                tick.mob.get_mob_entity().request_refresh_brain();
+                tick.defer(move |mob| {
+                    let Some(villager) = mob.cast_any().downcast_ref::<VillagerEntity>() else {
+                        return;
+                    };
+                    let Some(profession) =
+                        villager.approve_career_change(VillagerProfession::None, "losing_job")
+                    else {
+                        return;
+                    };
+                    villager.set_villager_data(VillagerData::new(
+                        data.type_enum(),
+                        profession,
+                        data.level.0,
+                    ));
+                    mob.get_mob_entity().request_refresh_brain();
+                });
                 true
             } else {
                 false

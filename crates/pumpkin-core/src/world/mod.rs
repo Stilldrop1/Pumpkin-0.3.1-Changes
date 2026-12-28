@@ -1887,6 +1887,12 @@ impl World {
         )
     }
 
+    /// Whether `tool` makes `block` drop its items, with the block tags of the loaded data packs.
+    #[must_use]
+    pub fn is_correct_tool(&self, tool: &ItemStack, block: &'static Block) -> bool {
+        tool.is_correct_for_drops_by(block, |tag| self.has_live_tag(block, tag))
+    }
+
     #[expect(clippy::too_many_lines)]
     pub fn tick(self: &Arc<Self>, server: &Arc<Server>) {
         let start = std::time::Instant::now();
@@ -6195,7 +6201,7 @@ impl World {
         if state.tool_required()
             && !tool
                 .as_ref()
-                .is_some_and(|stack| stack.is_correct_for_drops(block))
+                .is_some_and(|stack| self.is_correct_tool(stack, block))
         {
             return Vec::new();
         }
@@ -6231,7 +6237,7 @@ impl World {
         let can_harvest = !broken_block_state.tool_required()
             || tool
                 .as_ref()
-                .is_none_or(|stack| stack.is_correct_for_drops(broken_block));
+                .is_none_or(|stack| self.is_correct_tool(stack, broken_block));
         let claims_drops = !flags.contains(BlockFlags::SKIP_DROPS) && can_harvest;
         // Copied first: the loot context below takes `tool`.
         let spawn_tool = (infested && claims_drops)

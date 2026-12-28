@@ -651,7 +651,11 @@ impl Mob for ShulkerEntity {
             && self.random().next_bounded_i32(4) == 0
         {
             self.teleport_somewhere();
-        } else if damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_PROJECTILE)
+        } else if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:is_projectile")
             && source.is_some_and(|source| {
                 source.get_entity().entity_type == &EntityType::SHULKER_BULLET
             })

@@ -12,7 +12,6 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Potion;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_protocol::bedrock::server::ActorEventID;
 use rand::RngExt;
@@ -264,7 +263,10 @@ impl WitchEntity {
         let entity = &living.entity;
         let on_fire = entity.fire_ticks.load(Ordering::Relaxed) > 0
             || living.get_last_damage_type().is_some_and(|damage_type| {
-                damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE)
+                self.get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:is_fire")
             });
 
         if rand::random::<f32>() < 0.15
@@ -473,7 +475,12 @@ impl Mob for WitchEntity {
 
     fn modify_incoming_damage(&self, mut amount: f32, damage_type: DamageType) -> f32 {
         // Vanilla `Witch.getDamageAfterMagicAbsorb`.
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_WITCH_RESISTANT_TO) {
+        if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:witch_resistant_to")
+        {
             amount *= 0.15;
         }
         amount

@@ -2,6 +2,7 @@ use super::by_mods;
 use pumpkin_data::abilities::Ability;
 use std::collections::HashSet;
 
+use super::numbers::Roll;
 use super::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, Item, ItemStack, LootCondition, LootContextParameters,
@@ -99,10 +100,10 @@ impl<'a> Pool<'a> {
             Self::Dynamic(pool) => Functions::Dynamic(&pool.functions),
         }
     }
-    const fn rolls(self) -> (LootNumberProvider, LootNumberProvider) {
+    const fn rolls(self) -> (&'a LootNumberProvider, &'a LootNumberProvider) {
         match self {
-            Self::Static(pool) => (pool.rolls, pool.bonus_rolls),
-            Self::Dynamic(pool) => (pool.rolls, pool.bonus_rolls),
+            Self::Static(pool) => (&pool.rolls, &pool.bonus_rolls),
+            Self::Dynamic(pool) => (&pool.rolls, &pool.bonus_rolls),
         }
     }
 }
@@ -209,7 +210,7 @@ struct Candidate<'a> {
 }
 pub(super) struct Stack {
     item: &'static Item,
-    count: i32,
+    pub(super) count: i32,
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
 }
 
@@ -279,6 +280,16 @@ pub(super) fn generate(
     generate_with_random(table, &mut Xoroshiro::from_seed(seed as u64), params)
 }
 
+/// Whether the tool has silk touch, and whether it is shears.
+pub(super) fn tool_flags(params: &LootContextParameters<'_>) -> (bool, bool) {
+    params.tool.as_ref().map_or((false, false), |tool| {
+        (
+            tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0,
+            tool.item.can(Ability::ShearsDig),
+        )
+    })
+}
+
 pub(super) fn generate_with_random(
     table: Table<'_>,
     rng: &mut impl RandomImpl,
@@ -324,14 +335,7 @@ fn generator<'a, 'b, R: RandomImpl>(
     rng: &'a mut R,
     params: &'a LootContextParameters<'b>,
 ) -> Generator<'a, 'b, R> {
-    let has_silk_touch = params
-        .tool
-        .as_ref()
-        .is_some_and(|tool| tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0);
-    let has_shears = params
-        .tool
-        .as_ref()
-        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
+    let (has_silk_touch, has_shears) = tool_flags(params);
     Generator {
         params,
         rng,
@@ -345,7 +349,7 @@ fn generator<'a, 'b, R: RandomImpl>(
 
 pub(super) struct Generator<'a, 'b, R> {
     pub(super) params: &'a LootContextParameters<'b>,
-    rng: &'a mut R,
+    pub(super) rng: &'a mut R,
     luck: f32,
     visited: HashSet<*const ()>,
     /// The named item modifiers that are running, to stop loops.
@@ -382,34 +386,14 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
             ),
         }
     }
-    fn between(&mut self, min: i32, max: i32) -> i32 {
-        if max <= min {
-            return min;
-        }
-        min + self.rng.next_bounded_i32(max - min + 1)
+    pub(super) const fn roll(&mut self) -> Roll<'_, '_, '_, R> {
+        Roll::new(self.params, self.rng)
     }
-    fn number_int(&mut self, provider: LootNumberProvider) -> i32 {
-        match provider {
-            LootNumberProvider::Constant(value) => value as i32,
-            LootNumberProvider::Uniform { min, max } => self.between(min as i32, max as i32),
-            LootNumberProvider::Binomial { n, probability } => {
-                (0..n).filter(|_| self.rng.next_f32() < probability).count() as i32
-            }
-        }
+    fn number_int(&mut self, provider: &LootNumberProvider) -> i32 {
+        self.roll().provider_int(provider)
     }
-    fn number_float(&mut self, provider: LootNumberProvider) -> f32 {
-        match provider {
-            LootNumberProvider::Constant(value) => value as f32,
-            LootNumberProvider::Uniform { min, max } => {
-                let (min, max) = (min as f32, max as f32);
-                if min >= max {
-                    min
-                } else {
-                    min + self.rng.next_f32() * (max - min)
-                }
-            }
-            LootNumberProvider::Binomial { .. } => self.number_int(provider) as f32,
-        }
+    fn number_float(&mut self, provider: &LootNumberProvider) -> f32 {
+        self.roll().provider_float(provider)
     }
     fn table(&mut self, table: Table<'_>, outer: &[Functions<'_>], output: &mut Vec<Stack>) {
         let identity = table.identity();
@@ -670,6 +654,11 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                     {
                         self.steer(&function, stack);
                     }
+                    LootFunctionKind::Data(function)
+                        if super::rolled_functions::needs_roll(&function) =>
+                    {
+                        self.set_rolled(&function, stack);
+                    }
                     LootFunctionKind::Data(function) => {
                         if !stack.is_empty() {
                             stack.change_item(|item| {
@@ -678,7 +667,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         }
                     }
                     LootFunctionKind::SetCount { count, add } => {
-                        let count = self.number_int(count);
+                        let count = self.number_int(&count);
                         stack.count = if add {
                             stack.count.max(0).saturating_add(count)
                         } else {
@@ -702,7 +691,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             super::attacker_enchantment_level(self.params, name)
                         });
                         if level > 0 {
-                            let addition = (f64::from(level as f32 * self.number_float(count))
+                            let addition = (f64::from(level as f32 * self.number_float(&count))
                                 + 0.5)
                                 .floor() as i32;
                             stack.count = stack.count.max(0).saturating_add(addition);
@@ -713,8 +702,8 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                     }
                     LootFunctionKind::LimitCount { min, max } => {
                         let count = stack.count.max(0);
-                        let min = min.map(|value| self.number_int(value));
-                        let max = max.map(|value| self.number_int(value));
+                        let min = min.map(|value| self.number_int(&value));
+                        let max = max.map(|value| self.number_int(&value));
                         stack.count = match (min, max) {
                             (Some(min), Some(max)) => {
                                 if count < min {
@@ -751,7 +740,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         }
                         let entry =
                             &effects[self.rng.next_bounded_i32(effects.len() as i32) as usize];
-                        let duration = self.number_int(entry.duration);
+                        let duration = self.number_int(&entry.duration);
                         let Some(effect) = StatusEffect::from_minecraft_name(&entry.effect) else {
                             continue;
                         };
@@ -870,7 +859,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             } else {
                                 0.0
                             };
-                            let remaining = (self.number_float(damage) + base).clamp(0.0, 1.0);
+                            let remaining = (self.number_float(&damage) + base).clamp(0.0, 1.0);
                             let new_damage = ((1.0 - remaining) * max_damage as f32).floor() as i32;
                             template.set_data_component(DamageImpl { damage: new_damage });
                         }
@@ -882,7 +871,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             DataComponentImpl, OminousBottleAmplifierImpl,
                         };
 
-                        let amp = self.number_int(amplifier).clamp(0, 4);
+                        let amp = self.number_int(&amplifier).clamp(0, 4);
                         set_patch_component(
                             &mut stack.patch,
                             DataComponent::OminousBottleAmplifier,
@@ -1060,7 +1049,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         if enchantability <= 0 {
                             continue;
                         }
-                        let base_cost = self.number_int(levels);
+                        let base_cost = self.number_int(&levels);
                         let mut level = base_cost
                             + 1
                             + self.rng.next_bounded_i32(enchantability / 4 + 1)
@@ -1121,7 +1110,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             else {
                                 continue;
                             };
-                            let delta = self.number_int(*level_provider);
+                            let delta = self.number_int(level_provider);
                             apply_loot_enchantment(stack, enc, delta, add);
                         }
                     }

@@ -710,6 +710,7 @@ impl CombatTracker {
     #[must_use]
     pub fn get_death_message(
         &self,
+        world: &World,
         victim_name: pumpkin_util::text::TextComponent,
         kill_credit_name: Option<pumpkin_util::text::TextComponent>,
     ) -> pumpkin_util::text::TextComponent {
@@ -723,12 +724,12 @@ impl CombatTracker {
 
         let killing_blow = &self.entries[self.entries.len() - 1];
         let killing_damage_type = killing_blow.damage_type;
-        let knock_off_entry = self.get_most_significant_fall();
+        let knock_off_entry = self.get_most_significant_fall(world);
 
         match killing_damage_type.death_message_type {
             pumpkin_data::damage::DeathMessageType::FallVariants => {
                 if let Some(knock_off) = knock_off_entry {
-                    Self::get_fall_message(victim_name, knock_off, killing_blow)
+                    Self::get_fall_message(world, victim_name, knock_off, killing_blow)
                 } else {
                     let loc = killing_blow.fall_location.unwrap_or(FallLocation::Generic);
                     pumpkin_util::text::TextComponent::translate_cross(
@@ -766,7 +767,7 @@ impl CombatTracker {
         }
     }
 
-    fn get_most_significant_fall(&self) -> Option<&CombatEntry> {
+    fn get_most_significant_fall(&self, world: &World) -> Option<&CombatEntry> {
         let mut result = None;
         let mut alternative = None;
         let mut alt_damage = 0.0f32;
@@ -776,16 +777,15 @@ impl CombatTracker {
             let entry = &self.entries[i];
             let previous = (i > 0).then(|| &self.entries[i - 1]);
             let damage_type = entry.damage_type;
-            let is_fake_fall = damage_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL);
+            let is_fake_fall =
+                world.has_live_tag(&damage_type, "minecraft:always_most_significant_fall");
             let fall_distance = if is_fake_fall {
                 f64::MAX
             } else {
                 entry.fall_distance
             };
 
-            if (damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FALL)
-                || is_fake_fall)
+            if (world.has_live_tag(&damage_type, "minecraft:is_fall") || is_fake_fall)
                 && fall_distance > 0.0
                 && (result.is_none() || fall_distance > best_fall)
             {
@@ -814,14 +814,14 @@ impl CombatTracker {
     }
 
     fn get_fall_message(
+        world: &World,
         victim_name: pumpkin_util::text::TextComponent,
         knock_off_entry: &CombatEntry,
         killing_blow: &CombatEntry,
     ) -> pumpkin_util::text::TextComponent {
         let knock_off_type = knock_off_entry.damage_type;
-        if !knock_off_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FALL)
-            && !knock_off_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL)
+        if !world.has_live_tag(&knock_off_type, "minecraft:is_fall")
+            && !world.has_live_tag(&knock_off_type, "minecraft:always_most_significant_fall")
         {
             let killer_name = killing_blow.attacker_name.as_ref();
             let attacker_name = knock_off_entry.attacker_name.as_ref();
@@ -1018,9 +1018,37 @@ mod tests {
             let location = FallLocation::Generic;
             tracker.record_damage(1, true, 0.0, location, kind, 1.0, None, cause);
             let victim = pumpkin_util::text::TextComponent::text("Steve");
-            format!("{:?}", tracker.get_death_message(victim, None))
+            format!("{:?}", tracker.get_death_message(&world, victim, None))
         };
         assert!(message(None).contains("death.attack.acid\""));
         assert!(message(Some(pig.as_ref())).contains("death.attack.acid.thrown\""));
+    }
+}
+
+#[cfg(test)]
+mod damage_tag_tests {
+    use pumpkin_data::{damage::DamageType, dimension::Dimension, entity::EntityType};
+    use pumpkin_util::math::vector3::Vector3;
+
+    use crate::entity::{
+        Entity,
+        ai::test_support::{load_tag_pack, server},
+    };
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_fire_damage_does_not_hurt_a_blaze() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let blaze = Entity::new(world, Vector3::new(0.5, 64.0, 0.5), &EntityType::BLAZE);
+        assert!(!blaze.is_invulnerable_to(&DamageType::CACTUS, None));
+
+        load_tag_pack(&server, "damage_type/is_fire", &["minecraft:cactus"])?;
+        assert!(blaze.is_invulnerable_to(&DamageType::CACTUS, None));
+        assert!(blaze.is_invulnerable_to(&DamageType::LAVA, None));
+
+        server.shutdown().await;
+        Ok(())
     }
 }

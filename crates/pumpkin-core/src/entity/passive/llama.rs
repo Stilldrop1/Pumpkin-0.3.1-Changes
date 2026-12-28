@@ -12,7 +12,6 @@ use pumpkin_data::entity_variant::LlamaVariant;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{BlockState, tracked_data};
 use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
 use pumpkin_nbt::compound::NbtCompound;
@@ -138,7 +137,7 @@ impl LlamaEntity {
             5,
             Box::new(TemptGoal::with_tag(
                 1.25,
-                &tag::Item::MINECRAFT_LLAMA_TEMPT_ITEMS,
+                "minecraft:llama_tempt_items",
                 false,
             )),
         );
@@ -300,7 +299,10 @@ impl AgeableMob for LlamaEntity {
 
 impl Animal for LlamaEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_LLAMA_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:llama_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {

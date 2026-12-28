@@ -1,5 +1,6 @@
 use super::BlockEntity;
 use crate::block::blocks::sculk::sculk_shrieker::SculkShriekerBlock;
+use crate::plugin::api::events::block::block_receive_game::BlockReceiveGameEvent;
 use crate::world::{
     World,
     game_event::{GameEventContext, GameEventListener},
@@ -114,7 +115,7 @@ impl BlockEntity for SculkShriekerBlockEntity {
                             .projectile_owner
                             .and_then(|id| world.get_entity_by_uuid(id))
                     });
-                if let Some(responsible) = owner.or(source)
+                if let Some(responsible) = owner.or_else(|| source.clone())
                     && let Some(player) = SculkShriekerBlock::player_from_source(&responsible)
                     && world
                         .get_live_block_entity(&self.position)
@@ -123,6 +124,14 @@ impl BlockEntity for SculkShriekerBlockEntity {
                                 .downcast_ref::<Self>()
                                 .is_some_and(|current| std::ptr::eq(current, self))
                         })
+                    && !world.cancelled_by_plugin(|| {
+                        BlockReceiveGameEvent::new(
+                            self.position,
+                            world.clone(),
+                            event.event.name().to_owned(),
+                            source,
+                        )
+                    })
                 {
                     SculkShriekerBlock::try_shriek(world, &self.position, &player);
                 }
@@ -326,6 +335,93 @@ mod tests {
             SculkShriekerLikeProperties::from_state_id(self.world.get_block_state_id(&self.pos))
                 .shrieking
         }
+    }
+
+    /// Cancels while set, and remembers which blocks received what.
+    struct Received(AtomicBool, Mutex<Vec<(BlockPos, String, bool)>>);
+
+    impl crate::plugin::EventRwHandler<BlockReceiveGameEvent> for Received {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockReceiveGameEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = self.0.load(Ordering::Relaxed);
+                self.1
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((
+                        event.block_pos,
+                        event.game_event.clone(),
+                        event.source_entity.is_some(),
+                    ));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_block_from_receiving_a_vibration()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let f = Fixture::new().await?;
+        let sensor = f.pos.add(4, 0, 0);
+        let received = Arc::new(Received(AtomicBool::new(true), Mutex::default()));
+        f.server.plugin_manager.register_blocking(
+            received.clone(),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        let sensor_state = || f.world.get_block_state_id(&sensor);
+        for cancelled in [true, false] {
+            received.0.store(cancelled, Ordering::Relaxed);
+            for (pos, block) in [
+                (f.pos, &Block::SCULK_SHRIEKER),
+                (sensor, &Block::SCULK_SENSOR),
+            ] {
+                for state in [&Block::AIR, block] {
+                    f.world
+                        .set_block_state(&pos, state.default_state.id, BlockFlags::empty());
+                }
+            }
+            let origin = f.pos.add(2, 0, 0).to_centered_f64();
+            f.emit(
+                GameEvent::SculkSensorTendrilsClicking,
+                Some(f.player.as_ref()),
+                origin,
+            );
+            f.emit(GameEvent::BlockPlace, Some(f.player.as_ref()), origin);
+            let start = f.world.get_world_age();
+            for elapsed in 1..=3 {
+                f.tick(start + elapsed);
+                if let Some(entity) = f.world.get_block_entity(&sensor) {
+                    entity.tick(&f.world);
+                }
+            }
+            assert_eq!(f.shrieking(), !cancelled);
+            let idle = sensor_state() == Block::SCULK_SENSOR.default_state.id;
+            assert_eq!(idle, cancelled);
+            let mut seen = std::mem::take(
+                &mut *received
+                    .1
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            seen.retain(|(pos, ..)| [f.pos, sensor].contains(pos));
+            seen.sort_by_key(|(pos, ..)| pos.0.x);
+            assert_eq!(
+                seen,
+                [
+                    (
+                        f.pos,
+                        GameEvent::SculkSensorTendrilsClicking.name().to_owned(),
+                        true
+                    ),
+                    (sensor, GameEvent::BlockPlace.name().to_owned(), true),
+                ]
+            );
+        }
+        f.world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -13,10 +13,7 @@ use crate::{
     },
     server::Server,
 };
-use pumpkin_data::{
-    damage::DamageType,
-    tag::{self, Taggable},
-};
+use pumpkin_data::damage::DamageType;
 use pumpkin_data::{entity::EntityType, item::Item, item_stack::ItemStack};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
@@ -153,7 +150,12 @@ impl EntityBase for EndCrystalEntity {
         if !world.remove_entity_with_reason(self, RemovalReason::Killed) {
             return true;
         }
-        if !damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:is_explosion")
+        {
             let pos = self.entity.pos.load();
             let cause =
                 cause.and_then(|cause| world.get_entity_by_id(cause.get_entity().entity_id));

@@ -284,3 +284,99 @@ fn contents_are_filled_and_changed() -> TestResult {
     assert_eq!(held(&crossbow, "charged_projectiles"), expected);
     Ok(())
 }
+
+#[test]
+fn functions_set_values_from_the_roll() -> TestResult {
+    let context = LootContextParameters::default();
+    let model = json!({"type": "set_custom_model_data",
+        "floats": {"mode": "append", "values": [1.5]},
+        "flags": {"mode": "append", "values": [true]},
+        "strings": {"mode": "append", "values": ["s"]},
+        "colors": {"mode": "append", "values": [3, [1, 0, 0]]}});
+    let stack = one("stone", &model, &context)?;
+    assert_eq!(
+        component(&stack, "custom_model_data"),
+        Some(json!({"floats": [1.5], "flags": [1], "strings": ["s"], "colors": [3, -65536]}))
+    );
+    let armor = json!({"type": "set_attributes", "modifiers": [{"id": "a:b", "slot": "head",
+        "attribute": "minecraft:armor", "operation": "add_value", "amount": 2}]});
+    assert_eq!(
+        component(&one("stone", &armor, &context)?, "attribute_modifiers"),
+        Some(
+            json!([{"type": "minecraft:armor", "slot": "head", "id": "a:b", "amount": 2.0, "operation": "add_value"}])
+        )
+    );
+    let potion = json!({"type": "set_random_potion", "options": ["minecraft:swiftness"]});
+    assert_eq!(
+        component(&one("potion", &potion, &context)?, "potion_contents"),
+        Some(json!({"potion": pumpkin_data::potion::Potion::SWIFTNESS.id}))
+    );
+    Ok(())
+}
+
+#[test]
+fn random_dyes_can_give_every_color() -> TestResult {
+    let table = json!({"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item",
+        "name": "minecraft:leather_helmet",
+        "modifier": {"type": "set_random_dyes", "number_of_dyes": 1}}]}]});
+    let table = parse_loot_table(&table.to_string()).ok_or("the table can't be read")?;
+    let colors: std::collections::HashSet<_> = (0..400)
+        .flat_map(|seed| {
+            generate_dynamic_loot_with_context(&table, seed, &LootContextParameters::default())
+        })
+        .filter_map(|stack| component(&stack, "dyed_color")?.as_i64())
+        .collect();
+    assert_eq!(colors.len(), 16);
+    assert!(colors.contains(&0x00F9_FFFE), "white");
+    Ok(())
+}
+
+#[test]
+fn data_is_copied_from_the_tool_and_block_entity() -> TestResult {
+    let mut tool = ItemStack::new(1, &Item::STONE);
+    let mine = pumpkin_nbt::tag::NbtTag::String("Mine".into());
+    components::set_nbt(&mut tool, DataComponent::CustomName, &mine);
+    let barrel = crate::block::entities::barrel::BarrelBlockEntity::new(
+        pumpkin_util::math::position::BlockPos::ZERO,
+    );
+    pumpkin_inventory::Inventory::set_stack(&barrel, 1, ItemStack::new(3, &Item::STONE));
+    let context = LootContextParameters {
+        tool: Some(tool),
+        block_entity: Some(std::sync::Arc::new(barrel)),
+        ..Default::default()
+    };
+    for (list, expected) in [("include", Some(json!("Mine"))), ("exclude", None)] {
+        let copy =
+            json!({"type": "copy_components", "source": "tool", list: ["minecraft:custom_name"]});
+        assert_eq!(
+            component(&one("dirt", &copy, &context)?, "custom_name"),
+            expected
+        );
+    }
+    let copy = json!({"type": "copy_custom_data", "source": "block_entity", "ops": [
+        {"source": "Items[0].count", "target": "a.count", "op": "replace"},
+        {"source": "Items[].id", "target": "ids", "op": "append"},
+        {"source": "Items[0]", "target": "merged", "op": "merge"},
+        {"source": "missing", "target": "missing", "op": "replace"},
+    ]});
+    let data = component(&one("dirt", &copy, &context)?, "custom_data").unwrap_or_default();
+    assert_eq!(data["a"]["count"], json!(3), "{data}");
+    assert_eq!(data["ids"], json!(["minecraft:stone"]));
+    assert_eq!(data["merged"]["id"], json!("minecraft:stone"));
+    assert_eq!(data.get("missing"), None);
+    Ok(())
+}
+
+#[test]
+fn names_keep_their_style_and_horns_take_a_list() -> TestResult {
+    let context = LootContextParameters::default();
+    let name = json!({"type": "set_name", "name": {"text": "A", "color": "red"}});
+    let found = component(&one("stone", &name, &context)?, "custom_name").unwrap_or_default();
+    assert_eq!(found["color"], json!("red"), "{found}");
+    let horn = json!({"type": "set_instrument", "options": ["minecraft:ponder_goat_horn"]});
+    assert_eq!(
+        component(&one("goat_horn", &horn, &context)?, "instrument"),
+        Some(json!("minecraft:ponder_goat_horn"))
+    );
+    Ok(())
+}

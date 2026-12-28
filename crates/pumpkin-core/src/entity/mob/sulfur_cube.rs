@@ -197,10 +197,11 @@ pub(crate) fn is_swallowable_item(stack: &ItemStack) -> bool {
         .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_SWALLOWABLE)
 }
 
-fn is_food(stack: &ItemStack) -> bool {
-    stack
-        .item
-        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_FOOD)
+fn is_food(mob: &dyn Mob, stack: &ItemStack) -> bool {
+    mob.get_entity()
+        .world
+        .load()
+        .has_live_tag(stack.item, "minecraft:sulfur_cube_food")
 }
 
 const fn modifier_operation(operation: Operation) -> ModifierOperation {
@@ -275,7 +276,7 @@ impl SulfurCubeEntity {
                 1.0,
                 |mob, stack| {
                     if mob.as_ageable().is_some_and(AgeableMob::is_baby) {
-                        is_food(stack)
+                        is_food(mob, stack)
                     } else {
                         is_swallowable_item(stack)
                     }
@@ -1002,20 +1003,37 @@ impl Mob for SulfurCubeEntity {
             let burning_arrow = source
                 .and_then(|source| source.cast_any().downcast_ref::<ArrowEntity>())
                 .is_some_and(ArrowEntity::is_on_fire);
-            if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FIRE)
+            if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_fire")
                 || burning_arrow
             {
                 self.prime_time(false);
-            } else if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+            } else if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_explosion")
+            {
                 self.prime_time(true);
             }
         }
-        if !damage_type
-            .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:sulfur_cube_with_block_immune_to")
         {
             return None;
         }
-        if !damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:no_knockback")
+        {
             self.mob_entity
                 .living_entity
                 .deal_default_knockback(self, position, source, cause, amount);
@@ -1140,7 +1158,7 @@ impl Mob for SulfurCubeEntity {
         let item = item_stack.get_item();
 
         if AgeableMob::is_baby(self) {
-            if is_food(item_stack) && self.can_age_up() {
+            if is_food(self, item_stack) && self.can_age_up() {
                 let age = self.get_age();
                 item_stack.decrement_unless_creative(player.gamemode.load(), 1);
                 self.age_up(get_speed_up_seconds_when_feeding(-age), true);

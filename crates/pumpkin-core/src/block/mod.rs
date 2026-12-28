@@ -125,6 +125,17 @@ pub trait BlockBehaviour: Send + Sync {
         }
     }
 
+    /// The other half that [`Self::placed`] adds to a two block tall or long block.
+    fn second_part(
+        &self,
+        _world: &World,
+        _block: &Block,
+        _state_id: BlockStateId,
+        _position: &BlockPos,
+    ) -> Option<(BlockPos, BlockStateId)> {
+        None
+    }
+
     /// Called when a different block replaces the previous one.
     fn placed(&self, _args: PlacedArgs<'_>) {}
 

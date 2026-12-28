@@ -977,7 +977,7 @@ pub fn add_horse_behaviour_goals(horse: &dyn Mob) {
         3,
         Box::new(TemptGoal::with_tag(
             1.25,
-            &tag::Item::MINECRAFT_HORSE_TEMPT_ITEMS,
+            "minecraft:horse_tempt_items",
             false,
         )),
     );

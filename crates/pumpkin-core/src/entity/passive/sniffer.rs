@@ -344,7 +344,10 @@ impl Animal for SnifferEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_SNIFFER_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:sniffer_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {

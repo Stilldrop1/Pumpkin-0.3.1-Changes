@@ -334,8 +334,8 @@ use pumpkin_inventory::player::{
     player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler,
 };
 use pumpkin_inventory::screen_handler::{
-    ClickType, InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenHandlerFactory,
-    ScreenHandlerListener, SharedScreenHandler,
+    ClickType, InventoryPlayer, ItemTagLookup, ScreenHandler, ScreenHandlerBehaviour,
+    ScreenHandlerFactory, ScreenHandlerListener, SharedScreenHandler,
 };
 use pumpkin_inventory::sync_handler::SyncHandler;
 use pumpkin_macros::send_cancellable;
@@ -6985,8 +6985,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .invulnerable
-            && !damage_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY)
+            && !self
+                .world()
+                .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability")
         {
             return false;
         }
@@ -7715,8 +7716,10 @@ impl Player {
     }
 
     pub fn can_harvest(&self, state: &BlockState, block: &'static Block) -> bool {
-        let usual =
-            !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block);
+        let usual = !state.tool_required()
+            || self
+                .world()
+                .is_correct_tool(&self.inventory().held_item(), block);
         let data = |data: Call| data.with(self).with(&state.id);
         questions::decide(&self.world(), HARVESTING, data, usual)
     }
@@ -7777,7 +7780,8 @@ impl Player {
 
     pub fn get_mining_speed(&self, block: &'static Block) -> f32 {
         let held_item = self.inventory.held_item();
-        let mut speed = held_item.get_speed(block);
+        let world = self.world();
+        let mut speed = held_item.get_speed_by(block, |tag| world.has_live_tag(block, tag));
         // Effi only gets applied if tool's break speed for block is alreadyabove 1 (meaning it's
         // the correct tool)
         if speed > 1.0 {
@@ -8039,7 +8043,7 @@ impl Player {
         }
     }
 
-    fn tick_inventory_item_components(&self, server: &Server) {
+    fn tick_inventory_item_components(&self) {
         use pumpkin_data::data_component_impl::{LodestoneTrackerImpl, MapPostProcessingImpl};
         use pumpkin_inventory::Inventory;
 
@@ -8085,7 +8089,7 @@ impl Player {
         let world = self.world();
         let mut any_changed = false;
         for (slot_idx, mut stack) in candidates {
-            let mut changed = crate::world::map::resolve_map_post_processing(&mut stack, server);
+            let mut changed = crate::world::map::resolve_map_post_processing(&mut stack, &world);
 
             if let Some(tracker) = stack.get_data_component::<LodestoneTrackerImpl>()
                 && tracker.tracked
@@ -8122,7 +8126,7 @@ impl Player {
         use pumpkin_data::data_component_impl::MapIdImpl;
         use pumpkin_data::tag::{self, Taggable};
 
-        self.tick_inventory_item_components(server);
+        self.tick_inventory_item_components();
 
         for hand in Hand::all() {
             let stack = self.inventory().get_stack_in_hand(hand);
@@ -10864,6 +10868,16 @@ impl InventoryPlayer for Player {
         self
     }
 
+    fn item_tags(&self) -> ItemTagLookup {
+        let server = self.world().server.clone();
+        Arc::new(move |item, tag| {
+            server.upgrade().map_or_else(
+                || item.is_tagged_with(tag).unwrap_or(false),
+                |server| server.datapack_manager.has_tag(item, tag),
+            )
+        })
+    }
+
     fn drop_item(&self, item: ItemStack, _retain_ownership: bool) {
         self.drop_item(item);
     }
@@ -11594,9 +11608,7 @@ impl InventoryPlayer for Player {
     }
 
     fn on_crafted_post_process(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
-        if let Some(server) = self.world().server.upgrade() {
-            crate::world::map::resolve_map_post_processing(stack, &server);
-        }
+        crate::world::map::resolve_map_post_processing(stack, &self.world());
     }
 
     fn map_state(&self, map_id: i32) -> Option<(bool, i8)> {
@@ -12318,6 +12330,40 @@ mod sleep_tests {
             assert_eq!(player.mods_let_sleep(BlockPos::new(0, 64, 0)), may);
             server.shutdown().await;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mining_tag_tests {
+    use pumpkin_data::{Block, dimension::Dimension, item::Item, item_stack::ItemStack};
+
+    use crate::entity::ai::test_support::{java_sound_recipient, load_tag_pack, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_blocks_need_their_tool() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Miner")?;
+        player
+            .inventory()
+            .set_held_item(ItemStack::new(1, &Item::IRON_AXE));
+        player
+            .living_entity
+            .entity
+            .on_ground
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let stone = &Block::STONE;
+        assert_eq!(player.get_mining_speed(stone), 1.0);
+        assert!(!player.can_harvest(stone.default_state, stone));
+
+        // `mineable/axe` includes this one through `logs`.
+        load_tag_pack(&server, "block/oak_logs", &["minecraft:stone"])?;
+        assert_eq!(player.get_mining_speed(stone), 6.0);
+        assert!(player.can_harvest(stone.default_state, stone));
+
+        server.shutdown().await;
         Ok(())
     }
 }
