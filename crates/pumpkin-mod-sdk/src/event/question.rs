@@ -97,6 +97,60 @@ events! {
         damage: Fixed<f64>,
     }
 
+    /// Whether an entity is immune to a hit. This comes before everything else about a hit.
+    Immune = "immune" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `minecraft:lava`.
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        immune: bool,
+    }
+
+    /// An entity blocks a hit with its item. With no, it does not.
+    Blocking = "blocking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        damage: Fixed<f32>,
+        blocked: f32,
+        /// How much this wears out the item.
+        wear: i32,
+    }
+
+    /// A hit wears out what an entity wears.
+    GearWearing = "gear_wearing" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        /// Not known here.
+        attacker: Fixed<Option<Id>>,
+        /// Such as `chest`.
+        slot: Fixed<String>,
+        item: Fixed<Stack>,
+        wear: i32,
+    }
+
+    /// Armor, effects and enchantments made a hit weaker. With no, nothing is left of it.
+    HitReduced = "hit_reduced" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        before: Fixed<f32>,
+        left: f32,
+    }
+
+    /// A hit landed.
+    HitLanded = "hit_landed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        lost_health: Fixed<f32>,
+    }
+
     /// A hit also reaches others that are this close to the entity that was hit.
     Sweeping = "sweeping" {
         world: Fixed<String>,

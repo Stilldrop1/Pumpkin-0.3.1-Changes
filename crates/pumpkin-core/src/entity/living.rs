@@ -4047,6 +4047,13 @@ impl LivingEntity {
         }
 
         let damage_blocked = blocks_attacks.resolve_blocked_damage(damage_type, amount, angle_rad);
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type: *damage_type,
+            attacker: source,
+        };
+        let usual_wear = blocks_attacks.item_damage.apply(damage_blocked);
+        let (damage_blocked, durability_damage) = hit.blocked(amount, (damage_blocked, usual_wear));
         if damage_blocked <= 0.0 {
             return None;
         }
@@ -4075,7 +4082,6 @@ impl LivingEntity {
             };
 
             let mut blocking_item_key = None;
-            let durability_damage = blocks_attacks.item_damage.apply(damage_blocked);
             if let Some(player) = caller.get_player() {
                 let stack_before = player.inventory.get_stack_in_hand(hand);
                 if !stack_before.is_empty() {
@@ -4187,6 +4193,12 @@ impl LivingEntity {
             if !damage_on_hurt || !stack.is_damageable() || !stack.can_be_hurt_by(damage_type) {
                 continue;
             }
+            let hit = super::hit_changes::Hit {
+                target: &self.entity,
+                damage_type,
+                attacker: None,
+            };
+            let durability_damage = hit.wear(slot, &stack, durability_damage);
             self.damage_equipped_item(&world, slot, durability_damage);
         }
     }
@@ -4923,11 +4935,17 @@ impl LivingEntity {
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        if caller.is_invulnerable_to(&damage_type, source, cause)
-            || EnchantmentHelper::is_immune_to_damage(caller, damage_type, source, cause)
-            || self.health.load() <= 0.0
-            || self.dead.load(Relaxed)
-        {
+        if self.health.load() <= 0.0 || self.dead.load(Relaxed) || self.entity.is_removed() {
+            return false;
+        }
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type,
+            attacker: cause.or(source),
+        };
+        let immune = caller.is_invulnerable_to(&damage_type, source, cause)
+            || EnchantmentHelper::is_immune_to_damage(caller, damage_type, source, cause);
+        if hit.is_immune(immune) {
             return false;
         }
         let Some(mut amount) =
@@ -5165,6 +5183,12 @@ impl LivingEntity {
             source,
             cause.or(source),
         );
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type,
+            attacker: cause.or(source),
+        };
+        let effective_amount = hit.reduced(damage, effective_amount);
         let damage_amount = effective_amount.max(0.0);
         let dmg_to_health = (damage_amount - self.absorption.load()).max(0.0);
 
@@ -5248,6 +5272,7 @@ impl LivingEntity {
                 );
             }
         }
+        hit.landed(dmg_to_health);
     }
 
     pub fn damage(&self, caller: &dyn EntityBase, amount: f32, damage_type: DamageType) -> bool {
