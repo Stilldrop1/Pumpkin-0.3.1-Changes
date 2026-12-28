@@ -27,6 +27,10 @@ use super::api::events::player::{
 use super::api::events::raid::{
     raid_spawn_wave::RaidSpawnWaveEvent, raid_stop::RaidStopEvent, raid_trigger::RaidTriggerEvent,
 };
+use super::api::events::vehicle::{
+    vehicle_create::VehicleCreateEvent, vehicle_entity_collision::VehicleEntityCollisionEvent,
+    vehicle_move::VehicleMoveEvent,
+};
 use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
@@ -35,6 +39,7 @@ use crate::entity::ai::test_support;
 use crate::entity::falling::FallingEntity;
 use crate::entity::projectile::ProjectileHit;
 use crate::entity::r#type::from_type;
+use crate::entity::vehicle::boat::BoatEntity;
 use crate::server::Server;
 use crate::world::raid::Raids;
 use pumpkin_inventory::Inventory;
@@ -287,5 +292,49 @@ async fn plugins_keep_the_weather_and_the_time() -> TestResult {
     let weather = world.weather.lock().map_err(|_| "lock")?;
     assert!(!weather.raining && weather.thundering);
     assert!(weather.rain_time > 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_decide_about_vehicles() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let place = Vector3::new(8.5, 64.0, 8.5);
+    let chunk = BlockPos::floored_v(place).chunk_position();
+    let empty = ChunkData::empty_sync(0, 0);
+    world.level.loaded_chunks.insert(chunk, empty);
+    change(&server, |event: &mut VehicleEntityCollisionEvent| {
+        event.cancelled = true;
+    });
+    change(&server, |event: &mut VehicleMoveEvent| {
+        event.cancelled = event.to.x > 9.0;
+    });
+    let make = |kind| from_type(kind, place, &world, uuid::Uuid::new_v4());
+    let boat = make(&EntityType::OAK_BOAT);
+    assert!(world.spawn_entity(boat.clone()));
+    let cow = make(&EntityType::COW);
+    boat.push(cow.as_ref());
+    assert_eq!(boat.get_entity().velocity.load(), Vector3::default());
+
+    let entity = boat.get_entity();
+    let boat = boat
+        .cast_any()
+        .downcast_ref::<BoatEntity>()
+        .ok_or("no boat")?;
+    let moved = |x| Vector3::new(x, 64.0, 8.5);
+    boat.vehicle.report_move();
+    for (to, stays) in [(8.7, 8.7), (9.5, 8.7), (8.9, 8.9)] {
+        entity.set_pos(moved(to));
+        boat.vehicle.report_move();
+        assert_eq!(entity.pos.load(), moved(stays));
+    }
+
+    change(&server, |event: &mut VehicleCreateEvent| {
+        event.cancelled = true;
+    });
+    assert!(!world.spawn_entity(make(&EntityType::OAK_CHEST_BOAT)));
+    assert!(!world.spawn_entity(make(&EntityType::HOPPER_MINECART)));
+    assert!(world.spawn_entity(cow));
     Ok(())
 }

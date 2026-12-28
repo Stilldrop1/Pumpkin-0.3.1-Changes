@@ -588,6 +588,7 @@ impl EntityBase for AbstractMinecart {
             return;
         }
         entity.tick_portal(caller);
+        let motion = entity.velocity.load();
         match &self.behavior {
             MinecartBehavior::Old => self.tick_old(caller, last_yaw),
             MinecartBehavior::New(behavior) => self.tick_new(caller, behavior),
@@ -599,6 +600,8 @@ impl EntityBase for AbstractMinecart {
         if entity.is_removed() {
             return;
         }
+        self.vehicle.report_block_collision(motion);
+        self.vehicle.report_move();
         self.tick_subclass();
     }
 
@@ -674,6 +677,9 @@ impl EntityBase for AbstractMinecart {
             return;
         }
 
+        if !self.vehicle.may_collide(other_entity) {
+            return;
+        }
         let this_motion = Motion::of(this);
         let other_motion = Motion::of(other_entity);
         let Some(push) = velocity_transfer::minecart_push(&this_motion, &other_motion) else {

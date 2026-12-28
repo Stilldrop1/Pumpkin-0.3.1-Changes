@@ -3836,6 +3836,21 @@ impl Entity {
 
     /// Vanilla `move(MoverType.SELF, motion)`. Does not send movement; that must be done
     /// separately.
+    /// Tells the player who steers this vehicle where it really is.
+    pub(crate) fn send_vehicle_position_to_driver(&self) {
+        let driver = self
+            .passengers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned();
+        if let Some(player) = driver.as_ref().and_then(|driver| driver.get_player())
+            && let crate::net::ClientPlatform::Java(client) = player.client.as_ref()
+        {
+            client.send_vehicle_position(self);
+        }
+    }
+
     pub fn move_entity(&self, caller: &dyn EntityBase, motion: Vector3<f64>) {
         self.move_by(caller, MoverType::SelfMove, motion);
     }

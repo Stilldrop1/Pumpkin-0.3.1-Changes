@@ -4717,8 +4717,18 @@ impl World {
         if event.cancelled {
             return false;
         }
-        if event.position != entity.get_entity().pos.load() {
-            entity.get_entity().set_pos(event.position);
+        let base = entity.get_entity();
+        if event.position != base.pos.load() {
+            base.set_pos(event.position);
+        }
+        if crate::entity::vehicle::is_vehicle(base.entity_type)
+            && self.cancelled_by_plugin(|| {
+                crate::plugin::api::events::vehicle::vehicle_create::VehicleCreateEvent::new(
+                    base.entity_id,
+                )
+            })
+        {
+            return false;
         }
 
         entity.init_data_tracker();

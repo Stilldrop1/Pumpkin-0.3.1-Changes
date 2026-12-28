@@ -1,5 +1,9 @@
+use crate::plugin::api::events::vehicle::{
+    vehicle_block_collision::VehicleBlockCollisionEvent, vehicle_collision::VehicleCollisionEvent,
+    vehicle_entity_collision::VehicleEntityCollisionEvent, vehicle_move::VehicleMoveEvent,
+};
 use crossbeam::atomic::AtomicCell;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
@@ -7,12 +11,16 @@ use crate::world::game_event::GameEventContext;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::tracked_data;
 use pumpkin_protocol::codec::var_int::VarInt;
+use pumpkin_util::math::vector3::Vector3;
 
 pub struct VehicleEntity {
     pub entity: Entity,
     pub hurt_time: AtomicI32,
     pub hurt_dir: AtomicI32,
     pub damage: AtomicCell<f32>,
+    /// Where plugins last heard the vehicle was.
+    reported_pos: AtomicCell<Option<Vector3<f64>>>,
+    touches_wall: AtomicBool,
 }
 
 impl VehicleEntity {
@@ -22,6 +30,8 @@ impl VehicleEntity {
             hurt_time: AtomicI32::new(0),
             hurt_dir: AtomicI32::new(1),
             damage: AtomicCell::new(0.0),
+            reported_pos: AtomicCell::new(None),
+            touches_wall: AtomicBool::new(false),
         }
     }
 
@@ -45,59 +55,58 @@ impl VehicleEntity {
         }
     }
 
-    pub async fn create(&self) {
-        let create_event =
-            crate::plugin::api::events::vehicle::vehicle_create::VehicleCreateEvent::new(
-                self.entity.entity_id,
-            );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, create_event).await;
+    /// Tells plugins how far the vehicle came since the last tick. They can send it elsewhere or
+    /// back. The vehicle has moved already, as clients steer their boats themselves.
+    pub fn report_move(&self) {
+        let entity = &self.entity;
+        let to = entity.pos.load();
+        let Some(from) = self.reported_pos.swap(Some(to)) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let event = || VehicleMoveEvent::new(entity.entity_id, from, to);
+        let Some(event) = entity.world.load().plugin_event(event) else {
+            return;
+        };
+        let wanted = if event.cancelled {
+            event.from
+        } else {
+            event.to
+        };
+        if wanted != to {
+            entity.set_pos(wanted);
+            entity.velocity.store(Vector3::default());
+            self.reported_pos.store(Some(wanted));
+            entity.send_vehicle_position_to_driver();
         }
     }
 
-    pub async fn move_vehicle(
-        &self,
-        from: pumpkin_util::math::vector3::Vector3<f64>,
-        to: pumpkin_util::math::vector3::Vector3<f64>,
-    ) {
-        let move_event = crate::plugin::api::events::vehicle::vehicle_move::VehicleMoveEvent::new(
-            self.entity.entity_id,
-            from,
-            to,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, move_event).await;
+    /// Tells plugins when the vehicle runs into a block, once until it is free again.
+    pub fn report_block_collision(&self, motion: Vector3<f64>) {
+        let entity = &self.entity;
+        let collides = entity.horizontal_collision.load(Ordering::Relaxed);
+        if self.touches_wall.swap(collides, Ordering::Relaxed) || !collides {
+            return;
         }
+        let side = if motion.x.abs() > motion.z.abs() {
+            Vector3::new(motion.x.signum() as i32, 0, 0)
+        } else {
+            Vector3::new(0, 0, motion.z.signum() as i32)
+        };
+        let block_pos = entity.block_pos.load().offset(side);
+        let world = entity.world.load();
+        world.plugin_event(|| VehicleCollisionEvent::new(entity.entity_id));
+        world.plugin_event(|| VehicleBlockCollisionEvent::new(entity.entity_id, block_pos));
     }
 
-    pub async fn collide_entity(&self, collided_entity_id: i32) {
-        let base_event =
-            crate::plugin::api::events::vehicle::vehicle_collision::VehicleCollisionEvent::new(
-                self.entity.entity_id,
-            );
-        let collide_event = crate::plugin::api::events::vehicle::vehicle_entity_collision::VehicleEntityCollisionEvent::new(
-            self.entity.entity_id,
-            collided_entity_id,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, base_event).await;
-            server.plugin_manager.fire(&server, collide_event).await;
-        }
-    }
-
-    pub async fn collide_block(&self, block_pos: pumpkin_util::math::position::BlockPos) {
-        let base_event =
-            crate::plugin::api::events::vehicle::vehicle_collision::VehicleCollisionEvent::new(
-                self.entity.entity_id,
-            );
-        let collide_event = crate::plugin::api::events::vehicle::vehicle_block_collision::VehicleBlockCollisionEvent::new(
-            self.entity.entity_id,
-            block_pos,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, base_event).await;
-            server.plugin_manager.fire(&server, collide_event).await;
-        }
+    /// Asks plugins whether the vehicle and this entity push each other.
+    pub fn may_collide(&self, other: &Entity) -> bool {
+        let (id, other) = (self.entity.entity_id, other.entity_id);
+        let world = self.entity.world.load();
+        !world.cancelled_by_plugin(|| VehicleCollisionEvent::new(id))
+            && !world.cancelled_by_plugin(|| VehicleEntityCollisionEvent::new(id, other))
     }
 
     pub fn set_damage(&self, damage: f32) {
