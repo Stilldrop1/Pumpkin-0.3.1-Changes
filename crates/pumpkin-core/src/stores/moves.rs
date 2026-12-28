@@ -847,6 +847,14 @@ pub mod tests {
             let bag = store("pocket", Holds::Items(2));
             let hooks = ItemHook::Landed.bit() | ItemHook::Worn.bit();
             let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
+            bag.rules.bonuses.push(mod_items::Bonus {
+                attribute: pumpkin_data::attributes::Attributes::MAX_HEALTH,
+                operation: pumpkin_data::data_component_impl::Operation::AddValue,
+                slot: &pumpkin_data::data_component_impl::EquipmentSlot::CHEST,
+                per: "power".to_owned(),
+                amount: 0.1,
+                most: None,
+            });
             bag.rules.throw = Some(mod_items::Throw {
                 speed: 1.5,
                 gravity: 0.03,

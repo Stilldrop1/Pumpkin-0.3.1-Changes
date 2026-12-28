@@ -8,6 +8,7 @@ use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::data_component::DataComponent;
+use pumpkin_data::data_component_impl::{EquipmentSlot, Operation};
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
@@ -196,6 +197,9 @@ struct ItemForm {
     like: String,
     /// A click throws it.
     throw: Option<ThrowForm>,
+    /// Bonuses that grow with what is in the stack.
+    #[serde(default)]
+    bonuses: Vec<BonusForm>,
     /// Written as in the give command, such as `{max_stack_size:16}`.
     #[serde(default)]
     components: String,
@@ -222,6 +226,21 @@ struct ItemForm {
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BonusForm {
+    attribute: String,
+    /// Such as `mainhand` or `chest`.
+    slot: String,
+    /// A number in the custom data, or a store of the item.
+    per: String,
+    /// The bonus for each one of it.
+    amount: f64,
+    most: Option<f64>,
+    /// As for the modifiers of vanilla items. Without one this is `add_value`.
+    operation: Option<String>,
 }
 
 /// Everything that is not said is as for a snowball.
@@ -374,6 +393,26 @@ pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Resu
     })
 }
 
+fn bonus(form: &BonusForm) -> Result<mod_items::Bonus, String> {
+    let attribute = pumpkin_data::mod_attributes::by_name(&form.attribute);
+    let attribute = attribute.ok_or_else(|| format!("there is no attribute {}", form.attribute))?;
+    let slot = EquipmentSlot::get_from_name(&form.slot);
+    let operation = match form.operation.as_deref() {
+        None | Some("add_value") => Operation::AddValue,
+        Some("add_multiplied_base") => Operation::AddMultipliedBase,
+        Some("add_multiplied_total") => Operation::AddMultipliedTotal,
+        Some(other) => return Err(format!("there is no operation {other}")),
+    };
+    Ok(mod_items::Bonus {
+        attribute: attribute.clone(),
+        operation,
+        slot: slot.ok_or_else(|| format!("there is no slot {}", form.slot))?,
+        per: form.per.clone(),
+        amount: form.amount,
+        most: form.most,
+    })
+}
+
 fn throw(form: &ThrowForm) -> Result<mod_items::Throw, String> {
     let good = (0.0..=10.0).contains(&form.speed)
         && (-1.0..=1.0).contains(&form.gravity)
@@ -436,6 +475,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let rules = mod_items::Rules {
         hooks,
         throw: form.throw.as_ref().map(throw).transpose()?,
+        bonuses: form.bonuses.iter().map(bonus).collect::<Result<_, _>>()?,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
         no_combining: !form.combine,
@@ -931,6 +971,29 @@ mod tests {
         assert_eq!(rock.sound, Sound::EntitySnowballThrow);
         assert!(throw(r#"{"like": "stick", "throw": {"drag": 3}}"#).is_err());
         assert_eq!(throw(r#"{"like": "stick"}"#)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn bonuses_grow_with_the_data_of_an_item() -> Result<(), String> {
+        let bonus = |operation: &str| {
+            let json = format!(
+                r#"{{"like": "stick", "bonuses": [{{"attribute": "minecraft:attack_damage", "most": 5,
+                "slot": "mainhand", "per": "souls", "amount": 0.5, "operation": "{operation}"}}]}}"#
+            );
+            item("kit:blade", json.as_bytes()).map(|item| item.rules.bonuses)
+        };
+        let made = bonus("add_value")?;
+        let of = |souls| {
+            use pumpkin_data::data_component_impl::CustomDataImpl;
+            let mut stack = pumpkin_data::item_stack::ItemStack::new(1, &Item::STICK);
+            let mut data = NbtCompound::new();
+            data.put_int("souls", souls);
+            stack.set_data_component(CustomDataImpl::new(data));
+            made[0].of(&stack)
+        };
+        assert_eq!([of(0), of(4), of(90)], [0.0, 2.0, 5.0]);
+        assert!(bonus("twice").is_err());
         Ok(())
     }
 }

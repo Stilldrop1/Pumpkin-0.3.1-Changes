@@ -1,8 +1,12 @@
 //! Items declared by mods, next to the generated vanilla list.
 //!
 //! They get the numbers after vanilla's, once, before a world is opened. Items are saved by name.
+use crate::attributes::Attributes;
 use crate::data_component::DataComponent;
-use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
+use crate::data_component_impl::{
+    CustomDataImpl, DataComponentImpl, EnchantmentsImpl, EquipmentSlot, ItemNameImpl, Operation,
+    read_data,
+};
 use crate::enchantment::Enchantment;
 use crate::item::Item;
 use crate::item_stack::ItemStack;
@@ -26,6 +30,46 @@ pub struct Declaration {
     pub retired: bool,
 }
 
+/// A bonus for the one who wears or holds the item, which grows with a value in its data.
+#[derive(Clone)]
+pub struct Bonus {
+    pub attribute: Attributes,
+    pub operation: Operation,
+    pub slot: &'static EquipmentSlot,
+    /// A number in the custom data, or the store of the item whose content counts.
+    pub per: String,
+    /// The bonus for each one of the value.
+    pub amount: f64,
+    /// It does not get more than this.
+    pub most: Option<f64>,
+}
+
+impl Bonus {
+    #[must_use]
+    pub fn of(&self, stack: &ItemStack) -> f64 {
+        let bonus = value(stack, &self.per) * self.amount;
+        self.most.map_or(bonus, |most| bonus.clamp(-most, most))
+    }
+}
+
+/// A number in the custom data of the stack, or how much is in its store with this name. Without
+/// both this is 0.
+#[must_use]
+pub fn value(stack: &ItemStack, name: &str) -> f64 {
+    let Some(data) = stack.get_data_component::<CustomDataImpl>() else {
+        return 0.0;
+    };
+    let stored = || {
+        let stores = data.data.get_compound(IN_ITEM)?;
+        stores.get_compound(name)?.get_numeric_double("amount")
+    };
+    let value = data.data.get_numeric_double(name).or_else(stored);
+    value.filter(|value| value.is_finite()).unwrap_or(0.0)
+}
+
+/// Where the custom data of an item has what is in its stores.
+pub const IN_ITEM: &str = "pumpkin:stores";
+
 /// How an item flies when a player throws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Throw {
@@ -46,6 +90,8 @@ pub struct Throw {
 pub struct Rules {
     /// Which code of the mod runs for it. The game gives the bits their meaning.
     pub hooks: u32,
+    /// Bonuses that depend on what is in the stack.
+    pub bonuses: Vec<Bonus>,
     /// A click throws it.
     pub throw: Option<Throw>,
     /// How much more than usual mending repairs.
