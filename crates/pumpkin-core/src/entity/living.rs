@@ -7950,6 +7950,52 @@ mod equipment_enchantment_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn soul_speed_and_lunge_work_once() -> TestResult {
+        use pumpkin_data::Block;
+        use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+        use std::sync::atomic::Ordering::Relaxed;
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let below = BlockPos::new(8, 63, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(below.chunk_position(), chunk);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Runner")?;
+        let living = &player.living_entity;
+        living.entity.set_pos(Vector3::new(8.5, 64.0, 8.5));
+        living.entity.on_ground.store(true, Relaxed);
+        let feet = player
+            .inventory
+            .equipment_slot_index(&EquipmentSlot::FEET)
+            .ok_or("no feet slot")?;
+        let mut boots = ItemStack::new(1, &Item::IRON_BOOTS);
+        boots.enchant(&Enchantment::SOUL_SPEED, 2);
+        player.inventory.set_stack(feet, boots);
+        let speed = |block: &Block| {
+            world.set_block_state(&below, block.default_state.id, BlockFlags::empty());
+            EnchantmentHelper::run_location_changed_effects(player.as_ref());
+            // A second time changes nothing.
+            EnchantmentHelper::run_location_changed_effects(player.as_ref());
+            living.get_attribute_value(&Attributes::MOVEMENT_SPEED)
+        };
+        let usual = speed(&Block::STONE);
+        assert!((speed(&Block::SOUL_SAND) - usual - 0.051).abs() < 1.0e-6);
+        assert!((speed(&Block::STONE) - usual).abs() < 1.0e-6);
+
+        let mut spear = ItemStack::new(1, &Item::IRON_SPEAR);
+        spear.enchant(&Enchantment::LUNGE, 1);
+        player.inventory.set_held_item(spear);
+        living.entity.velocity.store(Vector3::default());
+        EnchantmentHelper::on_post_piercing_attack(player.as_ref(), living);
+        let pushed = living.entity.velocity.load().length();
+        assert!((pushed - 0.458).abs() < 1.0e-3, "{pushed}");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mending_skips_damaged_unbreakable_items() -> TestResult {
         let server = TestServer::new();
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
