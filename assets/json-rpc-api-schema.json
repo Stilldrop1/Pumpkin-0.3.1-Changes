@@ -698,6 +698,67 @@
       }
     },
     {
+      "description": "Get the registries and how many entries they have",
+      "name": "pumpkin:registries",
+      "params": [],
+      "result": {
+        "name": "registries",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Get a page of the names in a registry",
+      "name": "pumpkin:registries/content",
+      "params": [
+        {
+          "name": "page",
+          "required": true,
+          "schema": {
+            "type": "object",
+            "properties": {
+              "registry": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              }
+            },
+            "required": ["registry"]
+          }
+        }
+      ],
+      "result": {
+        "name": "content",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "pages": {
+              "type": "integer"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "description": "Save server state",
       "name": "minecraft:server/save",
       "params": [
