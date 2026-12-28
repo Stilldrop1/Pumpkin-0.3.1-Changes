@@ -399,6 +399,7 @@ pub mod tests {
                 burn_chance: 20,
             });
             lamp.states = vec![StateChange {
+                sounds: Some(quiet()),
                 when: vec![Property::Lit(true)],
                 light: Some(15),
                 power: Some(9),
@@ -477,12 +478,39 @@ pub mod tests {
     /// Only a source gives light.
     fn glowing() -> Vec<StateChange> {
         vec![StateChange {
+            sounds: None,
             when: vec![Property::Level(0)],
             light: Some(7),
             power: None,
             comparator: None,
             shape: None,
         }]
+    }
+
+    fn quiet() -> pumpkin_data::block_state::SoundType {
+        pumpkin_data::block_state::SoundType {
+            volume: 0.25,
+            ..pumpkin_data::block_state::SoundType::EMPTY
+        }
+    }
+
+    #[test]
+    fn states_have_the_sounds_of_the_mod() {
+        add_test_blocks();
+        let lamp = Block::from_name("test:lamp").unwrap();
+        let quiet = quiet();
+        assert!(
+            lamp.states
+                .iter()
+                .any(|state| *state.get_sound_type() == quiet)
+        );
+        let press = Block::from_name("test:press").unwrap();
+        assert!(
+            press
+                .states
+                .iter()
+                .all(|state| *state.get_sound_type() != quiet)
+        );
     }
 
     /// One block for each kind that mods often need, with all behavior of its example.
