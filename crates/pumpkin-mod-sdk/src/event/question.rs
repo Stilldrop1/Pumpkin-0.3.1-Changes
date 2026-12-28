@@ -1,6 +1,6 @@
 //! Events that only mods hear of, besides the ones of plugins.
 use super::Event;
-use crate::types::{Id, Pos, Stack, State};
+use crate::types::{Id, Pos, Stack, State, Vec3};
 use crate::{Fixed, record};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -139,6 +139,20 @@ events! {
         /// Both are counted in sections and not in blocks.
         old: Fixed<Pos>,
         new: Fixed<Pos>,
+    }
+
+    /// A mob is ready to be put into the world. Nobody sees it yet.
+    MobSpawning = "mob_spawning" {
+        world: Fixed<String>,
+        kind: Fixed<String>,
+        mob: Fixed<Id>,
+        position: Fixed<Vec3>,
+        /// Why it spawns, such as `Natural` or `Spawner`.
+        reason: Fixed<String>,
+        /// Stacks that it gets, by slots such as `mainhand`.
+        gear: Vec<(String, Stack)>,
+        /// Base values that it gets, by the names of the attributes.
+        attributes: Vec<(String, f64)>,
     }
 
     /// Whether a living entity can breathe where it is.
