@@ -5,8 +5,8 @@
 //! over, and the part of them that it takes.
 //!
 //! Files in `pumpkin/biome_features` add features to biomes, also to those of others. Then those
-//! in `pumpkin/biome_changes` take features away, and add or take away carvers and
-//! spawns.
+//! in `pumpkin/biome_changes` take features away, add or take away carvers and spawns, and change
+//! the climate, the colors and the attributes, such as music.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -18,8 +18,12 @@ use pumpkin_data::mod_entities;
 use pumpkin_data::pack_biomes;
 use pumpkin_data::pack_structures;
 use pumpkin_data::placed_feature::PlacedFeature;
+use pumpkin_data::registry::RegistryEntryData;
 use pumpkin_data::structures::{BoundingBoxType, SpawnOverride, Structure, StructureKeys};
 use pumpkin_data::tag::RegistryKey;
+use pumpkin_nbt::Nbt;
+use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_nbt::deserializer::NbtReadHelperJava;
 use pumpkin_util::biome::{TemperatureModifier, Weather};
 use pumpkin_world::generation::feature::pack_features;
 use serde::Deserialize;
@@ -27,7 +31,8 @@ use serde_json::Value;
 use tracing::{error, warn};
 
 use super::carver_loader;
-use super::dynamic_registry_loader::load_registry_dir_recursive;
+use super::dynamic_registry_loader::{json_to_nbt_tag, load_registry_dir_recursive};
+use super::dynamic_registry_manager::DynamicRegistryManager;
 use super::tag_loader::{self, DynamicTagEntry};
 
 pub(super) type Read<T> = Result<T, String>;
@@ -70,6 +75,32 @@ impl WorldgenFiles {
         load(namespace, &placed, &mut features.placed);
         for folder in ["worldgen/configured_feature", "worldgen/feature"] {
             load(namespace, &path.join(folder), &mut features.configured);
+        }
+    }
+
+    /// Changes how clients see the biomes. Files that are wrong are named by [`Self::publish`].
+    pub fn change_looks(
+        &self,
+        tags: &Tags,
+        biomes: &mut HashMap<String, RegistryEntryData>,
+        vanilla: &DynamicRegistryManager,
+    ) {
+        for json in self.changes.values() {
+            let Ok(form) = ChangeForm::deserialize(json) else {
+                continue;
+            };
+            for name in names_with_tags(tags, &form.biomes) {
+                let entry_id = full(&name);
+                let own = biomes
+                    .get(&entry_id)
+                    .and_then(|biome| biome.data.as_deref());
+                let old =
+                    own.or_else(|| vanilla.vanilla_data("minecraft:worldgen/biome", &entry_id));
+                if let Some(data) = old.and_then(|old| form.looks.apply(old)) {
+                    let data = Some(data);
+                    biomes.insert(entry_id.clone(), RegistryEntryData { entry_id, data });
+                }
+            }
         }
     }
 
@@ -171,12 +202,21 @@ struct BiomeForm {
     generation: Option<GenerationForm>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Modifier {
     #[default]
     None,
     Frozen,
+}
+
+impl From<Modifier> for TemperatureModifier {
+    fn from(modifier: Modifier) -> Self {
+        match modifier {
+            Modifier::None => Self::None,
+            Modifier::Frozen => Self::Frozen,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -211,6 +251,138 @@ struct ChangeForm {
     spawn_costs: BTreeMap<String, CostForm>,
     #[serde(default)]
     remove_spawn_costs: Names,
+    #[serde(flatten)]
+    looks: Looks,
+}
+
+/// The parts of a biome that clients use too, with the names of vanilla.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Looks {
+    has_precipitation: Option<bool>,
+    temperature: Option<f32>,
+    temperature_modifier: Option<Modifier>,
+    downfall: Option<f32>,
+    /// Colors, by name.
+    effects: BTreeMap<String, Value>,
+    attributes: BTreeMap<String, Value>,
+    /// These are taken away before others are added.
+    remove_attributes: Vec<String>,
+}
+
+/// Mobs have fields of their own in these files.
+const SPAWNS: &str = "gameplay/natural_mob_spawns";
+
+fn full(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
+    }
+}
+
+impl Looks {
+    fn check(&self) -> Read<()> {
+        let mut names = self.attributes.keys().chain(&self.remove_attributes);
+        if names.any(|name| plain(name) == SPAWNS) {
+            return Err(format!(
+                "{SPAWNS} is changed with add_spawns and remove_spawns"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Changes a biome as clients get it. Without a change there is nothing.
+    fn apply(&self, biome: &[u8]) -> Option<Box<[u8]>> {
+        self.check().ok()?;
+        let mut reader = NbtReadHelperJava::new(std::io::Cursor::new(biome));
+        let old = Nbt::read_unnamed(&mut reader).ok()?.root_tag;
+        let mut new = old.clone();
+        if let Some(rains) = self.has_precipitation {
+            new.put_bool("has_precipitation", rains);
+        }
+        if let Some(temperature) = self.temperature {
+            new.put_float("temperature", temperature);
+        }
+        if let Some(modifier) = self.temperature_modifier {
+            let name = match modifier {
+                Modifier::None => "none",
+                Modifier::Frozen => "frozen",
+            };
+            new.put_string("temperature_modifier", name.to_owned());
+        }
+        if let Some(downfall) = self.downfall {
+            new.put_float("downfall", downfall);
+        }
+        let part = |name| old.get_compound(name).cloned().unwrap_or_default();
+        let mut effects = part("effects");
+        for (name, value) in &self.effects {
+            effects.put(name, json_to_nbt_tag(value));
+        }
+        new.put_compound("effects", effects);
+        let mut attributes = NbtCompound::new();
+        for (name, value) in &part("attributes").child_tags {
+            let mut removed = self.remove_attributes.iter();
+            if !removed.any(|removed| plain(removed) == plain(name)) {
+                attributes.put(name, value.clone());
+            }
+        }
+        for (name, value) in &self.attributes {
+            attributes.put(&full(name), json_to_nbt_tag(value));
+        }
+        new.put_compound("attributes", attributes);
+        (new != old).then(|| Nbt::from(new).write_unnamed().to_vec().into_boxed_slice())
+    }
+
+    fn change(&self, biome: &mut Biome) {
+        biome.weather.change(
+            self.has_precipitation,
+            self.temperature,
+            self.temperature_modifier.map(Into::into),
+            self.downfall,
+        );
+        let removed = |name: &str| self.remove_attributes.iter().any(|own| plain(own) == name);
+        let named = |name: &str| {
+            let mut all = self.attributes.iter();
+            let found = all.find(|(own, _)| plain(own) == name);
+            found.map(|(_, value)| argument(value))
+        };
+        let probability = "gameplay/creature_world_gen_spawn_probability";
+        if removed(probability) {
+            biome.creature_spawn_probability = 0.1;
+        }
+        if let Some(value) = named(probability).and_then(Value::as_f64) {
+            biome.creature_spawn_probability = value as f32;
+        }
+        let new = self.attributes.iter().filter_map(|(name, value)| {
+            let attribute = EnvironmentAttribute::from_name(plain(name))?;
+            Some((attribute, argument(value).as_bool()?))
+        });
+        let mut switches: Vec<_> = new.collect();
+        for (attribute, value) in biome.boolean_attributes {
+            let gone =
+                |name: &String| EnvironmentAttribute::from_name(plain(name)) == Some(*attribute);
+            let replaced = switches.iter().any(|(new, _)| new == attribute);
+            if !replaced && !self.remove_attributes.iter().any(gone) {
+                switches.push((*attribute, *value));
+            }
+        }
+        biome.boolean_attributes = keep(switches);
+    }
+}
+
+/// The names in a list, with those of its tags.
+fn names_with_tags(tags: &Tags, names: &Names) -> Vec<String> {
+    let mut found = Vec::new();
+    for name in names.list() {
+        if let Some(tag) = name.strip_prefix('#') {
+            let pack = tags.get(RegistryKey::WorldgenBiome.identifier_string());
+            found.extend(tag_loader::values(pack, RegistryKey::WorldgenBiome, tag));
+        } else {
+            found.push(name.clone());
+        }
+    }
+    found
 }
 
 #[derive(Deserialize)]
@@ -385,10 +557,7 @@ impl Reader<'_> {
             weather: Weather::new(
                 form.has_precipitation,
                 form.temperature,
-                match form.temperature_modifier {
-                    Modifier::None => TemperatureModifier::None,
-                    Modifier::Frozen => TemperatureModifier::Frozen,
-                },
+                form.temperature_modifier.into(),
                 form.downfall,
             ),
             carvers: keep(carvers.collect::<Read<_>>()?),
@@ -424,6 +593,7 @@ impl Reader<'_> {
     /// `whole_spawns` gets the biomes that have all spawns, also those of mods.
     fn change(&self, own: &mut Vec<Placed>, whole_spawns: &mut Vec<u8>, json: Value) -> Read<()> {
         let form: ChangeForm = serde_json::from_value(json).map_err(|error| error.to_string())?;
+        form.looks.check()?;
         let gone = placed_features(&form.remove_features)?;
         let carvers = |names: &Names| {
             let carvers = names.list().iter().map(|name| self.carver(name));
@@ -463,6 +633,7 @@ impl Reader<'_> {
                 biome.carvers = keep(all);
             }
             spawns.apply(biome);
+            form.looks.change(biome);
         }
         Ok(())
     }
@@ -529,21 +700,11 @@ impl Reader<'_> {
     }
 
     fn biomes(&self, names: &Names) -> Read<Vec<u8>> {
-        let mut found = Vec::new();
-        let mut add = |name: &str| known("biome", name, self.number(name)).map(|id| found.push(id));
-        for name in names.list() {
-            if let Some(tag) = name.strip_prefix('#') {
-                let pack = self
-                    .tags
-                    .get(RegistryKey::WorldgenBiome.identifier_string());
-                for name in tag_loader::values(pack, RegistryKey::WorldgenBiome, tag) {
-                    add(&name)?;
-                }
-            } else {
-                add(name)?;
-            }
-        }
-        Ok(found)
+        let names = names_with_tags(self.tags, names);
+        let ids = names
+            .iter()
+            .map(|name| known("biome", name, self.number(name)));
+        ids.collect()
     }
 }
 
@@ -777,6 +938,45 @@ mod tests {
         assert!(has_carver(plains.carvers, &carver::NETHER_CAVE));
         let wrong = serde_json::json!({"biomes": [], "remove_carvers": "kit:none"});
         assert!(reader.change(&mut biomes, &mut Vec::new(), wrong).is_err());
+    }
+
+    #[test]
+    fn the_climate_and_colors_can_change() {
+        let json = serde_json::json!({
+            "biomes": "plains", "temperature": 0.0, "has_precipitation": false,
+            "effects": {"water_color": 7},
+            "attributes": {"gameplay/creature_world_gen_spawn_probability": 0.5},
+            "remove_attributes": ["audio/background_music"]
+        });
+        let (tags, numbers) = (HashMap::new(), numbers());
+        let mut files = WorldgenFiles::default();
+        files.changes.insert("kit:cold".to_owned(), json.clone());
+        let mut looks = HashMap::new();
+        files.change_looks(&tags, &mut looks, &DynamicRegistryManager::default());
+        let plains = looks["minecraft:plains"].data.as_deref().unwrap();
+        let mut reader = NbtReadHelperJava::new(std::io::Cursor::new(plains));
+        let plains = Nbt::read_unnamed(&mut reader).unwrap().root_tag;
+        assert_eq!(plains.get_float("temperature"), Some(0.0));
+        assert!(plains.has("downfall"));
+        let effects = plains.get_compound("effects").unwrap();
+        assert_eq!(effects.get_int("water_color"), Some(7));
+        let attributes = plains.get_compound("attributes").unwrap();
+        assert!(!attributes.has("minecraft:audio/background_music"));
+        assert!(attributes.has("minecraft:gameplay/natural_mob_spawns"));
+
+        let reader = Reader {
+            tags: &tags,
+            numbers: &numbers,
+            carvers: HashMap::new(),
+        };
+        let mut biomes = Vec::new();
+        reader.change(&mut biomes, &mut Vec::new(), json).unwrap();
+        let (plains, ..) = &biomes[0];
+        assert!(!plains.weather.has_precipitation());
+        assert!(plains.weather.base_temperature() < 0.1);
+        assert!((plains.creature_spawn_probability - 0.5).abs() < 0.01);
+        let spawns = serde_json::json!({"biomes": [], "remove_attributes": [SPAWNS]});
+        assert!(reader.change(&mut biomes, &mut Vec::new(), spawns).is_err());
     }
 
     #[test]

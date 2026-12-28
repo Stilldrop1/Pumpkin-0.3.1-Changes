@@ -417,6 +417,10 @@ impl DatapackManager {
                 .or_default()
                 .insert(id.clone(), entry.to_registry_entry());
         }
+        let biomes = all_dynamic_registries
+            .entry("minecraft:worldgen/biome".to_string())
+            .or_default();
+        worldgen_files.change_looks(&all_tags, biomes, &self.dynamic_registry_manager);
         let mut registries_changed = false;
         if let Err(err) = self.dynamic_registry_manager.apply_custom_registries(
             all_dynamic_registries,

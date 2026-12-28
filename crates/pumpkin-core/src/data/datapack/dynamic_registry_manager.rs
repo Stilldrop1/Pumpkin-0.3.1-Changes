@@ -224,6 +224,13 @@ impl DynamicRegistryManager {
         Ok(())
     }
 
+    /// The entry without the changes of data packs.
+    pub(super) fn vanilla_data(&self, registry_id: &str, entry_id: &str) -> Option<&[u8]> {
+        self.base_registries
+            .get(registry_id)?
+            .get_entry_data(entry_id)
+    }
+
     /// Registers or updates a single entry in a synced dynamic registry (e.g.
     /// `"minecraft:worldgen/biome"`) and returns its assigned network raw ID.
     ///
