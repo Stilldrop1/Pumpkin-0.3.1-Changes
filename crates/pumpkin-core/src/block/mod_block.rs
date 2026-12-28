@@ -301,6 +301,7 @@ pub mod tests {
     use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::{Entity, living::LivingEntity};
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
@@ -353,6 +354,7 @@ pub mod tests {
             ];
             lamp.rules = Rules {
                 needs_support: true,
+                scaffolding: false,
                 blast: None,
                 path_type: Some(PathType::DamageOther.number()),
                 adjacent_path_type: Some(PathType::DangerOther.number()),
@@ -400,6 +402,7 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.rules.moves_with_stores = true;
+            press.rules.scaffolding = true;
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;
@@ -575,5 +578,28 @@ pub mod tests {
             BlockFlags::NOTIFY_ALL,
         );
         assert!(world.get_block_state(&place).is_air());
+    }
+
+    #[tokio::test]
+    async fn one_moves_in_a_mod_block_like_in_scaffolding() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let cow = Entity::new(world.clone(), place.to_f64(), &EntityType::COW);
+        let cow = LivingEntity::new(cow);
+        for (name, like_scaffolding) in [("test:lamp", false), ("test:press", true)] {
+            let state = Block::from_name(name).unwrap().default_state.id;
+            world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+            cow.entity.set_sneaking(false);
+            assert_eq!(cow.on_climbable(), like_scaffolding);
+            assert!(!cow.should_prevent_fall_damage());
+            cow.entity.set_sneaking(true);
+            assert_eq!(cow.should_prevent_fall_damage(), like_scaffolding);
+        }
     }
 }

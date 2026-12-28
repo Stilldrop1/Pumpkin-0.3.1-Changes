@@ -4065,7 +4065,9 @@ impl Entity {
 
     /// Vanilla `isStateClimbable`.
     fn is_state_climbable(block: &Block) -> bool {
-        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block == &Block::POWDER_SNOW
+        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE)
+            || block.moves_like_scaffolding()
+            || block == &Block::POWDER_SNOW
     }
 
     /// Vanilla `vibrationAndSoundEffectsFromBlock`.

@@ -2296,7 +2296,8 @@ impl LivingEntity {
     pub fn should_prevent_fall_damage(&self) -> bool {
         let (prevents, block) = self.is_in_fall_damage_resetting();
 
-        if block == &Block::SCAFFOLDING && !self.entity.is_sneaking() {
+        let scaffolding = block.moves_like_scaffolding();
+        if scaffolding && !self.entity.is_sneaking() {
             return false;
         }
 
@@ -2317,7 +2318,7 @@ impl LivingEntity {
             }
         }
 
-        prevents
+        prevents || scaffolding
     }
 
     pub fn should_prevent_fall_damage_in_area(&self) -> bool {
@@ -2919,7 +2920,7 @@ impl LivingEntity {
             return false;
         }
 
-        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) {
+        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block.moves_like_scaffolding() {
             return true;
         }
 

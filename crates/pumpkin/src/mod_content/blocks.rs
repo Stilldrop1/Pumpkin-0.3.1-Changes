@@ -41,6 +41,9 @@ struct BlockForm {
     push: Option<PushForm>,
     #[serde(default)]
     needs_support: bool,
+    /// Whether one climbs it, falls softly and sinks when sneaking, like in scaffolding.
+    #[serde(default)]
+    scaffolding: bool,
     enchanting_power: Option<f32>,
     /// How it explodes, if it is like TNT.
     blast: Option<BlastForm>,
@@ -288,6 +291,7 @@ impl Content {
                 flammable: None,
                 push: None,
                 needs_support: false,
+                scaffolding: false,
                 enchanting_power: None,
                 blast: None,
                 path_type: None,
@@ -670,6 +674,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         rules: mod_blocks::Rules {
             hooks,
             needs_support: form.needs_support,
+            scaffolding: form.scaffolding,
             enchanting_power: form.enchanting_power,
             blast: blast(form.blast, form.inherit, like)?,
             path_type: path_type(form.path_type.as_deref())?,
