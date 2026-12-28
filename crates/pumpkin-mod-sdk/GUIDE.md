@@ -131,6 +131,8 @@ A block can take several fluids with a state for each: `"properties": {"level": 
 
 `hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
 
+The server adds four attributes for mods, which items, effects and mobs can use like those of vanilla: `pumpkin:swim_speed` (usually 1), `pumpkin:nametag_distance` (64), `pumpkin:creative_flight` and `pumpkin:gliding` (0, and above that it works).
+
 ## Data files
 
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.

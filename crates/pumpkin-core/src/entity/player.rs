@@ -8,11 +8,13 @@ use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
 };
 use crate::world::portal::TeleportTransition;
+use pumpkin_data::mod_attributes::Own;
 use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
 mod carried_items;
 pub mod client_move;
 pub mod client_push;
+mod flight;
 mod mining_speed;
 mod shoulders;
 pub mod simulated_player;
@@ -4144,6 +4146,7 @@ impl Player {
         self.tick_raid_omen();
         self.tick_maps(server);
         self.tick_carried_items();
+        self.tick_own_flight();
 
         // Anti-spam counter decay
         let anti_spam = &server.advanced_config.chat.anti_spam;
@@ -4382,7 +4385,7 @@ impl Player {
             && !entity.on_ground.load(Ordering::Relaxed)
             && !entity.has_vehicle()
             && !self.living_entity.has_effect(&StatusEffect::LEVITATION)
-            && !self.glider_slots().is_empty()
+            && (!self.glider_slots().is_empty() || self.has_own_attribute(Own::Gliding))
     }
 
     /// Vanilla `tryToStartFallFlying`, for the glide request of both editions
@@ -7147,10 +7150,13 @@ impl Player {
     }
 
     pub fn set_allow_flight(&self, allow: bool) {
-        self.abilities
+        let mut abilities = self
+            .abilities
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow_flying = allow;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        abilities.allow_flying = allow;
+        abilities.flies_by_attribute = false;
+        drop(abilities);
         self.send_abilities_update();
     }
 
@@ -10245,6 +10251,8 @@ pub struct Abilities {
     pub fly_speed: f32,
     /// The field of view adjustment when the player is walking or sprinting.
     pub walk_speed: f32,
+    /// An attribute lets the player fly, so this ends with it and is not saved.
+    pub flies_by_attribute: bool,
 }
 
 impl NBTStorage for Abilities {
@@ -10252,7 +10260,8 @@ impl NBTStorage for Abilities {
         let mut component = NbtCompound::new();
         component.put_bool("invulnerable", self.invulnerable);
         component.put_bool("flying", self.flying);
-        component.put_bool("mayfly", self.allow_flying);
+        let may_fly = self.allow_flying && !self.flies_by_attribute;
+        component.put_bool("mayfly", may_fly);
         component.put_bool("instabuild", self.creative);
         component.put_bool("mayBuild", self.allow_modify_world);
         component.put_float("flySpeed", self.fly_speed);
@@ -10277,6 +10286,7 @@ impl Default for Abilities {
             allow_modify_world: true,
             fly_speed: 0.05,
             walk_speed: 0.1,
+            flies_by_attribute: false,
         }
     }
 }
@@ -10295,6 +10305,7 @@ impl Abilities {
     }
 
     pub const fn set_for_gamemode(&mut self, gamemode: GameMode) {
+        self.flies_by_attribute = false;
         match gamemode {
             GameMode::Creative => {
                 // self.flying = false; // Start not flying

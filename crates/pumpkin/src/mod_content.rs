@@ -77,6 +77,9 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::Channel { .. } => {}
         }
     }
+    if !content.is_empty() {
+        attributes.extend(mod_attributes::Own::declarations());
+    }
     // Effects can change the attributes of mods, items can use both, and potions have effects.
     mod_attributes::publish(attributes)
         .map_err(|refusal| format!("the attributes of mods were refused: {refusal:?}"))?;

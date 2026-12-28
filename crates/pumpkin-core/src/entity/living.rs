@@ -5,6 +5,7 @@ use crate::plugin::api::events::entity::entity_death::{EntityDeathEvent, PlayerD
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
+use pumpkin_data::mod_attributes::Own;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
@@ -2752,6 +2753,9 @@ impl LivingEntity {
         let mut friction = rules.friction.unwrap_or(usual);
 
         let mut speed = rules.swim_speed.unwrap_or(0.02);
+        if let Some(attribute) = Own::SwimSpeed.get() {
+            speed *= self.get_attribute_value(attribute);
+        }
 
         // Apply water movement efficiency attribute
         let mut water_movement_efficiency =
