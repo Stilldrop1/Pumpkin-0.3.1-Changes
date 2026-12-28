@@ -23,6 +23,8 @@ use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflection};
 use crate::entity::vehicle::boat::BoatEntity;
+use crate::item::ItemBehaviour;
+use crate::item::items::name_tag::NameTagItem;
 use crate::plugin::api::events::entity::entity_target::{EntityTargetEvent, TargetReason};
 use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
 use crate::server::Server;
@@ -32,6 +34,7 @@ use crate::world::entity_islands::{self, AuditedReach};
 use crate::world::game_event::notified_area;
 use crate::world::natural_spawner::is_valid_spawn_floor;
 use crossbeam::atomic::AtomicCell;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::{AttackRangeImpl, EquipmentSlot, EquippableImpl};
@@ -1518,7 +1521,7 @@ impl MobEntity {
                 return Some(false);
             }
             if player.gamemode.load() != pumpkin_util::GameMode::Creative {
-                entity.spawn_at_location(ItemStack::new(1, &Item::LEAD));
+                entity.drop_lead();
             }
             emit_entity_interact(entity, player);
             entity.world.load().play_sound(
@@ -1529,7 +1532,7 @@ impl MobEntity {
             return Some(true);
         }
 
-        if item_stack.get_item() == &Item::LEAD
+        if item_stack.item.can(Ability::LeadTie)
             && can_be_leashed
             && holder
                 .as_ref()
@@ -1552,6 +1555,7 @@ impl MobEntity {
                 if !entity.attach_leash_if_free(&new_holder) {
                     return Some(false);
                 }
+                entity.tied_with(item_stack.item);
                 if player.gamemode.load() != pumpkin_util::GameMode::Creative {
                     item_stack.decrement(1);
                 }
@@ -3933,19 +3937,15 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         if !self.get_mob_entity().living_entity.is_alive() {
             return Some(false);
         }
-        if item_stack.item == &Item::NAME_TAG
+        if item_stack.item.can(Ability::NameTagName)
             && entity.entity_type.saveable
             && item_stack
                 .get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
                 .is_some()
         {
             let world = entity.world.load();
-            let server = world.server.upgrade()?;
             let target = world.get_entity_by_id(entity.entity_id)?;
-            server
-                .item_registry
-                .get_pumpkin_item(item_stack.item.id)?
-                .use_on_entity(item_stack, player, target);
+            NameTagItem.use_on_entity(item_stack, player, target);
             emit_entity_interact(entity, player);
             return Some(true);
         }

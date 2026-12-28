@@ -809,6 +809,7 @@ pub mod tests {
     use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::abilities::Ability;
     use pumpkin_data::item::Item;
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
     use pumpkin_nbt::compound::NbtCompound;
@@ -825,6 +826,7 @@ pub mod tests {
                 components: NbtCompound::new(),
                 rules: mod_items::Rules {
                     hooks,
+                    abilities: (name == "test:bag").then_some(Ability::LeadTie.bit()),
                     ..mod_items::Rules::default()
                 },
                 stores: Stores::new(stores).unwrap(),
