@@ -95,6 +95,14 @@ interface event {
         unknown,
     }
 
+    /// What the server decided about a login.
+    enum login-result {
+        allowed,
+        banned,
+        not-whitelisted,
+        server-full,
+    }
+
     /// Why a player is teleported.
     enum teleport-cause {
         ender-pearl,
@@ -109,6 +117,15 @@ interface event {
         dismount,
         exit-bed,
         unknown,
+    }
+
+    /// What decided where a player respawns.
+    enum respawn-place {
+        bed,
+        anchor,
+        forced,
+        world-spawn,
+        missing-block,
     }
 
     record enchantment-offer {

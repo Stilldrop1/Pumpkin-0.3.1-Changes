@@ -21,6 +21,7 @@ mod mining_speed;
 mod shoulders;
 pub mod simulated_player;
 pub mod statistics;
+pub(crate) mod visibility;
 
 pub use client_move::{ClientMove, ClientMoveOutcome};
 
@@ -399,6 +400,7 @@ use crate::plugin::player::item_held::PlayerItemHeldEvent;
 use crate::plugin::player::player_change_world::PlayerChangeWorldEvent;
 use crate::plugin::player::player_gamemode_change::PlayerGamemodeChangeEvent;
 use crate::plugin::player::player_permission_check::PlayerPermissionCheckEvent;
+use crate::plugin::player::player_respawn::RespawnPlace;
 use crate::plugin::player::player_teleport::{PlayerTeleportEvent, TeleportCause};
 use crate::plugin::player::player_transfer::PlayerTransferEvent;
 use crate::plugin::server::packet::PacketSentEvent;
@@ -479,7 +481,7 @@ fn write_last_death_location(nbt: &mut NbtCompound, dimension: &ResourceLocation
     nbt.put_compound("LastDeathLocation", death_compound);
 }
 
-fn read_last_death_location(nbt: &NbtCompound) -> Option<(ResourceLocation, BlockPos)> {
+pub(crate) fn read_last_death_location(nbt: &NbtCompound) -> Option<(ResourceLocation, BlockPos)> {
     let death = nbt.get_compound("LastDeathLocation")?;
     let dimension_str = death.get_string("dimension")?;
     Identifier::try_from(dimension_str).ok()?;
@@ -885,7 +887,8 @@ pub struct Player {
     pub custom_scoreboard: std::sync::Mutex<Option<CustomScoreboard>>,
     pub compass_target: AtomicCell<Option<pumpkin_util::math::position::BlockPos>>,
     pub respawn_location: AtomicCell<Option<pumpkin_util::math::position::BlockPos>>,
-    pub hidden_players: Mutex<std::collections::HashSet<uuid::Uuid>>,
+    /// Entities that plugins hid from this player.
+    pub(crate) hidden_entities: ArcSwap<visibility::HiddenEntities>,
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
     pending_kills: tokio::sync::RwLock<PendingKills>,
     disconnecting_simulated: AtomicBool,
@@ -1265,7 +1268,7 @@ impl Player {
             custom_scoreboard: std::sync::Mutex::new(None),
             compass_target: AtomicCell::new(None),
             respawn_location: AtomicCell::new(None),
-            hidden_players: Mutex::new(std::collections::HashSet::new()),
+            hidden_entities: ArcSwap::default(),
             fishing_bobber: AtomicI32::new(-1),
             bedrock_skin: ArcSwap::new(Arc::new(bedrock_skin)),
             seen_credits: AtomicBool::new(false),
@@ -2756,6 +2759,7 @@ impl Player {
     }
 
     /// Resolves the personal spawn, consuming an anchor charge only on death.
+    #[allow(clippy::too_many_lines)]
     pub async fn calculate_respawn_point(&self, consume: bool) -> Option<CalculatedRespawnPoint> {
         type BedProperties = pumpkin_data::block_properties::WhiteBedLikeProperties;
         type AnchorProperties = pumpkin_data::block_properties::RespawnAnchorLikeProperties;
@@ -2792,11 +2796,11 @@ impl Player {
 
         let (block, state_id) = world.get_block_and_state_id(pos);
 
-        let beside = |position| {
+        let beside = |position, place| {
             let yaw = super::dismount_helper::look_at_yaw(position, pos);
-            (position, yaw, 0.0)
+            (position, yaw, 0.0, place)
         };
-        let (position, yaw, pitch) = if block == &Block::RESPAWN_ANCHOR
+        let (position, yaw, pitch, place) = if block == &Block::RESPAWN_ANCHOR
             && world.dimension.respawn_anchor_works
             && (respawn_point.force || AnchorProperties::from_state_id(state_id).charges > 0)
         {
@@ -2810,7 +2814,7 @@ impl Player {
                     pumpkin_world::world::BlockFlags::NOTIFY_ALL,
                 );
             }
-            beside(position)
+            beside(position, RespawnPlace::Anchor)
         } else if block.has_tag(&tag::Block::MINECRAFT_BEDS)
             && world
                 .dimension
@@ -2827,9 +2831,10 @@ impl Player {
                 facing,
                 respawn_point.yaw,
             )?;
-            beside(position)
+            beside(position, RespawnPlace::Bed)
         } else if world.has_live_tag(block, "#pumpkin:respawn_places") {
-            beside(Self::find_anchor_spawn_position(&world, pos)?)
+            let position = Self::find_anchor_spawn_position(&world, pos)?;
+            beside(position, RespawnPlace::Anchor)
         } else if respawn_point.force
             && [*pos, pos.up()].into_iter().all(|at| {
                 let state = world.get_block_state(&at);
@@ -2845,6 +2850,7 @@ impl Player {
                 pos.to_f64() + Vector3::new(0.0, 0.1, 0.0),
                 respawn_point.yaw,
                 respawn_point.pitch,
+                RespawnPlace::Forced,
             )
         } else {
             return None;
@@ -2853,6 +2859,7 @@ impl Player {
             position,
             yaw,
             pitch,
+            place,
             dimension: respawn_point.dimension,
         })
     }
@@ -5638,32 +5645,6 @@ impl Player {
 
     pub fn get_respawn_location(&self) -> Option<pumpkin_util::math::position::BlockPos> {
         self.respawn_location.load()
-    }
-
-    pub fn hide_player(&self, other_id: uuid::Uuid) {
-        self.hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(other_id);
-    }
-
-    pub fn show_player(&self, other_id: uuid::Uuid) {
-        self.hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&other_id);
-    }
-
-    pub fn can_see(&self, other_id: &uuid::Uuid) -> bool {
-        !self
-            .hidden_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(other_id)
-    }
-
-    pub fn can_see_player(&self, other_id: &uuid::Uuid) -> bool {
-        self.can_see(other_id)
     }
 
     // --- Experience & Leveling API ---
@@ -10595,6 +10576,8 @@ pub struct CalculatedRespawnPoint {
     pub pitch: f32,
     /// The dimension to spawn in.
     pub dimension: Dimension,
+    /// What decided the position.
+    pub place: RespawnPlace,
 }
 
 /// Represents the player's chat mode settings.

@@ -3,6 +3,7 @@ use crate::entity::mob::piglin_ai::PiglinAi;
 use pumpkin_data::{abilities::Ability, entity::EntityType, tag};
 use std::sync::atomic::Ordering;
 
+use pumpkin_data::environment_attribute::{EnvironmentAttribute, EnvironmentAttributeType};
 use pumpkin_data::{
     data_component::DataComponent,
     data_component_impl::{
@@ -27,12 +28,65 @@ pub(super) fn matches_entity(
     predicate: &Value,
     params: &LootContextParameters<'_>,
 ) -> bool {
-    let entity = match target {
+    find_entity(target, params).is_some_and(|entity| entity_matches(entity, predicate, params))
+}
+
+const fn find_entity<'a>(
+    target: LootEntityTarget,
+    params: &LootContextParameters<'a>,
+) -> Option<&'a dyn EntityBase> {
+    match target {
         LootEntityTarget::This => params.this_entity,
         LootEntityTarget::Attacker => params.killer_entity,
         LootEntityTarget::DirectAttacker => params.direct_killer_entity,
+    }
+}
+
+/// Whether the entity has a score within the range of every objective.
+pub(super) fn matches_scores(
+    target: LootEntityTarget,
+    scores: &[(String, Value)],
+    params: &LootContextParameters<'_>,
+) -> bool {
+    let (Some(entity), Some(world)) = (find_entity(target, params), params.world) else {
+        return false;
     };
-    entity.is_some_and(|entity| entity_matches(entity, predicate, params))
+    let name = entity.get_scoreboard_name();
+    let scoreboard = world
+        .scoreboard
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    scores.iter().all(|(objective, range)| {
+        scoreboard
+            .get_score_value(&name, objective)
+            .is_some_and(|score| integer_matches(score, range))
+    })
+}
+
+/// Compares an environment attribute at the place of the loot. `None` if it can't be compared.
+pub(super) fn matches_environment(
+    attribute: &str,
+    expected: &Value,
+    params: &LootContextParameters<'_>,
+) -> Option<bool> {
+    let attribute = EnvironmentAttribute::from_name(attribute)?;
+    let attributes = params.world?.environment_attributes();
+    let pos = BlockPos::floored_v(params.position?);
+    Some(match attribute.attribute_type() {
+        EnvironmentAttributeType::Float | EnvironmentAttributeType::AngleDegrees => {
+            attributes.get_value_f32(attribute, &pos) == expected.as_f64()? as f32
+        }
+        EnvironmentAttributeType::Boolean => {
+            attributes.get_value_bool(attribute, &pos) == expected.as_bool()?
+        }
+        EnvironmentAttributeType::TriState => {
+            attributes.get_value_tri_state(attribute, &pos) == expected.as_bool()
+        }
+        EnvironmentAttributeType::MoonPhase => {
+            attributes.get_value_moon_phase(&pos).name() == expected.as_str()?
+        }
+        _ => return None,
+    })
 }
 
 #[allow(clippy::too_many_lines)]

@@ -94,8 +94,10 @@ use crate::{
     plugin::{
         block::block_break::BlockBreakEvent,
         player::{
-            player_change_world::PlayerChangeWorldEvent, player_join::PlayerJoinEvent,
-            player_leave::PlayerLeaveEvent, player_respawn::PlayerRespawnEvent,
+            player_change_world::PlayerChangeWorldEvent,
+            player_join::PlayerJoinEvent,
+            player_leave::PlayerLeaveEvent,
+            player_respawn::{PlayerRespawnEvent, RespawnPlace},
         },
     },
     server::Server,
@@ -3278,7 +3280,9 @@ impl World {
 
         let players = server.player_list();
         for existing in players.iter().filter(|p| {
-            p.gameprofile.id != gameprofile.id && p.tab_list_listed.load(Ordering::Relaxed)
+            p.gameprofile.id != gameprofile.id
+                && p.tab_list_listed.load(Ordering::Relaxed)
+                && player.can_see(&p.gameprofile.id)
         }) {
             Self::enqueue_bedrock_player_list_entry(
                 server,
@@ -3427,7 +3431,9 @@ impl World {
         self.broadcast_new_player(player, None);
 
         let mut players = server.player_list();
-        players.retain(|p| p.gameprofile.id != player.gameprofile.id);
+        players.retain(|p| {
+            p.gameprofile.id != player.gameprofile.id && player.can_see(&p.gameprofile.id)
+        });
         Self::enqueue_java_player_list_snapshot(
             server,
             client,
@@ -3906,7 +3912,7 @@ impl World {
         };
 
         // Get respawn position and dimension
-        let (position, yaw, pitch, respawn_dimension) = if let Some(respawn) =
+        let (position, yaw, pitch, respawn_dimension, place) = if let Some(respawn) =
             player.calculate_respawn_point(true).await
         {
             (
@@ -3914,15 +3920,21 @@ impl World {
                 respawn.yaw,
                 respawn.pitch,
                 respawn.dimension,
+                respawn.place,
             )
         } else {
             // No valid respawn point - send notification if player had one set
-            if player
+            let had_respawn_point = player
                 .respawn_point
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_some()
-            {
+                .is_some();
+            let place = if had_respawn_point {
+                RespawnPlace::MissingBlock
+            } else {
+                RespawnPlace::WorldSpawn
+            };
+            if had_respawn_point {
                 player
                     .send_client_packet(&CGameEvent::new(GameEvent::NoRespawnBlockAvailable, 0.0))
                     .await;
@@ -3956,6 +3968,7 @@ impl World {
                 spawn_yaw,
                 spawn_pitch,
                 default_world.dimension.clone(),
+                place,
             )
         };
 
@@ -4077,6 +4090,7 @@ impl World {
                         yaw,
                         pitch,
                         alive,
+                        place,
                     ),
                 )
                 .await;
@@ -4455,7 +4469,9 @@ impl World {
         let java = CPlayerInfoUpdate::new(Self::TAB_LIST_ADD_FLAGS, &entry);
         if let Some(server) = self.server.upgrade() {
             let players = server.player_list();
-            let recipients = players.iter().filter(|p| Some(p.gameprofile.id) != except);
+            let recipients = players
+                .iter()
+                .filter(|p| Some(p.gameprofile.id) != except && p.can_see(&profile.id));
             Self::broadcast_java_players(&java, recipients.clone());
             Self::send_bedrock_tab_list_visibility(&server, player, recipients);
         } else {
@@ -4490,7 +4506,10 @@ impl World {
         recipients: impl Iterator<Item = &'a Arc<Player>>,
     ) {
         let packet = player.bedrock_tab_list_update();
-        for client in recipients.filter_map(|recipient| recipient.client.bedrock()) {
+        for client in recipients
+            .filter(|recipient| recipient.can_see(&player.gameprofile.id))
+            .filter_map(|recipient| recipient.client.bedrock())
+        {
             Self::enqueue_bedrock_player_list_entry(server, client, player, &packet);
         }
     }
@@ -4603,6 +4622,29 @@ impl World {
             self.update_sleeping_player_list();
         }
         removed_player
+    }
+
+    /// Puts `player` in the tab list of one recipient.
+    pub(crate) fn send_player_list_entry(
+        server: &Server,
+        recipient: &Player,
+        player: &Arc<Player>,
+    ) {
+        match recipient.client.as_ref() {
+            ClientPlatform::Java(client) => Self::enqueue_java_player_list_snapshot(
+                server,
+                client,
+                std::slice::from_ref(player),
+                server.basic_config.allow_chat_reports,
+            ),
+            ClientPlatform::Bedrock(client) => Self::enqueue_bedrock_player_list_entry(
+                server,
+                client,
+                player,
+                &player.bedrock_tab_list_update(),
+            ),
+            ClientPlatform::SimulatedPlayer(_) => {}
+        }
     }
 
     fn enqueue_java_player_list_snapshot(

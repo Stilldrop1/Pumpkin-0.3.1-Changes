@@ -11,6 +11,7 @@ use crate::{
     world_living::EquipmentSlot,
 };
 use bytes::Bytes;
+use pumpkin_core::entity::projectile::launch::ProjectileKind;
 use pumpkin_core::{
     entity::{
         EntityBase,
@@ -35,6 +36,7 @@ use pumpkin_core::{
         bossbar::{Bossbar, BossbarColor, BossbarDivisions, BossbarFlags},
     },
 };
+use pumpkin_data::Block;
 use pumpkin_data::{
     data_component_impl::EquipmentSlot as InternalEquipmentSlot,
     effect::StatusEffect,
@@ -176,6 +178,20 @@ pub enum ProjectileType {
     SmallFireball,
     Trident,
     WindCharge,
+}
+
+/// Working stations that can be opened without a block.
+#[api(since = "0.2.1")]
+#[derive(Clone, Copy)]
+pub enum Station {
+    CraftingTable,
+    Anvil,
+    Grindstone,
+    Loom,
+    SmithingTable,
+    Stonecutter,
+    CartographyTable,
+    EnchantingTable,
 }
 
 /// Types of clientbound game events.
@@ -1960,6 +1976,35 @@ impl Player {
         self.0.open_handled_screen_direct(screen_handler, &title);
     }
 
+    /// Opens a working station without a block. It works at the place of the player.
+    /// Returns whether it opened.
+    #[api(blocking, since = "0.2.1")]
+    pub fn open_station(&self, ctx: &HostContext<'_>, station: Station) -> HostResult<bool> {
+        let block = match station {
+            Station::CraftingTable => &Block::CRAFTING_TABLE,
+            Station::Anvil => &Block::ANVIL,
+            Station::Grindstone => &Block::GRINDSTONE,
+            Station::Loom => &Block::LOOM,
+            Station::SmithingTable => &Block::SMITHING_TABLE,
+            Station::Stonecutter => &Block::STONECUTTER,
+            Station::CartographyTable => &Block::CARTOGRAPHY_TABLE,
+            Station::EnchantingTable => &Block::ENCHANTING_TABLE,
+        };
+        Ok(self.0.open_station(ctx.require_server()?, block))
+    }
+
+    /// Shows this player the inventory of another one, with armor and off hand in the last row.
+    /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes owned handles"
+    )]
+    #[must_use]
+    pub fn open_inventory_of(&self, owner: Self, title: TextComponent, allow_edit: bool) -> bool {
+        self.0.open_inventory_of(&owner.0, allow_edit, &title)
+    }
+
     /// Closes the player's currently open container or GUI screen.
     #[api(blocking)]
     pub fn close_inventory(&self) {
@@ -2701,22 +2746,58 @@ impl Player {
         self.0.config.load().view_distance.get()
     }
 
-    /// Hides another player from this player's view (vanish).
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "The v0.2 WIT signature takes an owned player handle"
-    )]
-    pub fn hide_player(&self, other: Self) {
-        self.0.hide_player(other.0.gameprofile.id);
+    /// Hides another player from this player, also in the tab list and in commands.
+    /// The other player stays hidden until every plugin that hid them shows them again.
+    #[api(blocking)]
+    pub fn hide_player(&self, ctx: &HostContext<'_>, other: Self) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        let other: Entity = other.0;
+        self.0.hide_entity(source, &other);
+        Ok(())
     }
 
-    /// Shows a previously hidden player to this player.
+    /// Shows a player again that this plugin hid from this player.
+    #[api(blocking)]
+    pub fn show_player(&self, ctx: &HostContext<'_>, other: Self) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        let other: Entity = other.0;
+        self.0.show_entity(source, &other);
+        Ok(())
+    }
+
+    /// Hides an entity from this player until every plugin that hid it shows it again.
+    #[api(blocking, since = "0.2.1")]
     #[expect(
         clippy::needless_pass_by_value,
-        reason = "The v0.2 WIT signature takes an owned player handle"
+        reason = "The v0.2 WIT signature takes an owned entity handle"
     )]
-    pub fn show_player(&self, other: Self) {
-        self.0.show_player(other.0.gameprofile.id);
+    pub fn hide_entity(&self, ctx: &HostContext<'_>, other: Entity) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        self.0.hide_entity(source, &other);
+        Ok(())
+    }
+
+    /// Shows an entity again that this plugin hid from this player.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned entity handle"
+    )]
+    pub fn show_entity(&self, ctx: &HostContext<'_>, other: Entity) -> HostResult<()> {
+        let source = ctx.name.ok_or("Plugin name not available")?;
+        self.0.show_entity(source, &other);
+        Ok(())
+    }
+
+    /// Checks whether no plugin hides an entity from this player.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned entity handle"
+    )]
+    pub fn can_see_entity(&self, other: Entity) -> bool {
+        self.0.can_see(&other.get_entity().entity_uuid)
     }
 
     /// Checks if this player can see another specified player.
@@ -2822,10 +2903,34 @@ impl Player {
     }
 
     /// Launches a projectile from the player's eyes in their line of sight.
+    /// Returns nothing if a plugin cancelled it.
+    #[api(blocking)]
     #[must_use]
-    pub const fn launch_projectile(&self, r#type: ProjectileType) -> Option<Entity> {
-        let _ = r#type;
-        None
+    pub fn launch_projectile(&self, r#type: ProjectileType) -> Option<Entity> {
+        self.0.launch_projectile(match r#type {
+            ProjectileType::Arrow => ProjectileKind::Arrow,
+            ProjectileType::Snowball => ProjectileKind::Snowball,
+            ProjectileType::Egg => ProjectileKind::Egg,
+            ProjectileType::EnderPearl => ProjectileKind::EnderPearl,
+            ProjectileType::SplashPotion => ProjectileKind::SplashPotion,
+            ProjectileType::Fireball => ProjectileKind::Fireball,
+            ProjectileType::SmallFireball => ProjectileKind::SmallFireball,
+            ProjectileType::Trident => ProjectileKind::Trident,
+            ProjectileType::WindCharge => ProjectileKind::WindCharge,
+        })
+    }
+
+    /// Launches a firework rocket from the player's eyes in their line of sight.
+    /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+    #[api(blocking, since = "0.2.1")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The v0.2 WIT signature takes an owned item-stack handle"
+    )]
+    #[must_use]
+    pub fn launch_firework(&self, rocket: ItemStack) -> Option<Entity> {
+        let rocket = rocket.blocking_lock().clone();
+        self.0.launch_firework(&rocket)
     }
 
     /// Returns the progress of the specified advancement for this player, if the advancement exists.

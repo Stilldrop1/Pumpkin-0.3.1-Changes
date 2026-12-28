@@ -3857,3 +3857,50 @@ async fn active_effects_are_sent_again_after_a_change_of_world()
     assert_eq!(effects, 1);
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hidden_player_leaves_the_tab_list_until_every_plugin_shows_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::{EntityBase, ai::test_support};
+    use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CPlayerInfoUpdate, CRemovePlayerInfo},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (hidden, _hidden_peer) = test_support::java_sound_recipient(&server, &world, "Hidden")?;
+    let (viewer, peer) = test_support::java_sound_recipient(&server, &world, "Viewer")?;
+    let client = viewer.client.java().ok_or("missing Java client")?;
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let other: Arc<dyn EntityBase> = hidden.clone();
+    let id = hidden.gameprofile.id;
+
+    viewer.hide_entity("a", &other);
+    viewer.hide_entity("b", &other);
+    let source = viewer.get_command_source(&server);
+    assert!(source.hidden_entities().contains_key(&id));
+    viewer.show_entity("a", &other);
+    assert!(!viewer.can_see(&id));
+    viewer.show_all_hidden_by("b");
+    assert!(viewer.can_see(&id));
+
+    let marker = 1234;
+    assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+    let packets =
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+            .await?;
+    let remove_id = CRemovePlayerInfo::to_id(CURRENT_MC_VERSION);
+    let add_id = CPlayerInfoUpdate::to_id(CURRENT_MC_VERSION);
+    let list: Vec<_> = packets
+        .iter()
+        .map(|packet| packet.id)
+        .filter(|id| *id == remove_id || *id == add_id)
+        .collect();
+    assert_eq!(list, [remove_id, add_id]);
+    Ok(())
+}

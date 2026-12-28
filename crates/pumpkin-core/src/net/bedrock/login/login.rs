@@ -2,6 +2,8 @@ use pumpkin_data::translation;
 use pumpkin_protocol::bedrock::client::PackIdVersion;
 use pumpkin_util::text::TextComponent;
 
+use crate::plugin::api::events::player::async_player_pre_login::LoginResult;
+
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -211,33 +213,9 @@ impl BedrockClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .upsert(profile.id, profile.name.clone());
 
-        let max_players = server.advanced_config.networking.bedrock.max_players;
-        if max_players > 0 && server.get_player_count() >= max_players as usize {
-            if self.is_sub_client() {
-                self.send_packet(&CPlayStatus::ServerFullSubClient).await;
-            }
-            self.kick(
-                DisconnectReason::ServerFull,
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_SERVER_FULL,
-                    translation::bedrock::DISCONNECTIONSCREEN_SERVERFULL,
-                    [],
-                )
-                .get_text(),
-            )
-            .await;
-            return false;
-        }
-
         // Bedrock clients can not load mods.
         let needs = server.mods.as_ref().map(|mods| mods.client_needs());
         if let Some(Err(reason)) = needs.map(|needs| needs.check(None)) {
-            self.kick(DisconnectReason::NotAllowed, reason.get_text())
-                .await;
-            return false;
-        }
-
-        if let Some(reason) = crate::net::can_not_join(profile, &self.address, server).await {
             self.kick(DisconnectReason::NotAllowed, reason.get_text())
                 .await;
             return false;
@@ -260,21 +238,19 @@ impl BedrockClient {
             return false;
         }
 
-        let mut pre_login_event =
-            crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
-                player_name: profile.name.clone(),
-                player_uuid: profile.id,
-                ip_address: self.address,
-                kick_message: TextComponent::text("Disconnected"),
-                cancelled: false,
+        let max_players = server.advanced_config.networking.bedrock.max_players;
+        if let Err((result, message)) =
+            crate::net::verify_login(profile, &self.address, server, max_players).await
+        {
+            let reason = match result {
+                LoginResult::ServerFull => DisconnectReason::ServerFull,
+                LoginResult::Allowed => DisconnectReason::Kicked,
+                LoginResult::Banned | LoginResult::NotWhitelisted => DisconnectReason::NotAllowed,
             };
-        pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;
-        if pre_login_event.cancelled {
-            self.kick(
-                DisconnectReason::Kicked,
-                pre_login_event.kick_message.get_text(),
-            )
-            .await;
+            if result == LoginResult::ServerFull && self.is_sub_client() {
+                self.send_packet(&CPlayStatus::ServerFullSubClient).await;
+            }
+            self.kick(reason, message.get_text()).await;
             return false;
         }
 

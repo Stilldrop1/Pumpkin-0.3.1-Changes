@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::cell::RefCell;
 
 use super::{
     DynamicLootCondition as Condition, DynamicLootEntry as Entry,
@@ -21,7 +22,7 @@ pub fn parse_condition_with_predicates(
     value: &Value,
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Option<Condition> {
-    Parser { predicates }.condition(value, 0)
+    Parser::new(predicates).condition(value, 0)
 }
 
 /// Parses a condition without predicate resolution.
@@ -36,7 +37,7 @@ pub fn parse_item_modifier(
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Vec<Function> {
     let value = serde_json::json!({ "functions": value });
-    Parser { predicates }.functions(&value)
+    Parser::new(predicates).functions(&value)
 }
 
 /// Parses a loot table with a resolver for named predicate definitions.
@@ -44,7 +45,24 @@ pub fn parse_loot_table_with_predicates(
     json: &str,
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Option<Table> {
-    Parser { predicates }.table(&serde_json::from_str::<Value>(json).ok()?)
+    parse_loot_table_with_problems(json, predicates).0
+}
+
+/// Parses a loot table and says which parts could not be read.
+///
+/// A table can load despite problems. Its unreadable functions are then left out, and what has
+/// an unreadable condition never drops.
+pub fn parse_loot_table_with_problems(
+    json: &str,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> (Option<Table>, Vec<String>) {
+    let value = match serde_json::from_str::<Value>(json) {
+        Ok(value) => value,
+        Err(error) => return (None, vec![error.to_string()]),
+    };
+    let parser = Parser::new(predicates);
+    let table = parser.table(&value);
+    (table, parser.problems.into_inner())
 }
 
 /// Parses an item modifier: a name, one function or a list of them.
@@ -52,7 +70,7 @@ pub fn parse_functions_with_predicates(
     modifier: &Value,
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Vec<Function> {
-    Parser { predicates }.modifier(modifier)
+    Parser::new(predicates).modifier(modifier)
 }
 
 /// Parses a list of loot entries on its own, like the contents of an item.
@@ -60,7 +78,7 @@ pub fn parse_entries_with_predicates(
     entries: &Value,
     predicates: &impl Fn(&str) -> Option<Value>,
 ) -> Option<Vec<Entry>> {
-    let parser = Parser { predicates };
+    let parser = Parser::new(predicates);
     many(entries)
         .iter()
         .map(|entry| parser.entry(entry))
@@ -69,6 +87,9 @@ pub fn parse_entries_with_predicates(
 
 struct Parser<'a, R> {
     predicates: &'a R,
+    /// The place in the table that is read.
+    path: RefCell<Vec<String>>,
+    problems: RefCell<Vec<String>>,
 }
 
 fn kind(value: &Value) -> &str {
@@ -106,6 +127,15 @@ fn all(conditions: Vec<Condition>) -> Condition {
         0 => Condition::None,
         1 => conditions.into_iter().next().unwrap_or_default(),
         _ => Condition::AllOf(conditions),
+    }
+}
+
+fn entity_target(value: &Value) -> Option<LootEntityTarget> {
+    match value.get("entity")?.as_str()? {
+        "this" => Some(LootEntityTarget::This),
+        "attacker" | "killer" => Some(LootEntityTarget::Attacker),
+        "direct_attacker" | "direct_killer" => Some(LootEntityTarget::DirectAttacker),
+        _ => None,
     }
 }
 
@@ -196,15 +226,56 @@ fn is_provider(value: &Value, depth: usize) -> bool {
             .all(|value| is_provider(value, depth + 1))
 }
 
-impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
+impl<'a, R: Fn(&str) -> Option<Value>> Parser<'a, R> {
+    const fn new(predicates: &'a R) -> Self {
+        Self {
+            predicates,
+            path: RefCell::new(Vec::new()),
+            problems: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Reads one part of the table and notes a problem if nothing inside it did.
+    fn at<T>(
+        &self,
+        place: impl Into<String>,
+        value: &Value,
+        read: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        self.path.borrow_mut().push(place.into());
+        let known = self.problems.borrow().len();
+        let result = read();
+        if result.is_none() && self.problems.borrow().len() == known {
+            let path = self.path.borrow().join(".");
+            let problem = match (value.as_str(), kind(value)) {
+                (Some(name), _) => format!("{path}: cannot find \"{name}\""),
+                (None, "") => format!("{path}: a value is missing or wrong"),
+                (None, kind) => format!("{path}: \"{kind}\" is unknown or has a wrong value"),
+            };
+            self.problems.borrow_mut().push(problem);
+        }
+        self.path.borrow_mut().pop();
+        result
+    }
+
+    /// Reads every value of a list, each under its own place.
+    fn each<T>(
+        &self,
+        place: &str,
+        values: &[Value],
+        read: impl Fn(&Value) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| self.at(format!("{place}[{index}]"), value, || read(value)))
+            .collect()
+    }
+
     fn table(&self, value: &Value) -> Option<Table> {
         value.as_object()?;
         let pools = match value.get("pools") {
-            Some(pools) => pools
-                .as_array()?
-                .iter()
-                .map(|pool| self.pool(pool))
-                .collect::<Option<_>>()?,
+            Some(pools) => self.each("pools", pools.as_array()?, |pool| self.pool(pool))?,
             None => Vec::new(),
         };
         Some(Table {
@@ -218,12 +289,8 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
     }
 
     fn pool(&self, value: &Value) -> Option<Pool> {
-        let entries = value
-            .get("entries")
-            .and_then(Value::as_array)?
-            .iter()
-            .map(|entry| self.entry(entry))
-            .collect::<Option<_>>()?;
+        let entries = value.get("entries").and_then(Value::as_array)?;
+        let entries = self.each("entries", entries, |entry| self.entry(entry))?;
         let rolls = value
             .get("rolls")
             .map_or(Some(LootNumberProvider::Constant(1.0)), provider)?;
@@ -242,11 +309,9 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
     fn entry(&self, value: &Value) -> Option<Entry> {
         let children = || -> Option<Vec<Entry>> {
             match value.get("children") {
-                Some(children) => children
-                    .as_array()?
-                    .iter()
-                    .map(|child| self.entry(child))
-                    .collect(),
+                Some(children) => {
+                    self.each("children", children.as_array()?, |child| self.entry(child))
+                }
                 None => Some(Vec::new()),
             }
         };
@@ -295,12 +360,19 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         })
     }
 
+    fn terms(&self, value: &Value, depth: usize) -> Option<Vec<Condition>> {
+        self.each("terms", value.get("terms")?.as_array()?, |term| {
+            self.condition(term, depth + 1)
+        })
+    }
+
     fn conditions(&self, value: &Value) -> Condition {
         value
             .get("condition")
             .or_else(|| value.get("conditions"))
             .map_or(Condition::None, |value| {
-                self.condition(value, 0).unwrap_or(Condition::Never)
+                self.at("condition", value, || self.condition(value, 0))
+                    .unwrap_or(Condition::Never)
             })
     }
 
@@ -313,10 +385,11 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
             return (self.predicates)(key).and_then(|value| self.condition(&value, depth + 1));
         }
         if let Some(conditions) = value.as_array() {
-            return Some(all(conditions
-                .iter()
-                .map(|condition| self.condition(condition, depth + 1))
-                .collect::<Option<_>>()?));
+            return self
+                .each("list", conditions, |condition| {
+                    self.condition(condition, depth + 1)
+                })
+                .map(all);
         }
         Some(match kind(value) {
             "survives_explosion" => Condition::SurvivesExplosion,
@@ -401,22 +474,13 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     })
                     .unwrap_or_default(),
             },
-            "all_of" => all(value
-                .get("terms")?
-                .as_array()?
-                .iter()
-                .map(|term| self.condition(term, depth + 1))
-                .collect::<Option<_>>()?),
-            "any_of" => Condition::AnyOf(
-                value
-                    .get("terms")?
-                    .as_array()?
-                    .iter()
-                    .map(|term| self.condition(term, depth + 1))
-                    .collect::<Option<_>>()?,
-            ),
+            "all_of" => all(self.terms(value, depth)?),
+            "any_of" => Condition::AnyOf(self.terms(value, depth)?),
             "inverted" => {
-                Condition::Inverted(Box::new(self.condition(value.get("term")?, depth + 1)?))
+                let term = value.get("term")?;
+                Condition::Inverted(Box::new(
+                    self.at("term", term, || self.condition(term, depth + 1))?,
+                ))
             }
             "entity_properties" => Self::entity_properties(value)?,
             "damage_source_properties" => Self::damage_source_properties(value),
@@ -430,6 +494,19 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     .cloned()
                     .unwrap_or_else(|| serde_json::json!({})),
             ),
+            "entity_scores" => Condition::EntityScores {
+                target: entity_target(value)?,
+                scores: value
+                    .get("scores")?
+                    .as_object()?
+                    .iter()
+                    .map(|(objective, range)| (objective.clone(), range.clone()))
+                    .collect(),
+            },
+            "environment_attribute_check" => Condition::EnvironmentAttributeCheck {
+                attribute: value.get("attribute")?.as_str()?.to_owned(),
+                value: value.get("value")?.clone(),
+            },
             "enchantment_active_check" => Condition::EnchantmentActiveCheck {
                 active: value.get("active").and_then(Value::as_bool)?,
             },
@@ -477,12 +554,7 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
     }
 
     fn entity_properties(value: &Value) -> Option<Condition> {
-        let target = match value.get("entity").and_then(Value::as_str) {
-            Some("this") => LootEntityTarget::This,
-            Some("attacker" | "killer") => LootEntityTarget::Attacker,
-            Some("direct_attacker" | "direct_killer") => LootEntityTarget::DirectAttacker,
-            _ => return None,
-        };
+        let target = entity_target(value)?;
         let mut predicate = value.get("predicate")?.as_object()?.clone();
         let mut conditions = Vec::new();
         if target == LootEntityTarget::This {
@@ -578,286 +650,285 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
             .map_or_else(Vec::new, |modifier| self.modifier(modifier))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn modifier(&self, modifier: &Value) -> Vec<Function> {
-        let data = |function: &Value| {
-            LootFunctionKind::Data(LootFunctionData::Dynamic(function.clone().into()))
-        };
         many(modifier)
             .iter()
-            .filter_map(|function| {
-                let kind = match kind(function) {
-                    "" if function.is_string() => data(function),
-                    "set_count" => {
-                        let count = provider(function.get("count")?)?;
-                        LootFunctionKind::SetCount {
-                            count,
-                            add: function
-                                .get("add")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                        }
-                    }
-                    "furnace_smelt" => LootFunctionKind::FurnaceSmelt,
-                    "apply_bonus" => {
-                        let formula = function.get("formula").and_then(Value::as_str)?;
-                        let parameters = function.get("parameters");
-                        let formula = match formula.trim_start_matches("minecraft:") {
-                            "ore_drops" => LootBonusFormula::OreDrops,
-                            "uniform_bonus_count" => LootBonusFormula::UniformBonusCount(
-                                parameters
-                                    .and_then(|parameters| parameters.get("bonusMultiplier"))
-                                    .and_then(number)
-                                    .unwrap_or(1),
-                            ),
-                            "binomial_with_bonus_count" => {
-                                LootBonusFormula::BinomialWithBonusCount {
-                                    extra: parameters
-                                        .and_then(|parameters| parameters.get("extra"))
-                                        .and_then(number)
-                                        .unwrap_or(0),
-                                    probability: parameters
-                                        .and_then(|parameters| parameters.get("probability"))
-                                        .and_then(Value::as_f64)
-                                        .unwrap_or(0.0)
-                                        as f32,
-                                }
-                            }
-                            _ => return None,
-                        };
-                        LootFunctionKind::ApplyBonus(formula)
-                    }
-                    "enchanted_count_increase" | "looting_enchant" => {
-                        LootFunctionKind::EnchantedCountIncrease {
-                            count: provider(function.get("count")?)?,
-                            limit: function.get("limit").and_then(number).unwrap_or(0),
-                        }
-                    }
-                    "limit_count" => {
-                        let limit = function.get("limit")?;
-                        let (min, max) = if let Some(value) = scalar(limit) {
-                            (
-                                Some(LootNumberProvider::Constant(value)),
-                                Some(LootNumberProvider::Constant(value)),
-                            )
-                        } else {
-                            (
-                                match limit.get("min") {
-                                    Some(value) => Some(provider(value)?),
-                                    None => None,
-                                },
-                                match limit.get("max") {
-                                    Some(value) => Some(provider(value)?),
-                                    None => None,
-                                },
-                            )
-                        };
-                        LootFunctionKind::LimitCount { min, max }
-                    }
-                    "explosion_decay" => LootFunctionKind::ExplosionDecay,
-                    "set_stew_effect" => {
-                        LootFunctionKind::SetStewEffect(stew_effects(function)?.into())
-                    }
-                    "exploration_map" => {
-                        let destination = function
-                            .get("destination")
-                            .and_then(Value::as_str)?
-                            .to_owned();
-                        let decoration = function
-                            .get("decoration")
-                            .and_then(Value::as_str)
-                            .unwrap_or("minecraft:mansion")
-                            .to_owned();
-                        let zoom = function
-                            .get("zoom")
-                            .and_then(Value::as_i64)
-                            .and_then(|v| i8::try_from(v).ok())
-                            .unwrap_or(2);
-                        let search_radius =
-                            function.get("search_radius").and_then(number).unwrap_or(50);
-                        let skip_existing_chunks = function
-                            .get("skip_existing_chunks")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
-                        LootFunctionKind::ExplorationMap {
-                            destination: destination.into(),
-                            decoration: decoration.into(),
-                            zoom,
-                            search_radius,
-                            skip_existing_chunks,
-                        }
-                    }
-                    "filtered" => {
-                        let checks_map_id = ["minecraft:map_id", "map_id"].iter().any(|key| {
-                            function.get("item_filter")
-                                == Some(&serde_json::json!({"predicates": {*key: {}}}))
-                        }) && function.get("on_pass").is_none();
-                        let discards_on_fail = function
-                            .get("on_fail")
-                            .is_some_and(|on_fail| kind(on_fail) == "discard");
-                        if checks_map_id && discards_on_fail {
-                            LootFunctionKind::DiscardWithoutMapId
-                        } else {
-                            data(function)
-                        }
-                    }
-                    "sequence"
-                    | "discard"
-                    | "reference"
-                    | "set_contents"
-                    | "modify_contents"
-                    | "set_item"
-                    | "set_components"
-                    | "set_custom_data"
-                    | "set_lore"
-                    | "set_loot_table"
-                    | "copy_name"
-                    | "copy_custom_data"
-                    | "fill_player_head"
-                    | "set_banner_pattern"
-                    | "toggle_tooltips"
-                    | "set_fireworks"
-                    | "set_firework_explosion"
-                    | "set_book_cover"
-                    | "set_written_book_pages"
-                    | "set_writable_book_pages"
-                    | "set_random_dyes"
-                    | "set_random_potion"
-                    | "set_attributes"
-                    | "set_custom_model_data" => data(function),
-                    "set_potion" => {
-                        let id = function.get("id").and_then(Value::as_str)?.to_owned();
-                        LootFunctionKind::SetPotion(id.into())
-                    }
-                    "set_damage" => {
-                        let damage = provider(function.get("damage")?)?;
-                        let add = function
-                            .get("add")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        LootFunctionKind::SetDamage { damage, add }
-                    }
-                    "set_ominous_bottle_amplifier" => {
-                        let amplifier = provider(function.get("amplifier")?)?;
-                        LootFunctionKind::SetOminousBottleAmplifier(amplifier)
-                    }
-                    "set_instrument" if function.get("options").is_some_and(Value::is_array) => {
-                        data(function)
-                    }
-                    "set_instrument" => {
-                        let options = function.get("options").and_then(Value::as_str)?.to_owned();
-                        LootFunctionKind::SetInstrument(options.into())
-                    }
-                    "set_name" if function.get("name").is_some_and(is_styled) => data(function),
-                    "set_name" => {
-                        let name_val = function.get("name")?;
-                        let (name, is_translate) = if let Some(s) = name_val.as_str() {
-                            (s.to_owned(), false)
-                        } else if let Some(t) = name_val.get("translate").and_then(Value::as_str) {
-                            (t.to_owned(), true)
-                        } else {
-                            let t = name_val.get("text").and_then(Value::as_str)?;
-                            (t.to_owned(), false)
-                        };
-                        let target_item_name = function
-                            .get("target")
-                            .and_then(Value::as_str)
-                            .is_some_and(|t| t == "item_name");
-                        LootFunctionKind::SetName {
-                            name: name.into(),
-                            is_translate,
-                            target_item_name,
-                        }
-                    }
-                    "copy_components"
-                        if function.get("source").and_then(Value::as_str)? != "block_entity" =>
-                    {
-                        data(function)
-                    }
-                    "copy_components" => LootFunctionKind::CopyBlockEntityComponents {
-                        include: function
-                            .get("include")
-                            .map(|include| parse_string_list(Some(include)).into()),
-                        exclude: parse_string_list(function.get("exclude")).into(),
-                    },
-                    "copy_state" => {
-                        let block = function.get("block").and_then(Value::as_str)?.to_owned();
-                        let properties: Vec<std::borrow::Cow<'static, str>> = function
-                            .get("properties")
-                            .and_then(Value::as_array)
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(|s| s.to_owned().into())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        LootFunctionKind::CopyState {
-                            block: block.into(),
-                            properties: properties.into(),
-                        }
-                    }
-                    "enchant_randomly" => {
-                        let options = parse_string_list(function.get("options"));
-                        let only_compatible = function
-                            .get("only_compatible")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
-                        LootFunctionKind::EnchantRandomly {
-                            options: options.into(),
-                            only_compatible,
-                        }
-                    }
-                    "enchant_with_levels" => {
-                        let levels = provider(function.get("levels")?)?;
-                        let options = parse_string_list(function.get("options"));
-                        LootFunctionKind::EnchantWithLevels {
-                            levels,
-                            options: options.into(),
-                        }
-                    }
-                    "set_enchantments" => {
-                        let map = function.get("enchantments")?.as_object()?;
-                        let mut enchantments: Vec<(
-                            std::borrow::Cow<'static, str>,
-                            LootNumberProvider,
-                        )> = Vec::with_capacity(map.len());
-                        for (name, val) in map {
-                            enchantments.push((name.clone().into(), provider(val)?));
-                        }
-                        let add = function
-                            .get("add")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        LootFunctionKind::SetEnchantments {
-                            enchantments: enchantments.into(),
-                            add,
-                        }
-                    }
-                    name if name.contains(':') => LootFunctionKind::Code {
-                        name: name.to_owned().into(),
-                        json: function.to_string().into(),
-                    },
-                    _ => return None,
-                };
-                let enchantment = function
-                    .get("enchantment")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| match kind {
-                        LootFunctionKind::ApplyBonus(_) => Some("minecraft:fortune".to_owned()),
-                        LootFunctionKind::EnchantedCountIncrease { .. } => {
-                            Some("minecraft:looting".to_owned())
-                        }
-                        _ => None,
-                    });
-                Some(Function {
-                    kind,
-                    enchantment,
-                    condition: self.conditions(function),
+            .enumerate()
+            .filter_map(|(index, function)| {
+                self.at(format!("modifier[{index}]"), function, || {
+                    self.function(function)
                 })
             })
             .collect()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn function(&self, function: &Value) -> Option<Function> {
+        let data = |function: &Value| {
+            LootFunctionKind::Data(LootFunctionData::Dynamic(function.clone().into()))
+        };
+        let kind = match kind(function) {
+            "" if function.is_string() => data(function),
+            "set_count" => {
+                let count = provider(function.get("count")?)?;
+                LootFunctionKind::SetCount {
+                    count,
+                    add: function
+                        .get("add")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                }
+            }
+            "furnace_smelt" => LootFunctionKind::FurnaceSmelt,
+            "apply_bonus" => {
+                let formula = function.get("formula").and_then(Value::as_str)?;
+                let parameters = function.get("parameters");
+                let formula = match formula.trim_start_matches("minecraft:") {
+                    "ore_drops" => LootBonusFormula::OreDrops,
+                    "uniform_bonus_count" => LootBonusFormula::UniformBonusCount(
+                        parameters
+                            .and_then(|parameters| parameters.get("bonusMultiplier"))
+                            .and_then(number)
+                            .unwrap_or(1),
+                    ),
+                    "binomial_with_bonus_count" => LootBonusFormula::BinomialWithBonusCount {
+                        extra: parameters
+                            .and_then(|parameters| parameters.get("extra"))
+                            .and_then(number)
+                            .unwrap_or(0),
+                        probability: parameters
+                            .and_then(|parameters| parameters.get("probability"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0) as f32,
+                    },
+                    _ => return None,
+                };
+                LootFunctionKind::ApplyBonus(formula)
+            }
+            "enchanted_count_increase" | "looting_enchant" => {
+                LootFunctionKind::EnchantedCountIncrease {
+                    count: provider(function.get("count")?)?,
+                    limit: function.get("limit").and_then(number).unwrap_or(0),
+                }
+            }
+            "limit_count" => {
+                let limit = function.get("limit")?;
+                let (min, max) = if let Some(value) = scalar(limit) {
+                    (
+                        Some(LootNumberProvider::Constant(value)),
+                        Some(LootNumberProvider::Constant(value)),
+                    )
+                } else {
+                    (
+                        match limit.get("min") {
+                            Some(value) => Some(provider(value)?),
+                            None => None,
+                        },
+                        match limit.get("max") {
+                            Some(value) => Some(provider(value)?),
+                            None => None,
+                        },
+                    )
+                };
+                LootFunctionKind::LimitCount { min, max }
+            }
+            "explosion_decay" => LootFunctionKind::ExplosionDecay,
+            "set_stew_effect" => LootFunctionKind::SetStewEffect(stew_effects(function)?.into()),
+            "exploration_map" => {
+                let destination = function
+                    .get("destination")
+                    .and_then(Value::as_str)?
+                    .to_owned();
+                let decoration = function
+                    .get("decoration")
+                    .and_then(Value::as_str)
+                    .unwrap_or("minecraft:mansion")
+                    .to_owned();
+                let zoom = function
+                    .get("zoom")
+                    .and_then(Value::as_i64)
+                    .and_then(|v| i8::try_from(v).ok())
+                    .unwrap_or(2);
+                let search_radius = function.get("search_radius").and_then(number).unwrap_or(50);
+                let skip_existing_chunks = function
+                    .get("skip_existing_chunks")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                LootFunctionKind::ExplorationMap {
+                    destination: destination.into(),
+                    decoration: decoration.into(),
+                    zoom,
+                    search_radius,
+                    skip_existing_chunks,
+                }
+            }
+            "filtered" => {
+                let checks_map_id = ["minecraft:map_id", "map_id"].iter().any(|key| {
+                    function.get("item_filter")
+                        == Some(&serde_json::json!({"predicates": {*key: {}}}))
+                }) && function.get("on_pass").is_none();
+                let discards_on_fail = function
+                    .get("on_fail")
+                    .is_some_and(|on_fail| kind(on_fail) == "discard");
+                if checks_map_id && discards_on_fail {
+                    LootFunctionKind::DiscardWithoutMapId
+                } else {
+                    data(function)
+                }
+            }
+            "sequence"
+            | "discard"
+            | "reference"
+            | "set_contents"
+            | "modify_contents"
+            | "set_item"
+            | "set_components"
+            | "set_custom_data"
+            | "set_lore"
+            | "set_loot_table"
+            | "copy_name"
+            | "copy_custom_data"
+            | "fill_player_head"
+            | "set_banner_pattern"
+            | "toggle_tooltips"
+            | "set_fireworks"
+            | "set_firework_explosion"
+            | "set_book_cover"
+            | "set_written_book_pages"
+            | "set_writable_book_pages"
+            | "set_random_dyes"
+            | "set_random_potion"
+            | "set_attributes"
+            | "set_custom_model_data" => data(function),
+            "set_potion" => {
+                let id = function.get("id").and_then(Value::as_str)?.to_owned();
+                LootFunctionKind::SetPotion(id.into())
+            }
+            "set_damage" => {
+                let damage = provider(function.get("damage")?)?;
+                let add = function
+                    .get("add")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                LootFunctionKind::SetDamage { damage, add }
+            }
+            "set_ominous_bottle_amplifier" => {
+                let amplifier = provider(function.get("amplifier")?)?;
+                LootFunctionKind::SetOminousBottleAmplifier(amplifier)
+            }
+            "set_instrument" if function.get("options").is_some_and(Value::is_array) => {
+                data(function)
+            }
+            "set_instrument" => {
+                let options = function.get("options").and_then(Value::as_str)?.to_owned();
+                LootFunctionKind::SetInstrument(options.into())
+            }
+            "set_name" if function.get("name").is_some_and(is_styled) => data(function),
+            "set_name" => {
+                let name_val = function.get("name")?;
+                let (name, is_translate) = if let Some(s) = name_val.as_str() {
+                    (s.to_owned(), false)
+                } else if let Some(t) = name_val.get("translate").and_then(Value::as_str) {
+                    (t.to_owned(), true)
+                } else {
+                    let t = name_val.get("text").and_then(Value::as_str)?;
+                    (t.to_owned(), false)
+                };
+                let target_item_name = function
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t == "item_name");
+                LootFunctionKind::SetName {
+                    name: name.into(),
+                    is_translate,
+                    target_item_name,
+                }
+            }
+            "copy_components"
+                if function.get("source").and_then(Value::as_str)? != "block_entity" =>
+            {
+                data(function)
+            }
+            "copy_components" => LootFunctionKind::CopyBlockEntityComponents {
+                include: function
+                    .get("include")
+                    .map(|include| parse_string_list(Some(include)).into()),
+                exclude: parse_string_list(function.get("exclude")).into(),
+            },
+            "copy_state" => {
+                let block = function.get("block").and_then(Value::as_str)?.to_owned();
+                let properties: Vec<std::borrow::Cow<'static, str>> = function
+                    .get("properties")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.to_owned().into())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                LootFunctionKind::CopyState {
+                    block: block.into(),
+                    properties: properties.into(),
+                }
+            }
+            "enchant_randomly" => {
+                let options = parse_string_list(function.get("options"));
+                let only_compatible = function
+                    .get("only_compatible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                LootFunctionKind::EnchantRandomly {
+                    options: options.into(),
+                    only_compatible,
+                }
+            }
+            "enchant_with_levels" => {
+                let levels = provider(function.get("levels")?)?;
+                let options = parse_string_list(function.get("options"));
+                LootFunctionKind::EnchantWithLevels {
+                    levels,
+                    options: options.into(),
+                }
+            }
+            "set_enchantments" => {
+                let map = function.get("enchantments")?.as_object()?;
+                let mut enchantments: Vec<(std::borrow::Cow<'static, str>, LootNumberProvider)> =
+                    Vec::with_capacity(map.len());
+                for (name, val) in map {
+                    enchantments.push((name.clone().into(), provider(val)?));
+                }
+                let add = function
+                    .get("add")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                LootFunctionKind::SetEnchantments {
+                    enchantments: enchantments.into(),
+                    add,
+                }
+            }
+            name if name.contains(':') => LootFunctionKind::Code {
+                name: name.to_owned().into(),
+                json: function.to_string().into(),
+            },
+            _ => return None,
+        };
+        let enchantment = function
+            .get("enchantment")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| match kind {
+                LootFunctionKind::ApplyBonus(_) => Some("minecraft:fortune".to_owned()),
+                LootFunctionKind::EnchantedCountIncrease { .. } => {
+                    Some("minecraft:looting".to_owned())
+                }
+                _ => None,
+            });
+        Some(Function {
+            kind,
+            enchantment,
+            condition: self.conditions(function),
+        })
     }
 }
 
@@ -885,4 +956,31 @@ fn parse_string_list(value: Option<&Value>) -> Vec<std::borrow::Cow<'static, str
             .collect();
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problems_name_the_place_and_the_function() {
+        let (table, problems) = parse_loot_table_with_problems(
+            r#"{"pools":[{"entries":[
+                {"type":"item","name":"dirt","modifier":[
+                    {"type":"set_count","count":1},
+                    {"type":"set_countt","count":1}
+                ]},
+                {"type":"item","name":"stone","condition":{"type":"any_of","terms":["some:rule"]}}
+            ]}]}"#,
+            &|_| None,
+        );
+        assert!(table.is_some_and(|table| table.pools[0].entries[0].functions.len() == 1));
+        assert_eq!(
+            problems,
+            [
+                "pools[0].entries[0].modifier[1]: \"set_countt\" is unknown or has a wrong value",
+                "pools[0].entries[1].condition.terms[0]: cannot find \"some:rule\"",
+            ]
+        );
+    }
 }

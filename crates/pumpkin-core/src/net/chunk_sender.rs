@@ -27,6 +27,24 @@ const MAX_CONCURRENT_BATCHES: u16 = 10;
 const MAX_ENCODE_ATTEMPTS: u8 = 3;
 /// Ticks a chunk cancelled by `ChunkSend` waits before it is offered again.
 const CANCELLED_RETRY_TICKS: u64 = 20;
+/// How often a chunk is encoded again because it changed meanwhile.
+const MAX_CHANGED_ENCODES: usize = 3;
+
+/// Encodes a chunk again if it changes meanwhile, so that all of its parts fit together.
+///
+/// Returns the revision the encoding started at. A chunk that has another one by the time its
+/// packet is queued must not be sent, as the client already got the newer blocks.
+pub fn encode_unchanged<T>(chunk: &ChunkData, mut encode: impl FnMut() -> T) -> (u64, T) {
+    let mut attempt = 1;
+    loop {
+        let revision = chunk.section.revision();
+        let encoded = encode();
+        if chunk.section.revision() == revision || attempt == MAX_CHANGED_ENCODES {
+            return (revision, encoded);
+        }
+        attempt += 1;
+    }
+}
 
 pub struct PreparedChunk {
     pub position: Vector2<i32>,
@@ -528,7 +546,6 @@ impl ChunkSender {
                 }
 
                 let chunk = &candidate.chunk;
-                let mut chunk_buf = Vec::with_capacity(32 * 1024);
                 let biomes = CachedChunkBiomeResolver::new(
                     chunk,
                     &batch.loaded_chunks,
@@ -536,7 +553,13 @@ impl ChunkSender {
                 )
                 .fill_sections();
                 let packet = CChunkData::new(chunk, &biomes, batch.has_skylight);
-                JavaClient::write_packet(&packet, &mut chunk_buf).ok()?;
+                let (_, chunk_buf) = encode_unchanged(chunk, || {
+                    let mut chunk_buf = Vec::with_capacity(32 * 1024);
+                    JavaClient::write_packet(&packet, &mut chunk_buf)
+                        .ok()
+                        .map(|()| chunk_buf)
+                });
+                let chunk_buf = chunk_buf?;
 
                 Some(EncodedChunk {
                     position: pos,
@@ -572,7 +595,6 @@ impl ChunkSender {
                 }
 
                 let chunk = &candidate.chunk;
-                let mut chunk_buf = Vec::with_capacity(32 * 1024);
                 let biomes = CachedChunkBiomeResolver::new(
                     chunk,
                     &batch.loaded_chunks,
@@ -580,7 +602,13 @@ impl ChunkSender {
                 )
                 .fill_sections();
                 let packet = CChunkData::new(chunk, &biomes, batch.has_skylight);
-                JavaClient::write_packet(&packet, &mut chunk_buf).ok()?;
+                let (_, chunk_buf) = encode_unchanged(chunk, || {
+                    let mut chunk_buf = Vec::with_capacity(32 * 1024);
+                    JavaClient::write_packet(&packet, &mut chunk_buf)
+                        .ok()
+                        .map(|()| chunk_buf)
+                });
+                let chunk_buf = chunk_buf?;
 
                 let encoded = EncodedChunk {
                     position: pos,
@@ -773,6 +801,25 @@ impl Default for ChunkSender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunk_that_changes_while_it_is_encoded_is_encoded_again() {
+        let chunk = ChunkData::empty_sync(0, 0);
+        let stone = pumpkin_data::Block::STONE.default_state.id;
+        let mut encodes = 0;
+        let (revision, seen) = encode_unchanged(&chunk, || {
+            encodes += 1;
+            let seen = chunk.section.get_block_absolute_y(0, 0, 0);
+            if encodes == 1 {
+                chunk.set_block_absolute_y(0, 0, 0, stone);
+            }
+            seen
+        });
+
+        assert_eq!(encodes, 2);
+        assert_eq!(seen, Some(stone));
+        assert_eq!(revision, chunk.section.revision());
+    }
 
     #[test]
     fn bedrock_batch_moves_pending_chunks_to_sent() {

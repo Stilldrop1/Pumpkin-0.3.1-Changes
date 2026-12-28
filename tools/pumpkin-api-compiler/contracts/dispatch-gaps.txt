@@ -1,5 +1,3 @@
 EntityPortalExitEvent
-PlayerHideEntityEvent
 PlayerPortalEvent
-PlayerShowEntityEvent
 SheepDyeWoolEvent

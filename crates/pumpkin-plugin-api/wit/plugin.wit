@@ -5078,6 +5078,14 @@ interface event {
         unknown,
     }
 
+    /// What the server decided about a login.
+    enum login-result {
+        allowed,
+        banned,
+        not-whitelisted,
+        server-full,
+    }
+
     /// Why a player is teleported.
     enum teleport-cause {
         ender-pearl,
@@ -5092,6 +5100,15 @@ interface event {
         dismount,
         exit-bed,
         unknown,
+    }
+
+    /// What decided where a player respawns.
+    enum respawn-place {
+        bed,
+        anchor,
+        forced,
+        world-spawn,
+        missing-block,
     }
 
     record enchantment-offer {
@@ -5285,6 +5302,11 @@ interface event {
         /// Whether the player kept their data (`true` when respawning while still
         /// alive, e.g. when leaving the End).
         alive: bool
+    }
+
+    record respawn-details {
+        /// What decided the position.
+        place: respawn-place
     }
 
     /// An event that occurs when a player gains experience points.
@@ -5861,12 +5883,25 @@ interface event {
         cancelled: bool
     }
 
-    /// An event that occurs when an entity dies.
+    /// An event that occurs when an entity dies, before its drops appear.
+    ///
+    /// The inventory of a player and of mobs that carry things is not among the drops.
     record entity-death-event {
         /// The ID of the entity that died.
         entity-id: s32,
         /// The amount of experience dropped by the entity.
         dropped-exp: s32
+    }
+
+    record entity-death-details {
+        /// The dropped items.
+        drops: list<item-stack>,
+        /// The kind of damage that killed the entity.
+        damage-type: damage-type,
+        /// Who is responsible, such as the shooter of an arrow.
+        killer: option<s32>,
+        /// What touched the entity, such as the arrow.
+        direct-killer: option<s32>
     }
 
     /// An event that occurs when a player dies.
@@ -6139,6 +6174,11 @@ interface event {
         cancelled: bool
     }
 
+    record bucket-empty-details {
+        /// The hand holding the bucket.
+        hand: hand
+    }
+
     /// An event that occurs when a player fills a bucket.
     record player-bucket-fill-event {
         target-world: %world,
@@ -6149,6 +6189,11 @@ interface event {
         /// The bucket item used.
         bucket: string,
         cancelled: bool
+    }
+
+    record bucket-fill-details {
+        /// The hand holding the bucket.
+        hand: hand
     }
 
     /// An event that occurs when a player damages / breaks a block.
@@ -7587,6 +7632,9 @@ interface event {
     }
 
     /// An asynchronous event that occurs when a connection attempts to pre-login.
+    ///
+    /// `result` and `kick_message` start with what the server decided. A plugin that sets the
+    /// result to `Allowed` lets the player in anyway. Cancelling always refuses the login.
     record async-player-pre-login-event {
         /// The player username.
         player-name: string,
@@ -7597,6 +7645,11 @@ interface event {
         /// The kick message if the connection is rejected.
         kick-message: text-component,
         cancelled: bool
+    }
+
+    record login-details {
+        /// What the server decided.
+        %result: login-result
     }
 
     /// An event that occurs when a player completes an advancement.
@@ -8396,6 +8449,9 @@ interface event {
 
         get-player-respawn: func() -> result<player-respawn-event>;
         set-player-respawn: func(data: player-respawn-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        respawn-details: func() -> result<respawn-details>;
+        set-respawn-details: func(data: respawn-details) -> result;
 
         get-player-exp-change: func() -> result<player-exp-change-event>;
         set-player-exp-change: func(data: player-exp-change-event) -> result;
@@ -8543,6 +8599,9 @@ interface event {
 
         get-entity-death: func() -> result<entity-death-event>;
         set-entity-death: func(data: entity-death-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        entity-death-details: func() -> result<entity-death-details>;
+        set-entity-death-details: func(data: entity-death-details) -> result;
 
         get-player-death: func() -> result<player-death-event>;
         set-player-death: func(data: player-death-event) -> result;
@@ -8621,9 +8680,15 @@ interface event {
 
         get-player-bucket-empty: func() -> result<player-bucket-empty-event>;
         set-player-bucket-empty: func(data: player-bucket-empty-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-empty-details: func() -> result<bucket-empty-details>;
+        set-bucket-empty-details: func(data: bucket-empty-details) -> result;
 
         get-player-bucket-fill: func() -> result<player-bucket-fill-event>;
         set-player-bucket-fill: func(data: player-bucket-fill-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-fill-details: func() -> result<bucket-fill-details>;
+        set-bucket-fill-details: func(data: bucket-fill-details) -> result;
 
         get-block-damage: func() -> result<block-damage-event>;
         set-block-damage: func(data: block-damage-event) -> result;
@@ -9080,6 +9145,9 @@ interface event {
 
         get-async-player-pre-login: func() -> result<async-player-pre-login-event>;
         set-async-player-pre-login: func(data: async-player-pre-login-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        login-details: func() -> result<login-details>;
+        set-login-details: func(data: login-details) -> result;
 
         get-player-advancement-done: func() -> result<player-advancement-done-event>;
         set-player-advancement-done: func(data: player-advancement-done-event) -> result;
@@ -13597,6 +13665,19 @@ interface player {
         wind-charge,
     }
 
+    /// Working stations that can be opened without a block.
+    @since(version = 0.2.1)
+    enum station {
+        crafting-table,
+        anvil,
+        grindstone,
+        loom,
+        smithing-table,
+        stonecutter,
+        cartography-table,
+        enchanting-table,
+    }
+
     /// Types of clientbound game events.
     enum client-game-event {
         no-respawn-block-available,
@@ -14708,6 +14789,14 @@ interface player {
         respawn: async func();
         /// Opens a GUI for the player.
         open-gui: async func(gui-ref: gui);
+        /// Opens a working station without a block. It works at the place of the player.
+        /// Returns whether it opened.
+        @since(version = 0.2.1)
+        open-station: async func(station: station) -> bool;
+        /// Shows this player the inventory of another one, with armor and off hand in the last row.
+        /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+        @since(version = 0.2.1)
+        open-inventory-of: async func(owner: player, title: text-component, allow-edit: bool) -> bool;
         /// Closes the player's currently open container or GUI screen.
         close-inventory: async func();
         /// Returns whether the player currently has an external container or GUI screen open.
@@ -14910,10 +14999,20 @@ interface player {
         get-last-death-location: func() -> option<tuple<string, block-pos>>;
         /// Returns the view distance reported by the player's client settings.
         get-client-view-distance: func() -> u8;
-        /// Hides another player from this player's view (vanish).
-        hide-player: func(other: player);
-        /// Shows a previously hidden player to this player.
-        show-player: func(other: player);
+        /// Hides another player from this player, also in the tab list and in commands.
+        /// The other player stays hidden until every plugin that hid them shows them again.
+        hide-player: async func(other: player);
+        /// Shows a player again that this plugin hid from this player.
+        show-player: async func(other: player);
+        /// Hides an entity from this player until every plugin that hid it shows it again.
+        @since(version = 0.2.1)
+        hide-entity: async func(other: entity);
+        /// Shows an entity again that this plugin hid from this player.
+        @since(version = 0.2.1)
+        show-entity: async func(other: entity);
+        /// Checks whether no plugin hides an entity from this player.
+        @since(version = 0.2.1)
+        can-see-entity: func(other: entity) -> bool;
         /// Checks if this player can see another specified player.
         can-see: func(other: player) -> bool;
         /// Checks if this player can see another specified player.
@@ -14937,7 +15036,12 @@ interface player {
         /// Performs a raycast from the player's eyes to find the exact block and face being targeted.
         get-target-block-exact: func(max-distance: f64, include-fluids: bool) -> option<ray-trace-block-result>;
         /// Launches a projectile from the player's eyes in their line of sight.
-        launch-projectile: func(%type: projectile-type) -> option<entity>;
+        /// Returns nothing if a plugin cancelled it.
+        launch-projectile: async func(%type: projectile-type) -> option<entity>;
+        /// Launches a firework rocket from the player's eyes in their line of sight.
+        /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+        @since(version = 0.2.1)
+        launch-firework: async func(rocket: item-stack) -> option<entity>;
         /// Returns the progress of the specified advancement for this player, if the advancement exists.
         get-advancement-progress: func(advancement-id: string) -> option<advancement-progress>;
         /// Awards a specific criterion of an advancement to the player.
@@ -15626,7 +15730,10 @@ interface screens {
 @since(version = 0.1.0)
 interface server {
     use advancement.{advancement-info};
+    use common.{block-pos};
     use common.{game-mode};
+    use common.{nbt-tree};
+    use common.{position};
     use datapack.{datapack-info};
     use enchantments.{custom-enchantment};
     use permission.{permission};
@@ -15755,6 +15862,36 @@ interface server {
         uptime-seconds: option<u64>,
     }
 
+    /// The place where a player respawns.
+    @since(version = 0.2.1)
+    record saved-respawn {
+        /// The dimension, such as `minecraft:overworld`.
+        dimension: string,
+        pos: block-pos,
+        yaw: f32,
+        pitch: f32,
+        /// Set by a command, not by a bed or respawn anchor.
+        forced: bool,
+    }
+
+    /// What is saved about a player. For somebody online, it is the present state.
+    @since(version = 0.2.1)
+    record offline-player {
+        /// The last known name.
+        name: option<string>,
+        online: bool,
+        /// The dimension the player was last in, such as `minecraft:overworld`.
+        dimension: option<string>,
+        position: option<position>,
+        yaw: f32,
+        pitch: f32,
+        game-mode: option<game-mode>,
+        /// The saved respawn point. The bed or anchor may be gone by now.
+        respawn: option<saved-respawn>,
+        /// The dimension and place of the last death.
+        last-death: option<tuple<string, block-pos>>,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -15851,6 +15988,12 @@ interface server {
         /// Searches for a player by entity ID, for events that give only the number.
         @since(version = 0.2.1)
         get-player-by-entity-id: func(id: s32) -> option<player>;
+        /// Reads what is saved about a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player: async func(id: uuid) -> option<offline-player>;
+        /// Reads all saved data of a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player-data: async func(id: uuid) -> option<nbt-tree>;
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
         /// Gets a world by its dimension name (e.g., `"minecraft:overworld"`) or custom world name (e.g., `"world"`, `"arena_1"`).

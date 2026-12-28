@@ -427,6 +427,8 @@ fixed! {
     events::player::player_teleport::TeleportCause: |choice, out| write_choice(choice, out);
     events::player::player_animation::PlayerAnimationType: |choice, out| write_choice(choice, out);
     events::server::server_load::LoadType: |choice, out| write_choice(choice, out);
+    events::player::async_player_pre_login::LoginResult: |choice, out| write_choice(choice, out);
+    events::player::player_respawn::RespawnPlace: |choice, out| write_choice(choice, out);
     events::server::list_ping::ServerListPingAddress: |choice, out| write_choice(choice, out);
     events::block::cauldron_level_change::CauldronChangeReason: |choice, out| write_choice(choice, out);
     events::world::portal_create::PortalType: |choice, out| write_choice(choice, out);

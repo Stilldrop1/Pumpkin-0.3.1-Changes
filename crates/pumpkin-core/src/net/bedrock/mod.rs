@@ -78,7 +78,7 @@ use crate::{
     net::{
         ClientPlatform, DisconnectReason, MAX_PENDING_BYTES, PacketHandlerResult,
         PacketRateLimiter,
-        chunk_sender::{ChunkSendOutcome, DeliveryFailure},
+        chunk_sender::{ChunkSendOutcome, DeliveryFailure, encode_unchanged},
         decrement_pending_bytes,
     },
     plugin::{
@@ -671,6 +671,7 @@ impl BedrockClient {
     /// Queues the chunks and reports which were sent and why the others were not.
     /// With an `epoch`, chunks are dropped if the player's chunk epoch moved on (world change)
     /// while they were being encoded.
+    #[allow(clippy::too_many_lines)]
     pub async fn send_chunks(&self, chunks: &[SyncChunk], epoch: Option<u32>) -> ChunkSendOutcome {
         let mut outcome = ChunkSendOutcome::default();
         let player = self.player.load_full();
@@ -712,14 +713,18 @@ impl BedrockClient {
         server.compute_pool.spawn(move || {
             let mut encoded_payloads = Vec::with_capacity(valid_chunks.len());
             let mut new_blobs = Vec::new();
+            let mut revisions = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
-                let block_actors = world.bedrock_chunk_block_actors(&chunk);
-                match CLevelChunk::encode_chunk(
-                    &chunk,
-                    bedrock_dimension,
-                    cache_enabled,
-                    &block_actors,
-                ) {
+                let (revision, encoded) = encode_unchanged(&chunk, || {
+                    CLevelChunk::encode_chunk(
+                        &chunk,
+                        bedrock_dimension,
+                        cache_enabled,
+                        &world.bedrock_chunk_block_actors(&chunk),
+                    )
+                });
+                revisions.push((chunk.clone(), revision));
+                match encoded {
                     Ok((payload, blobs)) => {
                         encoded_payloads.push((Vector2::new(chunk.x, chunk.z), Some(payload)));
                         new_blobs.extend(blobs);
@@ -730,10 +735,10 @@ impl BedrockClient {
                     }
                 }
             }
-            let _ = tx.send((encoded_payloads, new_blobs));
+            let _ = tx.send((encoded_payloads, new_blobs, revisions));
         });
 
-        let Ok((encoded_payloads, new_blobs)) = rx.await else {
+        let Ok((encoded_payloads, new_blobs, revisions)) = rx.await else {
             // Encoding task died -> counts as an encode failure for every chunk
             outcome.failed.extend(
                 valid_positions
@@ -743,7 +748,7 @@ impl BedrockClient {
             return outcome;
         };
 
-        let translated_chunks = self.translate_chunk_payloads(encoded_payloads).await;
+        let mut translated_chunks = self.translate_chunk_payloads(encoded_payloads).await;
 
         // Checked and queued under the sender lock: a world change resets the sender under it
         // before queueing `CChangeDimension`, so no old-world chunk can land behind that packet
@@ -772,6 +777,16 @@ impl BedrockClient {
             }
         }
 
+        // The client already got the blocks that changed since, which this copy would undo.
+        translated_chunks.retain(|(pos, _)| {
+            let changed = revisions.iter().any(|(chunk, revision)| {
+                Vector2::new(chunk.x, chunk.z) == *pos && chunk.section.revision() != *revision
+            });
+            if changed {
+                outcome.failed.push((*pos, DeliveryFailure::Deferred));
+            }
+            !changed
+        });
         self.queue_translated_chunks(translated_chunks, &mut outcome);
         outcome
     }

@@ -69,17 +69,11 @@ impl JavaClient {
                 };
 
                 if server.basic_config.allow_chat_reports {
-                    player.world().broadcast_secure_player_chat(player, &chat_message, &decorated_message, &event.recipients);
+                    World::broadcast_secure_player_chat(&event.audience(server), player, &chat_message, &decorated_message);
                 } else {
                     let outgoing = crate::net::chat::PlayerChatMessage::system(message).with_unsigned_content(decorated_message);
-                    let everyone = server.player_list();
-                    let to = if event.recipients.is_empty() {
-                        everyone.iter()
-                    } else {
-                        event.recipients.iter()
-                    };
                     World::send_chat_message_to(
-                        to,
+                        event.audience(server).iter(),
                         &outgoing,
                         Player::is_text_filtering_enabled,
                         Some(player),
