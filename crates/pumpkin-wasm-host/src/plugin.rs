@@ -224,6 +224,7 @@ impl WasmPlugin {
 impl Drop for WasmPlugin {
     fn drop(&mut self) {
         self.store.discard();
+        crate::goal_budget::GOAL_BUDGET.forget_plugin(std::ptr::from_ref(self) as usize);
     }
 }
 

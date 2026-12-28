@@ -1,5 +1,8 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
+use crate::goal_budget::{Admission, GOAL_BUDGET, GoalKey};
 use crate::plugin::WasmPlugin;
 use pumpkin_core::entity::EntityBase;
 use pumpkin_core::entity::ai::goal::Goal;
@@ -32,7 +35,20 @@ impl CustomWasmGoal {
         let entity = current_mob_entity(mob)?;
         let world = entity.get_entity().world.load();
         let server = world.server.upgrade()?;
+        let tick = server.tick_count.load(Ordering::Relaxed);
+        match GOAL_BUDGET.admit(self.budget_key(), tick) {
+            Admission::Unloaded => return None,
+            // A running goal keeps running, and it always hears that it stopped.
+            Admission::NextTick if !matches!(call, GoalCall::Stop) => {
+                return Some(matches!(call, GoalCall::ShouldContinue));
+            }
+            Admission::NextTick | Admission::Run => {}
+        }
         self.call_guest(&server, entity, call)
+    }
+
+    fn budget_key(&self) -> GoalKey {
+        (Arc::as_ptr(&self.plugin) as usize, self.goal_id)
     }
 
     fn call_guest(
@@ -43,7 +59,10 @@ impl CustomWasmGoal {
     ) -> Option<bool> {
         let plugin = self.plugin.clone();
         let goal_id = self.goal_id;
+        let key = self.budget_key();
+        let tick = server.tick_count.load(Ordering::Relaxed);
         let run = async move {
+            let started = Instant::now();
             let plugin_for_call = Arc::clone(&plugin);
             let answer = plugin
                 .store
@@ -119,6 +138,14 @@ impl CustomWasmGoal {
                     })
                 })
                 .await;
+            let elapsed = started.elapsed();
+            if GOAL_BUDGET.record(key, tick, elapsed) {
+                let name = plugin.store.call(|state| state.name.clone()).await;
+                tracing::warn!(
+                    "Unloaded AI goal {goal_id} of plugin {}: it was too slow three ticks in a row, the last call took {elapsed:?}",
+                    name.ok().flatten().unwrap_or_default()
+                );
+            }
             answer
                 .inspect_err(|error| {
                     tracing::error!(goal_id, %error, "Wasm AI goal callback failed");
