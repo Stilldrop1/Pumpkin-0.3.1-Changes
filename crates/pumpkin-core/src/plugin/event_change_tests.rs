@@ -11,6 +11,7 @@ use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
 use super::api::events::Payload;
+use super::api::events::block::vault_display_item::VaultDisplayItemEvent;
 use super::api::events::entity::{
     entity_change_block::EntityChangeBlockEvent,
     entity_combust::EntityCombustEvent,
@@ -39,6 +40,7 @@ use super::api::events::vehicle::{
 use super::api::events::world::time_skip::TimeSkipEvent;
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
+use crate::block::entities::{BlockEntity, vault::VaultBlockEntity};
 use crate::block::{OnEntityCollisionArgs, blocks::tnt::TNTBlock};
 use crate::entity::ai::test_support;
 use crate::entity::falling::FallingEntity;
@@ -50,7 +52,9 @@ use crate::entity::vehicle::boat::BoatEntity;
 use crate::item::{ItemBehaviour, items::dye::DyeItem};
 use crate::server::Server;
 use crate::world::raid::Raids;
+use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
 use pumpkin_inventory::Inventory;
+use pumpkin_nbt::compound::NbtCompound;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -402,5 +406,78 @@ async fn plugins_decide_what_mobs_do() -> TestResult {
         entity: cow.as_ref(),
     };
     assert!(!crate::block::blocks::redstone::may_trigger(&args));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vault_shows_items_and_throws_out_its_loot() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let pos = BlockPos::new(8, 64, 8);
+    let empty = ChunkData::empty_sync(0, 0);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), empty);
+    test_support::load_entities(&world, pos.chunk_position());
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Looter")?;
+    let beside = Vector3::new(9.5, 64.0, 8.5);
+    player.living_entity.entity.set_pos(beside);
+    let state = Block::VAULT.default_state.id;
+    world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+    let vault = world.get_block_entity(&pos).ok_or("no vault")?;
+    let tick_at = |now| {
+        world.level_time.lock().map_err(|_| "lock")?.world_age = now;
+        vault.tick(&world);
+        let state = world.get_block_state_id(&pos);
+        Ok::<_, &str>(VaultLikeProperties::from_state_id(state).vault_state)
+    };
+    let shown = || {
+        let nbt = vault.chunk_data_nbt()?;
+        let shared = nbt.get_compound("shared_data")?;
+        ItemStack::read_item_stack(shared.get_compound("display_item")?)
+    };
+    let hide = Arc::new(AtomicBool::new(true));
+    let hidden = hide.clone();
+    change(&server, move |event: &mut VaultDisplayItemEvent| {
+        event.cancelled = hidden.load(Relaxed);
+    });
+    assert_eq!(tick_at(20)?, VaultState::Active);
+    assert!(shown().is_none());
+    hide.store(false, Relaxed);
+    assert_eq!(tick_at(40)?, VaultState::Active);
+    assert!(shown().is_some());
+
+    let mut keys = ItemStack::new(2, &Item::TRIAL_KEY);
+    let vault_entity = vault
+        .as_any()
+        .downcast_ref::<VaultBlockEntity>()
+        .ok_or("no vault")?;
+    assert!(vault_entity.insert_key(&world, &player, &mut keys));
+    assert_eq!(keys.item_count, 1);
+    assert_eq!(tick_at(53)?, VaultState::Unlocking);
+    assert_eq!(tick_at(54)?, VaultState::Ejecting);
+    let items = || world.entities.load().len();
+    let mut now = 74;
+    assert_eq!(tick_at(now)?, VaultState::Ejecting);
+    assert_eq!(items(), 1);
+    while tick_at(now + 20)? == VaultState::Ejecting {
+        now += 20;
+        assert!(now < 1000);
+    }
+    assert!(shown().is_none());
+    assert!(!vault_entity.insert_key(&world, &player, &mut keys));
+
+    let mut saved = NbtCompound::new();
+    vault.write_nbt(&mut saved);
+    let again = VaultBlockEntity::from_nbt(&saved, pos);
+    let mut saved_again = NbtCompound::new();
+    again.write_nbt(&mut saved_again);
+    assert_eq!(saved, saved_again);
+    let rewarded = saved
+        .get_compound("server_data")
+        .and_then(|data| data.get_list("rewarded_players"));
+    assert_eq!(rewarded.map(<[_]>::len), Some(1));
     Ok(())
 }
