@@ -2555,11 +2555,13 @@ impl DataComponentCodec<Self> for DyeImpl {
 }
 
 impl DataComponentCodec<Self> for MapDecorationsImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        // The marks are not kept, but their bytes have to be read.
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?;
         Ok(Self)
     }
 }
@@ -3380,15 +3382,15 @@ impl DataComponentCodec<Self> for LockImpl {
 }
 
 impl DataComponentCodec<Self> for ContainerLootImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            loot_table: String::new(),
-            seed: 0,
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid container_loot".to_string()))
     }
 }
 
@@ -4429,5 +4431,28 @@ mod tests {
             BannerPatternsImpl::read_data(&inline.write_data()),
             Some(inline)
         );
+    }
+}
+
+#[cfg(test)]
+mod nbt_component_tests {
+    use super::*;
+
+    #[test]
+    fn loot_and_map_marks_are_sent_as_nbt() -> Result<(), Box<dyn std::error::Error>> {
+        let loot = ContainerLootImpl {
+            loot_table: "minecraft:chests/igloo_chest".to_owned(),
+            seed: 11,
+        };
+        let mut bytes = Vec::new();
+        loot.serialize(&mut bytes)?;
+        MapDecorationsImpl.serialize(&mut bytes)?;
+        let mut read = bytes.as_slice();
+        let back = ContainerLootImpl::deserialize(&mut read)?;
+        assert_eq!((back.loot_table, back.seed), (loot.loot_table, loot.seed));
+        assert!(!read.is_empty());
+        MapDecorationsImpl::deserialize(&mut read)?;
+        assert!(read.is_empty());
+        Ok(())
     }
 }
