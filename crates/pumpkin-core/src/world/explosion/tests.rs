@@ -26,6 +26,10 @@ use crate::{
     server::Server,
 };
 
+use crate::block::blocks::tnt::TNTBlock;
+use crate::plugin::api::events::entity::explosion_prime::ExplosionPrimeEvent;
+use pumpkin_nbt::compound::NbtCompound;
+
 struct ReplantHeart(BlockPos);
 
 impl EventRwHandler<GenericGameEvent> for ReplantHeart {
@@ -700,5 +704,45 @@ async fn ores_give_experience_if_a_player_blows_them_up() -> Result<(), Box<dyn 
         assert_eq!(orbs() > 0, by_player);
     }
     server.shutdown().await;
+    Ok(())
+}
+
+struct LightsFires;
+
+impl EventRwHandler<ExplosionPrimeEvent> for LightsFires {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a mut ExplosionPrimeEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move { event.fire = true })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_lets_tnt_light_fires() -> Result<(), Box<dyn std::error::Error>> {
+    let server = crate::test_support::TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let fires = fireproof_floor(&world, &Block::OBSIDIAN);
+    let place = BlockPos::new(8, 65, 8);
+    for lights in [false, true] {
+        if lights {
+            server
+                .plugin_manager
+                .register_blocking::<ExplosionPrimeEvent, _>(
+                    Arc::new(LightsFires),
+                    EventPriority::Normal,
+                    None,
+                );
+        }
+        let tnt = TNTBlock::prepare(&world, &place, None).ok_or("not primed")?;
+        // The fuse is saved with it.
+        let mut nbt = NbtCompound::new();
+        tnt.write_custom_nbt(&mut nbt);
+        nbt.put_short("fuse", 1);
+        tnt.read_custom_nbt(&nbt);
+        tnt.tick(tnt.as_ref(), &server);
+        assert_eq!(fires(&Block::FIRE) > 0, lights);
+    }
     Ok(())
 }
