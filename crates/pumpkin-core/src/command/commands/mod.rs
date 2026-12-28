@@ -72,6 +72,7 @@ mod say;
 mod schedule;
 mod scoreboard;
 mod seed;
+mod serversettings;
 mod setblock;
 mod setidletimeout;
 mod setworldspawn;
@@ -137,6 +138,7 @@ pub fn default_dispatcher(
     saveall::register(&mut dispatcher, registry);
     saveoff::register(&mut dispatcher, registry);
     saveon::register(&mut dispatcher, registry);
+    serversettings::register(&mut dispatcher, registry);
     setidletimeout::register(&mut dispatcher, registry);
     spreadplayers::register(&mut dispatcher, registry);
     stop::register(&mut dispatcher, registry);
