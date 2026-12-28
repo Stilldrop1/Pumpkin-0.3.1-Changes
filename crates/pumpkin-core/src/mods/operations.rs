@@ -10,6 +10,7 @@ use pumpkin_data::Advancement;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::effect::StatusEffect;
+use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
@@ -187,6 +188,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 amount: value(input)?,
             },
         ),
+        33 => (CHANGE_WORLD, read_game_event(input)?),
         5 => (
             CHANGE_ENTITIES,
             ModRequest::Teleport {
@@ -203,13 +205,10 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 velocity: value(input)?,
             },
         ),
-        12 => (
-            CHANGE_WORLD,
-            ModRequest::BlockTick {
-                position: value(input)?,
-                delay: value(input)?,
-            },
-        ),
+        12 => {
+            let (position, delay) = (value(input)?, value(input)?);
+            (CHANGE_WORLD, ModRequest::BlockTick { position, delay })
+        }
         kind @ (14..=21 | 24) => {
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
@@ -428,6 +427,13 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
+fn read_game_event(input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    Ok(ModRequest::GameEvent {
+        event: named(input, GameEvent::from_name)?,
+        position: value(input)?,
+        source: value(input)?,
+    })
+}
 fn find_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> Result<(), Refusal> {
     let id: Option<String> = value(input)?;
     let made: Option<&'static Item> = value(input)?;

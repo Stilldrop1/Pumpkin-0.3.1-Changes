@@ -4,9 +4,11 @@ use super::mod_things::ModAction;
 use crate::entity::living::INFINITE_DURATION;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
+use crate::world::game_event::GameEventContext;
 use bytes::Bytes;
 use pumpkin_data::Advancement;
 use pumpkin_data::effect::StatusEffect;
+use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
@@ -49,6 +51,12 @@ pub enum ModRequest {
         position: Vector3<f64>,
         yaw: Option<f32>,
         pitch: Option<f32>,
+    },
+    /// Sculk sensors and wardens can hear it. `source` is the entity that made it.
+    GameEvent {
+        event: GameEvent,
+        position: Vector3<f64>,
+        source: Option<Uuid>,
     },
     SetBlock {
         position: BlockPos,
@@ -205,6 +213,7 @@ enum Checked {
         position: BlockPos,
         delay: u8,
     },
+    GameEvent(GameEvent, Vector3<f64>, Option<Arc<dyn EntityBase>>),
     Heal {
         target: Arc<dyn EntityBase>,
         amount: f32,
@@ -366,6 +375,14 @@ impl World {
                 kind,
                 position: loaded(position)?,
             },
+            ModRequest::GameEvent {
+                event,
+                position,
+                source,
+            } => {
+                let source = source.map(entity).transpose()?;
+                Checked::GameEvent(event, loaded(position)?, source)
+            }
             ModRequest::Teleport {
                 target,
                 position,
@@ -533,6 +550,10 @@ impl World {
             }
             Checked::Spawn { kind, position } => {
                 self.spawn_entity(from_type(kind, position, self, Uuid::new_v4()));
+            }
+            Checked::GameEvent(event, position, source) => {
+                let context = GameEventContext::new(source.as_deref(), None);
+                self.emit_game_event_with_context(event.name(), position, &context);
             }
             Checked::Teleport {
                 target,

@@ -10,6 +10,7 @@ pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 mod enchantment_loader;
 pub mod function_loader;
+mod game_event_loader;
 pub mod item_modifier_loader;
 pub mod load_conditions;
 pub mod loot_table_loader;
@@ -343,6 +344,7 @@ impl DatapackManager {
         let mut all_tags: HashMap<String, HashMap<String, tag_loader::DynamicTagEntry>> =
             HashMap::new();
 
+        let mut game_events = BTreeMap::new();
         let mut acc = PackContentAccumulators {
             recipes: &mut all_recipes,
             recipe_priorities: &mut all_recipe_priorities,
@@ -350,6 +352,7 @@ impl DatapackManager {
             function_tags: &mut all_function_tags,
             test_instances: &mut all_test_instances,
             damage_types: &mut all_damage_type_defs,
+            game_events: &mut game_events,
             context_int_providers: &mut all_context_int_providers,
             context_float_providers: &mut all_context_float_providers,
             loot_tables: &mut all_loot_tables,
@@ -420,6 +423,7 @@ impl DatapackManager {
                 // All servers of a process share these, and many tests run in one.
                 if !cfg!(test) {
                     publish_damage_types(&damage_type_registry);
+                    pumpkin_data::own_game_events::publish(game_event_loader::read(game_events));
                 }
                 *self
                     .damage_types
@@ -2024,6 +2028,8 @@ struct PackContentAccumulators<'a> {
     function_tags: &'a mut HashMap<String, Vec<String>>,
     test_instances: &'a mut TestInstanceRegistry,
     damage_types: &'a mut HashMap<String, DamageTypeDefinition>,
+    /// The files of game events, by name.
+    game_events: &'a mut BTreeMap<String, String>,
     context_int_providers: &'a mut ContextProviderRegistry,
     context_float_providers: &'a mut ContextProviderRegistry,
     loot_tables: &'a mut HashMap<String, Arc<DynamicLootTable>>,
@@ -2284,6 +2290,8 @@ fn load_pack_contents(
                     );
                 }
             }
+
+            game_event_loader::load(&namespace, &ns_path.join("game_event"), acc.game_events);
 
             // Load context int providers
             for int_sub in ["context_int_provider", "context_int_providers"] {
@@ -3601,6 +3609,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3732,6 +3741,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3821,6 +3831,7 @@ mod tests {
                 function_tags: &mut function_tags,
                 test_instances: &mut test_instances,
                 damage_types: &mut damage_types,
+                game_events: &mut std::collections::BTreeMap::new(),
                 context_int_providers: &mut context_int_providers,
                 context_float_providers: &mut context_float_providers,
                 loot_tables: &mut loot_tables,
