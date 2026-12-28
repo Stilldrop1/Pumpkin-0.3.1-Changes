@@ -464,8 +464,35 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            publish(vec![oil, cauldron, bomb, lamp, door, press]).unwrap();
+            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press];
+            blocks.extend(families());
+            publish(blocks).unwrap();
         });
+    }
+
+    /// One block for each kind that mods often need, with all behavior of its example.
+    fn families() -> Vec<Declaration> {
+        let kinds = [
+            ("test:stairs", &Block::OAK_STAIRS),
+            ("test:slab", &Block::OAK_SLAB),
+            ("test:fence", &Block::OAK_FENCE),
+            ("test:wall", &Block::COBBLESTONE_WALL),
+            ("test:pane", &Block::GLASS_PANE),
+            ("test:trapdoor", &Block::OAK_TRAPDOOR),
+            ("test:gate", &Block::OAK_FENCE_GATE),
+            ("test:button", &Block::OAK_BUTTON),
+            ("test:plate", &Block::OAK_PRESSURE_PLATE),
+            ("test:barrel", &Block::BARREL),
+            ("test:hopper", &Block::HOPPER),
+            ("test:furnace", &Block::FURNACE),
+            ("test:chest", &Block::CHEST),
+            ("test:rye", &Block::WHEAT),
+        ];
+        let own = |(name, like)| Declaration {
+            inherits: true,
+            ..block(name, like)
+        };
+        kinds.map(own).into()
     }
 
     #[test]
@@ -490,6 +517,75 @@ pub mod tests {
         assert_eq!(saved.get_numeric_float("explosion_power"), Some(6.0));
         let state = saved.get_compound("block_state").unwrap();
         assert_eq!(state.get_string("Name"), Some("test:bomb"));
+    }
+
+    #[tokio::test]
+    async fn blocks_of_mods_connect_and_open() {
+        let world = world();
+        let place = BlockPos::new(8, 70, 8);
+        let own = |name: &str| Block::from_name(name).unwrap();
+        for name in ["test:fence", "test:wall", "test:pane"] {
+            let block = own(name);
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let alone = world.get_block_state_id(&place);
+            let stone = Block::STONE.default_state.id;
+            world.set_block_state(&place.east(), stone, BlockFlags::NOTIFY_ALL);
+            let connected = world.get_block_state_id(&place);
+            assert_ne!(alone, connected, "{name}");
+            assert_eq!(connected.to_block_id(), block.id, "{name}");
+            let air = Block::AIR.default_state.id;
+            world.set_block_state(&place.east(), air, BlockFlags::NOTIFY_ALL);
+            assert_eq!(world.get_block_state_id(&place), alone, "{name}");
+        }
+        for name in ["test:trapdoor", "test:gate"] {
+            let block = own(name);
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let power = Block::REDSTONE_BLOCK.default_state.id;
+            world.set_block_state(&place.east(), power, BlockFlags::NOTIFY_ALL);
+            let state = world.get_block_state_id(&place);
+            assert_eq!(state.to_block_id(), block.id, "{name}");
+            assert_ne!(state, block.default_state.id, "{name}");
+            let air = Block::AIR.default_state.id;
+            world.set_block_state(&place.east(), air, BlockFlags::NOTIFY_ALL);
+        }
+    }
+
+    #[tokio::test]
+    async fn containers_of_mods_hold_items() {
+        let world = world();
+        let place = BlockPos::new(5, 75, 5);
+        for name in ["test:barrel", "test:hopper", "test:furnace", "test:chest"] {
+            let block = Block::from_name(name).unwrap();
+            world.set_block_state(&place, block.default_state.id, BlockFlags::NOTIFY_ALL);
+            let holder = world.get_block_entity(&place).expect(name);
+            let inventory = holder.get_inventory().expect(name);
+            let stick =
+                pumpkin_data::item_stack::ItemStack::new(3, &pumpkin_data::item::Item::STICK);
+            inventory.set_stack(0, stick);
+            assert_eq!(inventory.get_stack(0).item_count, 3, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn crops_of_mods_grow() {
+        let world = world();
+        let rye = Block::from_name("test:rye").unwrap();
+        let place = BlockPos::new(3, 80, 3);
+        let first = rye.default_state.id;
+        world.set_block_state(&place, first, BlockFlags::FORCE_STATE);
+        world.set_sky_light_level(&place, 15);
+        let behavior = world.block_registry.get_pumpkin_block(rye.id).unwrap();
+        for _ in 0..5000 {
+            behavior.random_tick(RandomTickArgs {
+                world: &world,
+                block: rye,
+                state_id: world.get_block_state_id(&place),
+                position: &place,
+            });
+        }
+        let ripe = world.get_block_state_id(&place);
+        assert_eq!(ripe.to_block_id(), rye.id);
+        assert_eq!(ripe.as_u16() - first.as_u16(), 7);
     }
 
     fn world() -> TestWorld {
