@@ -99,7 +99,7 @@ impl BlockBehaviour for PowderSnowBlock {
 
         if args.entity.is_on_fire() {
             let can_destroy = args.entity.get_player().is_some()
-                || args.world.level_info.load().game_rules.mob_griefing;
+                || args.world.may_grief(args.entity.get_entity());
             if can_destroy {
                 let _ = args.world.break_block(
                     args.position,

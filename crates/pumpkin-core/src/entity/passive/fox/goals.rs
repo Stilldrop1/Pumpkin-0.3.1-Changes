@@ -1194,7 +1194,7 @@ impl FoxEatBerriesGoal {
 
     fn on_reached_target(&self, mob: &dyn Mob) {
         let world = mob.get_entity().world.load_full();
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(mob.get_entity()) {
             return;
         }
         let target_pos = self.inner.target_pos;

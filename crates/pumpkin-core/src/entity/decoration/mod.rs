@@ -32,14 +32,9 @@ pub(crate) struct LastDamage {
 }
 
 fn mob_damage_blocked(entity: &super::Entity, cause: Option<&dyn EntityBase>) -> bool {
-    cause.is_some_and(|entity| entity.get_mob().is_some())
-        && !entity
-            .world
-            .load()
-            .level_info
-            .load()
-            .game_rules
-            .mob_griefing
+    cause.is_some_and(|cause| {
+        cause.get_mob().is_some() && !entity.world.load().may_grief(cause.get_entity())
+    })
 }
 
 /// Fires the break events. Returns whether the entity breaks.

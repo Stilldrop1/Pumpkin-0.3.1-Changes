@@ -268,7 +268,7 @@ impl EnderDragonEntity {
                     if block.is_air() || block.has_tag(&tag::Block::MINECRAFT_DRAGON_TRANSPARENT) {
                         continue;
                     }
-                    if world.level_info.load().game_rules.mob_griefing
+                    if world.may_grief(self.get_entity())
                         && !block.has_tag(&tag::Block::MINECRAFT_DRAGON_IMMUNE)
                     {
                         let replacement = Fluid::fluid_state_of(state).1.block_state_id;

@@ -69,7 +69,7 @@ impl Behavior for HarvestFarmland {
     }
 
     fn check_extra_start_conditions(&mut self, tick: &mut BrainTick<'_>) -> bool {
-        if !tick.world.level_info.load().game_rules.mob_griefing {
+        if !tick.world.may_grief(tick.mob.get_entity()) {
             return false;
         }
         let Some(villager) = tick.mob.cast_any().downcast_ref::<VillagerEntity>() else {
