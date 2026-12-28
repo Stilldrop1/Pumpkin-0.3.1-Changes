@@ -43,7 +43,12 @@ impl BedrockClient {
                     packet.filtered_message.map(std::borrow::Cow::into_owned),
                 );
 
-                server.broadcast_editioned(&je_packet, &be_packet);
+                if event.recipients.is_empty() {
+                    server.broadcast_editioned(&je_packet, &be_packet);
+                } else {
+                    let recipients = event.recipients.iter();
+                    crate::world::World::broadcast_editioned_to(&je_packet, &be_packet, recipients);
+                }
             }
         }}
     }

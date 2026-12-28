@@ -605,6 +605,7 @@ macro_rules! impl_block_entity_for_cooking {
                                     self.set_cooking_total_time(cooking_total_time as u16);
 
                                     let mut smelt_cancelled = false;
+                                    let mut other = None;
                                     if let Some(server) = world.server.upgrade() {
                                         let mut smelt_event = $crate::plugin::api::events::inventory::furnace_smelt::FurnaceSmeltEvent::new(
                                             self.position,
@@ -615,9 +616,20 @@ macro_rules! impl_block_entity_for_cooking {
                                         if smelt_event.cancelled {
                                             smelt_cancelled = true;
                                         }
+                                        if smelt_event.result_item != cooking_recipe.result.item.key() {
+                                            other = pumpkin_data::item::Item::from_registry_key(
+                                                &smelt_event.result_item,
+                                            );
+                                        }
                                     }
                                     if !smelt_cancelled {
-                                        self.craft_recipe(Some(cooking_recipe));
+                                        let changed = other.map(|item| {
+                                            let mut recipe = cooking_recipe.clone();
+                                            let count = recipe.result.item_count;
+                                            recipe.result = pumpkin_data::item_stack::ItemStack::new(count, item);
+                                            recipe
+                                        });
+                                        self.craft_recipe(Some(changed.as_ref().unwrap_or(cooking_recipe)));
                                         is_dirty = true;
                                     }
                                 }

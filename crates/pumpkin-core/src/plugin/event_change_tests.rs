@@ -20,6 +20,11 @@ use super::api::events::entity::{
     explosion_prime::ExplosionPrimeEvent,
     projectile_hit::ProjectileHitEvent,
 };
+use super::api::events::player::{
+    item_held::PlayerItemHeldEvent, player_drop_item::PlayerDropItemEvent,
+    player_level_change::PlayerLevelChangeEvent,
+};
+use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
 use crate::block::blocks::tnt::TNTBlock;
 use crate::entity::ai::test_support;
@@ -167,5 +172,37 @@ async fn changes_to_the_events_of_entities_count() -> TestResult {
         .living_entity
         .on_death(DamageType::GENERIC, None, None);
     assert_eq!(inventory.count_item(&Item::BOOK), 3);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changes_to_the_events_of_players_count() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    change(&server, |event: &mut PlayerItemHeldEvent| {
+        event.new_slot = 5;
+    });
+    change(&server, |event: &mut PlayerDropItemEvent| {
+        event.count = 2;
+    });
+    change(&server, |event: &mut PlayerLevelChangeEvent| {
+        event.new_level = 9;
+    });
+    change(&server, |event: &mut WeatherChangeEvent| {
+        event.to_weather_state = true;
+    });
+
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Changed")?;
+    assert!(player.change_selected_slot(&server, 1));
+    let inventory = player.inventory();
+    assert_eq!(inventory.get_selected_slot(), 5);
+    inventory.set_stack(5, ItemStack::new(3, &Item::BOOK));
+    player.drop_held_item(true);
+    assert_eq!(inventory.count_item(&Item::BOOK), 1);
+    player.set_experience(3, 0.0, 0);
+    assert_eq!(player.experience_level.load(Relaxed), 9);
+    world.set_raining(false);
+    assert!(world.is_raining());
     Ok(())
 }

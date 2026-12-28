@@ -16,7 +16,7 @@ impl JavaClient {
         }
         let is_negative = packet.slot < 0;
         let valid_slot = packet.slot >= 1 && packet.slot as usize <= 45;
-        let item_stack = packet
+        let mut item_stack = packet
             .clicked_item
             .to_stack_for_version(&pumpkin_data::packet::CURRENT_MC_VERSION);
         let mut creative_event =
@@ -31,6 +31,13 @@ impl JavaClient {
         }
         if creative_event.cancelled {
             return Ok(());
+        }
+        if creative_event.item_id != item_stack.item.registry_key {
+            let item = Item::from_registry_key(&creative_event.item_id);
+            item_stack = ItemStack::new(1, item.unwrap_or(&Item::AIR));
+        }
+        if !item_stack.is_empty() {
+            item_stack.set_count(creative_event.item_count);
         }
 
         let is_legal =
