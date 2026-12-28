@@ -230,6 +230,12 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             },
         ),
         kind @ (23 | 29) => (CHANGE_ENTITIES, read_entity_change(kind, input)?),
+        30 => (
+            CHANGE_WORLD,
+            ModRequest::ClockRate {
+                rate: value(input)?,
+            },
+        ),
         26 => (
             CHANGE_ENTITIES,
             ModRequest::KeepMob {

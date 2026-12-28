@@ -278,6 +278,19 @@ impl World {
             .time_of_day
     }
 
+    /// Sets how fast the day goes and tells the players.
+    pub fn set_clock_rate(&self, rate: f32) {
+        let level_time = {
+            let mut guard = self
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.set_rate(rate);
+            guard.clone()
+        };
+        level_time.send_time(self);
+    }
+
     pub fn set_time_of_day(&self, time: i64) {
         let level_time = {
             let mut guard = self
