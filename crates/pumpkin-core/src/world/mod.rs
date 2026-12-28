@@ -186,6 +186,7 @@ pub mod environment;
 pub mod mod_particles;
 pub mod mod_requests;
 pub mod mod_things;
+mod own_light;
 mod players;
 pub(crate) use players::player_touch::pickup_area;
 pub mod scoreboard;
@@ -430,6 +431,7 @@ pub struct World {
     /// A map of unsent block changes, keyed by block position.
     unsent_block_changes: std::sync::Mutex<FxHashMap<BlockPos, BlockStateId>>,
     mod_requests: mod_requests::ModRequests,
+    new_light: own_light::NewLight,
     mod_things: mod_things::ModThings,
     spawning_chunks: std::sync::Mutex<Vec<(Vector2<i32>, Arc<ChunkData>)>>,
     block_change_buffer: std::sync::Mutex<Vec<(BlockPos, BlockStateId)>>,
@@ -658,6 +660,7 @@ impl World {
             block_ticks_this_tick: std::sync::Mutex::default(),
             unsent_block_changes: std::sync::Mutex::new(FxHashMap::default()),
             mod_requests: mod_requests::ModRequests::default(),
+            new_light: own_light::NewLight::default(),
             mod_things: mod_things::ModThings::default(),
             block_change_buffer: std::sync::Mutex::new(Vec::new()),
             spawning_chunks: std::sync::Mutex::new(Vec::new()),
@@ -1799,6 +1802,7 @@ impl World {
         // random ticks and precipitation read light from the last tick's changes. One
         // tick-thread slice here; leftover lighting can lag a few ticks behind the blocks.
         self.level.light_engine.drain_queued(&self.level);
+        self.send_own_light();
         let t_chunks = std::time::Instant::now();
         self.tick_chunks();
         let chunk_elapsed = t_chunks.elapsed();
@@ -5397,6 +5401,18 @@ impl World {
         replaced_block_state_id
     }
 
+    /// The light of a mod for a place goes away with the block.
+    fn lost_own_light(
+        &self,
+        position: &BlockPos,
+        previous: BlockStateId,
+        current: BlockStateId,
+    ) -> bool {
+        previous != current
+            && previous.to_block_id() != current.to_block_id()
+            && self.set_own_light(position, 0)
+    }
+
     fn update_block_lighting(
         &self,
         position: &BlockPos,
@@ -5407,9 +5423,12 @@ impl World {
         // block changes leave every light property alone and never reach the engine.
         let old_state = previous.to_state();
         let new_state = current.to_state();
-        if pumpkin_world::lighting::LightEngine::has_different_light_properties(
-            old_state, new_state,
-        ) {
+        let lost = self.lost_own_light(position, previous, current);
+        if lost
+            || pumpkin_world::lighting::LightEngine::has_different_light_properties(
+                old_state, new_state,
+            )
+        {
             self.level.light_engine.update_lighting_at(*position);
         }
     }

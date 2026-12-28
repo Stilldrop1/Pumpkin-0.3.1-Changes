@@ -61,6 +61,12 @@ impl Changes {
         self.add(0, |out| (position, state).write(out))
     }
 
+    /// Lets a place shine with up to 15, or more brightly than its block does by itself. This is
+    /// saved, and it lasts until another block is there. 0 takes it back.
+    pub fn light(&mut self, position: Pos, light: u8) -> &mut Self {
+        self.add(37, |out| (position, light).write(out))
+    }
+
     /// The block gets a scheduled tick after `delay` ticks.
     pub fn tick_block(&mut self, position: Pos, delay: u8) -> &mut Self {
         self.add(12, |out| (position, delay).write(out))

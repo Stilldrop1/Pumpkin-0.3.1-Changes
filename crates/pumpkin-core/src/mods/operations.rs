@@ -192,7 +192,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 amount: value(input)?,
             },
         ),
-        kind @ (33 | 35) => (CHANGE_WORLD, read_effect(kind, input)?),
+        kind @ (33 | 35 | 37) => (CHANGE_WORLD, read_effect(kind, input)?),
         36 => (CHANGE_ENTITIES, read_order(input)?),
         5 => (
             CHANGE_ENTITIES,
@@ -427,8 +427,12 @@ fn read_order(input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
     Ok(ModRequest::Order { mob, order })
 }
 
-/// A game event or particles.
+/// A game event, particles or light.
 fn read_effect(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    if kind == 37 {
+        let (position, light) = (value(input)?, value(input)?);
+        return Ok(ModRequest::Light { position, light });
+    }
     if kind == 35 {
         return Ok(ModRequest::Particles(ModParticles {
             name: value(input)?,
