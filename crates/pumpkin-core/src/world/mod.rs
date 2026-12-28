@@ -921,9 +921,10 @@ impl World {
         reason = "active chunk tracking combines players and force tickets"
     )]
     pub fn update_active_chunks(self: &Arc<Self>) {
-        let sim_dist = self.server.upgrade().map_or(16, |s| {
-            s.advanced_config.networking.java.simulation_distance.get()
-        }) as i32;
+        let sim_dist = self
+            .server
+            .upgrade()
+            .map_or(16, |s| s.simulation_distance().get()) as i32;
         let players = self.players.load();
         let mut forced_chunks = self
             .forced_chunks
@@ -3116,27 +3117,9 @@ impl World {
                 entity_id,
                 base_config.hardcore,
                 &dimensions,
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .max_players
-                    .try_into()
-                    .unwrap_or(u16::MAX.into()),
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .view_distance
-                    .get()
-                    .into(), //  TODO: view distance
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .simulation_distance
-                    .get()
-                    .into(), // TODO: sim view dinstance
+                server.max_players().try_into().unwrap_or(u16::MAX.into()),
+                server.view_distance().get().into(), //  TODO: view distance
+                server.simulation_distance().get().into(), // TODO: sim view dinstance
                 false,
                 true,
                 false,

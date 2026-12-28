@@ -19,7 +19,7 @@ pub fn get_view_distance(player: &Player) -> NonZero<u8> {
         return fallback;
     };
     let max_view_distance = match player.client.as_ref() {
-        ClientPlatform::Java(_) => server.advanced_config.networking.java.view_distance,
+        ClientPlatform::Java(_) => server.view_distance(),
         ClientPlatform::Bedrock(_) => server.advanced_config.networking.bedrock.view_distance,
         ClientPlatform::SimulatedPlayer(_) => fallback,
     };
@@ -125,9 +125,10 @@ pub fn update_position(player: &Arc<Player>) {
     });
 
     let new_sim_level = (!is_spectator || spectators_generate_chunks).then(|| {
-        let sim_dist = world.server.upgrade().map_or(16, |s| {
-            s.advanced_config.networking.java.simulation_distance.get()
-        });
+        let sim_dist = world
+            .server
+            .upgrade()
+            .map_or(16, |s| s.simulation_distance().get());
         pumpkin_world::chunk_system::ChunkLoading::get_level_from_simulation_distance(sim_dist)
     });
 

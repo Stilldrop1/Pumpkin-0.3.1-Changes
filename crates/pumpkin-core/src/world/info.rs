@@ -82,7 +82,7 @@ impl World {
             return false;
         };
 
-        let radius = server.basic_config.spawn_protection;
+        let radius = server.spawn_protection();
         if radius == 0 {
             return false;
         }

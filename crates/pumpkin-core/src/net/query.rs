@@ -156,9 +156,7 @@ async fn handle_packet(
 
                         let response = CFullStatus {
                             session_id: packet.session_id,
-                            hostname: CString::new(
-                                server.advanced_config.networking.java.motd.as_str(),
-                            )?,
+                            hostname: CString::new(server.motd().as_str())?,
                             version: CString::new(CURRENT_MC_VERSION)?,
                             plugins: CString::new(plugins)?,
                             map: CString::new(
@@ -169,8 +167,7 @@ async fn handle_packet(
                                     .map_or("world", |w| w.get_world_name()),
                             )?,
                             num_players: server.get_player_count(),
-                            max_players: server.advanced_config.networking.java.max_players
-                                as usize,
+                            max_players: server.max_players() as usize,
                             host_port: bound_addr.port(),
                             host_ip: CString::new(bound_addr.ip().to_string())?,
                             players,
@@ -182,9 +179,7 @@ async fn handle_packet(
                     } else {
                         let response = CBasicStatus {
                             session_id: packet.session_id,
-                            motd: CString::new(
-                                server.advanced_config.networking.java.motd.as_str(),
-                            )?,
+                            motd: CString::new(server.motd().as_str())?,
                             map: CString::new(
                                 server
                                     .worlds
@@ -193,8 +188,7 @@ async fn handle_packet(
                                     .map_or("world", |w| w.get_world_name()),
                             )?,
                             num_players: server.get_player_count(),
-                            max_players: server.advanced_config.networking.java.max_players
-                                as usize,
+                            max_players: server.max_players() as usize,
                             host_port: bound_addr.port(),
                             host_ip: CString::new(bound_addr.ip().to_string())?,
                         };
