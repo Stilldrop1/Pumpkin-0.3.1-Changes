@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use pumpkin_data::{data_maps, tag::RegistryKey};
 
 impl JavaClient {
     pub fn handle_pick_item_from_block(
@@ -14,12 +15,9 @@ impl JavaClient {
         let world = player.world();
         let (block, state_id) = world.get_block_and_state_id(&pick_item.pos);
 
-        if block.item_id == 0 {
-            // Invalid block id (blocks such as tall seagrass)
-            return;
-        }
-
-        let Some(item) = Item::from_id(block.item_id) else {
+        // Blocks such as tall seagrass have none.
+        let own = (block.item_id != 0).then(|| Item::from_id(block.item_id));
+        let Some(item) = picked_by_packs(block).or_else(|| own.flatten()) else {
             return;
         };
         let mut stack = ItemStack::new(1, item);
@@ -69,6 +67,12 @@ impl JavaClient {
 }
 
 /// Puts the stack in the hand of the player if they have it or are in creative mode.
+/// What the data map `pumpkin:pick_items` of blocks says that picking a block gives, by name.
+fn picked_by_packs(block: &Block) -> Option<&'static Item> {
+    let own = data_maps::value(RegistryKey::Block, "pumpkin:pick_items", block.id.as_u16())?;
+    Item::from_registry_key(own.as_str()?)
+}
+
 fn pick_stack(player: &Arc<Player>, stack: ItemStack) {
     let inventory = player.inventory();
     let found = usize::try_from(inventory.get_slot_with_stack(&stack)).ok();
