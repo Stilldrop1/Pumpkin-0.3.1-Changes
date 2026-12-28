@@ -118,7 +118,7 @@ pub mod tests {
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_entities::{Code, Declaration, publish};
+    use pumpkin_data::mod_entities::{Code, Declaration, can_be_example, publish};
     use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
@@ -171,7 +171,18 @@ pub mod tests {
                 hooks: u32::MAX,
                 every: 1,
             };
-            publish(vec![brute, declaration("caves:gone", true), ram, golem]).unwrap();
+            let mut mobs = vec![brute, declaration("caves:gone", true), ram, golem];
+            let bases = EntityType::ALL.iter().copied();
+            mobs.extend(bases.filter(|base| can_be_example(base)).map(|like| {
+                let name = format!("base:{}", like.resource_name);
+                Declaration {
+                    like,
+                    attributes: Vec::new(),
+                    without: Vec::new(),
+                    ..declaration(&name, false)
+                }
+            }));
+            publish(mobs).unwrap();
         });
     }
 
