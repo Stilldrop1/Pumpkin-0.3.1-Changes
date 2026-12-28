@@ -1148,6 +1148,20 @@ pub fn write_map_index(level_folder: &Path, last_map_id: i32) -> Result<(), Worl
     write_saved_data(level_folder, MAP_INDEX_FILE, inner)
 }
 
+/// The highest number that a saved map has, or [`NO_MAP_ID`].
+#[must_use]
+pub fn highest_saved_map(level_folder: &Path) -> i32 {
+    let numbers = fs::read_dir(minecraft_data_dir(level_folder).join("maps"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| {
+            let name = file.file_name();
+            name.to_str()?.strip_suffix(".dat")?.parse::<i32>().ok()
+        });
+    numbers.max().unwrap_or(NO_MAP_ID)
+}
+
 fn parse_block_pos_array(compound: &NbtCompound, key: &str) -> Option<[i32; 3]> {
     let pos = compound.get_int_array(key)?;
     if pos.len() != 3 {
