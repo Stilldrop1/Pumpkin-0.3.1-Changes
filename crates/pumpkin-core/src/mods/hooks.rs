@@ -87,6 +87,10 @@ hooks! {
         UseOnBlock: "use_on_block",
         /// More data: the entity.
         UseOnEntity: "use_on_entity",
+        /// It was thrown and hit something. More data: who threw it if someone did, the entity
+        /// that it hit if it is one, and the place. The one who has it is the thrown entity. There
+        /// is no reply.
+        Landed: "landed",
         /// It is held in use. More data: how many ticks are left. There is no reply.
         UseTick: "use_tick",
         /// The player let go. There is no reply.

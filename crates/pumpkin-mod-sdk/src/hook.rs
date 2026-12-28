@@ -73,6 +73,9 @@ kinds! {
         "use_on_block" => UseOnBlock { hand: String, block: Pos, side: String, cursor: Cursor },
         /// A player clicks an entity with it.
         "use_on_entity" => UseOnEntity { entity: Id },
+        /// It was thrown and hit something, an entity or a block. The holder is the thrown entity.
+        /// There is no reply.
+        "landed" => Landed { owner: Option<Id>, entity: Option<Id>, place: Vec3 },
         /// It is held in use. There is no reply.
         "use_tick" => UseTick { ticks_left: i32 },
         /// The player let go. There is no reply.

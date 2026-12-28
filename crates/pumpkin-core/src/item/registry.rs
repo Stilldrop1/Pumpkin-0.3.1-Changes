@@ -11,6 +11,7 @@ use crate::item::items::{
     axe::AxeItem, hoe::HoeItem, ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem,
     shovel::ShovelItem,
 };
+use crate::item::thrown;
 use crate::item::tools::Tool;
 use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
@@ -116,6 +117,8 @@ impl ItemRegistry {
 
         if done == Use::Done {
             // The mod did everything.
+        } else if let Some(rules) = thrown::rules(stack) {
+            thrown::throw(rules, player, yaw, pitch, hand);
         } else if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
             pumpkin_item.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
