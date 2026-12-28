@@ -249,7 +249,10 @@ impl Content {
                 let item = item(name, json).map_err(|error| format!("the item {name}: {error}"))?;
                 self.items.push(item);
             }
-            ContentKind::Mob | ContentKind::Effect => {}
+            ContentKind::Mob
+            | ContentKind::Effect
+            | ContentKind::Rarity
+            | ContentKind::MobGroup => {}
         }
         Ok(())
     }
