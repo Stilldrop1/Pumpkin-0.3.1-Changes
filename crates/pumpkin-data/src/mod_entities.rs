@@ -145,10 +145,12 @@ const fn count() -> usize {
     EntityType::ALL.len()
 }
 
-/// Whether a mob of a mod can be based on this.
+/// Whether an entity of a mod can be based on this: a mob, a boat or a minecart.
 #[must_use]
 pub fn can_be_example(kind: &EntityType) -> bool {
-    kind.mob && *kind != EntityType::ENDER_DRAGON && *kind != EntityType::PLAYER
+    let is_vehicle = kind.boat.is_some() || kind.resource_name.ends_with("minecart");
+    let is_mob = kind.mob && *kind != EntityType::ENDER_DRAGON && *kind != EntityType::PLAYER;
+    is_mob || is_vehicle
 }
 
 fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
@@ -326,6 +328,15 @@ impl EntityType {
         example.unwrap_or(self)
     }
 
+    /// The number of the vanilla type that this one is like.
+    #[must_use]
+    pub fn example_id(&self) -> u16 {
+        let example = self
+            .mod_index()
+            .and_then(|index| TABLE.get()?.examples.get(index));
+        example.map_or(self.id, |example| example.id)
+    }
+
     /// Whether the mod of this mob is gone.
     #[must_use]
     pub fn is_retired(&self) -> bool {
@@ -429,13 +440,13 @@ mod tests {
         let refused = |mobs| build(mobs).err();
         let twice = refused(vec![brute("caves:brute"), brute("caves:brute")]);
         assert_eq!(twice, Some(Refusal::NameTwice("caves:brute".into())));
-        let boat = Declaration {
-            like: &EntityType::OAK_BOAT,
-            ..brute("caves:boat")
+        let dart = Declaration {
+            like: &EntityType::ARROW,
+            ..brute("caves:dart")
         };
         assert_eq!(
-            refused(vec![boat]),
-            Some(Refusal::NotAMob("caves:boat".into()))
+            refused(vec![dart]),
+            Some(Refusal::NotAMob("caves:dart".into()))
         );
 
         let hunter = |target: &str| {

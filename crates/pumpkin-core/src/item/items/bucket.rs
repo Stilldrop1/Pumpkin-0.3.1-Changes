@@ -1,3 +1,4 @@
+use pumpkin_data::mod_items;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -66,7 +67,14 @@ impl ItemMetadata for MilkBucketItem {
     }
 }
 
-const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+/// The mob in a bucket, and how it sounds when it comes out.
+fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+    let example = mod_items::example(item.id);
+    let (usual, sound) = usual_mob(example.unwrap_or(item))?;
+    Some((mod_items::places(item).unwrap_or(usual), sound))
+}
+
+const fn usual_mob(item: &Item) -> Option<(&'static EntityType, Sound)> {
     if item.id == Item::AXOLOTL_BUCKET.id {
         Some((&EntityType::AXOLOTL, Sound::ItemBucketEmptyAxolotl))
     } else if item.id == Item::COD_BUCKET.id {
@@ -989,5 +997,14 @@ mod tests {
         assert_eq!(try_pickup_fluid_at(&world, edge), Some(&Item::WATER_BUCKET));
         assert_eq!(world.get_block_state_id(&edge), wall.default_state.id);
         Ok(())
+    }
+
+    #[test]
+    fn a_bucket_of_a_mod_holds_another_mob() {
+        crate::stores::moves::tests::add_test_items();
+        let pail = Item::from_registry_key("test:pail").unwrap();
+        let (kind, _) = get_mob_for_bucket(pail).unwrap();
+        assert_eq!(kind, &EntityType::SALMON);
+        assert!(bucket_content(pail) == &Fluid::WATER);
     }
 }

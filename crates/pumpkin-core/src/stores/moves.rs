@@ -867,7 +867,17 @@ pub mod tests {
             bucket.like = &Item::WATER_BUCKET;
             let mut egg = item("test:egg", 0, Vec::new());
             egg.like = &Item::COW_SPAWN_EGG;
-            mod_items::publish(vec![ice, bag, bucket, egg]).unwrap();
+            let placing = |name: &str, like, kind: &str| {
+                let mut item = item(name, 0, Vec::new());
+                item.like = like;
+                item.rules.places = Some(kind.to_owned());
+                item
+            };
+            let raft = placing("test:raft", &Item::OAK_BOAT, "caves:raft");
+            let cart = placing("test:cart", &Item::CHEST_MINECART, "caves:cart");
+            let brute = placing("test:brute_egg", &Item::PIG_SPAWN_EGG, "caves:brute");
+            let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
+            mod_items::publish(vec![ice, bag, bucket, egg, raft, cart, brute, pail]).unwrap();
         });
         Item::COUNT + 2
     }
