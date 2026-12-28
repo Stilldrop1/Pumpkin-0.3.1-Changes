@@ -1,8 +1,9 @@
 use pumpkin_data::{BlockId, Enchantment, entity::EntityType, item::Item};
 use std::{
     net::IpAddr,
+    num::NonZero,
     str::FromStr,
-    sync::{Arc, LazyLock, atomic::Ordering},
+    sync::{Arc, LazyLock, PoisonError, atomic::Ordering},
 };
 
 use pumpkin_config::{op::Op, whitelist::WhitelistEntry};
@@ -11,7 +12,7 @@ use pumpkin_data::{
     packet::CURRENT_MC_VERSION,
     translation,
 };
-use pumpkin_util::permission::PermissionLvl;
+use pumpkin_util::{Difficulty, GameMode, permission::PermissionLvl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -85,6 +86,15 @@ fn parse_param<T: for<'de> Deserialize<'de>>(
     let val = extract_param(params, param_name)?;
     serde_json::from_value(val.clone())
         .map_err(|e| RpcError::invalid_params(Some(format!("Failed to parse parameter: {e}"))))
+}
+
+fn parse_distance(params: Option<&Value>) -> Result<NonZero<u8>, RpcError> {
+    let distance: u32 = parse_param(params, "distance")?;
+    let max = pumpkin_config::MAX_VIEW_DISTANCE;
+    let valid = u8::try_from(distance).ok().and_then(NonZero::new);
+    valid
+        .filter(|distance| (2..=max).contains(&distance.get()))
+        .ok_or_else(|| RpcError::invalid_params(Some(format!("Not from 2 to {max}: {distance}"))))
 }
 
 const fn u8_to_permission_lvl(lvl: u8) -> PermissionLvl {
@@ -903,25 +913,17 @@ async fn execute_method(
 
         "minecraft:serversettings/difficulty" => {
             check_no_params(params)?;
-            Ok(json!(
-                server.management_hub.settings.difficulty.load().as_str()
-            ))
+            let difficulty = server.level_info.load().difficulty;
+            Ok(json!(difficulty.name()))
         }
         "minecraft:serversettings/difficulty/set" => {
-            let diff: String = parse_param(params, "difficulty")?;
-            let lower = diff.to_lowercase();
-            if matches!(lower.as_str(), "peaceful" | "easy" | "normal" | "hard") {
-                server
-                    .management_hub
-                    .settings
-                    .difficulty
-                    .store(Arc::new(lower.clone()));
-                Ok(json!(lower))
-            } else {
-                Err(RpcError::invalid_params(Some(format!(
-                    "Invalid difficulty: {diff}"
-                ))))
-            }
+            let name: String = parse_param(params, "difficulty")?;
+            let difficulty = Difficulty::from_str(&name.to_lowercase()).map_err(|_| {
+                RpcError::invalid_params(Some(format!("Invalid difficulty: {name}")))
+            })?;
+            server.set_difficulty(difficulty, true);
+            let difficulty = server.level_info.load().difficulty;
+            Ok(json!(difficulty.name()))
         }
 
         "minecraft:serversettings/enforce_allowlist" => {
@@ -978,11 +980,7 @@ async fn execute_method(
         }
         "minecraft:serversettings/max_players/set" => {
             let max: u32 = parse_param(params, "max")?;
-            server
-                .management_hub
-                .settings
-                .max_players
-                .store(max, Ordering::Relaxed);
+            server.set_max_players(max);
             Ok(json!(max))
         }
 
@@ -1041,13 +1039,9 @@ async fn execute_method(
             Ok(json!(server.management_hub.settings.motd.load().as_str()))
         }
         "minecraft:serversettings/motd/set" => {
-            let motd: String = parse_param(params, "message")?;
-            server
-                .management_hub
-                .settings
-                .motd
-                .store(Arc::new(motd.clone()));
-            Ok(json!(motd))
+            let message: String = parse_param(params, "message")?;
+            server.set_motd(&message);
+            Ok(json!(message))
         }
 
         "minecraft:serversettings/spawn_protection_radius" => {
@@ -1092,28 +1086,18 @@ async fn execute_method(
 
         "minecraft:serversettings/game_mode" => {
             check_no_params(params)?;
-            Ok(json!(
-                server.management_hub.settings.game_mode.load().as_str()
-            ))
+            let mode = server.defaultgamemode.lock();
+            let mode = mode.unwrap_or_else(PoisonError::into_inner).gamemode;
+            Ok(json!(format!("{mode:?}").to_lowercase()))
         }
         "minecraft:serversettings/game_mode/set" => {
-            let mode: String = parse_param(params, "mode")?;
-            let lower = mode.to_lowercase();
-            if matches!(
-                lower.as_str(),
-                "survival" | "creative" | "adventure" | "spectator"
-            ) {
-                server
-                    .management_hub
-                    .settings
-                    .game_mode
-                    .store(Arc::new(lower.clone()));
-                Ok(json!(lower))
-            } else {
-                Err(RpcError::invalid_params(Some(format!(
-                    "Invalid game mode: {mode}"
-                ))))
-            }
+            let name: String = parse_param(params, "mode")?;
+            let mode = GameMode::from_str(&name.to_lowercase()).map_err(|_| {
+                RpcError::invalid_params(Some(format!("Invalid game mode: {name}")))
+            })?;
+            let default = server.defaultgamemode.lock();
+            default.unwrap_or_else(PoisonError::into_inner).gamemode = mode;
+            Ok(json!(format!("{mode:?}").to_lowercase()))
         }
 
         "minecraft:serversettings/view_distance" => {
@@ -1127,13 +1111,9 @@ async fn execute_method(
             ))
         }
         "minecraft:serversettings/view_distance/set" => {
-            let dist: u32 = parse_param(params, "distance")?;
-            server
-                .management_hub
-                .settings
-                .view_distance
-                .store(dist, Ordering::Relaxed);
-            Ok(json!(dist))
+            let distance = parse_distance(params)?;
+            server.set_view_distance(distance);
+            Ok(json!(distance))
         }
 
         "minecraft:serversettings/simulation_distance" => {
@@ -1147,13 +1127,9 @@ async fn execute_method(
             ))
         }
         "minecraft:serversettings/simulation_distance/set" => {
-            let dist: u32 = parse_param(params, "distance")?;
-            server
-                .management_hub
-                .settings
-                .simulation_distance
-                .store(dist, Ordering::Relaxed);
-            Ok(json!(dist))
+            let distance = parse_distance(params)?;
+            server.set_simulation_distance(distance);
+            Ok(json!(distance))
         }
 
         "minecraft:serversettings/accept_transfers" => {
@@ -1585,5 +1561,67 @@ mod tests {
             );
         }
         assert!(names_in("minecraft:nothing").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::position::BlockPos;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changed_settings_take_effect() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Visitor")?;
+        let spawn = {
+            let info = server.level_info.load();
+            BlockPos::new(info.spawn_x, info.spawn_y, info.spawn_z)
+        };
+        player.permission_lvl.store(PermissionLvl::Zero);
+        // The usual radius is 16.
+        let edge = spawn.add(10, 0, 0);
+        assert!(world.is_in_spawn_protection(&player, &edge));
+        for (name, value) in [
+            ("motd", json!("Hello")),
+            ("max_players", json!(3)),
+            ("spawn_protection_radius", json!(5)),
+            ("view_distance", json!(7)),
+            ("simulation_distance", json!(4)),
+            ("accept_transfers", json!(true)),
+            ("enforce_allowlist", json!(true)),
+            ("difficulty", json!("hard")),
+            ("game_mode", json!("adventure")),
+        ] {
+            let method = format!("minecraft:serversettings/{name}");
+            let set = format!("{method}/set");
+            let answer = execute_method(&set, Some(&json!([value])), &server).await;
+            assert_eq!(answer.ok(), Some(value.clone()), "{name}");
+            let answer = execute_method(&method, None, &server).await;
+            assert_eq!(answer.ok(), Some(value), "{name}");
+        }
+        let status = server.get_status().lock().unwrap().get_status_response(0);
+        assert_eq!(status.players.map(|players| players.max), Some(3));
+        assert_eq!(status.description.get_text(), "Hello");
+        assert_eq!(server.max_players(), 3);
+        assert!(world.is_in_spawn_protection(&player, &spawn));
+        assert!(!world.is_in_spawn_protection(&player, &edge));
+        assert_eq!(server.view_distance().get(), 7);
+        assert_eq!(server.simulation_distance().get(), 4);
+        assert!(server.accepts_transfers() && server.enforces_whitelist());
+        assert_eq!(world.level_info.load().difficulty, Difficulty::Hard);
+        let mode = server.defaultgamemode.lock().unwrap().gamemode;
+        assert_eq!(mode, GameMode::Adventure);
+
+        for wrong in [0, 1, 65, 300] {
+            let set = "minecraft:serversettings/view_distance/set";
+            let answer = execute_method(set, Some(&json!([wrong])), &server).await;
+            assert!(answer.is_err(), "{wrong}");
+        }
+        server.shutdown().await;
+        Ok(())
     }
 }

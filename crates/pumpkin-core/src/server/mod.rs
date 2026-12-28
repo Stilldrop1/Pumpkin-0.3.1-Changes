@@ -86,6 +86,7 @@ pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
 pub mod session_key_exchange;
+mod settings;
 pub mod structure_editor;
 mod test_environment;
 mod tick_history;
@@ -2163,12 +2164,6 @@ impl Server {
             }
         }
         count + self.players_in_credits().count() >= n
-    }
-
-    /// Returns the maximum number of players allowed on the server.
-    #[must_use]
-    pub const fn max_players(&self) -> u32 {
-        self.advanced_config.networking.java.max_players
     }
 
     /// Starts the background telemetry task if enabled in configuration.
