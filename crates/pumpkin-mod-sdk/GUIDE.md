@@ -133,6 +133,14 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.
 
+Code that changes chunks while they are made is a file of its own, because it runs on other threads and can not ask the server anything. It is built with `pumpkin-worldgen-api`, and lies as `data/lamps/worldgen_worker/caves.wasm` next to `caves.json`:
+
+```json
+{"dimension": "minecraft:overworld", "phases": ["features"], "priority": 0, "config": "deep"}
+```
+
+The phases are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
+
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
 ```json
