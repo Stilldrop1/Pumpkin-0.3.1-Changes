@@ -17,8 +17,10 @@ fn attachment_ignores_explosion(
         || !explosion.should_affect_blocklike_entities(world)
 }
 
-use super::EntityBase;
+use super::{Entity, EntityBase};
+use crate::world::World;
 use crate::world::game_event::GameEventContext;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use std::sync::{Arc, OnceLock};
 
@@ -99,6 +101,40 @@ fn hanging_box(
         half(offset.z, width),
     );
     BoundingBox::new(center.sub(&half_size), center.add(&half_size))
+}
+
+/// The most a painting reaches from its center.
+const LARGEST_REACH: f64 = 2.0;
+
+/// Vanilla `HangingEntity.canCoexist`: no other painting or frame that faces the same way is
+/// in `space`, and with `type_excludes` none of the same type that faces another way either.
+fn can_coexist(
+    world: &World,
+    own: Option<&Entity>,
+    own_type: &EntityType,
+    facing: BlockDirection,
+    space: &BoundingBox,
+    type_excludes: bool,
+) -> bool {
+    // The box an entity is found by does not have the size of its painting.
+    let search = space.expand(LARGEST_REACH, LARGEST_REACH, LARGEST_REACH);
+    world.get_entities_at_box(&search).iter().all(|other| {
+        let entity = other.get_entity();
+        if own.is_some_and(|own| own.entity_id == entity.entity_id) || entity.is_removed() {
+            return true;
+        }
+        let other = other.cast_any();
+        let (other_facing, other_space) =
+            if let Some(painting) = other.downcast_ref::<painting::PaintingEntity>() {
+                (painting.facing(), painting.space())
+            } else if let Some(frame) = other.downcast_ref::<item_frame::ItemFrameEntity>() {
+                (frame.get_facing(), frame.space())
+            } else {
+                return true;
+            };
+        !other_space.intersects(space)
+            || (other_facing != facing && !(type_excludes && entity.entity_type == own_type))
+    })
 }
 
 /// Vanilla `DiodeBlock.isDiode`.
@@ -284,6 +320,70 @@ mod tests {
             set(&wall, &Block::AIR);
             set(&space, &Block::AIR);
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn paintings_and_frames_do_not_overlap() -> Result<(), Box<dyn std::error::Error>> {
+        use super::painting::PaintingEntity;
+        use crate::entity::ai::test_support::java_sound_recipient;
+        use pumpkin_data::{Block, dimension::Dimension, item::Item};
+        use pumpkin_util::math::vector2::Vector2;
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+            }
+        }
+        let (player, _peer) = java_sound_recipient(&server, &world, "Decorator")?;
+        let column = |x: i32| (64..68).map(move |y| BlockPos::new(x, y, 8));
+        let build = |pos: BlockPos| {
+            world.set_block_state(&pos, Block::STONE.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        (7..11).flat_map(column).for_each(build);
+        let center = BlockPos::new(8, 65, 8);
+        let painting = hang(&server, &player, &Item::PAINTING, center).ok_or("no painting")?;
+        let variant = painting
+            .cast_any()
+            .downcast_ref::<PaintingEntity>()
+            .ok_or("not a painting")?
+            .variant();
+        assert_eq!((variant.width(), variant.height()), (4, 4));
+        for wall in (7..11).flat_map(column) {
+            for item in [&Item::ITEM_FRAME, &Item::PAINTING] {
+                assert!(hang(&server, &player, item, wall).is_none(), "{wall:?}");
+            }
+        }
+
+        // Beside it there is room, and neither pushes the other off.
+        column(11).for_each(build);
+        let frame = hang(
+            &server,
+            &player,
+            &Item::ITEM_FRAME,
+            BlockPos::new(11, 65, 8),
+        )
+        .ok_or("no frame")?;
+        for hanging in [&painting, &frame] {
+            for _ in 0..101 {
+                hanging.tick(hanging.as_ref(), &server);
+            }
+            assert!(!hanging.get_entity().is_removed());
+        }
+
+        // One that got into its space takes the painting down.
+        let position = hanging_position(BlockPos::new(10, 67, 9), BlockDirection::South, 1, 1);
+        frame.get_entity().set_pos(position);
+        for _ in 0..101 {
+            painting.tick(painting.as_ref(), &server);
+        }
+        assert!(painting.get_entity().is_removed());
         Ok(())
     }
 }

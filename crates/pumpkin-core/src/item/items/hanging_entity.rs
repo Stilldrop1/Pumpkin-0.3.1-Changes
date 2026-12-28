@@ -60,7 +60,7 @@ impl ItemBehaviour for HangingEntityItem {
 
             let variant = if let Some(comp) = item.get_data_component::<PaintingVariantImpl>() {
                 if let Some(v) = PaintingVariant::from_name(&comp.value) {
-                    if !PaintingEntity::painting_fits(&world, location, face, v) {
+                    if !PaintingEntity::painting_fits(&world, None, location, face, v) {
                         return BlockActionResult::Consume;
                     }
                     v
