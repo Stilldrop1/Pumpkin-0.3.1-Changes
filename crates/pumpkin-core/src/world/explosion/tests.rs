@@ -735,7 +735,8 @@ async fn a_plugin_lets_tnt_light_fires() -> Result<(), Box<dyn std::error::Error
                     None,
                 );
         }
-        let tnt = TNTBlock::prepare(&world, &place, None).ok_or("not primed")?;
+        let tnt = TNTBlock::prepare(&world, &place, Block::TNT.default_state.id, None)
+            .ok_or("not primed")?;
         // The fuse is saved with it.
         let mut nbt = NbtCompound::new();
         tnt.write_custom_nbt(&mut nbt);
