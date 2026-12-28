@@ -188,6 +188,9 @@ struct StateForm {
     comparator: Option<u8>,
     /// Boxes from one corner to the other, in sixteenths of a block as in models.
     shape: Option<Vec<[f64; 6]>>,
+    /// The fluid that is in it, such as `minecraft:lava`. A block takes those that one of its
+    /// states has, and changes to that state when a bucket is emptied into it.
+    fluid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -642,6 +645,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             boxes.collect::<Result<Vec<_>, _>>()
         });
         Ok(mod_blocks::StateChange {
+            fluid: state.fluid.clone(),
             when,
             light: state.light,
             power: state.power,

@@ -127,6 +127,8 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 | Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
+A block can take several fluids with a state for each: `"properties": {"level": ["0", "1", "2"]}` and `"states": [{"when": {"level": "1"}, "fluid": "minecraft:water"}, {"when": {"level": "2"}, "fluid": "lamps:oil"}]`. Buckets fill and empty it, and the fluid flows out of it like out of a waterlogged block.
+
 `hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
 
 ## Data files

@@ -15,7 +15,7 @@ use pumpkin_data::{
     game_event::GameEvent,
     item::Item,
     item_stack::ItemStack,
-    mod_fluids,
+    mod_blocks, mod_fluids,
     sound::{Sound, SoundCategory},
     statistic::StatisticCategory,
     tag::{self, Taggable},
@@ -310,6 +310,8 @@ enum FluidPickup {
     WaterSource,
     LavaSource,
     ModSource(&'static Item),
+    /// In a block of a mod.
+    Held(&'static Item),
 }
 
 impl FluidPickup {
@@ -318,7 +320,7 @@ impl FluidPickup {
             Self::PowderSnow => &Item::POWDER_SNOW_BUCKET,
             Self::BubbleColumn | Self::Waterlogged | Self::WaterSource => &Item::WATER_BUCKET,
             Self::LavaSource => &Item::LAVA_BUCKET,
-            Self::ModSource(bucket) => bucket,
+            Self::ModSource(bucket) | Self::Held(bucket) => bucket,
         }
     }
 }
@@ -336,6 +338,14 @@ fn identify_fluid_pickup(
     // Vanilla `BubbleColumnBlock.pickupBlock`.
     if block == &Block::BUBBLE_COLUMN {
         return Some((FluidPickup::BubbleColumn, state));
+    }
+    if let Some(held) = mod_blocks::content(state) {
+        let bucket = match held.id {
+            id if id == Fluid::WATER.id => &Item::WATER_BUCKET,
+            id if id == Fluid::LAVA.id => &Item::LAVA_BUCKET,
+            _ => mod_fluids::bucket_of(held.liquid_block_source?)?,
+        };
+        return Some((FluidPickup::Held(bucket), state));
     }
     if block.is_waterlogged(state) {
         return Some((FluidPickup::Waterlogged, state));
@@ -379,6 +389,13 @@ fn remove_fluid_pickup(
                 |state_id| state_id == target_state_id,
             )
             .is_some(),
+        FluidPickup::Held(_) => {
+            let emptied = mod_blocks::with_content(target_state_id, None)?;
+            let is_same = |state_id| state_id == target_state_id;
+            world
+                .set_block_state_if(&block_pos, emptied, BlockFlags::NOTIFY_ALL, is_same)
+                .is_some()
+        }
         FluidPickup::Waterlogged => {
             let block = Block::from_state_id(target_state_id);
             let drained_state_id = block
@@ -532,6 +549,48 @@ fn try_place_powder_snow(
     Some(target_pos)
 }
 
+/// The block of a mod that a bucket fills with a click at `pos`.
+fn block_to_fill(
+    world: &World,
+    fluid: &Fluid,
+    pos: BlockPos,
+    direction: BlockDirection,
+    is_sneaking: bool,
+) -> Option<BlockPos> {
+    let clicked = (!is_sneaking).then_some(pos);
+    let places = clicked
+        .into_iter()
+        .chain([pos.offset(direction.to_offset())]);
+    let mut places = places.filter(|_| *fluid != Fluid::EMPTY);
+    places.find(|place| {
+        let state = world.get_block_state_id(place);
+        mod_blocks::with_content(state, Some(fluid)).is_some()
+    })
+}
+
+fn fill_block(
+    world: &Arc<World>,
+    item: &Item,
+    place: BlockPos,
+    player: Option<&Player>,
+) -> Option<BlockPos> {
+    if !allow_player_bucket_empty(world, player, place, item) {
+        return None;
+    }
+    let fluid = bucket_content(item);
+    let state = world.get_block_state_id(&place);
+    let filled = mod_blocks::with_content(state, Some(fluid))?;
+    if bucket_evaporates(item, world, &place) {
+        play_bucket_evaporation(world, item, &place.to_f64());
+        return Some(place);
+    }
+    let is_same = |now| now == state;
+    world.set_block_state_if(&place, filled, BlockFlags::NOTIFY_ALL, is_same)?;
+    let delay = fluid.flow_in(world.dimension.fast_lava).tick_delay;
+    world.schedule_fluid_tick(fluid, place, delay, TickPriority::Normal);
+    Some(place)
+}
+
 fn try_place_liquid(
     world: &Arc<World>,
     item: &Item,
@@ -550,8 +609,13 @@ fn try_place_liquid(
         return try_place_powder_snow(world, item, pos, direction, player);
     }
 
+    let fluid = bucket_content(item);
+    if let Some(place) = block_to_fill(world, fluid, pos, direction, is_sneaking) {
+        return fill_block(world, item, place, player);
+    }
+
     let (block, state) = world.get_block_and_state(&pos);
-    let is_water = *bucket_content(item) == Fluid::WATER;
+    let is_water = *fluid == Fluid::WATER;
     let can_waterlog_clicked =
         is_water && !is_sneaking && block.is_waterloggable() && !block.is_waterlogged(state.id);
 
