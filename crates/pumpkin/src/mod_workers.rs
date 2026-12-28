@@ -6,8 +6,10 @@
 //! fails, the chunks are made without it from then on.
 use pumpkin_core::mods::ModPack;
 use pumpkin_data::dimension::Dimension;
+use pumpkin_wasm_host::structure_step::StructureStep;
 use pumpkin_wasm_host::worldgen_worker::SyncWasmWorldgen;
 use pumpkin_world::generation::generator::{OverlayPhases, WorldgenOverlay};
+use pumpkin_world::generation::structure::template::own_step::register_own_processor;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,7 +45,7 @@ enum Phase {
 pub fn load(packs: &[ModPack], dimension: &Dimension, seed: u64) -> Vec<WorldgenOverlay> {
     let mut workers = Vec::new();
     for pack in packs {
-        for file in files(&pack.root) {
+        for file in files(&pack.root, "worldgen_worker", "json") {
             match worker(pack, &file, dimension, seed) {
                 Ok(worker) => workers.extend(worker),
                 Err(error) => {
@@ -56,13 +58,32 @@ pub fn load(packs: &[ModPack], dimension: &Dimension, seed: u64) -> Vec<Worldgen
     workers
 }
 
-fn files(root: &Path) -> Vec<PathBuf> {
+/// Lets structures use steps like `data/lamps/worldgen/processor_code/glow.wasm`.
+pub fn publish_steps<'a>(roots: impl Iterator<Item = &'a Path>) {
+    for file in roots.flat_map(|root| files(root, "worldgen/processor_code", "wasm")) {
+        let space = file.ancestors().nth(3).and_then(Path::file_name);
+        let (Some(space), Some(name)) = (space, file.file_stem()) else {
+            continue;
+        };
+        let name = format!("{}:{}", space.display(), name.display());
+        let code = fs::read(&file).map_err(|error| error.to_string());
+        let step = code.and_then(|code| {
+            StructureStep::new(name.clone(), &code).map_err(|error| format!("{error:#}"))
+        });
+        match step {
+            Ok(step) => register_own_processor(&name, Arc::new(step)),
+            Err(error) => tracing::error!("The structure step {name} is left out: {error}"),
+        }
+    }
+}
+
+fn files(root: &Path, kind: &str, end: &str) -> Vec<PathBuf> {
     let list = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
     let spaces = list(root.join("data"));
-    let files = spaces.flat_map(|space| list(space.path().join("worldgen_worker")));
+    let files = spaces.flat_map(|space| list(space.path().join(kind)));
     let files = files.map(|file| file.path());
     let mut files: Vec<_> = files
-        .filter(|file| file.extension().is_some_and(|end| end == "json"))
+        .filter(|file| file.extension().is_some_and(|found| found == end))
         .collect();
     files.sort();
     files

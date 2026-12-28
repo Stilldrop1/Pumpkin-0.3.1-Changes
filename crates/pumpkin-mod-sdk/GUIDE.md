@@ -139,7 +139,9 @@ Code that changes chunks while they are made is a file of its own, because it ru
 {"dimension": "minecraft:overworld", "phases": ["features"], "priority": 0, "config": "deep"}
 ```
 
-The phases are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
+A structure can have a step of its own for each block: `data/lamps/worldgen/processor_code/glow.wasm` is a module that uses nothing and has the function `process(config: i32, x: i32, y: i32, z: i32, block: i32, place: i32, random: i64) -> i32`. A list of processors uses it with `{"processor_type": "lamps:glow", "blocks": ["minecraft:torch", "lamps:lamp"], "config": 3}`. The function hears which of these blocks this one is and which is in that place now, or -1. It returns the number of the block that comes there, -1 to keep it or -2 to leave it out. If it takes too long, the server goes on without it.
+
+The phases of a worker are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
 
 A file can have conditions. The server leaves the file out if one of them does not hold:
 

@@ -58,6 +58,7 @@ mod runtime;
 pub mod scheduler;
 pub mod signature;
 pub mod state;
+pub mod structure_step;
 pub mod uuid;
 pub mod world;
 pub mod worldgen_worker;
