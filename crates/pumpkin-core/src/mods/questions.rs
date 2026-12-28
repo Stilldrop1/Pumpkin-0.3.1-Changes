@@ -17,6 +17,11 @@ names! {
     /// the state of the block and what the tool does, such as `axe_strip`. The value is the new
     /// state.
     TOOL_USING = "pumpkin:tool_using";
+    /// A player is about to sleep, and nothing of the game is against it.
+    ///
+    /// The data is the player and the position of the bed. The value is a text that says why not, if
+    /// there is one. With no, or with a text, the player stays awake.
+    SLEEPING = "pumpkin:sleeping";
     /// A player breaks a block, or starts to. The data is the player and the state of the block.
     /// The value is whether the block gives its drops.
     HARVESTING = "pumpkin:harvesting";

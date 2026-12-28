@@ -306,6 +306,9 @@ impl StrawBedBlock {
             }
         }
 
+        if !player.mods_let_sleep(bed_head_pos) {
+            return BlockActionResult::SuccessServer;
+        }
         player.sleep(bed_head_pos);
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
