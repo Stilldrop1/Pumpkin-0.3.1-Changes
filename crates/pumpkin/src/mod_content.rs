@@ -1,6 +1,7 @@
 //! Puts what mods add into the lists of the game, before the worlds are opened.
 mod blocks;
 mod effects;
+mod kinds;
 mod mobs;
 
 use blocks::Content;
@@ -17,6 +18,7 @@ use std::{fs, io};
 /// Replaces what the lists have from mods. `world` remembers the potions, so that items keep
 /// the name of a potion while its mod is gone.
 pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
+    kinds::publish(content, world)?;
     let mut statistics = std::collections::BTreeMap::new();
     let mut attributes = Vec::new();
     let mut potions = Vec::new();
@@ -94,15 +96,21 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
         let effects = effects.collect::<Result<Vec<_>, _>>()?;
         Ok::<_, String>((name.clone(), color, effects))
     });
-    let mut potions = potions.collect::<Result<Vec<_>, _>>()?;
+    let potions = potions.collect::<Result<Vec<_>, _>>()?;
     blocks.publish(world)?;
-    let names = potions.iter().map(|(name, ..)| name.clone()).collect();
-    let gone = remember(&world.join("mod_potions.txt"), &names)
-        .map_err(|error| format!("the potions of mods could not be remembered: {error}"))?;
     mod_stats::publish(statistics);
     publish_sounds(content);
     mobs::publish(&mobs, world)?;
+    publish_potions(potions, world)
+}
 
+/// The name, the color and the effects of each.
+type Potions = Vec<(String, i32, Vec<Effect>)>;
+
+fn publish_potions(mut potions: Potions, world: &Path) -> Result<(), String> {
+    let names = potions.iter().map(|(name, ..)| name.clone()).collect();
+    let gone = remember(&world.join("mod_potions.txt"), &names)
+        .map_err(|error| format!("the potions of mods could not be remembered: {error}"))?;
     potions.sort_by(|a, b| a.0.cmp(&b.0));
     let present = potions
         .into_iter()
@@ -156,14 +164,22 @@ fn remember(file: &Path, names: &BTreeSet<String>) -> io::Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::publish;
     use pumpkin_data::data_component_impl::IdOr;
     use pumpkin_data::{mod_attributes, mod_potions, mod_sounds};
     use pumpkin_mod_loader::declarations::{Declaration, PotionEffect};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// What is published counts for the whole process, so tests that do it take turns.
+    pub fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[test]
     fn declared_things_are_found_and_a_lost_potion_keeps_its_name() {
+        let _turn = turn();
         let world = tempfile::tempdir().unwrap();
         let potion = |effect: &str| Declaration::Potion {
             name: "kit:rush".into(),

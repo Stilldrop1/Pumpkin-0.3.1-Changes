@@ -2,6 +2,7 @@ use crate::banner_pattern::BannerPattern;
 use crate::data_component_impl::{
     DataComponentImpl, IdOr, get_i32_hash, get_idor_hash, get_str_hash,
 };
+use crate::mod_rarities;
 use crate::sound::Sound;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
@@ -237,10 +238,12 @@ impl DataComponentImpl for LoreImpl {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Rarity {
     #[default]
-    Common = 0,
-    Uncommon = 1,
-    Rare = 2,
-    Epic = 3,
+    Common,
+    Uncommon,
+    Rare,
+    Epic,
+    /// One of a mod, by its place in the list of them.
+    Own(u8),
 }
 
 impl Rarity {
@@ -251,13 +254,28 @@ impl Rarity {
             1 => Some(Self::Uncommon),
             2 => Some(Self::Rare),
             3 => Some(Self::Epic),
-            _ => None,
+            id => mod_rarities::by_id(id),
         }
     }
 
     #[must_use]
     pub fn to_id(self) -> i32 {
-        self as i32
+        match self {
+            Self::Common => 0,
+            Self::Uncommon => 1,
+            Self::Rare => 2,
+            Self::Epic => 3,
+            Self::Own(number) => mod_rarities::id(number),
+        }
+    }
+
+    /// The same, or a common one if its mod is gone.
+    #[must_use]
+    pub fn for_clients(self) -> Self {
+        match self {
+            Self::Own(number) => mod_rarities::client_form(number),
+            vanilla => vanilla,
+        }
     }
 
     #[must_use]
@@ -267,7 +285,7 @@ impl Rarity {
             "uncommon" => Some(Self::Uncommon),
             "rare" => Some(Self::Rare),
             "epic" => Some(Self::Epic),
-            _ => None,
+            name => mod_rarities::by_name(name),
         }
     }
 
@@ -278,6 +296,7 @@ impl Rarity {
             Self::Uncommon => "uncommon",
             Self::Rare => "rare",
             Self::Epic => "epic",
+            Self::Own(number) => mod_rarities::name(number),
         }
     }
 }

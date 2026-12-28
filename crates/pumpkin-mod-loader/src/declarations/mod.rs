@@ -36,6 +36,8 @@ pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
 pub(crate) const DATA: u32 = FIRST_OPERATION + 40;
 const CHANNEL: u32 = FIRST_OPERATION + 41;
 const SOUND: u32 = FIRST_OPERATION + 42;
+const RARITY: u32 = FIRST_OPERATION + 43;
+const MOB_GROUP: u32 = FIRST_OPERATION + 44;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -131,6 +133,9 @@ pub enum ContentKind {
     Item,
     Mob,
     Effect,
+    Rarity,
+    /// Mobs that are counted together when mobs appear by themselves.
+    MobGroup,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,11 +296,13 @@ impl Declaration {
         let mut data = Reader::new(data);
         let name = data.text()?;
         let declaration = match operation {
-            BLOCK..=EFFECT => Self::Content {
+            BLOCK..=EFFECT | RARITY | MOB_GROUP => Self::Content {
                 kind: match operation {
                     BLOCK => ContentKind::Block,
                     ITEM => ContentKind::Item,
                     MOB => ContentKind::Mob,
+                    RARITY => ContentKind::Rarity,
+                    MOB_GROUP => ContentKind::MobGroup,
                     _ => ContentKind::Effect,
                 },
                 name,
@@ -414,6 +421,8 @@ impl Declaration {
                 ContentKind::Item => "item",
                 ContentKind::Mob => "mob",
                 ContentKind::Effect => "effect",
+                ContentKind::Rarity => "rarity",
+                ContentKind::MobGroup => "group of mobs",
             },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",

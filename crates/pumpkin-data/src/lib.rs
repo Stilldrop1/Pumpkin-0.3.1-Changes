@@ -579,7 +579,9 @@ pub mod mod_blocks;
 pub mod mod_effects;
 pub mod mod_entities;
 pub mod mod_fluids;
+pub mod mod_groups;
 pub mod mod_items;
+pub mod mod_rarities;
 pub mod mod_sounds;
 pub mod mod_stores;
 

@@ -4,6 +4,7 @@
 //! them has something wrong with it, the server does not start and says why.
 use crate::data::write_text;
 use crate::{Data, Result, host};
+use alloc::format;
 use alloc::vec::Vec;
 
 const BLOCK: u32 = 1024;
@@ -22,6 +23,8 @@ const COMMAND: u32 = 1063;
 const DATA: u32 = 1064;
 const CHANNEL: u32 = 1065;
 const SOUND: u32 = 1066;
+const RARITY: u32 = 1067;
+const MOB_GROUP: u32 = 1068;
 
 fn declare(operation: u32, name: &str, more: impl FnOnce(&mut Vec<u8>)) -> Result {
     let mut request = Vec::new();
@@ -62,6 +65,21 @@ pub fn effect(name: &str, description: &str) -> Result {
 /// louder it is.
 pub fn sound(name: &str, range: Option<f32>) -> Result {
     declare(SOUND, name, |out| range.write(out))
+}
+
+/// Adds a rarity that items can have, such as with the components `{rarity:"kit:fine"}`. The name
+/// of the item is shown in the color, a number like `0xFF_80_00`.
+pub fn rarity(name: &str, color: u32) -> Result {
+    let description = format!("{{\"color\":{color}}}");
+    declare(RARITY, name, |out| out.extend(description.as_bytes()))
+}
+
+/// Adds a group for mobs, which they name as their `group`.
+///
+/// The description is JSON such as `{"max": 8}`: how many of them can be around a player before no
+/// more appear by themselves. It can also have `friendly`, `stays` and `despawn_distance`.
+pub fn mob_group(name: &str, description: &str) -> Result {
+    declare(MOB_GROUP, name, |out| out.extend(description.as_bytes()))
 }
 
 /// How a statistic is shown.
