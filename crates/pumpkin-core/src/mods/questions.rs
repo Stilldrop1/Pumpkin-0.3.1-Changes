@@ -132,6 +132,11 @@ names! {
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
+    /// The client of a player has got a chunk. The data is the player and the position of the chunk.
+    CHUNK_SHOWN = "pumpkin:chunk_shown";
+    /// The client of a player drops a chunk. The data is the same. There is no news of it if the
+    /// player leaves the world.
+    CHUNK_HIDDEN = "pumpkin:chunk_hidden";
     /// An enchanting table enchanted an item. The data is the player. The value is what comes
     /// out, which can be another item.
     ENCHANTED = "pumpkin:enchanted";
