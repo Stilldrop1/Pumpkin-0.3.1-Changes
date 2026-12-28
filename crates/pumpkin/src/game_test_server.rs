@@ -123,7 +123,11 @@ pub async fn run(options: GameTestOptions) -> Result<(), String> {
         default_gamemode: GameMode::Creative,
         ..Default::default()
     };
-    let server = Server::new(
+    let mods = match &options.mods {
+        Some(folder) => crate::mods::load(folder, &world_dir, &advanced_config.mods)?,
+        None => None,
+    };
+    let server = Server::with_mods(
         basic_config,
         advanced_config,
         TelemetryConfig {
@@ -132,6 +136,7 @@ pub async fn run(options: GameTestOptions) -> Result<(), String> {
         },
         VanillaData::load(),
         Vec::new(),
+        mods,
     )
     .await
     .map_err(|error| format!("Failed to start GameTest server: {error}"))?;
