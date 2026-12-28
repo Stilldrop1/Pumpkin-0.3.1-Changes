@@ -167,6 +167,11 @@ names! {
     /// The data is the entity and where it is. The value is whether it may, which is the game rule
     /// `mob_griefing` at first.
     GRIEFING = "pumpkin:griefing";
+    /// The client of a player is told of an entity. The data is the player, the entity and its
+    /// kind.
+    ENTITY_SHOWN = "pumpkin:entity_shown";
+    /// The client of a player forgets an entity that is still there. The data is the same.
+    ENTITY_HIDDEN = "pumpkin:entity_hidden";
 }
 
 /// Whether it is worth to put a question together.
@@ -246,6 +251,7 @@ pub mod tests {
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
+    use crate::world::entity_tracker::TrackedEntity;
     use crate::world::loot::{LootContextParameters, generate_dynamic_loot_with_context};
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
@@ -605,6 +611,28 @@ pub mod tests {
         let creeper = Entity::new(world.clone(), place, &EntityType::CREEPER);
         assert!(world.level_info.load().game_rules.mob_griefing);
         assert!(!world.may_grief(&creeper));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_who_sees_an_entity() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "watcher")?;
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let entity = Entity::new(world.clone(), place, &EntityType::EXPERIENCE_ORB);
+        let orb = TrackedEntity::new(Arc::new(ExperienceOrbEntity::new(entity, 7)), 64, 1, true);
+        orb.add_pairing(&player);
+        orb.remove_player(&player);
+        orb.remove_player(&player);
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        assert_eq!(news, [ENTITY_SHOWN, ENTITY_HIDDEN]);
         server.shutdown().await;
         Ok(())
     }
