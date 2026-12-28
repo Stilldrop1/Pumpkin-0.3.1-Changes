@@ -83,7 +83,7 @@ impl BlockBehaviour for RedstoneWireBlock {
         let can_connect_up = !args
             .world
             .get_block_state(&args.position.up())
-            .is_solid_block();
+            .conducts_signals();
         let side_connection =
             get_connecting_side(args.world, args.position, args.direction, can_connect_up);
 
@@ -164,7 +164,7 @@ impl BlockBehaviour for RedstoneWireBlock {
                     let new_connected = is_side_connected_prop(new_wire, direction);
 
                     if old_connected != new_connected
-                        && args.world.get_block_state(&relative_pos).is_solid_block()
+                        && args.world.get_block_state(&relative_pos).conducts_signals()
                     {
                         args.world.update_neighbors(
                             &relative_pos,
@@ -325,7 +325,7 @@ fn get_block_signal(world: &World, pos: &BlockPos) -> u8 {
 fn get_incoming_wire_signal(world: &World, pos: &BlockPos) -> u8 {
     let mut max_wire_signal = 0;
     let up_pos = pos.up();
-    let is_up_conductor = world.get_block_state(&up_pos).is_solid_block();
+    let is_up_conductor = world.get_block_state(&up_pos).conducts_signals();
 
     for direction in BlockDirection::horizontal() {
         let neighbor_pos = pos.offset(direction.to_offset());
@@ -338,14 +338,14 @@ fn get_incoming_wire_signal(world: &World, pos: &BlockPos) -> u8 {
         }
 
         // Wire UP: if pos.up() is not a solid conductor, and neighbor is a solid conductor
-        if !is_up_conductor && neighbor_state.is_solid_block() {
+        if !is_up_conductor && neighbor_state.conducts_signals() {
             let neighbor_up_pos = neighbor_pos.up();
             let (up_block, up_state) = world.get_block_and_state(&neighbor_up_pos);
             if up_block == &Block::REDSTONE_WIRE {
                 let wire = RedstoneWireProperties::from_state_id(up_state.id);
                 max_wire_signal = max_wire_signal.max(wire.power);
             }
-        } else if !neighbor_state.is_solid_block() {
+        } else if !neighbor_state.conducts_signals() {
             // Wire DOWN: if neighbor is not a solid conductor
             let neighbor_down_pos = neighbor_pos.down();
             let (down_block, down_state) = world.get_block_and_state(&neighbor_down_pos);
@@ -384,7 +384,7 @@ fn update_neighbors_of_neighboring_wires(world: &Arc<World>, pos: &BlockPos) {
 
     for direction in BlockDirection::horizontal() {
         let target = pos.offset(direction.to_offset());
-        if world.get_block_state(&target).is_solid_block() {
+        if world.get_block_state(&target).conducts_signals() {
             check_corner_change_at(world, &target.up());
         } else {
             check_corner_change_at(world, &target.down());
@@ -435,7 +435,7 @@ fn get_missing_connections(
     mut state: RedstoneWireProperties,
     pos: &BlockPos,
 ) -> RedstoneWireProperties {
-    let can_connect_up = !world.get_block_state(&pos.up()).is_solid_block();
+    let can_connect_up = !world.get_block_state(&pos.up()).conducts_signals();
 
     for direction in BlockDirection::horizontal() {
         if !is_side_connected_prop(state, direction) {
@@ -474,7 +474,7 @@ fn get_connecting_side(
     let (below_block, below_state) = world.get_block_and_state(&relative_pos.down());
     let connects_to_below = should_connect_to(world, below_block, below_state, None);
 
-    if !connects_to_relative && (relative_state.is_solid_block() || !connects_to_below) {
+    if !connects_to_relative && (relative_state.conducts_signals() || !connects_to_below) {
         WireConnection::None
     } else {
         WireConnection::Side

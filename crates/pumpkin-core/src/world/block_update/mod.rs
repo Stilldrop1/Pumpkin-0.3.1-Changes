@@ -148,7 +148,7 @@ impl World {
                     || block.is_tagged_with("#pumpkin:notices_comparator_signals") == Some(true)
                 {
                     self.update_neighbor(&relative_pos, changed_block);
-                } else if state.is_solid_block() {
+                } else if state.conducts_signals() {
                     relative_pos = relative_pos.offset(direction.to_offset());
                     if self.is_loaded(&relative_pos) {
                         let second_state = self.get_block_state(&relative_pos);
