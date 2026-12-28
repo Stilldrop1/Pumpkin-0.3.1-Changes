@@ -47,6 +47,7 @@ use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at}
 use crate::item::items::honeycomb::try_wax_block;
 use crate::item::items::ignite::ignition::Ignition;
 use crate::item::items::spawn_egg::prepare_egg_mob;
+use crate::plugin::api::events::block::block_dispense_armor::BlockDispenseArmorEvent;
 use crate::plugin::api::events::block::block_shear_entity::BlockShearEntityEvent;
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::world::World;
@@ -1431,6 +1432,25 @@ impl DispenserBlock {
                 continue;
             }
 
+            let slot_is_free = living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(slot)
+                .is_empty();
+            if slot_is_free
+                && ctx.world.cancelled_by_plugin(|| {
+                    BlockDispenseArmorEvent::new(
+                        *ctx.position,
+                        ctx.world.clone(),
+                        entity.clone(),
+                        item.copy_with_count(1),
+                    )
+                })
+            {
+                return true;
+            }
+
             let mut equipment = living
                 .entity_equipment
                 .lock()
@@ -1626,6 +1646,65 @@ mod tests {
     }
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Keeps armor off the entity with this id.
+    struct NoArmor(i32);
+
+    impl crate::plugin::EventRwHandler<BlockDispenseArmorEvent> for NoArmor {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<crate::server::Server>,
+            event: &'a mut BlockDispenseArmorEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.block_pos, BlockPos::new(8, 64, 8));
+                assert_eq!(event.item.item, &Item::IRON_HELMET);
+                assert_eq!(event.item.item_count, 1);
+                event.cancelled = event.target.get_entity().entity_id == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_dispenser_from_putting_on_armor() -> TestResult {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let stand = |target: BlockPos| {
+            let stand = from_type(
+                &EntityType::ARMOR_STAND,
+                target.to_f64(),
+                &world,
+                Uuid::new_v4(),
+            );
+            world.add_entity_silent(stand.clone());
+            stand
+        };
+        let (bare, dressed) = (stand(pos.south()), stand(pos.north()));
+        server.plugin_manager.register_blocking(
+            Arc::new(NoArmor(bare.get_entity().entity_id)),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        for (entity, facing, left) in [(bare, Facing::South, 2), (dressed, Facing::North, 1)] {
+            let mut helmets = ItemStack::new(1, &Item::IRON_HELMET);
+            helmets.item_count = 2;
+            let rest = fire_dispenser(&world, pos, facing, helmets);
+            assert_eq!(rest.item_count, left);
+            let living = entity
+                .get_living_entity()
+                .ok_or("an armor stand is alive")?;
+            let helmet = living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&pumpkin_data::data_component_impl::EquipmentSlot::HEAD);
+            assert_eq!(helmet.is_empty(), left == 2);
+        }
+        // Nothing fell out of the dispenser either.
+        assert_eq!(world.entities.load().len(), 2);
+        Ok(())
+    }
 
     fn fire_dispenser(
         world: &Arc<World>,
