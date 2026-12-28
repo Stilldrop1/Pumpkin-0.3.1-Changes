@@ -54,6 +54,8 @@ pub(crate) mod test_support {
         mods: Option<Arc<dyn crate::mods::Mods>>,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
         let basic_config = BasicConfiguration {
+            // The spawn of a random world could be next to the blocks of a test.
+            spawn_protection: 0,
             default_level_name: folder.path().to_string_lossy().into_owned(),
             allow_nether: false,
             allow_end: false,
