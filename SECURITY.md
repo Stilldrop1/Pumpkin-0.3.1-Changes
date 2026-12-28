@@ -2,6 +2,9 @@
 
 ## Reporting a Vulnerability
 
+This is a custom build. First check whether the problem is in the public version of Pumpkin too.
+If it is only in this build, contact the [owner of this repository](https://github.com/Stilldrop1) and do not write to the address below.
+
 **Please do not report security vulnerabilities through public GitHub issues.**
 
 Instead, please send email to security@pumpkinmc.org
