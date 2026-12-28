@@ -1133,6 +1133,22 @@ impl Level {
         })
     }
 
+    /// Makes a chunk, or loads it, and lets it go again. Returns whether that worked.
+    pub async fn generate_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> bool {
+        let is_loaded = async {
+            // Loaded chunks are not announced again.
+            if !self.loaded_chunks.contains_key(&pos) {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            // First, so that a chunk that loads in between is not missed.
+            biased;
+            chunk = self.fetch_chunk(pos) => chunk.is_some(),
+            () = is_loaded => true,
+        }
+    }
+
     async fn fetch_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> Option<SyncChunk> {
         let recv = self.chunk_listener.add_single_chunk_listener(pos);
 
