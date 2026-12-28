@@ -1,3 +1,4 @@
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -92,6 +93,33 @@ impl RaiderType {
         }
     }
 }
+
+/// What the data map `pumpkin:raid_counts` of entities says about how many come in each wave. It
+/// is a list of eight numbers, and the first is not used.
+fn own_counts(kind: &EntityType) -> Option<[i32; 8]> {
+    let own = data_maps::value(RegistryKey::EntityType, RAID_COUNTS, kind.id)?;
+    let counts: [i32; 8] = serde_json::from_value(own).ok()?;
+    Some(counts.map(|count| count.clamp(0, 50)))
+}
+
+/// Those that packs add to the vanilla raiders.
+fn added_raiders() -> Vec<(&'static EntityType, [i32; 8])> {
+    let ids = data_maps::with(RegistryKey::EntityType, RAID_COUNTS, |values| {
+        values.keys().copied().collect::<Vec<_>>()
+    });
+    let kinds = ids.unwrap_or_default().into_iter();
+    let kinds = kinds.filter_map(EntityType::from_raw);
+    kinds
+        .filter(|kind| {
+            !RaiderType::VALUES
+                .iter()
+                .any(|own| own.entity_type() == *kind)
+        })
+        .filter_map(|kind| Some((kind, own_counts(kind)?)))
+        .collect()
+}
+
+const RAID_COUNTS: &str = "pumpkin:raid_counts";
 
 pub struct Raid {
     pub id: i32,
@@ -412,13 +440,18 @@ impl Raid {
         }
     }
 
-    const fn get_default_num_spawns(
+    fn get_default_num_spawns(
         &self,
         raider_type: RaiderType,
         wave: i32,
         is_bonus_wave: bool,
     ) -> i32 {
-        let spawns = raider_type.spawns_per_wave();
+        let own = own_counts(raider_type.entity_type());
+        let spawns = own.as_ref().unwrap_or(raider_type.spawns_per_wave());
+        self.count_in_wave(spawns, wave, is_bonus_wave)
+    }
+
+    const fn count_in_wave(&self, spawns: &[i32; 8], wave: i32, is_bonus_wave: bool) -> i32 {
         if is_bonus_wave {
             spawns[self.num_groups as usize]
         } else {
@@ -528,6 +561,18 @@ impl Raid {
                             .add_passenger(entity_base.clone(), rider_base);
                     }
                 }
+            }
+        }
+
+        for (kind, counts) in added_raiders() {
+            for _ in 0..self.count_in_wave(&counts, group_number, is_bonus_group) {
+                let uuid = Uuid::new_v4();
+                let raider = from_type(kind, pos.up().to_f64(), world, uuid);
+                if let Some(own) = raider.get_mob().and_then(|mob| mob.as_raider()) {
+                    own.apply_raid_buffs(self, group_number, false);
+                }
+                self.join_raid(group_number, uuid, &raider);
+                world.spawn_entity_non_save(raider);
             }
         }
 
@@ -1017,5 +1062,33 @@ impl Raids {
                 raid.remove_all_players(world);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_who_comes_in_a_raid() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": {
+            "illusioner": [0, 1, 1, 1, 1, 1, 1, 1], "witch": [0, 0, 0, 0, 0, 0, 0, 0]
+        } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/entity_type/raid_counts.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert_eq!(own_counts(&EntityType::WITCH), Some([0; 8]));
+        assert_eq!(own_counts(&EntityType::PILLAGER), None);
+        let added = [(&EntityType::ILLUSIONER, [0, 1, 1, 1, 1, 1, 1, 1])];
+        assert_eq!(added_raiders(), added);
+        server.shutdown().await;
+        Ok(())
     }
 }
