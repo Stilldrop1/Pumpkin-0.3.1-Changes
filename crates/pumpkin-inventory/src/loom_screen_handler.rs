@@ -11,6 +11,7 @@ use crate::slot::Slot;
 use crate::inventory::Inventory;
 use crate::inventory::SimpleInventory;
 use crate::window_property::PropertyDelegate;
+use pumpkin_data::Block;
 use pumpkin_data::data_component_impl::{
     BannerPatternLayer, BannerPatternsImpl, DyeImpl, ProvidesBannerPatternsImpl,
 };
@@ -260,6 +261,10 @@ impl LoomScreenHandler {
 }
 
 impl ScreenHandler for LoomScreenHandler {
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::LOOM)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }

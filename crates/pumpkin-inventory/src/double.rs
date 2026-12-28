@@ -10,7 +10,10 @@
 
 use std::{any::Any, sync::Arc};
 
-use crate::inventory::{Clearable, Inventory};
+use crate::{
+    inventory::{Clearable, Inventory},
+    screen_handler::InventoryPlayer,
+};
 use pumpkin_data::item_stack::ItemStack;
 
 /// A composite inventory combining two inventories.
@@ -93,6 +96,10 @@ impl Inventory for DoubleInventory {
         } else {
             self.first.update_stack(slot, update)
         }
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.first.still_valid(player) && self.second.still_valid(player)
     }
 
     fn on_open(&self) {

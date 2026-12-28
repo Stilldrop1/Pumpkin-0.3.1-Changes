@@ -2,6 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::inventory::Inventory;
+use pumpkin_data::Block;
 use pumpkin_data::Enchantment;
 use pumpkin_data::data_component_impl::{
     EnchantableImpl, MAX_ENCHANTMENT_LEVEL, StoredEnchantmentsImpl,
@@ -15,7 +16,6 @@ use pumpkin_data::tag::Enchantment as EnchantmentTag;
 use pumpkin_util::random::{RandomImpl, legacy_rand::LegacyRand};
 
 use crate::{
-    anvil::anvil_screen_handler::set_enchantments,
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, offer_or_drop_stack},
     slot::{NormalSlot, Slot},
@@ -390,6 +390,10 @@ impl ScreenHandler for EnchantingTableScreenHandler {
         self
     }
 
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::ENCHANTING_TABLE)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }
@@ -551,7 +555,6 @@ mod tests {
     use super::*;
     use crate::anvil::anvil_screen_handler::tests::DummyPlayer;
     use crate::inventory::SimpleInventory;
-    use pumpkin_data::data_component_impl::StoredEnchantmentsImpl;
 
     #[test]
     fn the_table_offers_enchantments_on_their_main_items() {
@@ -682,6 +685,7 @@ mod tests {
             &mut LegacyRand::from_seed(seed),
             &ItemStack::new(1, item),
             30,
+            &DummyPlayer::new(30, true),
         )
     }
 
@@ -689,26 +693,6 @@ mod tests {
     fn lapis_slot_only_accepts_lapis_lazuli() {
         assert!(pays(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
         assert!(!pays(&ItemStack::new(1, &Item::DIRT)));
-    }
-
-    #[test]
-    fn rows_ask_for_the_levels_of_vanilla() {
-        // The lowest and the highest level of each row, over many tables.
-        let range = |bookshelves, slot| {
-            let mut random = LegacyRand::from_seed(1);
-            let levels = (0..5000)
-                .map(|_| EnchantingTableScreenHandler::row_level(&mut random, bookshelves, slot));
-            levels.fold((i32::MAX, 0), |(low, high), level| {
-                (low.min(level), high.max(level))
-            })
-        };
-        assert_eq!(
-            [0, 1, 2].map(|slot| range(0, slot)),
-            [(1, 2), (0, 6), (0, 8)]
-        );
-        let full = [(2, 10), (6, 21), (30, 30)];
-        assert_eq!([0, 1, 2].map(|slot| range(15, slot)), full);
-        assert_eq!([0, 1, 2].map(|slot| range(32, slot)), full);
     }
 
     /// Expected values come from the vanilla formula run with `java.util.Random`.

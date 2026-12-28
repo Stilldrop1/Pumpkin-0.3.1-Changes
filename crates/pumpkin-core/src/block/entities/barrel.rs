@@ -18,6 +18,7 @@ use std::{
 
 use crate::block::viewer::{ViewerCountListener, ViewerCountTracker, ViewerCountTrackerExt};
 use crate::world::{BlockFlags, World};
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 
 use super::BlockEntity;
@@ -301,6 +302,10 @@ impl Inventory for BarrelBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.still_valid_for(player)
     }
 
     fn as_any(&self) -> &dyn Any {

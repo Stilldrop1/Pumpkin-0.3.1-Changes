@@ -39,7 +39,7 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
-    Enchantment,
+    Block, Enchantment,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
     screen::WindowType,
     sound::Sound,
@@ -320,6 +320,12 @@ pub trait InventoryPlayer: Send + Sync {
 
     /// Called when the player successfully enchants an item in an enchanting table.
     fn on_enchanted_item(&self, _levels: i32) {}
+
+    /// Vanilla `AbstractContainerMenu.stillValid`: whether the block the open menu belongs to
+    /// still matches and is in reach. A menu opened without a block is always usable.
+    fn can_use_block_menu(&self, _matches: fn(&Block) -> bool) -> bool {
+        true
+    }
 
     /// Called when the player takes a crafted item from a crafting result slot.
     fn on_recipe_crafted(&self, _item: &ItemStack) {}

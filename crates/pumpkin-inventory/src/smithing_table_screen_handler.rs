@@ -12,6 +12,7 @@ use crate::window_property::PropertyDelegate;
 
 use crate::inventory::Inventory;
 use crate::inventory::SimpleInventory;
+use pumpkin_data::Block;
 use pumpkin_data::data_component_impl::{ProvidesTrimMaterialImpl, TrimImpl};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -355,6 +356,10 @@ impl SmithingTableScreenHandler {
 }
 
 impl ScreenHandler for SmithingTableScreenHandler {
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::SMITHING_TABLE)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }
