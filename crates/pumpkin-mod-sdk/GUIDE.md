@@ -169,6 +169,16 @@ A file can have conditions. The server leaves the file out if one of them does n
 }
 ```
 
+### World types
+
+`data/<namespace>/worldgen/world_preset/<name>.json` adds a type for new worlds, in the form of the game. The owner chooses it with `initial_world_type` in `pumpkin.toml`. A list named `pumpkin:settings` in the file offers settings, which the owner gives in `initial_world_settings`, such as `["height=8"]`:
+
+```json
+{"name": "height", "place": "/dimensions/minecraft:overworld/generator/settings/layers/0/height", "min": 1, "max": 64}
+```
+
+`place` is the JSON pointer to the value in the file, which is also the usual value. `min`, `max` and `choices` are optional. Worlds that exist keep their type.
+
 ## Tests
 
 Tests are built in the game with test blocks and a test instance block. Put the saved structure into `data/lamps/structure` and the test into `data/lamps/test_instance`. Then run them all with `pumpkin --tests=lamps:* --mods .` in the folder of a server that has the mod. The server says which ones failed and why, and ends with an error if one did.
