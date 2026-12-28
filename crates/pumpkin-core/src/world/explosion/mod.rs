@@ -767,8 +767,9 @@ impl<'a> Explosion<'a> {
                     let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
 
                     // TODO vanilla `onExplosionHit`: blocks drop XP (`spawnAfterBreak`) when the indirect source is a player.
-                    let drop_items =
-                        pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion());
+                    let drop_items = pumpkin_block
+                        .is_none_or(|s| s.should_drop_items_on_explosion())
+                        && !world.has_live_tag(block, "#pumpkin:drops_nothing_when_exploded");
                     if drop_items
                         && !BeehiveBlock::evacuate_for_drop(world, pos, state.id, self.source, None)
                     {
