@@ -1,3 +1,6 @@
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, SWEEPING};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -7,6 +10,7 @@ use pumpkin_data::damage::DamageType;
 use crate::entity::EntityBase;
 use crate::entity::decoration::armor_stand::ArmorStandEntity;
 use crate::entity::living::LivingEntity;
+use crate::world::loot::LootContextParameters;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::world::WorldEvent;
@@ -289,7 +293,8 @@ pub fn spawn_sweep_particle(attacker_entity: &Entity, world: &World) {
 
 const SWEEP_KNOCKBACK: f64 = 0.4;
 const SWEEP_RANGE_SQUARED: f64 = 9.0;
-const SWEEP_INFLATION: (f64, f64, f64) = (1.0, 0.25, 1.0);
+/// To the sides and up.
+const SWEEP_INFLATION: (f64, f64) = (1.0, 0.25);
 
 pub fn sweep_attack(
     attacker: &Player,
@@ -301,6 +306,11 @@ pub fn sweep_attack(
     player_knockback: bool,
 ) {
     let attacker_entity = attacker.get_entity();
+    let data = |data: Call| data.with(attacker).with(victim);
+    let (answer, (sides, up)) = questions::ask(&attacker.world(), SWEEPING, data, SWEEP_INFLATION);
+    if answer == Answer::No {
+        return;
+    }
     spawn_sweep_particle(attacker_entity, &attacker.world());
 
     let sweep_damage = attacker
@@ -308,11 +318,10 @@ pub fn sweep_attack(
         .get_attribute_value(&Attributes::SWEEPING_DAMAGE_RATIO)
         .mul_add(base_damage, 1.0);
     let attacker_pos = attacker_entity.pos.load();
-    let search_box = victim.get_entity().bounding_box.load().expand(
-        SWEEP_INFLATION.0,
-        SWEEP_INFLATION.1,
-        SWEEP_INFLATION.2,
-    );
+    let search_box = victim.get_entity().bounding_box.load();
+    let search_box = search_box.expand(sides, up, sides);
+    // Further than in vanilla only if a mod wants it.
+    let range = SWEEP_RANGE_SQUARED * (sides / SWEEP_INFLATION.0).powi(2).max(1.0);
     let yaw = attacker_entity.yaw.load().to_radians();
     let (knockback_x, knockback_z) = (
         f64::from(pumpkin_util::math::sin(yaw)),
@@ -332,17 +341,20 @@ pub fn sweep_attack(
                 .cast_any()
                 .downcast_ref::<ArmorStandEntity>()
                 .is_some_and(ArmorStandEntity::is_marker)
-            || attacker_pos.squared_distance_to_vec(&nearby_entity.pos.load())
-                >= SWEEP_RANGE_SQUARED
+            || attacker_pos.squared_distance_to_vec(&nearby_entity.pos.load()) >= range
         {
             continue;
         }
 
-        let damage = EnchantmentHelper::modify_damage_against(
-            weapon,
-            sweep_damage,
-            Some(nearby_entity.entity_type),
-        ) as f32
+        let world = nearby_entity.world.load_full();
+        let hit = EnchantmentHelper::hit_context(
+            &world,
+            nearby.as_ref(),
+            Some(attacker),
+            Some(attacker),
+            damage_type,
+        );
+        let damage = EnchantmentHelper::modify_damage_against(weapon, sweep_damage, &hit) as f32
             * attack_strength_scale;
         if !nearby.damage_with_context(
             nearby.as_ref(),
@@ -422,16 +434,17 @@ impl CombatRules {
         damage: f32,
         total_armor: f32,
         armor_toughness: f32,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, &LootContextParameters<'_>)>,
     ) -> f32 {
         let toughness = Self::BASE_ARMOR_TOUGHNESS + armor_toughness / 4.0;
         let real_armor = (total_armor - damage / toughness)
             .clamp(total_armor * Self::MIN_ARMOR_RATIO, Self::MAX_ARMOR);
         let mut armor_fraction = real_armor / Self::ARMOR_PROTECTION_DIVIDER;
 
-        if let Some(weapon) = weapon {
-            armor_fraction = EnchantmentHelper::modify_armor_effectiveness(weapon, armor_fraction)
-                .clamp(0.0, 1.0);
+        if let Some((weapon, hit)) = weapon {
+            armor_fraction =
+                EnchantmentHelper::modify_armor_effectiveness(weapon, armor_fraction, hit)
+                    .clamp(0.0, 1.0);
         }
 
         let damage_multiplier = 1.0 - armor_fraction;
@@ -866,18 +879,27 @@ impl CombatTracker {
     ) -> pumpkin_util::text::TextComponent {
         let damage_type = killing_blow.damage_type;
         let msg_id = damage_type.message_id;
+        let rules = pumpkin_data::pack_damage::rules(&damage_type);
 
         if let Some(attacker_name) = &killing_blow.attacker_name {
             if let Some(item_name) = &killing_blow.attacker_item_name {
+                let message = rules
+                    .and_then(|rules| rules.message_with_item.as_ref())
+                    .map_or_else(
+                        || format!("death.attack.{msg_id}.item"),
+                        |own| format!("death.attack.{own}"),
+                    );
                 pumpkin_util::text::TextComponent::translate_cross(
-                    format!("death.attack.{msg_id}.item"),
-                    format!("death.attack.{msg_id}.item"),
+                    message.clone(),
+                    message,
                     [victim_name, attacker_name.clone(), item_name.clone()],
                 )
             } else {
+                let own = rules.and_then(|rules| rules.message_by_entity.as_deref());
+                let message = format!("death.attack.{}", own.unwrap_or(msg_id));
                 pumpkin_util::text::TextComponent::translate_cross(
-                    format!("death.attack.{msg_id}"),
-                    format!("death.attack.{msg_id}"),
+                    message.clone(),
+                    message,
                     [victim_name, attacker_name.clone()],
                 )
             }
@@ -912,13 +934,17 @@ mod tests {
 
     #[test]
     fn breach_subtracts_from_the_armor_fraction() {
-        let damage = CombatRules::get_damage_after_absorb(1.0, 20.0, 0.0, Some(&breach_mace(4)));
+        let hit = LootContextParameters::default();
+        let damage =
+            CombatRules::get_damage_after_absorb(1.0, 20.0, 0.0, Some((&breach_mace(4), &hit)));
         assert!((damage - 0.82).abs() < 1.0E-6);
     }
 
     #[test]
     fn breach_cannot_push_the_armor_fraction_below_zero() {
-        let damage = CombatRules::get_damage_after_absorb(1.0, 4.0, 0.0, Some(&breach_mace(1)));
+        let hit = LootContextParameters::default();
+        let damage =
+            CombatRules::get_damage_after_absorb(1.0, 4.0, 0.0, Some((&breach_mace(1), &hit)));
         assert!((damage - 1.0).abs() < 1.0E-6);
     }
 
@@ -944,5 +970,42 @@ mod tests {
         // Stacked armour modifiers can push resistance above 1.0; the result is
         // negative and callers guard on `strength > 0.0`.
         assert!(knockback_after_resistance(0.4, 1.2) < 0.0);
+    }
+
+    #[test]
+    fn a_death_message_can_name_who_is_to_blame() {
+        use pumpkin_data::pack_damage::{FIRST_ID, PackDamage, Rules, publish};
+
+        let kind = DamageType {
+            id: FIRST_ID,
+            message_id: "acid",
+            ..DamageType::GENERIC
+        };
+        publish(vec![PackDamage {
+            name: "kit:acid".into(),
+            kind,
+            rules: Rules {
+                message_by_entity: Some("acid.thrown".into()),
+                ..Rules::default()
+            },
+        }]);
+        let world = crate::test_support::TestWorld::new();
+        let position = pumpkin_util::math::vector3::Vector3::default();
+        let id = uuid::Uuid::new_v4();
+        let pig = crate::entity::r#type::from_type(
+            &pumpkin_data::entity::EntityType::PIG,
+            position,
+            &world,
+            id,
+        );
+        let message = |cause: Option<&dyn EntityBase>| {
+            let mut tracker = CombatTracker::default();
+            let location = FallLocation::Generic;
+            tracker.record_damage(1, true, 0.0, location, kind, 1.0, None, cause);
+            let victim = pumpkin_util::text::TextComponent::text("Steve");
+            format!("{:?}", tracker.get_death_message(victim, None))
+        };
+        assert!(message(None).contains("death.attack.acid\""));
+        assert!(message(Some(pig.as_ref())).contains("death.attack.acid.thrown\""));
     }
 }

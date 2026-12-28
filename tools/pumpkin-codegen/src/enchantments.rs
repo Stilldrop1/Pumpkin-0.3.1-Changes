@@ -467,11 +467,20 @@ pub(crate) fn parse_entity_effect(val: &serde_json::Value) -> TokenStream {
                     }
                     None => quote! { None },
                 };
+                let block_state = obj.get("block_state").map_or_else(
+                    || panic!("replace_block without block_state"),
+                    parse_block_state,
+                );
+                let predicate = obj
+                    .get("predicate")
+                    .map_or_else(|| quote! { None }, parse_replace_disk_predicate);
                 quote! {
                     EnchantmentEntityEffect::ReplaceBlock {
                         offset_x: #offset_x,
                         offset_y: #offset_y,
                         offset_z: #offset_z,
+                        predicate: #predicate,
+                        block_state: #block_state,
                         trigger_game_event: #event_token,
                     }
                 }
@@ -868,6 +877,44 @@ fn parse_conditional_entity_effects(
         })
         .unwrap_or_default();
     quote! { &[#(#effects),*] }
+}
+
+fn parse_immunities(
+    val: Option<&serde_json::Value>,
+    generator: &mut LootConditionGenerator,
+) -> TokenStream {
+    let list = val.and_then(|v| v.as_array()).into_iter().flatten();
+    let effects = list.map(|item| {
+        let requirements = parse_requirements(item, generator);
+        quote! { ConditionalEffect { effect: (), requirements: #requirements } }
+    });
+    quote! { &[#(#effects),*] }
+}
+
+fn sound(name: &serde_json::Value) -> TokenStream {
+    let name = name.as_str().expect("a sound is a name");
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let ident = format_ident!("{}", name.to_pascal_case());
+    quote! { crate::sound::Sound::#ident }
+}
+
+fn parse_sounds(val: Option<&serde_json::Value>) -> TokenStream {
+    let list = val.and_then(|v| v.as_array()).into_iter().flatten();
+    let sounds = list.map(sound);
+    quote! { &[#(#sounds),*] }
+}
+
+fn parse_charging_sounds(val: Option<&serde_json::Value>) -> TokenStream {
+    let list = val.and_then(|v| v.as_array()).into_iter().flatten();
+    let sounds = list.map(|item| {
+        let [start, mid, end] = ["start", "mid", "end"].map(|part| {
+            item.get(part)
+                .map(sound)
+                .map_or_else(|| quote! { None }, |sound| quote! { Some(#sound) })
+        });
+        quote! { ChargingSounds { start: #start, mid: #mid, end: #end } }
+    });
+    quote! { &[#(#sounds),*] }
 }
 
 pub(crate) fn parse_requirements(
@@ -1278,6 +1325,14 @@ pub fn build() -> TokenStream {
         let prevent_armor_change = effects_map.contains_key("minecraft:prevent_armor_change");
         let prevent_equipment_drop = effects_map.contains_key("minecraft:prevent_equipment_drop");
 
+        let damage_immunity = parse_immunities(
+            effects_map.get("minecraft:damage_immunity"),
+            &mut requirements_generator,
+        );
+        let trident_sound = parse_sounds(effects_map.get("minecraft:trident_sound"));
+        let crossbow_charging_sounds =
+            parse_charging_sounds(effects_map.get("minecraft:crossbow_charging_sounds"));
+
         let effects_tokens = quote! {
             EnchantmentEffects {
                 projectile_spawned: #projectile_spawned,
@@ -1308,6 +1363,9 @@ pub fn build() -> TokenStream {
                 attributes: #attributes,
                 prevent_armor_change: #prevent_armor_change,
                 prevent_equipment_drop: #prevent_equipment_drop,
+                damage_immunity: #damage_immunity,
+                trident_sound: #trident_sound,
+                crossbow_charging_sounds: #crossbow_charging_sounds,
             }
         };
 
@@ -1535,6 +1593,8 @@ pub fn build() -> TokenStream {
                 offset_x: i32,
                 offset_y: i32,
                 offset_z: i32,
+                predicate: Option<ReplaceDiskPredicate>,
+                block_state: &'static crate::block_state::BlockState,
                 trigger_game_event: Option<crate::game_event::GameEvent>,
             },
             SetBlockProperties {
@@ -1732,6 +1792,7 @@ pub fn build() -> TokenStream {
             Multiply(LevelBasedValue),
             Set(LevelBasedValue),
             RemoveBinomial(LevelBasedValue),
+            AllOf(&'static [Self]),
             Other,
         }
 
@@ -1744,12 +1805,13 @@ pub fn build() -> TokenStream {
                     Self::Set(val) => val.calculate(level),
                     Self::RemoveBinomial(val) => {
                         let prob = val.calculate(level);
-                        if rand::random::<f32>() < prob {
-                            0.0
-                        } else {
-                            current_value
-                        }
+                        let points = 0..current_value.ceil() as i32;
+                        let removed = points.filter(|_| rand::random::<f32>() < prob).count();
+                        current_value - removed as f32
                     }
+                    Self::AllOf(effects) => effects
+                        .iter()
+                        .fold(current_value, |value, effect| effect.process(level, value)),
                     Self::Other => current_value,
                 }
             }
@@ -1786,6 +1848,20 @@ pub fn build() -> TokenStream {
             pub attributes: &'static [EnchantmentAttributeEffect],
             pub prevent_armor_change: bool,
             pub prevent_equipment_drop: bool,
+            /// Damage that does nothing while the requirements are met.
+            pub damage_immunity: &'static [ConditionalEffect<()>],
+            /// One sound for each level.
+            pub trident_sound: &'static [crate::sound::Sound],
+            /// The sounds for each level.
+            pub crossbow_charging_sounds: &'static [ChargingSounds],
+        }
+
+        /// What a crossbow plays while it is loaded.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct ChargingSounds {
+            pub start: Option<crate::sound::Sound>,
+            pub mid: Option<crate::sound::Sound>,
+            pub end: Option<crate::sound::Sound>,
         }
 
         /// Vanilla `EnchantmentAttributeEffect`: a modifier whose amount depends on the level.
@@ -1878,13 +1954,13 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #name_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_name(name),
                 }
             }
             pub fn from_id(id: u8) -> Option<&'static Self> {
                 match id {
                     #id_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_id(id),
                 }
             }
 

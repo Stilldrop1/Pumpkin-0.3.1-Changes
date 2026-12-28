@@ -91,7 +91,8 @@ impl DynamicLightEngine {
                         }
                         // Vanilla: zero it even when it emits, or the removed light it
                         // passed on would stay behind. Its own emission comes back after.
-                        let neighbor_luminance = neighbor_state.luminance;
+                        let own = chunk.own_light.at(&neighbor_pos);
+                        let neighbor_luminance = neighbor_state.luminance.max(own);
                         if neighbor_luminance < neighbor_light {
                             self.queue_block_light_decrease(neighbor_pos, neighbor_light);
                         }
@@ -114,11 +115,11 @@ impl DynamicLightEngine {
     ) {
         // An unloaded chunk keeps the previous behaviour on purpose: it reads as void air,
         // so nothing is written and the neighbour pass below still runs.
-        let current_light = cursor
-            .resolve(&pos)
-            .and_then(|(chunk, cell)| ChunkCursor::block_light_at(chunk, cell))
-            .unwrap_or(0);
-        let expected_light = state.luminance;
+        let (current_light, own) = cursor.resolve(&pos).map_or((0, 0), |(chunk, cell)| {
+            let current = ChunkCursor::block_light_at(chunk, cell).unwrap_or(0);
+            (current, chunk.own_light.at(&pos))
+        });
+        let expected_light = state.luminance.max(own);
 
         // Vanilla `BlockLightEngine.checkNode`. Zero, not the emission: light from elsewhere
         // can still reach this cell, and the decrease pulls it back in from the neighbours.

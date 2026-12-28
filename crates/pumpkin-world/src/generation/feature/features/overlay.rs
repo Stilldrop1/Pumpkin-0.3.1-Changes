@@ -2,7 +2,7 @@ use pumpkin_util::{math::position::BlockPos, random::RandomGenerator};
 
 use crate::{
     generation::{
-        feature::placed_features::{PLACED_FEATURES, PlacedFeatureWrapper},
+        feature::{pack_features, placed_features::PlacedFeatureWrapper},
         proto_chunk::GenerationCache,
     },
     world::WorldPortalExt,
@@ -28,7 +28,7 @@ impl OverlayFeature {
         let mut placed_any = false;
         for feature_wrapper in &self.features {
             let (target_feature_name, placed_feature) = match feature_wrapper {
-                PlacedFeatureWrapper::Named(name) => (*name, PLACED_FEATURES.get(name)),
+                PlacedFeatureWrapper::Named(name) => (*name, pack_features::placed(name)),
                 PlacedFeatureWrapper::Direct(feature) => (feature_name, Some(feature)),
             };
             let placed = placed_feature.is_some_and(|placed_feature| {

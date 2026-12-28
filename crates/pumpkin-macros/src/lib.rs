@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use heck::ToShoutySnakeCase;
+use heck::{ToShoutySnakeCase, ToSnakeCase};
 use proc_macro::TokenStream;
 use proc_macro_error2::{abort, abort_call_site};
 use quote::{format_ident, quote, quote_spanned};
@@ -21,6 +21,7 @@ pub fn event(item: TokenStream) -> TokenStream {
     let ast = parse_macro_input!(item as DeriveInput);
     let name = &ast.ident;
     let (impl_generics, ty_generics, where_clause) = ast.generics.split_for_impl();
+    let mod_data = event_mod_data(&ast);
 
     quote! {
         impl #impl_generics crate::plugin::Payload for #name #ty_generics #where_clause {
@@ -39,9 +40,86 @@ pub fn event(item: TokenStream) -> TokenStream {
             fn as_any(&self) -> &dyn std::any::Any {
                 self
             }
+
+            #mod_data
         }
     }
     .into()
+}
+
+/// The functions that give the fields to mods and take their changes. Mods can change the same
+/// fields as plugins.
+fn event_mod_data(ast: &DeriveInput) -> proc_macro2::TokenStream {
+    let has = |attrs: &[Attribute], word: &str| {
+        attrs.iter().any(|attr| {
+            attr.path().is_ident("event")
+                && matches!(&attr.meta, syn::Meta::List(list)
+                    if list.tokens.to_string().split(' ').any(|token| token.trim_matches('"') == word))
+        })
+    };
+    let fixed = has(&ast.attrs, "cancel_only");
+    let selective = has(&ast.attrs, "selective");
+    let name = ast.ident.to_string();
+    let name = name.strip_suffix("Event").unwrap_or(&name).to_snake_case();
+    let name = format!("pumpkin:{name}");
+
+    let (mut writes, mut accepts, mut changes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut answer = None;
+    if let syn::Data::Struct(data) = &ast.data {
+        for (index, field) in data.fields.iter().enumerate() {
+            let member = field
+                .ident
+                .clone()
+                .map_or_else(|| syn::Member::Unnamed(index.into()), syn::Member::Named);
+            let cancelled = field
+                .ident
+                .as_ref()
+                .is_some_and(|ident| ident == "cancelled");
+            if cancelled {
+                answer = Some(quote! {
+                    fn set_answer(&mut self, yes: bool) {
+                        self.cancelled = !yes;
+                    }
+                });
+            }
+            writes.push(quote!(crate::mods::fields::EventField::write(&self.#member, out);));
+            if cancelled || fixed || selective && !has(&field.attrs, "writable") {
+                let same = quote!(crate::mods::fields::EventField::same(&self.#member, input)?;);
+                accepts.push(same.clone());
+                changes.push(same);
+            } else {
+                accepts
+                    .push(quote!(crate::mods::fields::EventField::accepts(&self.#member, input)?;));
+                changes.push(
+                    quote!(crate::mods::fields::EventField::change(&mut self.#member, input)?;),
+                );
+            }
+        }
+    }
+    quote! {
+        fn mod_name() -> Option<&'static str> {
+            Some(#name)
+        }
+
+        #[allow(unused_variables)]
+        fn write_fields(&self, out: &mut Vec<u8>) {
+            #(#writes)*
+        }
+
+        #[allow(unused_variables)]
+        fn accepts_fields(&self, input: &mut crate::mods::fields::Input<'_>) -> Option<()> {
+            #(#accepts)*
+            Some(())
+        }
+
+        #[allow(unused_variables)]
+        fn change_fields(&mut self, input: &mut crate::mods::fields::Input<'_>) -> Option<()> {
+            #(#changes)*
+            Some(())
+        }
+
+        #answer
+    }
 }
 
 /// Marks a struct as cancellable by adding a `cancelled: bool` field and

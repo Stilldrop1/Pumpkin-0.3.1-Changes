@@ -90,6 +90,9 @@ pub mod advancement_data;
 #[cfg(feature = "advancement")]
 pub use advancement::*;
 
+#[cfg(feature = "advancement")]
+pub mod pack_advancements;
+
 #[cfg(feature = "recipes")]
 #[rustfmt::skip]
 #[path = "generated/recipes.rs"]
@@ -103,10 +106,20 @@ pub mod data_component;
 #[cfg(feature = "data_component")]
 pub mod data_component_impl;
 
+#[cfg(feature = "data_component")]
+pub mod mod_potions;
+
 #[cfg(feature = "attributes")]
 #[rustfmt::skip]
 #[path = "generated/attributes.rs"]
 pub mod attributes;
+
+#[cfg(feature = "attributes")]
+pub mod abilities;
+pub mod damage_kinds;
+pub mod data_maps;
+pub mod mod_attributes;
+pub mod weathering;
 
 #[cfg(feature = "tracked_data")]
 #[rustfmt::skip]
@@ -290,6 +303,15 @@ pub mod bedrock_recipe;
 #[path = "generated/bedrock_voxel_shape.rs"]
 pub mod bedrock_voxel_shape;
 
+#[cfg(feature = "tag")]
+#[cfg(feature = "game_event")]
+pub mod own_game_events;
+pub mod pack_biomes;
+pub mod pack_damage;
+pub mod pack_dimensions;
+pub mod pack_enchantments;
+pub mod pack_features;
+pub mod pack_tags;
 #[cfg(feature = "tag")]
 #[rustfmt::skip]
 #[path = "generated/tag.rs"]
@@ -507,7 +529,7 @@ pub use block_rotation::{Mirror, Rotation, transform_block_properties, transform
 #[cfg(feature = "block")]
 pub use block_state::{BlockState, BlockStateId};
 #[cfg(feature = "block")]
-pub use blocks::{Block, BlockId, PropertyLookupError, SpawnFloorPredicate};
+pub use blocks::{Block, BlockId, Flammable, PropertyLookupError, SpawnFloorPredicate};
 
 #[cfg(feature = "material_rule")]
 #[rustfmt::skip]
@@ -551,6 +573,13 @@ pub mod map_decoration;
 #[rustfmt::skip]
 #[path = "generated/dye_color.rs"]
 pub mod dye_color;
+pub mod mod_blocks;
+#[cfg(feature = "item")]
+pub mod mod_effects;
+pub mod mod_entities;
+pub mod mod_fluids;
+pub mod mod_items;
+pub mod mod_stores;
 
 #[cfg(feature = "entity_variant")]
 #[rustfmt::skip]

@@ -649,6 +649,10 @@ impl DataComponentCodec<Self> for EquippableImpl {
 
 impl DataComponentCodec<Self> for PotionContentsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        if let Some(sent) = pumpkin_data::mod_potions::client_form(self) {
+            return sent.serialize(seq);
+        }
+
         // Potion ID (optional)
         if let Some(potion_id) = self.potion_id {
             seq.write_bool(true)?;
@@ -699,12 +703,12 @@ impl DataComponentCodec<Self> for PotionContentsImpl {
             .then(|| seq.get_str().map(String::from))
             .transpose()?;
 
-        Ok(Self {
+        Ok(pumpkin_data::mod_potions::from_client(Self {
             potion_id,
             custom_color,
             custom_effects,
             custom_name,
-        })
+        }))
     }
 }
 
@@ -1403,7 +1407,7 @@ fn serialize_item_stack_template(
     stack: &pumpkin_data::item_stack::ItemStack,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
-    seq.write_var_int(&VarInt::from(stack.item.id))?;
+    seq.write_var_int(&VarInt::from(stack.item.network_id()))?;
     seq.write_var_int(&VarInt::from(stack.item_count))?;
 
     let mut to_add = 0u8;
@@ -1684,7 +1688,7 @@ impl DataComponentCodec<Self> for MinimumAttackChargeImpl {
 
 impl DataComponentCodec<Self> for DamageTypeImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.damage_type.id as i32))
+        seq.write_var_int(&VarInt::from(self.damage_type.network_id() as i32))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
@@ -1851,8 +1855,14 @@ impl DataComponentCodec<Self> for CanBreakImpl {
 
 impl DataComponentCodec<Self> for AttributeModifiersImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.attribute_modifiers.len() as i32))?;
-        for modifier in self.attribute_modifiers.iter() {
+        // A client without mods can't read an attribute it doesn't know.
+        let known = || {
+            self.attribute_modifiers
+                .iter()
+                .filter(|modifier| pumpkin_data::mod_attributes::is_vanilla(modifier.r#type))
+        };
+        seq.write_var_int(&VarInt::from(known().count() as i32))?;
+        for modifier in known() {
             seq.write_var_int(&VarInt::from(modifier.r#type.id as i32))?;
             seq.write_string(&modifier.id)?;
             seq.write_f64(modifier.amount)?;

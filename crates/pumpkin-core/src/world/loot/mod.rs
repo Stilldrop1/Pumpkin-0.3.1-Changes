@@ -1,11 +1,12 @@
 use crate::{entity::EntityBase, world::World};
 use pumpkin_data::BlockState;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::EnchantmentsImpl;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use pumpkin_data::recipes::CookingRecipeKind;
 use pumpkin_data::tag::Taggable;
+use pumpkin_inventory::crafting::recipe_provider::find_cooking_recipe;
 pub use pumpkin_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, LootBonusFormula, LootCondition, LootEntityTarget,
@@ -14,6 +15,7 @@ pub use pumpkin_util::loot_table::{
 };
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
+mod by_mods;
 mod generation;
 mod predicates;
 
@@ -69,11 +71,11 @@ fn attacker_enchantment_level(params: &LootContextParameters<'_>, name: &str) ->
         .as_ref()
         .filter(|weapon| !weapon.is_empty())
         .map_or(0, |weapon| weapon.get_enchantment_level(enchantment));
-    entity_level.max(weapon_level)
+    by_mods::level(params, name, entity_level.max(weapon_level))
 }
 
 fn tool_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32 {
-    pumpkin_data::Enchantment::from_name(name)
+    let level = pumpkin_data::Enchantment::from_name(name)
         .and_then(|enchantment| {
             params
                 .tool
@@ -81,14 +83,15 @@ fn tool_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32
                 .filter(|tool| !tool.is_empty())
                 .map(|tool| tool.get_enchantment_level(enchantment))
         })
-        .unwrap_or(0)
+        .unwrap_or(0);
+    by_mods::level(params, name, level)
 }
 
 fn direct_attacker_weapon_has_enchantment(params: &LootContextParameters, tag: &str) -> bool {
     params
         .direct_attacker_weapon
         .as_ref()
-        .and_then(|weapon| weapon.get_data_component::<EnchantmentsImpl>())
+        .and_then(ItemStack::active_enchantments)
         .is_some_and(|enchantments| {
             enchantments
                 .enchantment
@@ -97,24 +100,21 @@ fn direct_attacker_weapon_has_enchantment(params: &LootContextParameters, tag: &
         })
 }
 
-fn smelt(item: &'static Item, count: i32) -> (&'static Item, i32) {
-    let result =
-        get_cooking_recipe_with_ingredient(item, CookingRecipeKind::Smelting).and_then(|recipe| {
-            let id = recipe
-                .result
-                .id
-                .strip_prefix("minecraft:")
-                .unwrap_or(recipe.result.id);
-            Item::from_registry_key(id).map(|item| (item, recipe.result.count))
-        });
-    let Some((result, multiplier)) = result else {
+fn smelt(item: &'static Item, count: i32, world: Option<&World>) -> (&'static Item, i32) {
+    let kind = CookingRecipeKind::Smelting;
+    let found = world.map_or_else(
+        || find_cooking_recipe(item, kind, None),
+        |world| world.find_cooking_recipe(item, kind),
+    );
+    let Some(recipe) = found else {
         tracing::warn!(
             "Couldn't smelt {} because there is no smelting recipe",
             item.registry_key
         );
         return (item, count);
     };
-    (result, count.saturating_mul(i32::from(multiplier)))
+    let made = recipe.result;
+    (made.item, count.saturating_mul(i32::from(made.item_count)))
 }
 
 fn weather_matches(
@@ -135,6 +135,13 @@ fn weather_matches(
             .unwrap_or(false)
             == value
     })
+}
+
+fn tool_can(params: &LootContextParameters, ability: &str) -> bool {
+    let tool = params.tool.as_ref();
+    Ability::from_name(ability)
+        .zip(tool)
+        .is_some_and(|(ability, tool)| tool.item.can(ability))
 }
 
 fn check_dynamic_condition(
@@ -170,6 +177,7 @@ fn check_dynamic_condition(
         DynamicLootCondition::Shears => has_shears,
         DynamicLootCondition::SilkTouchOrShears => has_silk_touch || has_shears,
         DynamicLootCondition::NoSilkTouchOrShears => !has_silk_touch && !has_shears,
+        DynamicLootCondition::ToolCan(ability) => tool_can(params, ability),
         DynamicLootCondition::KilledByPlayer => params.killed_by_player.unwrap_or(false),
         DynamicLootCondition::SurvivesExplosion => params
             .explosion_radius
@@ -218,6 +226,10 @@ fn check_dynamic_condition(
             .iter()
             .any(|c| check_dynamic_condition(c, has_silk_touch, has_shears, params, rng)),
         DynamicLootCondition::Inverted(cond) => {
+            // What no mod knows is never true, not even when it is turned around.
+            if let DynamicLootCondition::Code { name, json } = cond.as_ref() {
+                return by_mods::test(params, name, json).is_some_and(|fits| !fits);
+            }
             !check_dynamic_condition(cond, has_silk_touch, has_shears, params, rng)
         }
         DynamicLootCondition::EntityOnFire => params
@@ -236,6 +248,9 @@ fn check_dynamic_condition(
             predicates::matches_value(*value, range, params, rng)
         }
         DynamicLootCondition::Reference(name) => evaluate_predicate(name, params),
+        DynamicLootCondition::Code { name, json } => {
+            by_mods::test(params, name, json).unwrap_or(false)
+        }
     }
 }
 
@@ -338,6 +353,9 @@ fn check_condition(
             predicates::matches_value(value, range, params, rng)
         }
         LootCondition::Reference(name) => evaluate_predicate(name, params),
+        LootCondition::Loaded(condition) => {
+            check_dynamic_condition(condition, has_silk_touch, has_shears, params, rng)
+        }
     }
 }
 
@@ -352,7 +370,7 @@ pub(crate) fn test_loot_condition(
     let has_shears = params
         .tool
         .as_ref()
-        .is_some_and(|tool| tool.item.id == pumpkin_data::item::Item::SHEARS.id);
+        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
     let mut rng = Xoroshiro::from_seed(rand::random());
     check_condition(condition, has_silk_touch, has_shears, params, &mut rng)
 }
@@ -520,7 +538,7 @@ pub fn evaluate_predicate_value(
             let has_shears = params
                 .tool
                 .as_ref()
-                .is_some_and(|tool| tool.item.id == pumpkin_data::item::Item::SHEARS.id);
+                .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
             let mut rng = Xoroshiro::from_seed(rand::random());
             check_dynamic_condition(&cond, has_silk_touch, has_shears, params, &mut rng)
         },

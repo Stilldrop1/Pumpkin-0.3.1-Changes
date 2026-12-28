@@ -3,9 +3,9 @@ use std::sync::Arc;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     block_properties::WallTorchLikeProperties,
-    block_transformer::get_unwaxed,
     entity::EntityType,
     tag::{self, Taggable},
+    weathering::get_unwaxed,
     world::WorldEvent,
 };
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
@@ -129,7 +129,7 @@ impl SummonPattern {
         let bounds = entity.get_entity().bounding_box.load().expand_all(range);
         let kind = entity.get_entity().entity_type;
         let trigger_summoned = || {
-            let entity_type = format!("minecraft:{}", kind.resource_name);
+            let entity_type = kind.key();
             for player in world.get_players_at_box(&bounds) {
                 player.trigger_advancement(AdvancementTrigger::SummonedEntity {
                     entity_type: entity_type.clone(),

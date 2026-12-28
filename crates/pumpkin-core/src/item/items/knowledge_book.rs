@@ -1,3 +1,4 @@
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use std::any::Any;
 
 use crate::entity::player::Player;
@@ -8,7 +9,7 @@ use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
-use pumpkin_protocol::java::client::play::CRecipeBookAdd;
+use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::Hand;
 
 pub struct KnowledgeBookItem;
@@ -99,7 +100,8 @@ impl ItemBehaviour for KnowledgeBookItem {
             }
         }
 
-        let packet = CRecipeBookAdd::new(false, &matching_recipes);
+        let hidden = server.recipe_manager.hidden_recipes();
+        let packet = RecipeBookContents(CRecipeBookAdd::new(false, &matching_recipes), &hidden);
         player.try_send_client_packet(&packet);
         player.increment_stat(
             StatisticCategory::Used,

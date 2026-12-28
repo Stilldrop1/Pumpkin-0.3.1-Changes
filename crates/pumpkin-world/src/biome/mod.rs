@@ -10,6 +10,7 @@ pub mod cached_chunk_resolver;
 pub mod custom;
 pub mod end;
 pub mod multi_noise;
+pub mod placed;
 pub mod position_finder;
 
 pub use position_finder::{
@@ -351,8 +352,7 @@ impl ActiveBiomeSupplier {
     ) -> Self {
         match source {
             Some(crate::world_info::BiomeSource::Fixed { biome, .. }) => {
-                let clean = biome.strip_prefix("minecraft:").unwrap_or(biome);
-                let resolved = pumpkin_data::biome::Biome::from_name(clean)
+                let resolved = pumpkin_data::biome::Biome::from_full_name(biome)
                     .unwrap_or(&pumpkin_data::biome::Biome::PLAINS);
                 Self::Fixed(FixedBiomeSupplier::new(resolved))
             }

@@ -241,7 +241,7 @@ pub fn build() -> TokenStream {
             pub fn from_minecraft_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #minecraft_name_to_type
-                    _ => None
+                    _ => crate::mod_effects::by_name(name),
                 }
             }
         }
@@ -253,7 +253,7 @@ pub fn build() -> TokenStream {
             fn from_id(id: u16) -> Option<&'static Self> {
                 match id {
                     #id_to_type
-                    _ => None
+                    _ => crate::mod_effects::by_id(id),
                 }
             }
 

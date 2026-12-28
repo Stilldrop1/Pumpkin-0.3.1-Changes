@@ -258,10 +258,7 @@ impl EntityBase for LightningBoltEntity {
                     if hit_guard.insert(hit_id) {
                         hit_entity.on_lightning_strike(hit_entity.as_ref(), self);
                         if let Some(player) = self.get_cause() {
-                            let type_name = format!(
-                                "minecraft:{}",
-                                hit_entity.get_entity().entity_type.resource_name
-                            );
+                            let type_name = hit_entity.get_entity().entity_type.key();
                             player.trigger_advancement(
                                 crate::entity::player::advancement::trigger::AdvancementTrigger::ChanneledLightning {
                                     victim_type: type_name.clone(),
@@ -311,29 +308,22 @@ fn random_in_cube(count: usize, center: &BlockPos, radius: i32) -> Vec<BlockPos>
 }
 
 #[must_use]
-pub const fn is_waxed_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_unwaxed(id).is_some()
+pub fn is_waxed_copper(id: BlockId) -> bool {
+    pumpkin_data::weathering::get_unwaxed(id).is_some()
 }
 
 #[must_use]
-pub const fn is_weathering_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_previous_weathering(id).is_some()
-        || pumpkin_data::block_transformer::get_next_weathering(id).is_some()
+pub fn is_weathering_copper(id: BlockId) -> bool {
+    pumpkin_data::weathering::get_previous_weathering(id).is_some()
+        || pumpkin_data::weathering::get_next_weathering(id).is_some()
 }
 
 #[must_use]
-pub const fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
-    if !is_weathering_copper(id) {
-        return None;
-    }
-    let mut cur = id;
-    while let Some(prev) = pumpkin_data::block_transformer::get_previous_weathering(cur) {
-        cur = prev;
-    }
-    Some(cur)
+pub fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
+    pumpkin_data::weathering::get_first_weathering(id).map(|(first, _)| first)
 }
 
 #[must_use]
-pub const fn get_previous_stage_copper(id: BlockId) -> Option<BlockId> {
-    pumpkin_data::block_transformer::get_previous_weathering(id)
+pub fn get_previous_stage_copper(id: BlockId) -> Option<BlockId> {
+    pumpkin_data::weathering::get_previous_weathering(id)
 }

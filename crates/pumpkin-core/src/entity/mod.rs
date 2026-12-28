@@ -2,6 +2,7 @@ use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
 use crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent;
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::stores::Contents;
 use crate::{
     entity::{
         ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag},
@@ -22,6 +23,7 @@ use living::LivingEntity;
 use player::Player;
 use projectile_deflection::ProjectileDeflection;
 use pumpkin_data::BlockState;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::biome::Biome;
 use pumpkin_data::block_properties::blocks_movement;
 use pumpkin_data::block_state::PistonBehavior;
@@ -31,6 +33,7 @@ use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityAttachments, EntityStatus};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_fluids;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -95,6 +98,7 @@ pub mod dismount_helper;
 pub mod effect;
 pub mod experience_orb;
 pub mod falling;
+mod hit_changes;
 pub mod hunger;
 pub mod interaction;
 pub mod item;
@@ -102,8 +106,11 @@ pub mod item_steerable;
 pub mod lightning;
 pub mod living;
 pub mod marker;
+pub mod missing;
 pub mod mob;
+pub mod mod_stats;
 pub mod ominous_item_spawner;
+pub mod own_mobs;
 pub mod passive;
 pub mod player;
 pub mod projectile;
@@ -1298,8 +1305,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
                 return;
             }
         }
-        if entity.fire_ticks.load(Ordering::Relaxed) < ticks as i32 {
-            entity.fire_ticks.store(ticks as i32, Ordering::Relaxed);
+        let ticks = (event.duration_secs * 20.0).round() as i32;
+        if entity.fire_ticks.load(Ordering::Relaxed) < ticks {
+            entity.fire_ticks.store(ticks, Ordering::Relaxed);
         }
         // TODO: defrost
     }
@@ -1561,10 +1569,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     /// The name of an entity without a custom name.
     fn get_type_name(&self) -> TextComponent {
-        let key = format!(
-            "entity.minecraft.{}",
-            self.get_entity().entity_type.resource_name
-        );
+        let key = self.get_entity().entity_type.translation_key();
         TextComponent::translate_cross(key.clone(), key, [])
     }
 
@@ -1903,6 +1908,8 @@ pub struct Entity {
     on_ground_no_blocks: AtomicBool,
     /// The chunk coordinates of the entity's current position
     pub chunk_pos: AtomicCell<Vector2<i32>>,
+    /// The chunk that it was last saved in or loaded from.
+    pub saved_chunk: AtomicCell<Option<Vector2<i32>>>,
     /// Indicates whether the entity is sneaking
     pub sneaking: AtomicBool,
     /// Indicates whether the entity is sprinting
@@ -1932,6 +1939,8 @@ pub struct Entity {
     pub touching_lava: AtomicBool,
     /// Indicates the fluid height
     pub lava_height: AtomicCell<f64>,
+    /// Of the fluid that it is in, if that is from a mod.
+    fluid_rules: AtomicCell<Option<&'static mod_fluids::Rules>>,
     /// The entity's yaw rotation (horizontal rotation) ← →
     pub yaw: AtomicCell<f32>,
     /// The entity's head yaw rotation (horizontal rotation of the head)
@@ -1983,6 +1992,8 @@ pub struct Entity {
     /// Spin a taut leash gives the leashed entity, applied to its yaw each tick.
     leash_angular_momentum: AtomicCell<f64>,
     leash_release_cancelled: AtomicBool,
+    /// The item that this entity was tied with, which it drops when it gets free.
+    lead: AtomicCell<&'static pumpkin_data::item::Item>,
     /// Cooldown before entity can mount again after dismounting
     pub riding_cooldown: AtomicI32,
     /// Vanilla `fallDistance`.
@@ -2055,6 +2066,8 @@ pub struct Entity {
     pub last_sent_velocity: AtomicCell<Vector3<f64>>,
     /// Persistent custom data container for plugins
     pub custom_data: std::sync::Mutex<NbtCompound>,
+    /// What a mob of a mod carries.
+    pub carried: Option<ArcSwap<Contents>>,
 }
 
 /// Overrides for APIs that operate directly on `Entity` or `LivingEntity`.
@@ -2302,6 +2315,7 @@ impl Entity {
             water_height: AtomicCell::new(0.0),
             touching_lava: AtomicBool::new(false),
             lava_height: AtomicCell::new(0.0),
+            fluid_rules: AtomicCell::new(None),
             horizontal_collision: AtomicBool::new(false),
             vertical_collision: AtomicBool::new(false),
             pos: AtomicCell::new(position),
@@ -2310,6 +2324,7 @@ impl Entity {
             block_pos: AtomicCell::new(BlockPos(Vector3::new(floor_x, floor_y, floor_z))),
             supporting_block_pos: AtomicCell::new(None),
             on_ground_no_blocks: AtomicBool::new(false),
+            saved_chunk: AtomicCell::new(None),
             chunk_pos: AtomicCell::new(Vector2::new(
                 get_section_cord(floor_x),
                 get_section_cord(floor_z),
@@ -2358,6 +2373,7 @@ impl Entity {
             saved_leash_holder: std::sync::Mutex::new(None),
             delayed_leash: std::sync::Mutex::new(None),
             leash_angular_momentum: AtomicCell::new(0.0),
+            lead: AtomicCell::new(&pumpkin_data::item::Item::LEAD),
             leash_release_cancelled: AtomicBool::new(false),
 
             riding_cooldown: AtomicI32::new(0),
@@ -2396,6 +2412,9 @@ impl Entity {
             last_sent_pos: AtomicCell::new(position),
             last_sent_velocity: AtomicCell::new(Vector3::default()),
             custom_data: std::sync::Mutex::new(NbtCompound::new()),
+            carried: entity_type
+                .stores()
+                .map(|stores| ArcSwap::from_pointee(Contents::new(stores))),
         }
     }
 
@@ -3576,6 +3595,10 @@ impl Entity {
 
         let mut fluid_height: [f64; 2] = [0.0, 0.0];
 
+        // What the highest ones do if they are from mods
+
+        let mut rules = [None, None];
+
         let entity_box = self.bounding_box.load();
         let bounding_box = entity_box.expand(-0.001, -0.001, -0.001);
 
@@ -3598,7 +3621,11 @@ impl Entity {
 
                         if surface_y >= bounding_box.min.y {
                             let marginal_height = surface_y - entity_box.min.y;
-                            let i = usize::from(fluid.matches_type(&Fluid::LAVA));
+                            let i = usize::from(fluid.example().matches_type(&Fluid::LAVA));
+
+                            if !in_fluid[i] || marginal_height > fluid_height[i] {
+                                rules[i] = mod_fluids::rules(fluid);
+                            }
 
                             fluid_height[i] = fluid_height[i].max(marginal_height);
 
@@ -3629,9 +3656,14 @@ impl Entity {
 
         let lava_speed = lava_push_speed(world.dimension.fast_lava);
 
-        self.push_by_fluid(WATER_PUSH_SPEED, fluid_push[0], fluid_n[0]);
+        for (i, usual) in [WATER_PUSH_SPEED, lava_speed].into_iter().enumerate() {
+            let speed = rules[i].and_then(|rules| rules.push).unwrap_or(usual);
 
-        self.push_by_fluid(lava_speed, fluid_push[1], fluid_n[1]);
+            self.push_by_fluid(speed, fluid_push[i], fluid_n[i]);
+        }
+
+        self.fluid_rules
+            .store(if in_fluid[0] { rules[0] } else { rules[1] });
 
         let water_height = fluid_height[0];
 
@@ -3824,6 +3856,21 @@ impl Entity {
 
     /// Vanilla `move(MoverType.SELF, motion)`. Does not send movement; that must be done
     /// separately.
+    /// Tells the player who steers this vehicle where it really is.
+    pub(crate) fn send_vehicle_position_to_driver(&self) {
+        let driver = self
+            .passengers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned();
+        if let Some(player) = driver.as_ref().and_then(|driver| driver.get_player())
+            && let crate::net::ClientPlatform::Java(client) = player.client.as_ref()
+        {
+            client.send_vehicle_position(self);
+        }
+    }
+
     pub fn move_entity(&self, caller: &dyn EntityBase, motion: Vector3<f64>) {
         self.move_by(caller, MoverType::SelfMove, motion);
     }
@@ -4811,6 +4858,29 @@ impl Entity {
         self.is_in_water() || self.touching_lava.load(Ordering::Relaxed)
     }
 
+    /// What the mod of the fluid around it said. There is nothing in it for vanilla fluids.
+    #[must_use]
+    pub fn fluid_rules(&self) -> mod_fluids::Rules {
+        self.fluid_rules.load().copied().unwrap_or_default()
+    }
+
+    /// Whether animals of the sea can stay here.
+    #[must_use]
+    pub fn is_kept_wet(&self) -> bool {
+        self.fluid_rules().hydrates.map_or_else(
+            || self.is_in_water_or_rain(),
+            |wet| {
+                let world = self.world.load();
+                wet || world.is_raining_at(&self.block_pos.load())
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tick_fluids(&self, caller: &dyn EntityBase) {
+        self.update_fluid_state(caller);
+    }
+
     pub fn is_in_water_or_rain(&self) -> bool {
         let world = self.world.load();
         let pos = self.block_pos.load();
@@ -4823,17 +4893,36 @@ impl Entity {
             ))
     }
 
+    /// Whether the fluid at the eyes is this one or like it.
     #[must_use]
     pub fn is_submerged_in(&self, fluid_to_match: &Fluid) -> bool {
+        let fluid = self.fluid_at_eyes();
+        fluid.is_some_and(|fluid| fluid.example().matches_type(fluid_to_match))
+    }
+
+    /// Whether the fluid at the eyes makes mining slow.
+    #[must_use]
+    pub fn is_slowed_by_fluid(&self) -> bool {
+        self.fluid_at_eyes().is_some_and(|fluid| {
+            let own = mod_fluids::rules(fluid).and_then(|rules| rules.slows_mining);
+            own.unwrap_or_else(|| fluid.example().matches_type(&Fluid::WATER))
+        })
+    }
+
+    /// Whether the fluid at the eyes takes the air away.
+    #[must_use]
+    pub fn loses_air(&self) -> bool {
+        self.fluid_at_eyes().is_some_and(Fluid::drowns)
+    }
+
+    fn fluid_at_eyes(&self) -> Option<&'static Fluid> {
         let pos = self.pos.load();
         let eye_y = pos.y + self.get_eye_height();
         let eye_pos = BlockPos::floored(pos.x, eye_y, pos.z);
         let world = self.world.load();
         let (fluid, state) = world.get_fluid_and_fluid_state(&eye_pos);
-        fluid.matches_type(fluid_to_match)
-            && eye_y
-                <= f64::from(eye_pos.0.y)
-                    + f64::from(world.get_fluid_height(&eye_pos, fluid, &state))
+        let height = f64::from(world.get_fluid_height(&eye_pos, fluid, &state));
+        (!state.is_empty && eye_y <= f64::from(eye_pos.0.y) + height).then_some(fluid)
     }
 
     pub fn is_in_clouds(&self) -> bool {
@@ -6253,7 +6342,7 @@ impl Entity {
             |holder| self.take_leash(Some(holder.get_entity().entity_id)),
         );
         if released && drop_lead {
-            self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+            self.drop_lead();
         }
     }
 
@@ -6334,8 +6423,17 @@ impl Entity {
         if !self.take_leash(held_by) {
             return false;
         }
-        self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+        self.drop_lead();
         true
+    }
+
+    pub(crate) fn tied_with(&self, lead: &'static pumpkin_data::item::Item) {
+        self.lead.store(lead);
+    }
+
+    pub(crate) fn drop_lead(&self) {
+        let lead = self.lead.swap(&pumpkin_data::item::Item::LEAD);
+        self.spawn_at_location(ItemStack::new(1, lead));
     }
 
     /// Removes the leash, returning whether this call took the connection.
@@ -6380,7 +6478,7 @@ impl Entity {
         if !removed {
             return false;
         }
-        self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+        self.drop_lead();
         true
     }
 
@@ -6505,7 +6603,11 @@ impl Entity {
                 nbt.put_compound("leash", tag);
             }
             Some(DelayedLeash::Knot(pos)) => nbt.put("leash", block_pos_to_tag(pos)),
-            None => {}
+            None => return,
+        }
+        let lead = self.lead.load();
+        if lead != &pumpkin_data::item::Item::LEAD {
+            nbt.put_string("pumpkin:lead", lead.key());
         }
     }
 
@@ -6518,6 +6620,9 @@ impl Entity {
         if leash.is_none() {
             self.remove_leash();
         }
+        let lead = nbt.get_string("pumpkin:lead");
+        let lead = lead.and_then(pumpkin_data::item::Item::from_registry_key);
+        self.tied_with(lead.unwrap_or(&pumpkin_data::item::Item::LEAD));
         let mut leashed_to = self
             .leashed_to
             .lock()
@@ -6543,7 +6648,7 @@ impl Entity {
         if let Some(holder) = holder {
             self.attach_leash(&holder);
         } else if self.tick_count.load(Relaxed) > LEASH_RESTORE_TIMEOUT {
-            self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+            self.drop_lead();
             *self
                 .delayed_leash
                 .lock()
@@ -7051,15 +7156,10 @@ impl Entity {
         passenger_entity.set_vehicle(Some(Arc::downgrade(&vehicle)));
 
         if let Some(player) = passenger.get_player() {
-            let other_passenger_type = passengers
-                .first()
-                .map(|p| format!("minecraft:{}", p.get_entity().entity_type.resource_name));
+            let other_passenger_type = passengers.first().map(|p| p.get_entity().entity_type.key());
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::StartedRiding {
-                    vehicle_type: Some(format!(
-                        "minecraft:{}",
-                        vehicle_entity.entity_type.resource_name
-                    )),
+                    vehicle_type: Some(vehicle_entity.entity_type.key()),
                     passenger_type: other_passenger_type,
                 },
             );
@@ -7068,14 +7168,8 @@ impl Entity {
                 if let Some(player) = p.get_player() {
                     player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::StartedRiding {
-                            vehicle_type: Some(format!(
-                                "minecraft:{}",
-                                vehicle_entity.entity_type.resource_name
-                            )),
-                            passenger_type: Some(format!(
-                                "minecraft:{}",
-                                passenger_entity.entity_type.resource_name
-                            )),
+                            vehicle_type: Some(vehicle_entity.entity_type.key()),
+                            passenger_type: Some(passenger_entity.entity_type.key()),
                         },
                     );
                 }
@@ -7582,10 +7676,7 @@ impl Entity {
 impl Entity {
     pub fn write_nbt(&self, nbt: &mut NbtCompound) {
         let position = self.pos.load();
-        nbt.put_string(
-            "id",
-            format!("minecraft:{}", self.entity_type.resource_name),
-        );
+        nbt.put_string("id", self.entity_type.key());
         nbt.put_uuid("UUID", self.entity_uuid);
         let (x, z) = self
             .get_vehicle()
@@ -7672,6 +7763,9 @@ impl Entity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !custom_data.is_empty() {
             nbt.put_compound("data", custom_data.clone());
+        }
+        if let Some(carried) = &self.carried {
+            nbt.put_compound("pumpkin:stores", carried.load().write());
         }
     }
 
@@ -7778,6 +7872,13 @@ impl Entity {
             .store(nbt.get_int("TicksFrozen").unwrap_or(0), Relaxed);
         self.has_visual_fire
             .store(nbt.get_bool("HasVisualFire").unwrap_or(false), Relaxed);
+
+        if let Some(carried) = &self.carried {
+            let empty = NbtCompound::new();
+            let saved = nbt.get_compound("pumpkin:stores").unwrap_or(&empty);
+            let stores = carried.load().stores;
+            carried.store(Arc::new(Contents::read(stores, saved)));
+        }
 
         let custom_data = nbt
             .get_compound("data")
@@ -7970,7 +8071,7 @@ fn interact_with_shears(
     stack: &mut ItemStack,
     hand: pumpkin_util::Hand,
 ) -> Option<bool> {
-    if stack.item != &pumpkin_data::item::Item::SHEARS {
+    if !stack.item.can(Ability::ShearsRemoveArmor) {
         return None;
     }
     if let Some(sheared) = target
@@ -8124,6 +8225,54 @@ mod tests {
             "minecraft:chest_boat"
         );
         assert_eq!(entity_type_to_bedrock_identifier(&EntityType::COW), "cow");
+    }
+
+    #[tokio::test]
+    async fn the_lead_of_a_mod_comes_back() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{
+            ai::test_support::{java_sound_recipient, load_entities, server},
+            passive::cow::CowEntity,
+        };
+        use crate::stores::moves::tests::add_test_items;
+        use pumpkin_data::item::Item;
+
+        add_test_items();
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        load_entities(&world, Vector2::new(0, 0));
+        let (player, _peer) = java_sound_recipient(&server, &world, "rope")?;
+        player.living_entity.entity.set_pos(pos);
+        let cow = CowEntity::new(Entity::new(world.clone(), pos, &EntityType::COW));
+        world.spawn_entity(cow.clone());
+        let rope = Item::from_registry_key("test:bag").ok_or("rope")?;
+        let use_on_cow = |stack: &mut ItemStack| {
+            cow.interact_with_hand(&player, stack, pumpkin_util::Hand::Right);
+        };
+
+        // This is only like a stick.
+        use_on_cow(&mut ItemStack::new(1, &Item::STICK));
+        assert!(!cow.get_entity().is_leashed());
+        let mut stack = ItemStack::new(2, rope);
+        use_on_cow(&mut stack);
+        assert!(cow.get_entity().is_leashed() && stack.item_count == 1);
+
+        let mut nbt = NbtCompound::new();
+        cow.get_entity().write_leash_data(&mut nbt);
+        let loaded = Entity::new(world.clone(), pos, &EntityType::COW);
+        loaded.read_leash_data(&nbt);
+        assert_eq!(loaded.lead.load(), rope);
+
+        assert!(cow.get_entity().drop_leash());
+        let entities = world.entities.load();
+        let mut items = entities
+            .iter()
+            .filter_map(|entity| entity.cast_any().downcast_ref::<item::ItemEntity>());
+        let dropped = items.next().ok_or("nothing was dropped")?;
+        let dropped = dropped.get_item_stack().lock().map_err(|_| "lock")?.item;
+        assert_eq!(dropped, rope);
+        Ok(())
     }
 
     #[tokio::test]

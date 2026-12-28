@@ -1,5 +1,6 @@
 use pumpkin_data::BlockStateId;
 
+#[derive(Debug)]
 pub struct BlockStateMatchRuleTest {
     pub block_state: BlockStateId,
 }

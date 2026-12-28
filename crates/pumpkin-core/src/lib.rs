@@ -12,6 +12,7 @@ use crate::data::VanillaData;
 use crate::logging::{
     ConsoleWriter, GzipRollingLogger, PumpkinCommandCompleter, ReadlineLogWrapper,
 };
+use crate::mods::Mods;
 use crate::net::bedrock::{
     BedrockClient,
     nethernet::{IceSocket, NetherNetListener, load_or_create_identity_key},
@@ -60,9 +61,11 @@ pub mod entity;
 pub mod error;
 pub mod item;
 pub mod logging;
+pub mod mods;
 pub mod net;
 pub mod plugin;
 pub mod server;
+pub mod stores;
 pub mod telemetry;
 #[cfg(test)]
 mod test_support;
@@ -329,14 +332,16 @@ impl PumpkinServer {
         telemetry_config: TelemetryConfig,
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        mods: Option<Arc<dyn Mods>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        let server = Server::new(
+        let server = Server::with_mods(
             basic_config,
             advanced_config,
             telemetry_config,
             vanilla_data,
             plugin_loaders,
+            mods,
         )
         .await?;
 
@@ -396,6 +401,7 @@ impl PumpkinServer {
             }
         }
 
+        server.journal.recover(&server).await;
         Ticker::spawn(server.clone()).map_err(ServerSetupError::TickerSpawn)?;
 
         let nethernet_listener = Self::bind_nethernet(&server, ice_socket).await;
@@ -540,6 +546,10 @@ impl PumpkinServer {
             .fire(&self.server, ServerLoadEvent::new(LoadType::Startup))
             .await;
 
+        if let Some(mods) = &self.server.mods {
+            mods.notify(mods::SERVER_STARTED, &[]);
+        }
+
         self.server.start_telemetry();
         self.server.start_update_checker();
         self.server.management_hub.broadcast_server_started();
@@ -621,6 +631,9 @@ impl PumpkinServer {
         tasks.close();
         tasks.wait().await;
 
+        if let Some(mods) = &self.server.mods {
+            mods.notify(mods::SERVER_STOPPING, &[]);
+        }
         self.unload_plugins().await;
 
         info!("Starting save.");
@@ -798,12 +811,12 @@ fn setup_stdin_console(server: &Arc<Server>) {
             let Some(command) = command else {
                 break;
             };
-            let mut event = ServerCommandEvent::new(command.clone());
+            let mut event = ServerCommandEvent::new(command);
             event = server_clone.plugin_manager.fire(&server_clone, event).await;
             if !event.cancelled {
                 server_clone.command_dispatcher.load().handle_command(
                     &command::CommandSender::Console.into_source(&server_clone),
-                    command.as_str(),
+                    &event.command,
                 );
             }
         }
@@ -870,12 +883,12 @@ fn setup_console(mut rl: Editor<PumpkinCommandCompleter, FileHistory>, server: A
             };
 
             if let Some(line) = result {
-                let mut event = ServerCommandEvent::new(line.clone());
+                let mut event = ServerCommandEvent::new(line);
                 event = server.plugin_manager.fire(&server, event).await;
                 if !event.cancelled {
                     server.command_dispatcher.load().handle_command(
                         &command::CommandSender::Console.into_source(&server),
-                        &line,
+                        &event.command,
                     );
                 }
                 let _ = tx_reply.send(1).await;

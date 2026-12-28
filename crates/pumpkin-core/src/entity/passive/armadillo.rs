@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc,
     atomic::{AtomicI32, AtomicU32, Ordering},
@@ -6,7 +7,6 @@ use std::sync::{
 use pumpkin_data::BlockState;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
@@ -495,7 +495,7 @@ impl Mob for ArmadilloEntity {
         item_stack: &mut ItemStack,
         hand: pumpkin_util::Hand,
     ) -> Option<bool> {
-        if item_stack.item == &Item::BRUSH
+        if item_stack.item.can(Ability::BrushBrush)
             && self.brush_off_scute(Some(player.as_ref()), item_stack)
         {
             player.damage_held_stack(item_stack, BRUSH_DURABILITY_COST, hand);

@@ -179,27 +179,27 @@ fn extract_u16_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[BlockStateId
     match tag {
         pumpkin_nbt::tag::NbtTag::IntArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::ByteArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::LongArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::List(list) => {
             let ids: Box<[BlockStateId]> = list
                 .iter()
                 .map(|t| match t {
-                    pumpkin_nbt::tag::NbtTag::Int(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Short(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Byte(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Long(x) => BlockStateId::new_or_air(*x as u16),
+                    pumpkin_nbt::tag::NbtTag::Int(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Short(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Byte(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Long(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
                     pumpkin_nbt::tag::NbtTag::String(s) => {
                         let entry =
                             crate::generation::structure::template::PaletteEntry::new(s.to_string());
@@ -901,6 +901,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(root_tag.get_long("InhabitedTime").unwrap_or(0) as u64),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_root_tags(&root_tag)),
@@ -926,6 +927,8 @@ impl ChunkData {
             }
         }
 
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self
             .light_populated
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -1028,12 +1031,7 @@ impl ChunkData {
                 .map(|&id| {
                     let block = Block::from_state_id(id);
                     let mut comp = NbtCompound::new();
-                    let name = if block.name.starts_with("minecraft:") {
-                        block.name.to_string()
-                    } else {
-                        format!("minecraft:{}", block.name)
-                    };
-                    comp.put_string("Name", name);
+                    comp.put_string("Name", block.key());
                     if !block.property_slots.is_empty() {
                         let mut props_comp = NbtCompound::new();
                         for p in block.property_values(id) {
@@ -1060,13 +1058,8 @@ impl ChunkData {
                     if let Some(custom) = biome_name(val) {
                         return NbtTag::String(custom);
                     }
-                    let name = pumpkin_data::biome::Biome::from_id(val)
-                        .map_or("plains", |b| b.registry_id);
-                    let full_name = if name.starts_with("minecraft:") {
-                        name.to_string()
-                    } else {
-                        format!("minecraft:{name}")
-                    };
+                    let biome = Biome::from_id(val).unwrap_or(&Biome::PLAINS);
+                    let full_name = biome.full_name();
                     NbtTag::String(full_name.into())
                 })
                 .collect();
@@ -1144,7 +1137,8 @@ impl ChunkData {
         // Same lock as the copy below, so a late quadrant flag can't slip in between.
         crate::lighting::SkyLightHeightMigration::persist_locked(self, &mut custom_data);
         if !custom_data.is_empty() {
-            root_compound.put_compound("PumpkinCustomData", custom_data.clone());
+            let custom_data = custom_data_of(&custom_data, last);
+            root_compound.put_compound("PumpkinCustomData", custom_data);
         }
 
         let nbt = pumpkin_nbt::Nbt::from(root_compound);
@@ -1160,6 +1154,8 @@ impl ChunkData {
         &self,
         custom_biome_name: impl Fn(u8) -> Option<Box<str>>,
     ) -> Result<Bytes, ChunkSerializingError> {
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self.light_populated.load(Ordering::Relaxed);
         let block_entities_nbt = {
             let entities_guard = self
@@ -1384,7 +1380,7 @@ impl ChunkData {
         out.put_u32(block_entities_nbt.len() as u32);
         for compound in block_entities_nbt
             .into_iter()
-            .chain(has_custom.then(|| custom_data.clone()))
+            .chain(has_custom.then(|| custom_data_of(&custom_data, last)))
             .chain(has_preserved.then(|| preserved_tags.clone()))
         {
             let bytes = pumpkin_nbt::Nbt::from(compound).try_write_unnamed()?;
@@ -1708,7 +1704,7 @@ impl ChunkData {
                     ))
                 })?
             } else {
-                BlockId::new(raw_id).map(Block::from_id)
+                BlockId::from_number(raw_id).map(Block::from_id)
             };
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(value) = block
@@ -1876,6 +1872,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(inhabited_time),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_tags),
@@ -1964,6 +1961,25 @@ impl ChunkData {
         self.get_custom_data(namespace, key).is_some()
     }
 }
+
+/// Where a chunk and a player remember the last entry of the journal for mods that they contain.
+pub const OWNER: &str = "pumpkin";
+pub const LAST: &str = "last_move";
+
+/// The custom data for contents that were read when `last` was the last entry.
+fn custom_data_of(now: &NbtCompound, last: Option<pumpkin_nbt::tag::NbtTag>) -> NbtCompound {
+    let mut data = now.clone();
+    if let Some(mut own) = data.get_compound(OWNER).cloned() {
+        own.child_tags.remove(LAST);
+        if let Some(last) = last {
+            own.put(LAST, last);
+        }
+        data.put_compound(OWNER, own);
+    }
+    data
+}
+
+const LAST_MOVE: &str = "pumpkin:last_move";
 
 impl PathFromLevelFolder for ChunkEntityData {
     #[inline]
@@ -2076,6 +2092,7 @@ impl ChunkEntityData {
             data: std::sync::Mutex::new(entities),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(upgraded),
+            last_move: root_tag.get_long(LAST_MOVE).unwrap_or(0).into(),
         })
     }
 
@@ -2094,6 +2111,10 @@ impl ChunkEntityData {
             .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
         root.put_list("Entities", entities_tag);
+        let last_move = self.last_move.load(Ordering::Relaxed);
+        if last_move != 0 {
+            root.put_long(LAST_MOVE, last_move);
+        }
 
         let nbt = pumpkin_nbt::Nbt::from(root);
         nbt.try_write().map_err(Into::into)
@@ -2737,6 +2758,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_mod_block_is_saved_by_name() {
+        use pumpkin_data::{Property, mod_blocks};
+        let lamp = |name: &str| mod_blocks::Declaration {
+            name: name.into(),
+            like: &Block::STONE,
+            properties: vec![vec![Property::Lit(false), Property::Lit(true)]],
+            hardness: None,
+            blast_resistance: None,
+            slipperiness: None,
+            inherits: false,
+            flammable: None,
+            piston_behavior: None,
+            rules: pumpkin_data::mod_blocks::Rules::default(),
+            stores: pumpkin_data::mod_stores::Stores::default(),
+            fluid: None,
+            random_ticks: false,
+            item_id: 0,
+            retired: false,
+            states: Vec::new(),
+        };
+        mod_blocks::publish(vec![lamp("lamps:lamp"), lamp("lamps:other")]).unwrap();
+        let block = Block::from_name("lamps:other").unwrap();
+        let state = block
+            .with_property(block.default_state.id, Property::Lit(true))
+            .unwrap();
+        let chunk = chunk_with_uniform_sky(5);
+        chunk.section.set_block_absolute_y(3, 70, 4, state);
+        for bytes in [chunk.to_bytes(), chunk.to_pump_bytes()] {
+            let bytes = bytes.expect("serializes");
+            let has_name = bytes.windows(11).any(|part| part == b"lamps:other");
+            assert!(has_name || bytes.windows(4).all(|part| part != b"lamp"));
+            let chunk = ChunkData::from_bytes(&bytes, Vector2::new(0, 0)).expect("deserializes");
+            assert_eq!(chunk.section.get_block_absolute_y(3, 70, 4), Some(state));
+        }
+    }
+
     fn assert_sky_round_trip(chunk: &ChunkData) {
         let before = sky_levels(chunk);
         let bytes = chunk.to_bytes().expect("serializes");
@@ -2813,6 +2871,7 @@ mod tests {
             data: vec![entity].into(),
             live: false.into(),
             dirty: true.into(),
+            last_move: 0.into(),
         };
         for result in [chunk.to_bytes(), chunk.to_pump_bytes(), entities.to_bytes()] {
             assert!(matches!(

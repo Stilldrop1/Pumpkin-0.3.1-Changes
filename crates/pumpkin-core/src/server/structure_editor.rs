@@ -246,7 +246,7 @@ pub async fn capture_structure(
                 let state_id = world.get_block_state_id(&pos);
                 let state = *palette_ids.entry(state_id).or_insert_with(|| {
                     let mut entry = NbtCompound::new();
-                    entry.put_string("id", block.name.to_string());
+                    entry.put_string("id", block.key());
                     if let Some(properties) = block.properties(state_id) {
                         let values = properties.to_props();
                         if !values.is_empty() {

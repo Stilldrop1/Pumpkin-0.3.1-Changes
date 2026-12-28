@@ -1,10 +1,12 @@
+use crate::entity::shearable::shearing_table;
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicU8, Ordering},
 };
 
 use pumpkin_data::BlockState;
-use pumpkin_data::{entity::EntityType, item::Item};
+use pumpkin_data::entity::EntityType;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 use rand::RngExt;
@@ -200,9 +202,8 @@ impl Shearable for SheepEntity {
         let pos = entity.pos.load();
         world.play_sound(Sound::EntitySheepShear, category, &pos);
         let color = DyeColor::from(self.get_color());
-        if let Some(table) =
-            world.get_loot_table(&format!("minecraft:shearing/sheep/{}", color.name()))
-        {
+        let table = format!("minecraft:shearing/sheep/{}", color.name());
+        if let Some(table) = world.get_loot_table(&shearing_table(entity, &table)) {
             let params = LootContextParameters {
                 world: Some(&world),
                 position: Some(pos),
@@ -363,7 +364,7 @@ impl Mob for SheepEntity {
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
 
-        if item == &Item::SHEARS {
+        if item.can(Ability::ShearsHarvest) {
             if !self.ready_for_shearing() {
                 return true;
             }

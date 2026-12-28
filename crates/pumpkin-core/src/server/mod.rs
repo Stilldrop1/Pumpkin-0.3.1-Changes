@@ -27,9 +27,14 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
-use pumpkin_world::generation::generator::{GeneratorInit, WorldGenerator};
+use pumpkin_util::version::JavaMinecraftVersion;
+use pumpkin_world::generation::generator::{
+    GeneratorInit, HybridChunkGenerator, WorldGenerator, WorldgenOverlay,
+};
 use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
 use pumpkin_world::world_info::data_files::read_world_gen_settings;
@@ -68,6 +73,7 @@ pub mod builtin_test_functions;
 mod connection_cache;
 pub(crate) mod debug_profiler;
 pub mod enchantment;
+pub mod journal;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
@@ -79,6 +85,7 @@ pub mod structure_editor;
 mod test_environment;
 pub mod tick_rate_manager;
 pub mod ticker;
+pub mod timings;
 
 pub use pumpkin_gametest::{GameTestOutcome, GameTestOutcomeStatus, GameTestReporter};
 pub use recipe::RecipeManager;
@@ -118,6 +125,9 @@ pub struct Server {
 
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
+
+    /// The mods, if this server has any.
+    pub mods: Option<Arc<dyn crate::mods::Mods>>,
 
     /// Permission manager for the server.
     pub permission_manager: Arc<PermissionManager>,
@@ -192,6 +202,10 @@ pub struct Server {
     pub(crate) debug_profiler: debug_profiler::DebugProfiler,
     /// The metrics recording session driven by `/perf`
     pub perf_profiler: perf_profiler::PerfProfiler,
+    /// What `/pumpkin timings` records.
+    pub timings: timings::Timings,
+    /// What mods moved between chunks and players since they were saved.
+    pub journal: journal::Journal,
     /// Random unique Server ID used by Bedrock Edition
     pub server_guid: u64,
     /// Player idle timeout in minutes (0 = disabled)
@@ -238,8 +252,26 @@ fn worker_pool(
         .map_err(|e| WorldInfoError::IoError(std::io::Error::other(e)))
 }
 
+/// Lets the workers of mods change the new chunks of a world.
+fn add_workers(level: &Level, workers: Vec<WorldgenOverlay>) {
+    for worker in workers {
+        let current = level.world_gen.load();
+        let Some(generator) = HybridChunkGenerator::from_world_generator(&current) else {
+            tracing::warn!("A flat world can not have workers of mods");
+            return;
+        };
+        let (next, _) = generator.with_overlay(
+            worker.priority,
+            worker.owner,
+            worker.generator,
+            worker.phases,
+        );
+        let next = WorldGenerator::Hybrid(Box::new(next));
+        level.world_gen.store(Arc::new(next));
+    }
+}
+
 impl Server {
-    #[expect(clippy::too_many_lines)]
     pub async fn new(
         basic_config: BasicConfiguration,
         advanced_config: AdvancedConfiguration,
@@ -247,12 +279,39 @@ impl Server {
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        Self::with_mods(
+            basic_config,
+            advanced_config,
+            telemetry_config,
+            vanilla_data,
+            plugin_loaders,
+            None,
+        )
+        .await
+    }
+
+    #[expect(clippy::too_many_lines)]
+    pub async fn with_mods(
+        basic_config: BasicConfiguration,
+        advanced_config: AdvancedConfiguration,
+        telemetry_config: TelemetryConfig,
+        vanilla_data: VanillaData,
+        plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Self>, WorldInfoError> {
+        let mod_packs = mods
+            .as_ref()
+            .map_or_else(Vec::new, |mods| mods.data_packs());
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
-        let command_dispatcher = ArcSwap::from_pointee(default_dispatcher(
-            &permission_manager,
-            &advanced_config.commands,
-        ));
+        let mut dispatcher = default_dispatcher(&permission_manager, &advanced_config.commands);
+        if let Some(mods) = &mods {
+            let registry = &permission_manager.registry;
+            for command in mods.commands() {
+                crate::mods::commands::register(&mut dispatcher, registry, &command);
+            }
+        }
+        let command_dispatcher = ArcSwap::from_pointee(dispatcher);
 
         crate::command::set_broadcast_console_to_ops(
             advanced_config.commands.broadcast_console_to_ops,
@@ -262,6 +321,7 @@ impl Server {
 
         let block_registry = super::block::registry::default_registry();
 
+        let mut is_new = false;
         let level_info = match AnvilLevelInfo.read_world_info(&world_path) {
             Ok(mut level_info) => {
                 DatapackManager::configure_world_packs(&world_path, &mut level_info, false);
@@ -295,6 +355,7 @@ impl Server {
                 };
                 DatapackManager::configure_world_packs(&world_path, &mut default_data, true);
                 AnvilLevelInfo.write_world_info(&default_data, &world_path)?;
+                is_new = true;
                 default_data
             }
             Err(
@@ -413,11 +474,12 @@ impl Server {
             telemetry_config,
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
-            plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
+            plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
+            recipe_manager: Arc::new(recipe::RecipeManager::with_mods(mods.clone())),
+            mods,
             permission_manager,
             container_id: 0.into(),
-            recipe_manager: Arc::new(recipe::RecipeManager::new()),
-            datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
+            datapack_manager: Arc::new(DatapackManager::with_mod_packs(mod_packs)),
             game_test_state: server_test_manager::GameTestServerState::default(),
             game_test_driver: server_test_manager::GameTestDriver::default(),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
@@ -455,6 +517,8 @@ impl Server {
             tick_count: AtomicI32::new(0),
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
+            timings: timings::Timings::default(),
+            journal: journal::Journal::default(),
             tasks: TaskTracker::new(),
             stop_token: crate::STOP_INTERRUPT.child_token(),
             admission_closed: std::sync::RwLock::new(false),
@@ -471,6 +535,9 @@ impl Server {
             available_update: std::sync::OnceLock::new(),
         };
         let server = Arc::new(server);
+        if let Some(mods) = &server.mods {
+            mods.connect(Arc::downgrade(&server));
+        }
 
         // Fetch / generate keys in background tasks to avoid blocking startup
         // Unit tests that need a key store initialize it through the login path.
@@ -542,14 +609,21 @@ impl Server {
             &server.recipe_manager,
             Some(&mut dimension_definitions),
         );
+        if is_new {
+            server.accept_initial_spawn()?;
+        }
+        let mut generators = level_data.world_gen_settings.dimensions.clone();
+        let own = server
+            .datapack_manager
+            .own_dimensions(&mut dimension_definitions, &mut generators);
         let dimensions = DatapackManager::resolve_dimensions(
-            level_data.world_gen_settings.dimensions.clone(),
+            generators,
             dimension_definitions,
             &server.dimensions,
         )?;
 
         let mut worlds_vec = Vec::new();
-        for dim in &server.dimensions {
+        for dim in server.dimensions.iter().chain(&own) {
             info!(
                 "Loading {}",
                 TextComponent::text(dim.minecraft_name.to_string())
@@ -581,6 +655,9 @@ impl Server {
                 }
                 other => WorldInfoError::DeserializationError(other.to_string()),
             })?;
+            if let Some(mods) = &server.mods {
+                add_workers(&level, mods.world_workers(&dim, level.seed.0));
+            }
             let world = World::load(
                 level,
                 server.level_info.clone(),
@@ -845,6 +922,19 @@ impl Server {
         Ok(world)
     }
 
+    /// Moves the spawn point of a new world to where a pack wants it, if the owner agreed.
+    fn accept_initial_spawn(&self) -> Result<(), WorldInfoError> {
+        let from = &self.basic_config.initial_spawn_from;
+        let Some(pos) = self.datapack_manager.initial_spawn(from) else {
+            return Ok(());
+        };
+        let mut info = (**self.level_info.load()).clone();
+        (info.spawn_x, info.spawn_y, info.spawn_z) = (pos.0.x, pos.0.y, pos.0.z);
+        AnvilLevelInfo.write_world_info(&info, &self.basic_config.get_world_path())?;
+        self.level_info.store(Arc::new(info));
+        Ok(())
+    }
+
     fn lock_world_creation(&self) -> std::sync::MutexGuard<'_, ()> {
         self.world_creation
             .lock()
@@ -1065,9 +1155,17 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    pub fn reload_datapacks(&self, server: &Arc<Self>) {
+    /// If a file of a mod is broken, everything stays as it is and the error names the file.
+    pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
+        use crate::mods::clients::{DATA_MAPS, data_map_messages};
+        use pumpkin_protocol::java::client::play::CCustomPayload;
+
         let enabled_packs = self.level_info.load().data_packs.enabled.clone();
         let world_path = self.basic_config.get_world_path();
+        let had_maps = pumpkin_data::data_maps::all()
+            .iter()
+            .any(|map| map.for_clients);
+        self.datapack_manager.check_mods()?;
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
 
@@ -1076,16 +1174,48 @@ impl Server {
             .datapack_manager
             .execute_function(server, &source, "#minecraft:load");
 
-        let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
+        let tags = pumpkin_protocol::java::client::play::CUpdateTagsPlay::new(
+            pumpkin_data::tag::RegistryKey::NETWORK_KEYS,
+        );
+        // Everyone here showed their mods, if the server has mods for clients.
+        let has_mods = self
+            .mods
+            .as_ref()
+            .is_some_and(|mods| mods.client_needs().any());
+        let maps = if has_mods {
+            data_map_messages(&pumpkin_data::data_maps::all(), had_maps)
+        } else {
+            Vec::new()
+        };
         for player in self.get_all_players() {
-            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
-                let add_packet = pumpkin_protocol::java::client::play::CRecipeBookAdd::new(
-                    true,
-                    &dynamic_recipes,
-                );
-                if let Ok(data) = java_client.serialize_packet(&add_packet) {
-                    java_client.try_enqueue_packet(data);
-                }
+            for message in &maps {
+                player.try_send_client_packet(&CCustomPayload::new(DATA_MAPS, message));
+            }
+            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+                && let Ok(data) = java_client.serialize_packet(&tags)
+            {
+                java_client.try_enqueue_packet(data);
+            }
+        }
+        self.recipe_manager.take_changed();
+        self.send_recipe_book();
+        Ok(())
+    }
+
+    /// Shows all players the recipes that are in use now.
+    fn send_recipe_book(&self) {
+        if !self.advanced_config.recipe.send_recipes {
+            return;
+        }
+        let dynamic_recipes = self.recipe_manager.get_dynamic_recipes();
+        let hidden = self.recipe_manager.hidden_recipes();
+        let book = RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
+        for player in self.get_all_players() {
+            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+                && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
+                && let Ok(data) = java_client.serialize_packet(&book)
+            {
+                java_client.try_enqueue_packet(data);
             }
         }
     }
@@ -1165,6 +1295,8 @@ impl Server {
                 result = result.and(Err(format!("Failed to join scoreboard save task: {err}")));
             }
         }
+
+        self.journal.settle(self).await;
 
         if result.is_ok() {
             self.management_hub.broadcast_server_saved();
@@ -1574,6 +1706,9 @@ impl Server {
         debug!("Awaiting tasks for server");
         self.tasks.wait().await;
         debug!("Done awaiting tasks for server");
+
+        self.journal.write(self);
+        self.journal.settle(self).await;
 
         info!("Starting worlds");
         for world in self.worlds.load().iter() {
@@ -2050,6 +2185,9 @@ impl Server {
     /// Ticks essential server functions that must run even when the game is frozen.
     /// This includes player ticking (network, keep-alives) and flushing world updates to clients.
     pub fn tick_players_and_network(self: &Arc<Self>) {
+        if self.recipe_manager.take_changed() {
+            self.send_recipe_book();
+        }
         let worlds = self.worlds.load();
 
         for world in worlds.iter() {
@@ -2078,6 +2216,11 @@ impl Server {
             .execute_function(self, &source, "#minecraft:tick");
 
         self.plugin_manager.tick_loaders(self);
+        if let Some(mods) = &self.mods
+            && let Some(time) = self.overworld_time()
+        {
+            mods.tick(time);
+        }
         self.scheduled_functions.tick(
             self,
             self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,
@@ -2090,8 +2233,22 @@ impl Server {
             world.tick(self);
         });
 
+        self.journal.write(self);
+
         // Global tasks
         self.player_data_storage.tick(self);
+    }
+
+    fn overworld_time(&self) -> Option<i64> {
+        let worlds = self.worlds.load();
+        let overworld = worlds
+            .iter()
+            .find(|world| world.dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name)?;
+        let time = overworld
+            .level_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Some(time.world_age)
     }
 
     /// Vanilla `tickChildren` "timeSync": every 20 ticks, also while frozen.
@@ -2181,44 +2338,6 @@ impl Server {
             .tick_times_nanos
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub async fn register_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_register::ServiceRegisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn unregister_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_unregister::ServiceUnregisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn tab_complete(self: &Arc<Self>, buffer: String, completions: Vec<String>) {
-        let tab_event = crate::plugin::api::events::server::tab_complete::TabCompleteEvent::new(
-            buffer,
-            completions,
-        );
-        self.plugin_manager.fire(self, tab_event).await;
-    }
-
-    pub async fn enable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let enable_event =
-            crate::plugin::api::events::server::plugin_enable::PluginEnableEvent::new(plugin_name);
-        self.plugin_manager.fire(self, enable_event).await;
-    }
-
-    pub async fn disable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let disable_event =
-            crate::plugin::api::events::server::plugin_disable::PluginDisableEvent::new(
-                plugin_name,
-            );
-        self.plugin_manager.fire(self, disable_event).await;
     }
 }
 
@@ -2358,6 +2477,89 @@ mod worldgen_tests {
         assert!(Arc::ptr_eq(&found, &top));
         assert!(!folder.path().join("bad").exists());
         server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dimensions_of_packs_come_back_with_their_blocks_and_players()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::{Block, dimension::Dimension};
+        use pumpkin_nbt::compound::NbtCompound;
+        use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
+        use pumpkin_world::{data::player_data::PlayerDataStorage, world::BlockFlags};
+
+        let folder = tempfile::tempdir()?;
+        let pack = folder.path().join("datapacks/kit");
+        let write = |name: &str, json: serde_json::Value| {
+            let file = pack.join(name);
+            std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+            std::fs::write(file, json.to_string())?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        write(
+            "pack.mcmeta",
+            serde_json::json!({"pack": {"description": "", "min_format": 1, "max_format": 9999}}),
+        )?;
+        write(
+            "data/kit/dimension_type/low.json",
+            serde_json::json!({
+                "ambient_light": 0.5, "coordinate_scale": 4.0, "has_ceiling": false,
+                "has_skylight": false, "height": 128, "logical_height": 128, "min_y": -32,
+                "infiniburn": "#minecraft:infiniburn_nether",
+                "monster_spawn_block_light_limit": 0, "monster_spawn_light_level": 7,
+                "attributes": {"minecraft:gameplay/water_evaporates": true}
+            }),
+        )?;
+        let flat = |kind: &str| {
+            serde_json::json!({"type": kind, "generator": {
+                "type": "minecraft:flat", "settings": {"biome": "minecraft:desert", "layers": []}
+            }})
+        };
+        write("data/kit/dimension/mine.json", flat("kit:low"))?;
+        write("data/kit/dimension/sky.json", flat("minecraft:overworld"))?;
+        write("data/kit/dimension/wrong.json", flat("kit:none"))?;
+
+        let place = BlockPos::new(3, -30, 5);
+        let player = uuid::Uuid::from_u128(7);
+        for restarted in [false, true] {
+            let server = crate::entity::ai::test_support::server(&folder).await?;
+            let find = |name: &str| {
+                let worlds = server.worlds.load();
+                let mut worlds = worlds.iter();
+                worlds
+                    .find(|world| world.dimension.minecraft_name == name)
+                    .cloned()
+            };
+            assert!(find("kit:wrong").is_none());
+            let sky = find("kit:sky").ok_or("no dimension with a type of vanilla")?;
+            assert_eq!(sky.dimension.id, Dimension::OVERWORLD.id);
+            assert!(sky.dimension != Dimension::OVERWORLD);
+            let mine = find("kit:mine").ok_or("no dimension with its own type")?;
+            let shape = &mine.dimension;
+            assert_eq!((shape.min_y, shape.height), (-32, 128));
+            assert!(shape.water_evaporates && !shape.has_skylight);
+
+            mine.level
+                .get_or_fetch_chunk(Vector2::new(0, 0), |_| ())
+                .await;
+            if restarted {
+                assert_eq!(mine.get_block(&place), &Block::GOLD_BLOCK);
+                let (world, _) = server.load_player_world(&player).ok_or("no world")?;
+                assert_eq!(world.dimension.minecraft_name, "kit:mine");
+            } else {
+                mine.set_block_state(
+                    &place,
+                    Block::GOLD_BLOCK.default_state.id,
+                    BlockFlags::FORCE_STATE,
+                );
+                let mut data = NbtCompound::new();
+                data.put_string("Dimension", "kit:mine".to_owned());
+                let players = folder.path().join("players/data");
+                let storage = PlayerDataStorage::new(players, true);
+                storage.save_player_data(&player, data)?;
+            }
+            server.shutdown().await;
+        }
         Ok(())
     }
 

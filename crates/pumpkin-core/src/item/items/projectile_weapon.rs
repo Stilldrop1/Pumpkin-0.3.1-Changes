@@ -130,7 +130,8 @@ impl ProjectileWeaponItem {
             return;
         }
 
-        let max_angle = EnchantmentHelper::process_projectile_spread(weapon, 0.0);
+        let params = EnchantmentHelper::user_context(world, shooter);
+        let max_angle = EnchantmentHelper::process_projectile_spread(weapon, 0.0, &params);
         let angle_step = if projectiles.len() == 1 {
             0.0
         } else {

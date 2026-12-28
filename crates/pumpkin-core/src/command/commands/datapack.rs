@@ -294,7 +294,7 @@ impl CommandExecutor for DatapackEnableExecutor {
             error!("Failed to save world info: {err}");
         }
 
-        server.reload_datapacks(server);
+        super::reload::reload(server, &context.source);
 
         context.source.send_feedback(
             TextComponent::translate_cross(
@@ -380,7 +380,7 @@ impl CommandExecutor for DatapackEnableExistingExecutor {
             error!("Failed to save world info: {err}");
         }
 
-        server.reload_datapacks(server);
+        super::reload::reload(server, &context.source);
 
         context.source.send_feedback(
             TextComponent::translate_cross(
@@ -437,7 +437,7 @@ impl CommandExecutor for DatapackDisableExecutor {
             error!("Failed to save world info: {err}");
         }
 
-        server.reload_datapacks(server);
+        super::reload::reload(server, &context.source);
 
         context.source.send_feedback(
             TextComponent::translate_cross(

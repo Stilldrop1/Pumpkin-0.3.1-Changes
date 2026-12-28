@@ -600,8 +600,7 @@ impl PotionContentsImpl {
         let potion_id = if let Some(id) = compound.get_int("potion") {
             Some(id)
         } else if let Some(name) = compound.get_string("potion") {
-            let name = name.strip_prefix("minecraft:").unwrap_or(name);
-            crate::potion::Potion::from_name(name).map(|p| p.id as i32)
+            crate::mod_potions::id_of(name)
         } else {
             None
         };
@@ -649,8 +648,9 @@ impl PotionContentsImpl {
 impl DataComponentImpl for PotionContentsImpl {
     fn write_data(&self) -> NbtTag {
         let mut compound = NbtCompound::new();
-        if let Some(potion_id) = self.potion_id {
-            compound.put_int("potion", potion_id);
+        // Saved by name like in vanilla, as the number of a mod potion can change.
+        if let Some(name) = self.potion_id.and_then(crate::mod_potions::name_of) {
+            compound.put_string("potion", name);
         }
         if let Some(color) = self.custom_color {
             compound.put_int("custom_color", color);
@@ -675,6 +675,10 @@ impl DataComponentImpl for PotionContentsImpl {
         NbtTag::Compound(compound)
     }
     fn get_hash(&self) -> i32 {
+        // The client compares the hash of what it was sent.
+        if let Some(sent) = crate::mod_potions::client_form(self) {
+            return sent.get_hash();
+        }
         let mut digest = Digest::new();
         if let Some(id) = self.potion_id {
             digest.update(&[1u8]);

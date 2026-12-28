@@ -1,0 +1,470 @@
+//! Questions and news that only mods get, besides the events of plugins.
+//!
+//! The data of a question ends with a value that mods can change. Everything before it is fixed.
+//! Do not ask while a lock is held that code of a mod could need, such as the one of an inventory.
+use super::{Answer, Mods, fields::Input, fields::Value, hooks::Call};
+use crate::world::World;
+
+macro_rules! names {
+    ($($(#[$text:meta])* $name:ident = $value:literal;)*) => {
+        $($(#[$text])* pub const $name: &str = $value;)*
+        pub(super) const ALL: &[&str] = &[$($name,)*];
+    };
+}
+
+names! {
+    /// An axe, a hoe or a shovel is about to change a block. The data is the player, the position,
+    /// the state of the block and what the tool does, such as `axe_strip`. The value is the new
+    /// state.
+    TOOL_USING = "pumpkin:tool_using";
+    /// A player breaks a block, or starts to. The data is the player and the state of the block.
+    /// The value is whether the block gives its drops.
+    HARVESTING = "pumpkin:harvesting";
+    /// The data is the player and the block. The value is how fast the player mines it. Clients
+    /// show their own speed, so change it on both sides.
+    MINING_SPEED = "pumpkin:mining_speed";
+    /// A player is about to attack an entity. The data is the player and the entity, and the value
+    /// is how much of the usual damage it does.
+    ATTACKING = "pumpkin:attacking";
+    /// A player hit an entity. The data is the player, the entity and the damage before armor.
+    ATTACKED = "pumpkin:attacked";
+    /// Whether an entity is immune to a hit. The data is the entity, the kind of damage and who
+    /// caused it, if somebody did. This comes before everything else about a hit.
+    IMMUNE = "pumpkin:immune";
+    /// An entity blocks a hit with its item. The data is like for `immune`, and then the damage.
+    /// The value is how much is blocked, and how much that wears out the item.
+    BLOCKING = "pumpkin:blocking";
+    /// A hit wears out what an entity wears. The data is like for `immune`, but never has who
+    /// caused it, and then the slot and the stack. The value is by how much.
+    GEAR_WEARING = "pumpkin:gear_wearing";
+    /// Armor, effects and enchantments made a hit weaker. The data is like for `immune`, and then
+    /// the damage before that. The value is what is left. With no, there is none.
+    HIT_REDUCED = "pumpkin:hit_reduced";
+    /// A hit landed. The data is like for `immune`, and then the lost health.
+    HIT_LANDED = "pumpkin:hit_landed";
+    /// A teleport of a player ended, and the client of the player is there too. The data is the
+    /// player and the place. `player_teleport` comes before it, and can change or stop it.
+    TELEPORTED = "pumpkin:teleported";
+    /// A hit also reaches others. The data is the player and the entity that was hit. The value is
+    /// how far around it the others can be, to the sides and up.
+    SWEEPING = "pumpkin:sweeping";
+    /// A living entity landed. The data is the entity, and the value is how far it fell and what
+    /// its damage is multiplied with.
+    FALLING = "pumpkin:falling";
+    /// A living entity jumped. The data is the entity.
+    JUMPED = "pumpkin:jumped";
+    /// The data is a living entity. The value is whether it can breathe here.
+    BREATHING = "pumpkin:breathing";
+    /// The data is an entity. The value is how well mobs see it: they notice it from that part of
+    /// the usual distance.
+    VISIBILITY = "pumpkin:visibility";
+    /// The data is an enderman or a creaking, and a player. The value is whether the mob takes
+    /// this as staring at it.
+    STARING = "pumpkin:staring";
+    /// A player clicks a slot with the held stack in a menu.
+    ///
+    /// The data is the player and whether it
+    /// is a right click. The value is the stack in the slot and the held one. A mod that changes
+    /// them or answers yes decides what happens. With no, nothing happens.
+    STACKING = "pumpkin:stacking";
+    /// A player took what a station made. The data is the player, the station and the items. The
+    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
+    /// `grindstone`.
+    RESULT_TAKEN = "pumpkin:result_taken";
+    /// An anvil works out its result.
+    ///
+    /// The data is the player, both items and the name that was
+    /// typed in. The value is the result, the levels it costs, and how many items of the second
+    /// slot are used, where 0 means all of them. With no, there is no result.
+    ANVIL_WORKING = "pumpkin:anvil_working";
+    /// The data is the player and the position. The value is how likely the anvil gets damaged.
+    ANVIL_BREAKING = "pumpkin:anvil_breaking";
+    /// A grindstone works out its result, which is the value. The data is the player and both
+    /// items. With no, there is no result.
+    GRINDING = "pumpkin:grinding";
+    /// The data is like for `grinding`. The value is the experience the player gets.
+    GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
+    /// A recipe has an ingredient with a `test`. The data is that name, the JSON of the ingredient
+    /// and the stack, without a world. The value is whether the stack passes, and is no until a mod
+    /// says yes.
+    TESTING_INGREDIENT = "pumpkin:testing_ingredient";
+    /// A recipe is `computed`.
+    ///
+    /// The data is its id and file, how many columns the grid has and the
+    /// items in it row by row, without a world. The value is the result and, for the places from the
+    /// first on, what stays there: nothing for as usual, or an item, which can be empty. With no,
+    /// the recipe does not fit.
+    CRAFTING = "pumpkin:crafting";
+    /// The data is the player, an item, an enchantment and whether this is an enchanting table
+    /// and not an anvil. The value is whether the item can get the enchantment.
+    ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
+    /// An enchanting table enchanted an item. The data is the player. The value is what comes
+    /// out, which can be another item.
+    ENCHANTED = "pumpkin:enchanted";
+    /// Loot is about to be rolled.
+    ///
+    /// The data is the entity it is about, the one who killed it, the position and the tool, each
+    /// only if there is one. The value is the luck.
+    LOOT_LUCK = "pumpkin:loot_luck";
+    /// Loot depends on an enchantment. The data is like for `loot_luck`, and then the enchantment.
+    /// The value is its level.
+    LOOT_LEVEL = "pumpkin:loot_level";
+    /// A loot table has a condition of a mod.
+    ///
+    /// The data is like for `loot_luck`, and then the name
+    /// and the JSON of the condition. The value is whether it holds, and is no until a mod says yes.
+    TESTING_LOOT = "pumpkin:testing_loot";
+    /// A loot table has a function of a mod. The data is like for `testing_loot`. The value is the
+    /// item and how many of it there are. With no, there are none.
+    CHANGING_LOOT = "pumpkin:changing_loot";
+    /// A block is about to tell the blocks next to it that it changed. The data is the position
+    /// and the block. The value has a bit for each side: down, up, north, south, west and east.
+    TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+}
+
+/// Whether it is worth to put a question together.
+pub(crate) fn has_listeners(world: &World, question: &str) -> bool {
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    mods.is_some_and(|mods| mods.listens(question))
+}
+
+/// Like [`ask`] when the answer is the same as a value of yes or no.
+pub(crate) fn decide(
+    world: &World,
+    question: &str,
+    data: impl FnOnce(Call) -> Call,
+    usual: bool,
+) -> bool {
+    match ask(world, question, data, usual) {
+        (Answer::Usual, value) => value,
+        (answer, _) => answer == Answer::Yes,
+    }
+}
+
+/// Tells the mods something. All data starts with the world.
+pub(crate) fn tell(world: &World, news: &str, data: impl FnOnce(Call) -> Call) {
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    if let Some(mods) = mods.filter(|mods| mods.listens(news)) {
+        mods.notify(news, data(Call::data_only().with(world)).data());
+    }
+}
+
+/// Asks the mods. All data starts with the world. Without an answer, the value is the same.
+pub(crate) fn ask<T: Value>(
+    world: &World,
+    question: &str,
+    data: impl FnOnce(Call) -> Call,
+    value: T,
+) -> (Answer, T) {
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_deref());
+    ask_mods(mods, question, |call| data(call.with(world)), value)
+}
+
+/// Like [`ask`] for things that are the same in all worlds. The data does not have a world.
+pub(crate) fn ask_mods<T: Value>(
+    mods: Option<&dyn Mods>,
+    question: &str,
+    data: impl FnOnce(Call) -> Call,
+    value: T,
+) -> (Answer, T) {
+    let Some(mods) = mods.filter(|mods| mods.listens(question)) else {
+        return (Answer::Usual, value);
+    };
+    let fixed = data(Call::data_only());
+    let fixed = fixed.data();
+    let mut all = fixed.to_vec();
+    Value::write(&value, &mut all);
+    let read = |data: &[u8]| {
+        let mut input = Input(data.strip_prefix(fixed)?);
+        let value = T::read(&mut input)?;
+        input.0.is_empty().then_some(value)
+    };
+    let (answer, all) = mods.ask(question, all, &|data| read(data).is_some());
+    (answer, read(&all).unwrap_or(value))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+    use crate::entity::{Entity, living::LivingEntity};
+    use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
+    use crate::server::RecipeManager;
+    use crate::server::Server;
+    use crate::world::loot::{LootContextParameters, generate_dynamic_loot_with_context};
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
+    use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
+    use pumpkin_inventory::Inventory;
+    use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
+    use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
+    use pumpkin_inventory::screen_handler::{AnvilWork, InventoryPlayer, ScreenHandler};
+    use pumpkin_protocol::java::server::play::SlotActionType;
+    use pumpkin_util::loot_table::parser::parse_loot_table;
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::{Arc, Mutex, Weak};
+
+    /// Answers with these ends of the data, and keeps the news.
+    pub struct Answers {
+        pub answers: Vec<(&'static str, Answer, Vec<u8>)>,
+        pub news: Mutex<Vec<String>>,
+    }
+
+    impl Mods for Answers {
+        fn data_packs(&self) -> Vec<ModPack> {
+            Vec::new()
+        }
+        fn client_needs(&self) -> &ClientNeeds {
+            &NO_NEEDS
+        }
+        fn connect(&self, _server: Weak<Server>) {}
+        fn tick(&self, _time: i64) {}
+        fn commands(&self) -> Vec<ModCommand> {
+            Vec::new()
+        }
+        fn run_command(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn run_hook(&self, _name: &str, _data: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+        fn listens(&self, event: &str) -> bool {
+            ALL.contains(&event)
+        }
+        fn notify(&self, event: &str, _data: &[u8]) {
+            self.news.lock().unwrap().push(event.to_owned());
+        }
+        fn ask(
+            &self,
+            event: &str,
+            data: Vec<u8>,
+            valid: &dyn Fn(&[u8]) -> bool,
+        ) -> (Answer, Vec<u8>) {
+            let mut answers = self.answers.iter();
+            let Some((_, answer, end)) = answers.find(|(name, ..)| *name == event) else {
+                return (Answer::Usual, data);
+            };
+            // The value starts where the new data can be read.
+            let mut changed = (0..data.len()).map(|start| [&data[..start], end].concat());
+            let changed = changed.find(|changed| valid(changed));
+            (*answer, changed.unwrap_or(data))
+        }
+    }
+
+    pub fn bytes(value: &impl Value) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        Value::write(value, &mut bytes);
+        bytes
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_combine_the_stacks_of_a_click() -> Result<(), Box<dyn std::error::Error>> {
+        let stick = ItemStack::new(3, &Item::STICK);
+        let combined = (ItemStack::new(1, &Item::TORCH), ItemStack::EMPTY.clone());
+        let mods = Arc::new(Answers {
+            answers: vec![(STACKING, Answer::Usual, bytes(&combined))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "clicks")?;
+        player
+            .inventory
+            .set_stack(0, ItemStack::new(1, &Item::COAL));
+        {
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            *menu
+                .get_behaviour()
+                .cursor_stack
+                .lock()
+                .map_err(|_| "lock")? = stick;
+            // The first slot of the hotbar.
+            menu.on_slot_click(36, 0, SlotActionType::Pickup, player.as_ref());
+            let held = menu.get_behaviour().cursor_stack.lock();
+            assert!(held.map_err(|_| "lock")?.is_empty());
+        };
+        assert_eq!(player.inventory.get_stack(0).item, &Item::TORCH);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn a_mod_tests_ingredients_and_computes_results() {
+        let leftovers = vec![Some(ItemStack::new(1, &Item::STICK)), None];
+        let made = (ItemStack::new(3, &Item::TORCH), leftovers);
+        let recipes = |test: Answer, craft: Answer| {
+            let mods = Answers {
+                answers: vec![
+                    (TESTING_INGREDIENT, test, Vec::new()),
+                    (CRAFTING, craft, bytes(&made)),
+                ],
+                news: Mutex::default(),
+            };
+            let recipes = RecipeManager::with_mods(Some(Arc::new(mods)));
+            let json = r#"{"type": "pumpkin:crafting", "computed": true,
+                "ingredients": [{"test": "kit:charged", "items": "coal"}, "dirt"]}"#;
+            recipes.add_from_json("kit:made", json).unwrap();
+            recipes
+        };
+        let table = CraftingInventory::new(3, 3);
+        table.set_stack(0, ItemStack::new(1, &Item::COAL));
+        table.set_stack(1, ItemStack::new(1, &Item::DIRT));
+        let craft = |test, craft| match_crafting_recipe(&table, Some(&recipes(test, craft)));
+        assert!(craft(Answer::Usual, Answer::Usual).is_none());
+        assert!(craft(Answer::Yes, Answer::No).is_none());
+        let found = craft(Answer::Yes, Answer::Usual).unwrap();
+        let result = found.to_item_stack();
+        assert_eq!((result.item, result.item_count), (&Item::TORCH, 3));
+        let left = |place| found.remaining_item_for_slot(place, &table.get_stack(place));
+        assert_eq!(left(0).map(|stack| stack.item), Some(&Item::STICK));
+        assert!(left(1).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_have_a_say_in_loot() -> Result<(), Box<dyn std::error::Error>> {
+        let usual = Answer::Usual;
+        let mods = Arc::new(Answers {
+            answers: vec![
+                (LOOT_LUCK, usual, bytes(&3.0f32)),
+                (LOOT_LEVEL, usual, bytes(&2i32)),
+                (TESTING_LOOT, Answer::Yes, Vec::new()),
+                (
+                    CHANGING_LOOT,
+                    usual,
+                    bytes(&(ItemStack::new(1, &Item::DIAMOND), 70i32)),
+                ),
+            ],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let roll = |json: &str, world| {
+            let table = parse_loot_table(json).ok_or("no table")?;
+            let params = LootContextParameters {
+                world,
+                ..Default::default()
+            };
+            let drops = generate_dynamic_loot_with_context(&table, 5, &params);
+            Ok::<_, &str>(
+                drops
+                    .iter()
+                    .map(|drop| (drop.item, drop.item_count))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let lucky = r#"{"pools": [{"rolls": 1, "bonus_rolls": 1, "entries": [
+            {"type": "item", "name": "stick"}]}]}"#;
+        assert_eq!(roll(lucky, Some(&*world))?.len(), 4);
+        assert_eq!(roll(lucky, None)?.len(), 1);
+        let looting = r#"{"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick",
+            "functions": [{"function": "enchanted_count_increase", "count": 3}]}]}]}"#;
+        assert_eq!(roll(looting, Some(&*world))?, [(&Item::STICK, 7)]);
+        let code = r#"{"pools": [{"rolls": 1, "conditions": [{"condition": "test:sunny"}],
+            "entries": [{"type": "item", "name": "stick",
+            "functions": [{"function": "test:enrich", "by": 2}]}]}]}"#;
+        let many = [(&Item::DIAMOND, 64), (&Item::DIAMOND, 6)];
+        assert_eq!(roll(code, Some(&*world))?, many);
+        assert!(roll(code, None)?.is_empty());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_once_what_a_player_crafted() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: Vec::new(),
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "crafter")?;
+        {
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            let log = ItemStack::new(1, &Item::OAK_LOG);
+            menu.get_behaviour().slots[1].set_stack(log);
+            menu.get_behaviour().slots[0].set_stack(ItemStack::EMPTY.clone());
+            menu.on_slot_click(0, 0, SlotActionType::Pickup, player.as_ref());
+            let held = menu.get_behaviour().cursor_stack.lock();
+            assert_eq!(held.map_err(|_| "lock")?.item, &Item::OAK_PLANKS);
+        };
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        let taken = news.iter().filter(|name| *name == RESULT_TAKEN);
+        assert_eq!(taken.count(), 1);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_change_what_the_game_works_out() -> Result<(), Box<dyn std::error::Error>> {
+        let usual = Answer::Usual;
+        let mods = Arc::new(Answers {
+            answers: vec![
+                (HARVESTING, usual, bytes(&true)),
+                (MINING_SPEED, usual, bytes(&7.5f32)),
+                (FALLING, usual, bytes(&(23.0f64, 0.5f32))),
+                (VISIBILITY, usual, bytes(&0.25f64)),
+                (STARING, Answer::Yes, Vec::new()),
+                (
+                    ANVIL_WORKING,
+                    usual,
+                    bytes(&(ItemStack::new(1, &Item::STICK), (5i32, 2i32))),
+                ),
+                (GRINDING, Answer::No, Vec::new()),
+                (GRINDSTONE_EXPERIENCE, usual, bytes(&44i32)),
+                (ACCEPTING_ENCHANTMENT, Answer::Yes, Vec::new()),
+                (ENCHANTED, usual, bytes(&ItemStack::new(1, &Item::STICK))),
+            ],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "asked")?;
+        let stone = &Block::STONE;
+        assert!(player.can_harvest(stone.default_state, stone));
+        assert_eq!(player.get_mining_speed(stone).to_bits(), 7.5f32.to_bits());
+        let seen = player.living_entity.visibility_percent(None);
+        assert_eq!(seen.to_bits(), 0.25f64.to_bits());
+        assert!(decide(&world, STARING, |data| data, false));
+        let sharpness = &pumpkin_data::Enchantment::SHARPNESS;
+        let stick = ItemStack::new(1, &Item::STICK);
+        assert!(player.accepts_enchantment(&stick, sharpness, true, false));
+        let made = player.finish_enchanting(ItemStack::new(1, &Item::IRON_SWORD));
+        assert_eq!(made.item, &Item::STICK);
+        let sword = ItemStack::new(1, &Item::IRON_SWORD);
+        let mut work = AnvilWork {
+            result: ItemStack::EMPTY.clone(),
+            cost: 0,
+            materials: 0,
+        };
+        player.change_anvil_work([&sword, &stick], None, &mut work);
+        assert_eq!(
+            (work.result.item, work.cost, work.materials),
+            (&Item::STICK, 5, 2)
+        );
+        let ground = player.change_grindstone_result([&sword, &sword], sword.clone());
+        assert!(ground.is_empty());
+        assert_eq!(player.grindstone_experience([&sword, &sword], 3), 44);
+        player.jump();
+        assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [JUMPED]);
+
+        // From 23 blocks, half of the damage is 10.
+        let cow = Entity::new(
+            world.clone(),
+            Vector3::new(0.0, 80.0, 0.0),
+            &EntityType::COW,
+        );
+        let cow = LivingEntity::new(cow);
+        let health = cow.health.load();
+        cow.handle_fall_damage_from(&cow, 1.0, 1.0, DamageType::FALL);
+        assert!((health - cow.health.load() - 10.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
+}

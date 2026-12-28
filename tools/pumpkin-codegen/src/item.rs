@@ -2372,6 +2372,7 @@ pub fn build() -> TokenStream {
         }
     }
 
+    let item_count = items.len() as u16;
     quote! {
         #[allow(clippy::wildcard_imports, clippy::enum_glob_use, clippy::too_many_lines)]
         use crate::data_component::DataComponent::*;
@@ -2475,6 +2476,9 @@ pub fn build() -> TokenStream {
         }
 
         impl Item {
+            /// The number of vanilla items.
+            pub const COUNT: u16 = #item_count;
+
             #constants
 
             #[must_use]
@@ -2502,16 +2506,16 @@ pub fn build() -> TokenStream {
                 let name = name.strip_prefix("minecraft:").unwrap_or(name);
                 match name {
                     #type_from_name
-                    _ => None
+                    _ => crate::mod_items::by_name(name)
                 }
             }
 
             #[doc = "Try to parse an item from a raw id."]
             #[must_use]
-            pub const fn from_id(id: u16) -> Option<&'static Self> {
+            pub fn from_id(id: u16) -> Option<&'static Self> {
                 match id {
                     #type_from_raw_id_arms
-                    _ => None
+                    _ => crate::mod_items::by_id(id)
                 }
             }
         }
@@ -2545,10 +2549,11 @@ pub fn build() -> TokenStream {
             #mapping_constants
 
             #[must_use]
-            pub const fn from_java_item_id(item_id: u16) -> Option<&'static Self> {
+            pub fn from_java_item_id(item_id: u16) -> Option<&'static Self> {
                 match item_id {
                     #( #all_java_item_ids => Some(&Self::#all_java_items), )*
-                    _ => None,
+                    // Bedrock clients see the vanilla item that this one is like.
+                    _ => Self::from_java_item_id(crate::mod_items::example(item_id)?.id),
                 }
             }
 

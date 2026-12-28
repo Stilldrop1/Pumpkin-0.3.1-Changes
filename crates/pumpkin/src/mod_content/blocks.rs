@@ -1,0 +1,858 @@
+//! The blocks and items of mods.
+use super::remember;
+use pumpkin_command::snbt::SnbtParser;
+use pumpkin_command::string_reader::StringReader;
+use pumpkin_core::entity::ai::pathfinder::node::PathType;
+use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
+use pumpkin_data::abilities::Ability;
+use pumpkin_data::block_state::PistonBehavior;
+use pumpkin_data::fluid::{Fluid, FluidFlow};
+use pumpkin_data::item::Item;
+use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
+use pumpkin_data::sound::Sound;
+use pumpkin_data::{
+    Block, BlockId, Enchantment, Flammable, Property, mod_blocks, mod_fluids, mod_items,
+};
+use pumpkin_mod_loader::declarations::ContentKind;
+use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_util::math::boundingbox::BoundingBox;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::{fs, io};
+
+/// The values of each property. The first one is the default.
+type Properties = BTreeMap<String, Vec<String>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlockForm {
+    /// The vanilla block that decides everything which is not said here.
+    like: String,
+    /// Whether it also has the states of that block and does what it does.
+    #[serde(default)]
+    inherit: bool,
+    #[serde(default)]
+    properties: Properties,
+    hardness: Option<f32>,
+    blast_resistance: Option<f32>,
+    slipperiness: Option<f32>,
+    flammable: Option<FireForm>,
+    push: Option<PushForm>,
+    #[serde(default)]
+    needs_support: bool,
+    enchanting_power: Option<f32>,
+    /// How it explodes, if it is like TNT.
+    blast: Option<BlastForm>,
+    /// What mobs think of it when they plan a way, such as `damage_other` or `water`.
+    path_type: Option<String>,
+    /// What they think of the places next to it, such as `danger_other`.
+    adjacent_path_type: Option<String>,
+    /// When code of the mod runs, such as `use`.
+    #[serde(default)]
+    hooks: Vec<String>,
+    #[serde(default)]
+    random_ticks: bool,
+    /// Whether there is no item that places it.
+    #[serde(default)]
+    no_item: bool,
+    #[serde(default)]
+    states: Vec<StateForm>,
+    /// What it holds, by name.
+    #[serde(default)]
+    stores: BTreeMap<String, StoreForm>,
+    /// It is a fluid like water or lava. Its bucket is the item `<name>_bucket`, which the mod can
+    /// also declare itself.
+    fluid: Option<FluidForm>,
+}
+
+/// The names of blocks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeetingForm {
+    /// The name of a fluid or a block.
+    with: String,
+    /// What a source turns to, and flowing fluid without its own result.
+    result: String,
+    flowing_result: Option<String>,
+}
+
+/// Everything that is not said is as in the example.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FluidForm {
+    /// The ticks between two steps.
+    tick_delay: Option<u8>,
+    /// The levels that it loses with each block.
+    drop_off: Option<u8>,
+    /// How far it looks for a way down.
+    slope_distance: Option<u8>,
+    /// Whether two sources next to each other make a new one.
+    infinite: Option<bool>,
+    extinguishes: Option<bool>,
+    drowns: Option<bool>,
+    push: Option<f64>,
+    friction: Option<f64>,
+    swim_speed: Option<f64>,
+    sink: Option<f64>,
+    item_friction: Option<f64>,
+    slows_mining: Option<bool>,
+    hydrates: Option<bool>,
+    fill_sound: Option<String>,
+    empty_sound: Option<String>,
+    vaporize_sound: Option<String>,
+    vaporizes: Option<bool>,
+    boats: Option<bool>,
+    /// What it turns to when it touches others. The first that fits counts.
+    #[serde(default)]
+    meets: Vec<MeetingForm>,
+    /// The block of a mod that a cauldron turns to with this in it. It is like `cauldron` and
+    /// its property `level` is how full it is.
+    cauldron: Option<String>,
+    drip_chance: Option<f32>,
+    #[serde(default)]
+    no_bucket: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlastForm {
+    power: f32,
+    fuse: u16,
+}
+
+/// Either slots for items, or an amount of a unit up to a capacity.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoreForm {
+    items: Option<usize>,
+    unit: Option<String>,
+    capacity: Option<u64>,
+    /// The names of what goes in, or `#` tags of items. Everything does without them.
+    #[serde(default)]
+    only: Vec<String>,
+    /// What hoppers and pipes can do at each side: `in`, `out`, `both` or `none`. They can do both
+    /// at every side without this, and nothing at sides that are missing in it.
+    sides: Option<BTreeMap<String, SideForm>>,
+    /// Whether players fill and empty it with items such as buckets.
+    #[serde(default)]
+    by_hand: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SideForm {
+    None,
+    In,
+    Out,
+    Both,
+}
+
+impl SideForm {
+    const fn access(self) -> Access {
+        Access {
+            puts: matches!(self, Self::In | Self::Both),
+            takes: matches!(self, Self::Out | Self::Both),
+        }
+    }
+}
+
+/// Higher numbers catch fire or burn away sooner.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FireForm {
+    spread_chance: u8,
+    burn_chance: u8,
+}
+
+/// What happens in front of a piston.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PushForm {
+    Normal,
+    Destroy,
+    Block,
+    PushOnly,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateForm {
+    #[serde(default)]
+    when: BTreeMap<String, String>,
+    light: Option<u8>,
+    power: Option<u8>,
+    comparator: Option<u8>,
+    /// Boxes from one corner to the other, in sixteenths of a block as in models.
+    shape: Option<Vec<[f64; 6]>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemForm {
+    like: String,
+    /// Written as in the give command, such as `{max_stack_size:16}`.
+    #[serde(default)]
+    components: String,
+    /// When code of the mod runs, such as `use`.
+    #[serde(default)]
+    hooks: Vec<String>,
+    /// What it can do as a tool, such as `axe_strip`. Without a list it can do what `like` can.
+    abilities: Option<Vec<String>>,
+    mending: Option<f32>,
+    /// Whether two damaged ones can be crafted into one.
+    #[serde(default = "yes")]
+    combine: bool,
+    #[serde(default = "yes")]
+    grindstone: bool,
+    /// Levels that every stack has, without showing them.
+    #[serde(default)]
+    enchantments: BTreeMap<String, i32>,
+    /// Added to the levels of a stack that has them.
+    #[serde(default)]
+    enchantment_bonus: BTreeMap<String, i32>,
+    /// What a single one holds, by name. The sides mean nothing here.
+    #[serde(default)]
+    stores: BTreeMap<String, StoreForm>,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+/// What mods declared so far.
+#[derive(Default)]
+pub struct Content {
+    blocks: BTreeMap<String, BlockForm>,
+    items: Vec<mod_items::Declaration>,
+}
+
+impl Content {
+    pub fn add(&mut self, kind: ContentKind, name: &str, json: &[u8]) -> Result<(), String> {
+        match kind {
+            ContentKind::Block => {
+                let form = read(json).map_err(|error| format!("the block {name}: {error}"))?;
+                self.blocks.insert(name.to_owned(), form);
+            }
+            ContentKind::Item => {
+                let item = item(name, json).map_err(|error| format!("the item {name}: {error}"))?;
+                self.items.push(item);
+            }
+            ContentKind::Mob | ContentKind::Effect => {}
+        }
+        Ok(())
+    }
+
+    /// Puts everything in the lists of the game. `world` remembers the blocks and items, so that
+    /// those of a missing mod keep their place and come back with it.
+    pub fn publish(self, world: &Path) -> Result<(), String> {
+        let (mut blocks, mut items) = (Vec::new(), self.items);
+        let mut properties = BTreeMap::new();
+        for (name, form) in self.blocks {
+            let number = usize::from(Item::COUNT) + items.len();
+            let mut block =
+                block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
+            if let Some(fluid) = &mut block.fluid
+                && form.fluid.as_ref().is_some_and(|form| !form.no_bucket)
+            {
+                fluid.bucket = bucket(&name, block.like, &mut items)?;
+            }
+            if !form.no_item && form.fluid.is_none() {
+                // The mod can declare the item itself, under the same name.
+                let own = items.iter().position(|item| item.name == name);
+                let number = own.map_or(number, |own| usize::from(Item::COUNT) + own);
+                block.item_id = u16::try_from(number).map_err(|_| "there are too many items")?;
+                if own.is_none() {
+                    let like = Item::from_id(block.like.item_id);
+                    items.push(mod_items::Declaration {
+                        name: name.clone(),
+                        like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
+                        components: NbtCompound::new(),
+                        rules: mod_items::Rules::default(),
+                        stores: Stores::default(),
+                        retired: false,
+                    });
+                }
+            }
+            properties.insert(name, known_properties(&block));
+            blocks.push(block);
+        }
+        let failed = |error| format!("the blocks of mods could not be remembered: {error}");
+        for (name, properties) in
+            remember_blocks(&world.join("mod_blocks.json"), properties).map_err(failed)?
+        {
+            let form = BlockForm {
+                like: "stone".to_owned(),
+                inherit: false,
+                properties,
+                flammable: None,
+                push: None,
+                needs_support: false,
+                enchanting_power: None,
+                blast: None,
+                path_type: None,
+                adjacent_path_type: None,
+                hooks: Vec::new(),
+                hardness: None,
+                blast_resistance: None,
+                slipperiness: None,
+                random_ticks: false,
+                no_item: true,
+                states: Vec::new(),
+                stores: BTreeMap::new(),
+                fluid: None,
+            };
+            let mut block =
+                block(&name, &form).map_err(|error| format!("the block {name}: {error}"))?;
+            block.retired = true;
+            blocks.push(block);
+        }
+        let names: BTreeSet<_> = items.iter().map(|item| item.name.clone()).collect();
+        for name in remember(&world.join("mod_items.txt"), &names).map_err(failed)? {
+            items.push(mod_items::Declaration {
+                name,
+                like: &Item::PAPER,
+                components: NbtCompound::new(),
+                rules: mod_items::Rules::default(),
+                stores: Stores::default(),
+                retired: true,
+            });
+        }
+        if !blocks.is_empty() {
+            mod_blocks::publish(blocks)
+                .map_err(|refusal| format!("the blocks of mods were refused: {refusal:?}"))?;
+        }
+        if !items.is_empty() {
+            mod_items::publish(items)
+                .map_err(|refusal| format!("the items of mods were refused: {refusal:?}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn read<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, String> {
+    serde_json::from_slice(json).map_err(|error| error.to_string())
+}
+
+pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Result<u32, String> {
+    names.iter().try_fold(0, |bits, name| {
+        let bit = bit(name).ok_or_else(|| format!("there is no hook {name}"))?;
+        Ok(bits | bit)
+    })
+}
+
+fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
+    let form: ItemForm = read(json)?;
+    let like = Item::from_registry_key(&form.like);
+    let components = if form.components.is_empty() {
+        NbtCompound::new()
+    } else {
+        let mut reader = StringReader::new(&form.components);
+        let read = SnbtParser::parse_for_commands(&mut reader).ok();
+        let read = read.filter(|_| !reader.can_read_char());
+        let read = read.and_then(|components| components.extract_compound().cloned());
+        read.ok_or("the components can not be read")?
+    };
+    let levels = |levels: &BTreeMap<String, i32>| {
+        let levels = levels.iter().map(|(name, level)| {
+            let found = Enchantment::from_name(name);
+            let found = found.ok_or_else(|| format!("there is no enchantment {name}"))?;
+            Ok((found, *level))
+        });
+        levels.collect::<Result<Vec<_>, String>>()
+    };
+    let hooks = hooks(&form.hooks, |name| {
+        ItemHook::from_name(name).map(ItemHook::bit)
+    })?;
+    let abilities = |names: Vec<String>| {
+        names.iter().try_fold(0, |bits, name| {
+            let ability = Ability::from_name(name);
+            let ability = ability.ok_or_else(|| format!("there is no ability {name}"))?;
+            Ok::<_, String>(bits | ability.bit())
+        })
+    };
+    let rules = mod_items::Rules {
+        hooks,
+        abilities: form.abilities.map(abilities).transpose()?,
+        mending: form.mending,
+        no_combining: !form.combine,
+        no_grindstone: !form.grindstone,
+        enchantments: levels(&form.enchantments)?,
+        enchantment_bonus: levels(&form.enchantment_bonus)?,
+    };
+    Ok(mod_items::Declaration {
+        name: name.to_owned(),
+        like: like.ok_or_else(|| format!("there is no item {}", form.like))?,
+        components,
+        rules,
+        stores: stores(&form.stores)?,
+        retired: false,
+    })
+}
+
+/// The number of the bucket of a fluid, which is added if the mod did not declare it.
+fn bucket(
+    fluid: &str,
+    like: &'static Block,
+    items: &mut Vec<mod_items::Declaration>,
+) -> Result<u16, String> {
+    let name = format!("{fluid}_bucket");
+    let own = items.iter().position(|item| item.name == name);
+    let number = usize::from(Item::COUNT) + own.unwrap_or(items.len());
+    let is_lava = like == &Block::LAVA;
+    let like = if is_lava {
+        &Item::LAVA_BUCKET
+    } else {
+        &Item::WATER_BUCKET
+    };
+    match own {
+        Some(own) if items[own].like.crafting_remainder.is_none() => {
+            return Err(format!(
+                "the item {name} has to be like {}",
+                like.registry_key
+            ));
+        }
+        Some(_) => {}
+        None => items.push(mod_items::Declaration {
+            name,
+            like,
+            components: NbtCompound::new(),
+            rules: mod_items::Rules::default(),
+            stores: Stores::default(),
+            retired: false,
+        }),
+    }
+    u16::try_from(number).map_err(|_| "there are too many items".to_owned())
+}
+
+fn sound(name: Option<&str>) -> Result<Option<Sound>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let found = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+    found
+        .map(Some)
+        .ok_or_else(|| format!("there is no sound {name}"))
+}
+
+fn meetings(forms: &[MeetingForm]) -> Result<&'static [mod_fluids::Meeting], String> {
+    let good = |name: &str| name.contains(':') || Block::from_name(name).is_some();
+    let all = forms.iter().map(|form| {
+        let flowing = form.flowing_result.as_ref().unwrap_or(&form.result);
+        if let Some(name) = [&form.with, &form.result, flowing]
+            .into_iter()
+            .find(|name| !good(name))
+        {
+            return Err(format!("there is no block {name}"));
+        }
+        Ok(mod_fluids::Meeting {
+            with: form.with.clone(),
+            source: form.result.clone(),
+            flowing: flowing.clone(),
+        })
+    });
+    // Fluids stay for as long as the server runs.
+    Ok(Box::leak(all.collect::<Result<Box<_>, _>>()?))
+}
+
+fn cauldron(name: Option<&str>) -> Result<Option<&'static str>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    if !name.contains(':') || name.starts_with("minecraft:") {
+        return Err(format!("{name} is no block of a mod"));
+    }
+    // Fluids stay for as long as the server runs.
+    Ok(Some(Box::leak(Box::from(name))))
+}
+
+fn blast(
+    form: Option<BlastForm>,
+    inherits: bool,
+    like: &Block,
+) -> Result<Option<mod_blocks::Blast>, String> {
+    let Some(form) = form else {
+        return Ok(None);
+    };
+    if !inherits || like != &Block::TNT {
+        return Err("a block with a blast has to inherit from tnt".to_owned());
+    }
+    if !(0.0..=128.0).contains(&form.power) {
+        return Err("the power of a blast is from 0 to 128".to_owned());
+    }
+    Ok(Some(mod_blocks::Blast {
+        power: form.power,
+        fuse: form.fuse,
+    }))
+}
+
+fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let found = PathType::from_name(name);
+    let found = found.ok_or_else(|| format!("there is no path type {name}"))?;
+    Ok(Some(found.number()))
+}
+
+fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
+    let usual = match like.id {
+        BlockId::WATER => Fluid::WATER.flow,
+        BlockId::LAVA => Fluid::LAVA.flow,
+        _ => return Err("a fluid has to be like water or lava".to_owned()),
+    };
+    let flow = FluidFlow {
+        tick_delay: form.tick_delay.unwrap_or(usual.tick_delay),
+        drop_off: form.drop_off.unwrap_or(usual.drop_off),
+        slope_find_distance: form.slope_distance.unwrap_or(usual.slope_find_distance),
+    };
+    let good = flow.tick_delay > 0
+        && (1..=8).contains(&flow.drop_off)
+        && flow.slope_find_distance <= Fluid::MAX_SLOPE_FIND_DISTANCE;
+    let moves = [
+        form.push,
+        form.friction,
+        form.swim_speed,
+        form.item_friction,
+    ];
+    let mut moves = moves.into_iter().flatten();
+    let sinks = form.sink.is_none_or(|sink| (-1.0..=1.0).contains(&sink));
+    if !good || !sinks || !moves.all(|part| (0.0..=1.0).contains(&part)) {
+        return Err("the fluid can not flow like that".to_owned());
+    }
+    let changed = form.tick_delay.or(form.drop_off).or(form.slope_distance);
+    Ok(mod_fluids::Rules {
+        flow: changed.map(|_| flow),
+        infinite: form.infinite,
+        extinguishes: form.extinguishes,
+        drowns: form.drowns,
+        push: form.push,
+        friction: form.friction,
+        swim_speed: form.swim_speed,
+        sink: form.sink,
+        item_friction: form.item_friction,
+        slows_mining: form.slows_mining,
+        hydrates: form.hydrates,
+        cauldron: cauldron(form.cauldron.as_deref())?,
+        drip_chance: form.drip_chance,
+        meets: meetings(&form.meets)?,
+        fill_sound: sound(form.fill_sound.as_deref())?,
+        empty_sound: sound(form.empty_sound.as_deref())?,
+        vaporize_sound: sound(form.vaporize_sound.as_deref())?,
+        vaporizes: form.vaporizes,
+        boats: form.boats,
+        bucket: 0,
+    })
+}
+
+/// The properties by name, which is how the world remembers them.
+fn known_properties(block: &mod_blocks::Declaration) -> Properties {
+    let own = block.properties.iter().map(Vec::as_slice);
+    let inherited = block.like.property_slots.iter().map(|slot| slot.values);
+    let texts = |values: &[Property]| {
+        let key = values.first()?.key().to_str().to_owned();
+        let values = values.iter().map(|value| value.value_str().to_owned());
+        Some((key, values.collect()))
+    };
+    if block.inherits {
+        inherited.filter_map(texts).collect()
+    } else {
+        own.filter_map(texts).collect()
+    }
+}
+
+pub(super) fn stores(forms: &BTreeMap<String, StoreForm>) -> Result<Stores, String> {
+    let stores = forms.iter().map(|(name, form)| {
+        let holds = match (form.items, &form.unit, form.capacity) {
+            (Some(slots), None, None) => Holds::Items(slots),
+            (None, Some(unit), Some(capacity)) => Holds::Amount {
+                unit: unit.clone(),
+                capacity,
+            },
+            _ => {
+                return Err(format!(
+                    "the store {name} needs either items or a unit and a capacity"
+                ));
+            }
+        };
+        let mut sides = [SideForm::Both.access(); 6];
+        if let Some(form) = &form.sides {
+            sides = [Access::default(); 6];
+            for (side, access) in form {
+                let names = ["down", "up", "north", "south", "west", "east"];
+                let side = names.iter().position(|own| own == side);
+                let side = side.ok_or_else(|| format!("the store {name} has an unknown side"))?;
+                sides[side] = access.access();
+            }
+        }
+        Ok(Store {
+            name: name.clone(),
+            holds,
+            only: form.only.clone(),
+            sides,
+            by_hand: form.by_hand,
+        })
+    });
+    let stores = Stores::new(stores.collect::<Result<_, _>>()?);
+    stores.ok_or_else(|| "a store has no room, or there are more than 255 slots".to_owned())
+}
+
+fn property(key: &str, value: &str) -> Result<Property, String> {
+    Property::from_str_pair(key, value)
+        .ok_or_else(|| format!("no vanilla block has the property {key}={value}"))
+}
+
+fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String> {
+    let like = Block::from_name(&form.like);
+    let like = like.ok_or_else(|| format!("there is no block {}", form.like))?;
+    let values = form.properties.iter().map(|(key, values)| {
+        let values = values.iter().map(|value| property(key, value));
+        values.collect::<Result<Vec<_>, _>>()
+    });
+    let properties = values.collect::<Result<Vec<_>, _>>()?;
+    let inherited = like.property_slots.iter().map(|slot| slot.values.to_vec());
+    let own = if form.inherit || form.fluid.is_some() {
+        inherited.collect()
+    } else {
+        properties.clone()
+    };
+    let states = form.states.iter().map(|state| {
+        let when = state.when.iter().map(|(key, value)| property(key, value));
+        let when = when.collect::<Result<Vec<_>, _>>()?;
+        if let Some(value) = when
+            .iter()
+            .find(|value| !own.iter().flatten().any(|own| own == *value))
+        {
+            return Err(format!("it does not have {value:?}"));
+        }
+        let shape = state.shape.as_ref().map(|boxes| {
+            let boxes = boxes.iter().map(|corners| {
+                let [x, y, z, to_x, to_y, to_z] = corners.map(|place| place / 16.0);
+                let good = x < to_x && y < to_y && z < to_z;
+                // As far as vanilla's largest shapes go, such as those of fences.
+                let near = corners.iter().all(|place| (-16.0..=32.0).contains(place));
+                (good && near)
+                    .then(|| BoundingBox::new_array([x, y, z], [to_x, to_y, to_z]))
+                    .ok_or_else(|| "a box of its shape has no good corners".to_owned())
+            });
+            boxes.collect::<Result<Vec<_>, _>>()
+        });
+        Ok(mod_blocks::StateChange {
+            when,
+            light: state.light,
+            power: state.power,
+            comparator: state.comparator,
+            shape: shape.transpose()?,
+        })
+    });
+    let hooks = hooks(&form.hooks, |name| {
+        BlockHook::from_name(name).map(BlockHook::bit)
+    })?;
+    Ok(mod_blocks::Declaration {
+        name: name.to_owned(),
+        like,
+        states: states.collect::<Result<_, _>>()?,
+        properties,
+        hardness: form.hardness,
+        blast_resistance: form.blast_resistance,
+        slipperiness: form.slipperiness,
+        inherits: form.inherit || form.fluid.is_some(),
+        flammable: form.flammable.map(|fire| Flammable {
+            spread_chance: fire.spread_chance,
+            burn_chance: fire.burn_chance,
+        }),
+        piston_behavior: form.push.map(|push| match push {
+            PushForm::Normal => PistonBehavior::Normal,
+            PushForm::Destroy => PistonBehavior::Destroy,
+            PushForm::Block => PistonBehavior::Block,
+            PushForm::PushOnly => PistonBehavior::PushOnly,
+        }),
+        rules: mod_blocks::Rules {
+            hooks,
+            needs_support: form.needs_support,
+            enchanting_power: form.enchanting_power,
+            blast: blast(form.blast, form.inherit, like)?,
+            path_type: path_type(form.path_type.as_deref())?,
+            adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
+            // Without a word from the mod, a block that holds something stays, like in vanilla.
+            moves_with_stores: matches!(form.push, Some(PushForm::Normal | PushForm::PushOnly)),
+        },
+        stores: stores(&form.stores)?,
+        fluid: form
+            .fluid
+            .as_ref()
+            .map(|form| fluid(form, like))
+            .transpose()?,
+        random_ticks: form.random_ticks || hooks & BlockHook::RandomTick.bit() != 0,
+        item_id: 0,
+        retired: false,
+    })
+}
+
+/// Adds the blocks to the file, and returns those in it that are not there now.
+fn remember_blocks(
+    file: &Path,
+    blocks: BTreeMap<String, Properties>,
+) -> io::Result<BTreeMap<String, Properties>> {
+    let mut known: BTreeMap<String, Properties> = match fs::read(file) {
+        Ok(json) => serde_json::from_slice(&json)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error),
+    };
+    let names: BTreeSet<_> = blocks.keys().cloned().collect();
+    if blocks
+        .iter()
+        .any(|(name, block)| known.get(name) != Some(block))
+    {
+        known.extend(blocks);
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let new = file.with_extension("tmp");
+        fs::write(&new, serde_json::to_vec_pretty(&known)?)?;
+        fs::rename(&new, file)?;
+    }
+    known.retain(|name, _| !names.contains(name));
+    Ok(known)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_data::BlockDirection;
+    use pumpkin_data::tag::{self, Taggable};
+
+    fn content(blocks: &[(&str, &str)], items: &[(&str, &str)]) -> Result<Content, String> {
+        let mut content = Content::default();
+        for (name, json) in blocks {
+            content.add(ContentKind::Block, name, json.as_bytes())?;
+        }
+        for (name, json) in items {
+            content.add(ContentKind::Item, name, json.as_bytes())?;
+        }
+        Ok(content)
+    }
+
+    #[test]
+    fn wrong_blocks_are_refused() {
+        let world = tempfile::tempdir().unwrap();
+        let refused = |json: &str| {
+            let refused = content(&[("kit:lamp", json)], &[]);
+            refused
+                .and_then(|content| content.publish(world.path()))
+                .unwrap_err()
+        };
+        assert!(refused("{}").contains("missing field `like`"));
+        assert!(refused(r#"{"like": "nothing"}"#).contains("no block nothing"));
+        let unknown = r#"{"like": "stone", "properties": {"color": ["red"]}}"#;
+        assert!(refused(unknown).contains("color=red"));
+        let missing = r#"{"like": "stone", "states": [{"when": {"lit": "true"}}]}"#;
+        assert!(refused(missing).contains("does not have"));
+        let shape = r#"{"like": "stone", "states": [{"shape": [[8, 0, 0, 0, 16, 16]]}]}"#;
+        assert!(refused(shape).contains("shape"));
+        let hook = r#"{"like": "stone", "hooks": ["dance"]}"#;
+        assert!(refused(hook).contains("hook dance"));
+
+        let store = r#"{"like": "stone", "stores": {"tank": {"unit": "pumpkin:fluid"}}}"#;
+        assert!(refused(store).contains("a capacity"));
+        let side = r#"{"like": "stone", "stores": {"in": {"items": 1, "sides": {"top": "in"}}}}"#;
+        assert!(refused(side).contains("unknown side"));
+        let slime = r#"{"like": "water", "fluid": {"drop_off": 0}}"#;
+        assert!(refused(slime).contains("can not flow"));
+        assert!(refused(r#"{"like": "stone", "path_type": "hot"}"#).contains("path type"));
+        let slime = r#"{"like": "water", "fluid": {"fill_sound": "splat"}}"#;
+        assert!(refused(slime).contains("no sound splat"));
+        let slime = r#"{"like": "water", "fluid": {"meets": [{"with": "lava", "result": "goo"}]}}"#;
+        assert!(refused(slime).contains("no block goo"));
+        let bomb = r#"{"like": "stone", "blast": {"power": 2, "fuse": 9}}"#;
+        assert!(refused(bomb).contains("inherit from tnt"));
+        let slime = r#"{"like": "stone", "fluid": {}}"#;
+        assert!(refused(slime).contains("like water or lava"));
+    }
+
+    #[test]
+    fn blocks_and_items_are_there_and_those_of_a_lost_mod_stay() {
+        let world = tempfile::tempdir().unwrap();
+        let old = r#"{"kit:old": {"lit": ["false", "true"]}}"#;
+        fs::write(world.path().join("mod_blocks.json"), old).unwrap();
+        fs::write(world.path().join("mod_items.txt"), "kit:lost\n").unwrap();
+        let lamp = r#"{
+            "like": "minecraft:stone",
+            "hooks": ["use", "random_tick"],
+            "stores": {"bulbs": {"items": 2, "sides": {"up": "in"}}},
+            "properties": {"lit": ["false", "true"]},
+            "states": [
+                {"shape": [[0, 0, 0, 16, 8, 16]]},
+                {"when": {"lit": "true"}, "light": 12}
+            ]
+        }"#;
+        let slime = r#"{"like": "lava", "fluid": {"drop_off": 3},
+            "states": [{"when": {"level": "0"}, "light": 4}]}"#;
+        let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+            "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
+            "abilities": ["shears_carve", "axe_strip"],
+            "enchantments": {"minecraft:efficiency": 2}}"#;
+        let content = content(
+            &[
+                ("kit:lamp", lamp),
+                ("kit:stairs", stairs),
+                ("kit:slime", slime),
+            ],
+            &[("kit:wrench", wrench), ("kit:lamp", r#"{"like": "torch"}"#)],
+        )
+        .unwrap();
+        content.publish(world.path()).unwrap();
+
+        let lamp = Block::from_name("kit:lamp").unwrap();
+        assert_eq!(
+            (lamp.states[0].luminance, lamp.states[1].luminance),
+            (0, 12)
+        );
+        assert!(lamp.states[1].is_side_solid(BlockDirection::Down));
+        assert!(!lamp.states[1].is_side_solid(BlockDirection::Up));
+        let stores = mod_blocks::stores(lamp.id).unwrap();
+        assert_eq!(stores.of_face(BlockDirection::Up), [0, 1]);
+        assert!(stores.of_face(BlockDirection::Down).is_empty());
+        let item = Item::from_registry_key("kit:lamp").unwrap();
+        assert_eq!(lamp.item_id, item.id);
+        assert_eq!(Block::from_item_id(item.id), Some(lamp));
+        assert_eq!(mod_items::example(item.id), Some(&Item::TORCH));
+        let wrench = Item::from_registry_key("kit:wrench").unwrap();
+        let rules = mod_items::rules(wrench).unwrap();
+        assert_eq!(mod_items::stores(wrench).unwrap().list()[0].name, "power");
+        assert_eq!(rules.hooks, ItemHook::Swing.bit());
+        assert!(rules.no_grindstone && !rules.no_combining);
+        assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
+        assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
+
+        let stairs = Block::from_name("kit:stairs").unwrap();
+        assert_eq!(stairs.states.len(), Block::OAK_STAIRS.states.len());
+        assert_eq!(stairs.piston_behavior, PistonBehavior::Block);
+
+        let slime = Block::from_name("kit:slime").unwrap();
+        let fluid = Fluid::of_block_state(slime.states[3].id);
+        assert_eq!((fluid.name, fluid.flow.drop_off), ("kit:slime", 3));
+        assert_eq!(fluid.flow.tick_delay, Fluid::LAVA.flow.tick_delay);
+        assert!(fluid.has_tag(&tag::Fluid::MINECRAFT_LAVA) && fluid.id != Fluid::LAVA.id);
+        assert_eq!(slime.states[0].luminance, 4);
+        let bucket = mod_fluids::bucket_of(slime.states[0].id).unwrap();
+        assert_eq!(bucket.registry_key, "kit:slime_bucket");
+        assert_eq!(
+            mod_fluids::in_bucket(bucket).map(|fluid| fluid.id),
+            Some(fluid.id)
+        );
+
+        let old = Block::from_name("kit:old").unwrap();
+        assert_eq!(old.states.len(), 2);
+        assert_eq!(
+            old.states[1].id.network_id(),
+            Block::STONE.default_state.id.as_u16()
+        );
+        let lost = Item::from_registry_key("kit:lost").unwrap();
+        assert_eq!(lost.network_id(), Item::PAPER.id);
+        let saved = fs::read_to_string(world.path().join("mod_blocks.json")).unwrap();
+        assert!(saved.contains("straight"));
+        assert!(saved.contains("kit:lamp") && saved.contains("kit:old"));
+    }
+}

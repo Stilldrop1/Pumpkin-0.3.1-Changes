@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::any::Any;
 
 use crate::block::registry::BlockActionResult;
@@ -37,6 +38,9 @@ impl ItemBehaviour for ShearsItem {
     ) -> BlockActionResult {
         let world = player.world();
         let state_id = world.get_block_state_id(&location);
+        if item.item.lacks(Ability::ShearsTrim) {
+            return BlockActionResult::Pass;
+        }
 
         if handle_growing_plant(item, player, &location, block, state_id) {
             BlockActionResult::Success

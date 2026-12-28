@@ -796,6 +796,7 @@ impl ToTokens for AdvancementTree {
                     roots,
                     tasks,
                 }
+                .with_packs()
             })
         })
     }
@@ -2159,7 +2160,7 @@ pub(crate) fn build() -> TokenStream {
             pub fn from_minecraft_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #minecraft_name_to_type
-                    _ => None
+                    _ => crate::pack_advancements::find(name)
                 }
             }
 

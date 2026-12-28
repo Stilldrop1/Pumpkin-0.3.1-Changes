@@ -145,7 +145,7 @@ impl BreedGoal {
                 1,
             );
             player.trigger_advancement(AdvancementTrigger::BredAnimal {
-                parent_type: format!("minecraft:{}", entity.entity_type.resource_name),
+                parent_type: entity.entity_type.key(),
             });
         }
 

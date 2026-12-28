@@ -38,6 +38,7 @@ impl BedRule {
 }
 #[derive(Debug, Clone)]
 pub struct Dimension {
+    #[doc = r" The number of its type. Dimensions can share one."]
     pub id: u8,
     pub minecraft_name: &'static str,
     pub fixed_time: Option<i64>,
@@ -245,7 +246,7 @@ impl Dimension {
             "minecraft:overworld_caves" => Some(&Self::OVERWORLD_CAVES),
             "minecraft:the_end" => Some(&Self::THE_END),
             "minecraft:the_nether" => Some(&Self::THE_NETHER),
-            _ => None,
+            _ => crate::pack_dimensions::by_name(name),
         }
     }
     #[inline]
@@ -262,7 +263,7 @@ impl Dimension {
 }
 impl PartialEq for Dimension {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.minecraft_name == other.minecraft_name
     }
 }
 impl Eq for Dimension {}

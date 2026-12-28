@@ -785,7 +785,8 @@ impl PlayerInventory {
     /// Sets the currently selected hotbar slot index (0-8).
     pub fn set_selected_slot(&self, slot: u8) {
         if slot < 9 {
-            self.0.inventory().set_selected_slot(slot);
+            self.0.select_slot(slot);
+            self.0.show_selected_slot();
         }
     }
 

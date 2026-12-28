@@ -114,6 +114,8 @@ pub trait TamableAnimal: Animal {
             if event.cancelled {
                 return false;
             }
+            self.set_ordered_to_sit(event.sitting);
+            return true;
         }
         self.set_ordered_to_sit(sitting);
         true
@@ -160,7 +162,7 @@ pub trait TamableAnimal: Animal {
         if let Some(player) = world.get_player_by_uuid(player_id) {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::TameAnimal {
-                    entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+                    entity_type: entity.entity_type.key(),
                 },
             );
         }

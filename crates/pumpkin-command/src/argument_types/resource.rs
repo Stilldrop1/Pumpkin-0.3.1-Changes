@@ -90,20 +90,19 @@ static ERROR_NOT_SUMMONABLE_ENTITY: CommandErrorType<1> = CommandErrorType::new(
 
 pub static ENTITY_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(ENTITY_TYPE_REGISTRY, &|id: Identifier| {
-        EntityType::from_name(id.path()).map(|value| value as &'static (dyn Any + Send + Sync))
+        EntityType::from_name(&id.to_string())
+            .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 
 pub static ENCHANTMENT_ARGUMENT: ResourceArgument =
     ResourceArgument(ENCHANTMENT_REGISTRY, &|id: Identifier| {
-        pumpkin_data::Enchantment::from_name(id.path())
-            .or_else(|| pumpkin_data::Enchantment::from_name(&id.to_string()))
+        pumpkin_data::Enchantment::from_name(&id.to_string())
             .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 
 pub static MOB_EFFECT_ARGUMENT: ResourceArgument =
     ResourceArgument(MOB_EFFECT_REGISTRY, &|id: Identifier| {
-        pumpkin_data::effect::StatusEffect::from_name(id.path())
-            .or_else(|| pumpkin_data::effect::StatusEffect::from_minecraft_name(&id.to_string()))
+        pumpkin_data::effect::StatusEffect::from_minecraft_name(&id.to_string())
             .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 
@@ -128,16 +127,14 @@ pub static DAMAGE_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(DAMAGE_TYPE_REGISTRY, &|id: Identifier| {
         if let Ok(guard) = DYNAMIC_DAMAGE_TYPE_RESOLVER.read()
             && let Some(resolver) = guard.as_ref()
+            && let Some(dt) = resolver(&id.to_string())
         {
-            let id_str = id.to_string();
-            let path_str = id.path();
-            if let Some(dt) = resolver(&id_str).or_else(|| resolver(path_str)) {
-                return Some(dt as &'static (dyn Any + Send + Sync));
-            }
+            return Some(dt as &'static (dyn Any + Send + Sync));
         }
 
-        let dt = pumpkin_data::damage::DamageType::from_name(id.path())
-            .or_else(|| pumpkin_data::damage::DamageType::from_name(&id.to_string()))?;
+        // A name of a pack never means the vanilla type with the same path.
+        let vanilla = id.is_vanilla().then(|| id.path());
+        let dt = pumpkin_data::damage::DamageType::from_name(vanilla?)?;
         let idx = dt.id as usize;
         DAMAGE_TYPES
             .get(idx)
@@ -172,27 +169,28 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
         if self.0 == ENTITY_TYPE_REGISTRY {
             let entity_types = EntityType::ALL
                 .iter()
+                .copied()
+                .chain(pumpkin_data::mod_entities::all())
                 .filter(|entity_type| entity_type.summonable)
-                .map(|entity_type| format!("minecraft:{}", entity_type.resource_name));
+                .map(EntityType::key);
             suggestions_builder
                 .filter_and_suggest_iter(entity_types)
                 .build()
         } else if self.0 == ENCHANTMENT_REGISTRY {
-            let enchantments = pumpkin_data::Enchantment::ALL
-                .iter()
-                .map(|e| format!("minecraft:{}", e.name));
+            let enchantments = pumpkin_data::pack_enchantments::all()
+                .into_iter()
+                .map(|enchantment| enchantment.name.to_owned());
             suggestions_builder
                 .filter_and_suggest_iter(enchantments)
                 .build()
         } else if self.0 == MOB_EFFECT_REGISTRY {
-            let effects = pumpkin_data::effect::StatusEffect::ALL
-                .iter()
+            let effects = pumpkin_data::effect::StatusEffect::all_with_mods()
                 .map(|e| e.minecraft_name.to_string());
             suggestions_builder.filter_and_suggest_iter(effects).build()
         } else if self.0 == DAMAGE_TYPE_REGISTRY {
             let types = DAMAGE_TYPES
                 .iter()
-                .map(|dt| format!("minecraft:{}", dt.message_id));
+                .map(pumpkin_data::data_component_impl::IDSetContent::to_string);
             let extra = DYNAMIC_DAMAGE_TYPE_NAMES
                 .read()
                 .map(|g| g.clone())
@@ -212,6 +210,10 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
     }
 
     fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        // Clients do not know the effects of mods either.
+        if self.0 == MOB_EFFECT_REGISTRY && !pumpkin_data::mod_effects::all().is_empty() {
+            return Some(SuggestionProviders::AskServer);
+        }
         (self.0 == ENTITY_TYPE_REGISTRY).then_some(SuggestionProviders::SummonableEntities)
     }
 }

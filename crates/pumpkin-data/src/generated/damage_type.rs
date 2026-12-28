@@ -493,7 +493,7 @@ impl DamageType {
             "wind_charge" => Some(Self::WIND_CHARGE),
             "wither" => Some(Self::WITHER),
             "wither_skull" => Some(Self::WITHER_SKULL),
-            _ => None,
+            _ => crate::pack_damage::by_name(name).map(|own| own.kind),
         }
     }
     #[doc = r" Try to parse a damage type from a numeric registry id."]
@@ -566,5 +566,18 @@ impl Taggable for DamageType {
     #[inline]
     fn registry_id(&self) -> u16 {
         self.id as u16
+    }
+    fn is_tagged_with(&self, tag: &str) -> Option<bool> {
+        let tag = tag.strip_prefix('#').unwrap_or(tag);
+        let ids = if tag.contains(':') {
+            crate::tag::get_tag_ids(Self::tag_key(), tag)
+        } else {
+            crate::tag::get_tag_ids(Self::tag_key(), &["minecraft:", tag].concat())
+        }?;
+        Some(ids.contains(&self.registry_id()) || ids.contains(&u16::from(self.network_id())))
+    }
+    fn has_tag(&self, tag: &'static Tag) -> bool {
+        let ids = crate::pack_tags::current(tag).1;
+        ids.contains(&self.registry_id()) || ids.contains(&u16::from(self.network_id()))
     }
 }

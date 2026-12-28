@@ -2,13 +2,16 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::packet::clientbound::play::RECIPE_BOOK_ADD;
 use pumpkin_data::recipes::{
-    CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING, RecipeCategoryTypes,
-    RecipeIngredientTypes, RecipeResultStruct,
+    CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING,
+    RECIPES_CRAFTING_IDS, RecipeCategoryTypes, RecipeIngredientTypes, RecipeResultStruct,
 };
 use pumpkin_macros::java_packet;
 use pumpkin_util::version::JavaMinecraftVersion;
 use std::borrow::Cow;
-use std::{collections::HashMap, io::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+};
 
 use crate::codec::item_stack_seralizer::ItemStackTemplateSerializer;
 use crate::{ClientPacket, VarInt, WritingError, ser::NetworkWriteExt};
@@ -61,6 +64,35 @@ impl<'a> CRecipeBookAdd<'a> {
     }
 }
 
+/// [`CRecipeBookAdd`] without the vanilla recipes with these ids, which were removed or replaced.
+///
+/// The display ids stay those of the whole list, which is where the server looks them up.
+pub struct RecipeBookContents<'a>(pub CRecipeBookAdd<'a>, pub &'a HashSet<String>);
+
+impl crate::MultiVersionJavaPacket for RecipeBookContents<'_> {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        RECIPE_BOOK_ADD.to_id(version)
+    }
+}
+
+impl ClientPacket for CRecipeBookAdd<'_> {
+    fn write_packet_data(
+        &self,
+        write: impl Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        let all = CRecipeBookAdd::new(self.replace, self.dynamic_recipes);
+        RecipeBookContents(all, &HashSet::new()).write_packet_data(write, version)
+    }
+}
+
+const fn has_display(recipe: &CraftingRecipeTypes) -> bool {
+    !matches!(
+        recipe,
+        CraftingRecipeTypes::CraftingSpecial(_) | CraftingRecipeTypes::CraftingDecoratedPot { .. }
+    )
+}
+
 fn write_item_slot_display(
     write: &mut impl Write,
     item: &Item,
@@ -104,7 +136,7 @@ fn write_any_fuel_slot_display(
     Ok(())
 }
 
-fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
+fn resolve_item_tag(tag: &str, _version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
     let tag = tag.strip_prefix('#').unwrap_or(tag);
     let full_tag = if tag.contains(':') {
         Cow::Borrowed(tag)
@@ -113,15 +145,7 @@ fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'st
     };
 
     let item_names =
-        pumpkin_data::tag::get_registry_key_tags(version, pumpkin_data::tag::RegistryKey::Item)
-            .and_then(|map| map.get(full_tag.as_ref()))
-            .map(|t| t.0)
-            .or_else(|| {
-                pumpkin_data::tag::get_tag_values(
-                    pumpkin_data::tag::RegistryKey::Item,
-                    full_tag.as_ref(),
-                )
-            })?;
+        pumpkin_data::tag::get_tag_values(pumpkin_data::tag::RegistryKey::Item, full_tag.as_ref())?;
 
     let mut items = Vec::new();
     for name in item_names {
@@ -477,13 +501,14 @@ fn write_entry(
 }
 
 #[allow(clippy::too_many_lines)]
-impl ClientPacket for CRecipeBookAdd<'_> {
+impl ClientPacket for RecipeBookContents<'_> {
     fn write_packet_data(
         &self,
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         let mut write = write;
+        let Self(book, hidden) = self;
 
         // Station items (these IDs are stable across all versions we support)
         let crafting_table = Item::from_registry_key("crafting_table")
@@ -498,22 +523,21 @@ impl ClientPacket for CRecipeBookAdd<'_> {
             .ok_or_else(|| WritingError::Message("campfire item must exist".into()))?;
 
         // First pass - count and skip CraftingSpecial and CraftingDecoratedPot entries.
-        let crafting_count: usize = RECIPES_CRAFTING
+        let crafting_count = RECIPES_CRAFTING
             .iter()
-            .filter(|r| {
-                !matches!(
-                    r,
-                    CraftingRecipeTypes::CraftingSpecial(_)
-                        | CraftingRecipeTypes::CraftingDecoratedPot { .. }
-                )
-            })
+            .zip(RECIPES_CRAFTING_IDS)
+            .filter(|(recipe, id)| has_display(recipe) && !hidden.contains(**id))
             .count();
-        let dynamic_count = self
+        let cooking_count = RECIPES_COOKING
+            .iter()
+            .filter(|recipe| !hidden.contains(recipe.recipe().recipe_id))
+            .count();
+        let dynamic_count = book
             .dynamic_recipes
             .iter()
             .filter(|r| matches!(r, DynamicRecipe::Crafting(_) | DynamicRecipe::Cooking(_)))
             .count();
-        let total = crafting_count + RECIPES_COOKING.len() + dynamic_count;
+        let total = crafting_count + cooking_count + dynamic_count;
 
         // Entry count (VarInt)
         write.write_var_int(&VarInt(total as i32))?;
@@ -521,10 +545,14 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         let mut display_id: i32 = 0;
         let mut group_ids: HashMap<Cow<'_, str>, i32> = HashMap::new();
         let mut next_group_id: i32 = 0;
-        let highlight = !self.replace;
+        let highlight = !book.replace;
 
         // Write crafting recipes
-        for recipe in RECIPES_CRAFTING {
+        for (recipe, id) in RECIPES_CRAFTING.iter().zip(RECIPES_CRAFTING_IDS) {
+            if hidden.contains(*id) {
+                display_id += i32::from(has_display(recipe));
+                continue;
+            }
             let (group, notification) = match recipe {
                 CraftingRecipeTypes::CraftingShaped {
                     group,
@@ -539,7 +567,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
                 | CraftingRecipeTypes::CraftingSpecial(_) => (None, true),
             };
             let group_id = resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
-            let flags = entry_flags(self.replace, notification, highlight);
+            let flags = entry_flags(book.replace, notification, highlight);
             let written = write_entry(
                 &mut write,
                 display_id,
@@ -561,6 +589,10 @@ impl ClientPacket for CRecipeBookAdd<'_> {
 
         // Write cooking recipes
         for recipe in RECIPES_COOKING {
+            if hidden.contains(recipe.recipe().recipe_id) {
+                display_id += 1;
+                continue;
+            }
             let (book_category, group) = match recipe {
                 CookingRecipeType::Smelting(r) => (
                     match r.category {
@@ -585,7 +617,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
                 &mut next_group_id,
                 group.map(Cow::Borrowed),
             );
-            let flags = entry_flags(self.replace, true, highlight);
+            let flags = entry_flags(book.replace, true, highlight);
             write_entry(
                 &mut write,
                 display_id,
@@ -604,7 +636,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         }
 
         // Write dynamic recipes
-        for recipe in self.dynamic_recipes {
+        for recipe in book.dynamic_recipes {
             match recipe {
                 DynamicRecipe::Crafting(crafting) => {
                     let (group, flags) = match crafting {
@@ -614,11 +646,11 @@ impl ClientPacket for CRecipeBookAdd<'_> {
                             ..
                         } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(self.replace, *show_notification, highlight),
+                            entry_flags(book.replace, *show_notification, highlight),
                         ),
                         crate::codec::recipe::OwnedCraftingRecipe::Shapeless { group, .. } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(self.replace, true, highlight),
+                            entry_flags(book.replace, true, highlight),
                         ),
                     };
                     let group_id =
@@ -672,7 +704,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
 
                     let group_id =
                         resolve_group_id_owned(&mut group_ids, &mut next_group_id, group);
-                    let flags = entry_flags(self.replace, true, highlight);
+                    let flags = entry_flags(book.replace, true, highlight);
                     write_dynamic_cooking_entry(
                         &mut write,
                         display_id,
@@ -688,7 +720,8 @@ impl ClientPacket for CRecipeBookAdd<'_> {
                 | DynamicRecipe::Stonecutting(_)
                 | DynamicRecipe::SmithingTransform(_)
                 | DynamicRecipe::SmithingTrim(_)
-                | DynamicRecipe::SpecialCrafting(_) => {
+                | DynamicRecipe::SpecialCrafting(_)
+                | DynamicRecipe::Own(_) => {
                     // Non-crafting/cooking recipes are not displayed in the recipe book
                     continue;
                 }
@@ -697,7 +730,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         }
 
         // replace flag
-        write.write_bool(self.replace)?;
+        write.write_bool(book.replace)?;
         Ok(())
     }
 }

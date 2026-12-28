@@ -3,7 +3,7 @@
 //! Opacity stops most blocks. Stairs/slabs/farmland/… stop light where the two faces that
 //! meet between two cells cover that face together, even at opacity 0.
 
-use pumpkin_data::block_properties::COLLISION_SHAPES;
+use pumpkin_data::block_state::shape;
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use std::sync::LazyLock;
@@ -40,7 +40,7 @@ struct FaceTable {
 }
 
 /// Vanilla `getOcclusionShape`: the outline shape, except where a block class overrides it.
-fn occlusion_boxes(state: &BlockState) -> impl Iterator<Item = &'static BoundingBox> {
+fn occlusion_boxes(state: &BlockState) -> impl Iterator<Item = BoundingBox> {
     let block = Block::from_state_id(state.id);
     // `LecternBlock` and `SculkShriekerBlock` override `getOcclusionShape` with their
     // collision shape.
@@ -49,7 +49,7 @@ fn occlusion_boxes(state: &BlockState) -> impl Iterator<Item = &'static Bounding
     } else {
         state.outline_shapes
     };
-    shapes.iter().map(|&id| &COLLISION_SHAPES[id as usize])
+    shapes.iter().map(|&id| shape(id))
 }
 
 /// Vanilla `VoxelShape.getFaceShape`: the slice of the shape that lies on `face`.
@@ -104,12 +104,12 @@ fn face_mask(state: &BlockState, face: BlockDirection) -> FaceMask {
 }
 
 static FACE_TABLE: LazyLock<FaceTable> = LazyLock::new(|| {
-    let count = BlockStateId::COUNT as usize;
+    let count = BlockStateId::total() as usize;
     let mut faces = vec![Faces::default(); count].into_boxed_slice();
     let mut partial = vec![[0u16; 6]; count].into_boxed_slice();
     let mut masks: Vec<FaceMask> = Vec::new();
     for raw in 0..count {
-        let Some(state_id) = BlockStateId::new(raw as u16) else {
+        let Some(state_id) = BlockStateId::from_number(raw as u16) else {
             continue;
         };
         let state = BlockState::from_id(state_id);

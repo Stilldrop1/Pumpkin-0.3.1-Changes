@@ -6,8 +6,6 @@ BlockDispenseLootEvent
 BlockFadeEvent
 BlockMultiPlaceEvent
 BlockReceiveGameEvent
-ChunkLoad
-ChunkSave
 EnderDragonChangePhaseEvent
 EntityCombustByBlockEvent
 EntityCombustByEntityEvent
@@ -31,10 +29,8 @@ PlayerNameEntityEvent
 PlayerPortalEvent
 PlayerPreLoginEvent
 PlayerShowEntityEvent
-SculkBloomEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent
-VaultDisplayItemEvent
 VillagerAcquireTradeEvent
 VillagerCareerChangeEvent
 VillagerReplenishTradeEvent

@@ -293,7 +293,7 @@ impl IDSetContent for Block {
     }
 
     fn from_id(id: u16) -> Option<&'static Self> {
-        BlockId::new(id).map(Self::from_id)
+        BlockId::from_number(id).map(Self::from_id)
     }
 
     fn from_str(name: &str) -> Option<&'static Self> {
@@ -405,7 +405,10 @@ impl IDSetContent for crate::damage::DamageType {
     }
 
     fn from_id(id: u16) -> Option<&'static Self> {
-        DAMAGE_TYPES_BY_ID.get(usize::from(id)).map(|(dt, _)| dt)
+        DAMAGE_TYPES_BY_ID
+            .get(usize::from(id))
+            .map(|(dt, _)| dt)
+            .or_else(|| Some(&crate::pack_damage::by_id(u8::try_from(id).ok()?)?.kind))
     }
 
     fn from_str(name: &str) -> Option<&'static Self> {
@@ -414,11 +417,17 @@ impl IDSetContent for crate::damage::DamageType {
             .iter()
             .find(|(_, k)| *k == key)
             .map(|(dt, _)| dt)
+            .or_else(|| crate::pack_damage::by_name(name).map(|own| &own.kind))
     }
 
     fn to_string(&self) -> String {
         DAMAGE_TYPES_BY_ID.get(usize::from(self.id)).map_or_else(
-            || format!("minecraft:{}", self.message_id),
+            || {
+                crate::pack_damage::by_id(self.id).map_or_else(
+                    || format!("minecraft:{}", self.message_id),
+                    |own| own.name.to_string(),
+                )
+            },
             |(_, key)| format!("minecraft:{key}"),
         )
     }

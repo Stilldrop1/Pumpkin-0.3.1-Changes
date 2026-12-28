@@ -9,6 +9,7 @@ use crate::server::Server;
 use crate::world::World;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -67,7 +68,7 @@ impl ItemMetadata for LeadItem {
 impl ItemBehaviour for LeadItem {
     fn use_on_block(
         &self,
-        _item: &mut ItemStack,
+        item: &mut ItemStack,
         player: &Player,
         location: BlockPos,
         _face: BlockDirection,
@@ -75,7 +76,9 @@ impl ItemBehaviour for LeadItem {
         block: &Block,
         _server: &Server,
     ) -> BlockActionResult {
-        if !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FENCES) {
+        if item.item.lacks(Ability::LeadTie)
+            || !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FENCES)
+        {
             return BlockActionResult::Pass;
         }
         Self::bind_player_mobs(player, &player.world(), location)
