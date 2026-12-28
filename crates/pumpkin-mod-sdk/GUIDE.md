@@ -128,7 +128,7 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 | Thing | Parts |
 |---|---|
 | Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `scaffolding`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
-| Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `use_animation`, `recipe_tab`, `hooks`, `stores` |
+| Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `throwing`, `lifetime`, `enchantments`, `use_animation`, `recipe_tab`, `hooks`, `stores` |
 | Mob | `like`, `group`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every`, `parts`, `rider_stands`, `rider_can_click` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 

@@ -4,12 +4,16 @@ use std::sync::Arc;
 
 use crate::mods::questions::{self, CHUNK_GENERATED, CHUNK_LEVEL, CHUNK_LOADED, CHUNK_UNLOADED};
 use crate::plugin::api::events::block::block_fade::BlockFadeEvent;
+use crate::entity::Entity;
+use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
 use crate::plugin::api::events::{Cancellable, Payload};
 use crate::world::World;
+use pumpkin_data::{Block, BlockStateId};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
 use pumpkin_world::chunk_system::ChunkLoading;
 use pumpkin_world::level::LoadedChunkChange;
+use pumpkin_util::resource_location::ToResourceLocation;
 
 impl World {
     /// Fires the event built by `event`, or returns `None` without building it when no plugin listens.
@@ -19,6 +23,22 @@ impl World {
             return None;
         }
         Some(server.plugin_manager.fire_blocking(&server, event()))
+    }
+
+    /// Whether plugins or mods keep this entity from changing the block here into `new`.
+    pub(crate) fn refuses_block_change(
+        &self,
+        entity: &Entity,
+        pos: BlockPos,
+        new: BlockStateId,
+    ) -> bool {
+        self.cancelled_by_plugin(|| {
+            EntityChangeBlockEvent::new(
+                entity.entity_id,
+                pos,
+                Block::from_state_id(new).to_resource_location(),
+            )
+        })
     }
 
     /// Whether a plugin cancelled the event, see [`Self::plugin_event`].

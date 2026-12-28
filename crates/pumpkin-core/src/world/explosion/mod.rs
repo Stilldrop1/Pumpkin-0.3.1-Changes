@@ -732,6 +732,13 @@ impl<'a> Explosion<'a> {
         }
     }
 
+    /// Blocks only give experience if a player caused the explosion.
+    fn gives_experience(&self, world: &World) -> bool {
+        let cause = self.indirect_source();
+        cause.is_some_and(|cause| cause.get_player().is_some())
+            && world.level_info.load().game_rules.block_drops
+    }
+
     /// Runs the explosion, returning `None` if cancelled by a plugin explosion event.
     pub(crate) fn explode_inner(&self, world: &Arc<World>) -> Option<u32> {
         // Vanilla collects the positions before `hurtEntities`: a crystal set off by the damage
@@ -772,6 +779,7 @@ impl<'a> Explosion<'a> {
                     ..Default::default()
                 };
                 let mut drops: Vec<(BlockPos, ItemStack)> = Vec::new();
+                let gives_experience = self.gives_experience(world);
 
                 for pos in &blocks {
                     // Vanilla reads the live state: updates from earlier blocks may have broken or replaced this one.

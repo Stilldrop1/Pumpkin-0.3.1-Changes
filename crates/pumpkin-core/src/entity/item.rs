@@ -10,6 +10,7 @@ use pumpkin_data::data_component_impl::{BundleContentsImpl, ContainerImpl};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_data::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::bedrock::client::CAddItemActor;
@@ -160,6 +161,16 @@ impl ItemEntity {
             health: AtomicF32::new(5.0),
             merge_reserved: AtomicBool::new(false),
         }
+    }
+
+    /// A mod can choose another one for its item.
+    fn lifetime(&self) -> i32 {
+        let stack = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let own = mod_items::rules(stack.item).and_then(|rules| rules.lifetime);
+        own.unwrap_or(LIFETIME)
     }
 
     pub const fn get_item_stack(&self) -> &Mutex<ItemStack> {
@@ -637,7 +648,7 @@ impl ItemEntity {
             return true;
         }
         let age = self.item_age.fetch_add(1, Ordering::Relaxed) + 1;
-        if age >= LIFETIME {
+        if age >= self.lifetime() {
             let entity_id = entity.entity_id;
             let world = entity.world.load_full();
             if !world.cancelled_by_plugin(|| {
@@ -1197,6 +1208,22 @@ mod tests {
             5
         );
         server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_chooses_how_long_its_item_lies() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Entity, EntityType, Vector3};
+
+        crate::stores::moves::tests::add_test_items();
+        let bound = Item::from_registry_key("test:bound").ok_or("no item")?;
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let lifetime = |item| {
+            let entity = Entity::new(world.clone(), Vector3::default(), &EntityType::ITEM);
+            ItemEntity::new(entity, ItemStack::new(1, item)).lifetime()
+        };
+        assert_eq!((lifetime(bound), lifetime(&Item::STICK)), (200, 6000));
         Ok(())
     }
 

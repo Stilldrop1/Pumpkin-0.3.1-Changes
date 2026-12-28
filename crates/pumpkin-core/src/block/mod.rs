@@ -671,13 +671,21 @@ pub(crate) fn drop_rolled_loot(
             .is_some_and(|e| tool.get_enchantment_level(e) > 0)
     });
 
-    if experience
-        && !has_silk_touch
-        && let Some(experience) = &block.experience
-    {
+    if experience && !has_silk_touch {
+        drop_experience(world, block, pos, params.tool.as_ref());
+    }
+}
+
+pub(crate) fn drop_experience(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    tool: Option<&ItemStack>,
+) {
+    if let Some(experience) = &block.experience {
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
         let mut amount = experience.experience.get(&mut random);
-        if let Some(tool) = &params.tool {
+        if let Some(tool) = tool {
             amount = crate::enchantment::EnchantmentHelper::modify_block_experience(tool, amount);
         }
         pop_experience(world, pos, pos.to_f64(), amount);

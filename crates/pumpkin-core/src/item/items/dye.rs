@@ -2,7 +2,6 @@ use crate::plugin::api::events::entity::entity_dye::ask_dye;
 use std::sync::Arc;
 
 use crate::block::entities::{BlockEntity, sign::Text};
-use pumpkin_data::data_component_impl::DyeImpl;
 use pumpkin_data::tag;
 use pumpkin_data::tag::Taggable;
 
@@ -30,7 +29,7 @@ impl ItemBehaviour for DyeItem {
         player: &Player,
         entity: Arc<dyn EntityBase>,
     ) -> bool {
-        let Some(color) = item.get_data_component::<DyeImpl>().map(|d| d.color.id()) else {
+        let Some(color) = item.dye_color().map(|color| color.id()) else {
             return false;
         };
         if let Some(sheep) = entity
@@ -75,10 +74,9 @@ impl DyeItem {
         if !text.has_message(args.player.is_text_filtering_enabled()) {
             return BlockActionResult::PassToDefaultBlockAction;
         }
-        let Some(dye) = args.item_stack.get_data_component::<DyeImpl>() else {
+        let Some(dye_color) = args.item_stack.dye_color() else {
             return BlockActionResult::PassToDefaultBlockAction;
         };
-        let dye_color = dye.color;
         if text.get_color() == dye_color {
             return BlockActionResult::PassToDefaultBlockAction;
         }
