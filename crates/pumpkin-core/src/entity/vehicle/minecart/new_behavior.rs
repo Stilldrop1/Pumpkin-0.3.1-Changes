@@ -593,6 +593,8 @@ impl AbstractMinecart {
             for other in world.get_all_at_box(&hitbox) {
                 if pushable_by(entity.entity_id, own_team.as_ref(), other.as_ref())
                     && (entity.has_passengers() || !can_be_picked_up(other.as_ref()))
+                    && (is_minecart(other.get_entity().entity_type)
+                        || self.vehicle.may_collide(other.get_entity()))
                 {
                     other.push(caller);
                     pushed = true;

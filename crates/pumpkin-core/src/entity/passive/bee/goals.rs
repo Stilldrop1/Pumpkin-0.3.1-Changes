@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_enter_block::EntityEnterBlockEvent;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -402,7 +403,11 @@ impl Goal for BeeEnterHiveGoal {
             && let Some(hive) = bee.hive()
             && let Some(hive) = hive.as_any().downcast_ref::<BeehiveBlockEntity>()
         {
-            hive.add_occupant(&bee.get_entity().world.load(), bee);
+            let (id, pos) = (bee.get_entity().entity_id, hive.position);
+            let world = bee.get_entity().world.load();
+            if !world.cancelled_by_plugin(|| EntityEnterBlockEvent::new(id, pos)) {
+                hive.add_occupant(&world, bee);
+            }
         }
     }
 }

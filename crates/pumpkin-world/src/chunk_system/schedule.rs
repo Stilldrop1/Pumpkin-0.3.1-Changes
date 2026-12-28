@@ -79,6 +79,7 @@ pub struct GenerationSchedule {
     last_high_priority: Vec<ChunkPos>,
     send_level: Arc<LevelChannel>,
 
+    new_structures: Arc<crate::level::NewStructures>,
     public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
     levels_watched: Arc<std::sync::atomic::AtomicBool>,
@@ -203,6 +204,7 @@ impl GenerationSchedule {
                     last_level: ChunkLevel::default(),
                     last_high_priority: Vec::new(),
                     send_level: level_channel,
+                    new_structures: level_sched.new_structures.clone(),
                     public_chunk_map: level_sched.loaded_chunks.clone(),
                     loaded_chunk_changes: level_sched.loaded_chunk_changes.clone(),
                     levels_watched: level_sched.levels_watched.clone(),
@@ -1339,6 +1341,7 @@ impl GenerationSchedule {
             RecvChunk::Generation(data) => {
                 let mut dx = 0;
                 let mut dy = 0;
+                let mut structures = data.structures;
                 for chunk in data.chunks {
                     let new_pos = ChunkPos::new(data.x + dx, data.z + dy);
                     match chunk {
@@ -1375,6 +1378,9 @@ impl GenerationSchedule {
                                     self.listener.process_new_chunk(new_pos, &chunk);
                                     holder.chunk = Some(Chunk::Level(chunk));
                                 } else {
+                                    for structure in std::mem::take(&mut structures) {
+                                        self.new_structures.push(structure);
+                                    }
                                     holder.chunk = Some(Chunk::Level(chunk));
                                     let result = self.publish_chunk(new_pos, public_chunk);
                                     self.note_generated(new_pos);

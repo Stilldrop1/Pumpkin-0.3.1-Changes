@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_dye::ask_dye;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, AtomicU8, Ordering},
@@ -565,8 +566,9 @@ impl Mob for CatEntity {
                 {
                     if let Some(dye) = item_stack.get_data_component::<DyeImpl>()
                         && dye.color.id() != self.get_collar_color()
+                        && let Some(color) = ask_dye(self.get_entity(), dye.color.id(), player)
                     {
-                        self.set_collar_color(dye.color.id());
+                        self.set_collar_color(color);
                         item_stack.decrement_unless_creative(player.gamemode.load(), 1);
                         self.mob_entity.set_persistence_required();
                         return true;

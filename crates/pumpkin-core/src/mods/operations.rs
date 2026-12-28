@@ -18,7 +18,7 @@ use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
-use pumpkin_inventory::crafting::own_recipes::{Grid, match_own};
+use pumpkin_inventory::crafting::own_recipes::{Grid, match_fluids, match_own};
 use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedRecipeIngredient};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
@@ -50,6 +50,8 @@ const FIND_RECIPES: u32 = 72;
 /// the id, the file and the result of each recipe that fits, the one to use first. The mod has to
 /// do the tests of ingredients and computed results itself, as the file says.
 const MATCH_RECIPES: u32 = 73;
+/// How many tanks a recipe can take fluids from.
+const MAX_TANKS: usize = 64;
 /// Blocks and entities: what they hold.
 pub(super) const READ_STORES: u32 = 74;
 
@@ -467,16 +469,33 @@ fn match_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> R
     let kind: String = value(input)?;
     let width: u32 = value(input)?;
     let items: Vec<ItemStack> = value(input)?;
+    // Without tanks, the mod does not expect to hear about fluids.
+    let tanks: Option<Vec<(String, u64)>> = match input.0 {
+        [] => None,
+        _ => Some(value(input)?),
+    };
     finish(input)?;
     let grid = Grid::new(&items, width as usize).ok_or(Refusal::Limit)?;
+    let given = tanks.as_deref().unwrap_or_default();
+    if given.len() > MAX_TANKS {
+        return Err(Refusal::Limit);
+    }
     let recipes = server.recipe_manager.get_dynamic_recipes_internal();
     let found = recipes.iter().filter_map(|recipe| match recipe {
         DynamicRecipe::Own(own) if own.kind == kind => {
-            match_own(own, grid, None).map(|found| ((found.id, own.json.clone()), found.result))
+            let taken = match_fluids(own, given)?;
+            let found = match_own(own, grid, None)?;
+            let found = ((found.id, own.json.clone()), found.result);
+            Some((found, (taken, own.made_fluids.clone())))
         }
         _ => None,
     });
-    Value::write(&found.collect::<Vec<_>>(), out);
+    if tanks.is_some() {
+        Value::write(&found.collect::<Vec<_>>(), out);
+    } else {
+        let found = found.filter(|(_, (_, made))| made.is_empty());
+        Value::write(&found.map(|(found, _)| found).collect::<Vec<_>>(), out);
+    }
     Ok(())
 }
 
@@ -870,6 +889,48 @@ mod tests {
         assert!(id == "kit:pressed" && file.contains("seconds") && result.is_empty());
         assert_eq!(ask(2, &[&Item::DIRT, &Item::DIRT]), Ok(vec![0; 4]));
         assert_eq!(ask(3, &[&Item::DIRT, &Item::DIRT]), Err(Refusal::Limit));
+    }
+
+    #[test]
+    fn a_recipe_takes_fluids() {
+        type Fluids = Vec<(String, u64)>;
+        type Found = Vec<(((String, String), ItemStack), (Fluids, Fluids))>;
+        let server = TestServer::new();
+        let json = r##"{
+            "type": "kit:mix",
+            "ingredients": ["stick"],
+            "fluids": [{"fluid": "#water", "amount": 500}, {"fluid": "lava", "amount": 20}],
+            "result_fluids": [{"fluid": "kit:mud", "amount": 520}]
+        }"##;
+        let recipes = &server.recipe_manager;
+        recipes.add_from_json("kit:mixed", json).unwrap();
+        let table = json.replace("kit:mix", "pumpkin:crafting");
+        assert!(recipes.add_from_json("kit:table", &table).is_err());
+        let ask = |tanks: Option<&[(&str, u64)]>| {
+            let mut request = Vec::new();
+            Value::write(&"kit:mix".to_owned(), &mut request);
+            Value::write(&1u32, &mut request);
+            Value::write(&vec![ItemStack::new(1, &Item::STICK)], &mut request);
+            if let Some(tanks) = tanks {
+                let tanks = tanks.iter();
+                let tanks = tanks.map(|(name, amount)| ((*name).to_owned(), *amount));
+                Value::write(&tanks.collect::<Vec<_>>(), &mut request);
+            }
+            read(&server, MATCH_RECIPES, &request).unwrap()
+        };
+        assert_eq!(ask(None), [0; 4]);
+        assert_eq!(
+            ask(Some(&[("minecraft:water", 499), ("minecraft:lava", 20)])),
+            [0; 4]
+        );
+        let found = ask(Some(&[("minecraft:lava", 30), ("minecraft:water", 500)]));
+        let mut input = Input(&found);
+        let found = Found::read(&mut input).unwrap();
+        let (taken, made) = &found[0].1;
+        let water = ("minecraft:water".to_owned(), 500);
+        assert_eq!(*taken, [water, ("minecraft:lava".to_owned(), 20)]);
+        assert_eq!(*made, [("kit:mud".to_owned(), 520)]);
+        assert_eq!((found.len(), input.0.len()), (1, 0));
     }
 
     #[test]

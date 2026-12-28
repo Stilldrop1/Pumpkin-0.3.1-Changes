@@ -22,7 +22,9 @@ BlockPlaceEvent: block_placed block_placed_against block_position player
 BlockRedstoneEvent: block_pos block_state_id old_current world
 BrewEvent: block_pos fuel_level
 BrewingStandFuelEvent: block_pos
+ChunkLoad: cancelled chunk world
 ChunkPopulateEvent: cancelled
+ChunkSave: cancelled chunk world
 ChunkSend: chunk world
 ChunkUnloadEvent: cancelled
 CraftItemEvent: player recipe_id
@@ -38,15 +40,12 @@ EntityCombustEvent: entity_id
 EntityDamageEvent: damage_type entity_id world
 EntityDeathEvent: entity_id
 EntityDismountEvent: dismounted_id entity_id
-EntityDyeEvent: cancelled entity_id player
-EntityEnterBlockEvent: cancelled
+EntityDyeEvent: entity_id player
 EntityEnterLoveModeEvent: entity_id human_entity_id
 EntityExplodeEvent: entity_id position world
-EntityInteractEvent: cancelled
 EntityKnockbackByEntityEvent: force
 EntityMountEvent: entity_id mount_id
 EntityPickupItemEvent: count entity_id item_name
-EntityPlaceEvent: cancelled
 EntityPortalEvent: entity_id portal_pos
 EntityPoseChangeEvent: pose
 EntityRegainHealthEvent: entity_id
@@ -58,7 +57,7 @@ EntityTargetEvent: entity_id reason
 EntityTeleportEvent: entity_id from_position
 EntityToggleGlideEvent: entity_id
 EntityToggleSitEvent: entity_id
-EntityTransformEvent: cancelled entity_id new_entity_id transform_reason
+EntityTransformEvent: entity_id new_entity_id transform_reason
 EntityUnleashEvent: reason
 ExplosionPrimeEvent: fire
 FurnaceBurnEvent: block_pos fuel_item
@@ -129,10 +128,7 @@ PrepareInventoryResultEvent: player result_item
 PrepareItemCraftEvent: player recipe_id
 PrepareItemEnchantEvent: bookshelf_count item player
 PrepareSmithingEvent: player result_item
-RaidFinishEvent: cancelled
-RaidSpawnWaveEvent: cancelled
-RaidStopEvent: cancelled reason
-RaidTriggerEvent: cancelled
+RaidStopEvent: reason
 ServerLoadEvent: load_type
 ServerTickEndEvent: duration_nanos tick
 ServerTickStartEvent: tick
@@ -143,17 +139,12 @@ SmithItemEvent: player recipe_id
 SpawnChangeEvent: previous_pitch previous_position previous_yaw world
 SpongeAbsorbEvent: block_pos world
 TNTPrimeEvent: block_pos prime_reason
-TabCompleteEvent: buffer cancelled completions
+TabCompleteEvent: buffer
 ThunderChangeEvent: world
-TimeSkipEvent: cancelled
 TradeSelectEvent: player
 VehicleBlockCollisionEvent: block_pos cancelled
-VehicleCollisionEvent: cancelled
-VehicleCreateEvent: cancelled
 VehicleDamageEvent: attacker_id
 VehicleDestroyEvent: attacker_id
-VehicleEntityCollisionEvent: cancelled
-VehicleMoveEvent: cancelled from to
 VehicleUpdateEvent: cancelled
 WeatherChangeEvent: world
 WorldInitEvent: world

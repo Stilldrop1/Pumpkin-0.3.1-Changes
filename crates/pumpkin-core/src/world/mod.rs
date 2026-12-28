@@ -37,6 +37,7 @@ use std::sync::{Arc, RwLock, Weak};
 use std::{collections::HashMap, sync::atomic::Ordering};
 use tracing::{debug, error, info, trace, warn};
 
+mod chunk_events;
 pub mod chunks;
 pub mod failing;
 pub use chunks::{chunker, generation_cache};
@@ -1088,12 +1089,14 @@ impl World {
             &mut newly_active,
         );
 
+        let mut loaded = Vec::new();
         // An active position can unload and reload between drains. Deduplicate only
         // within this pass so the replacement chunk gets its own migration.
         let chunk_changes: Vec<_> = self.level.loaded_chunk_changes().collect();
         for &change in &chunk_changes {
             if let pumpkin_world::level::LoadedChunkChange::Loaded(pos) = change {
                 newly_active.push(pos);
+                loaded.push(pos);
             }
         }
         for pos in newly_active {
@@ -1146,6 +1149,8 @@ impl World {
         for pos in migrations {
             self.migrate_pending_block_entities(pos);
         }
+
+        self.tell_chunk_news(loaded);
 
         // A newly loaded neighbor can unblock a pending fluid tick even outside
         // simulation distance. No tracker or chunk guard may span fluid callbacks.
@@ -1468,6 +1473,7 @@ impl World {
             if !live && records.is_empty() {
                 continue;
             }
+            let count = records.len();
             // Activation during the snapshot can publish entities absent from this list.
             merge_entity_records(&mut data, live && was_live, records);
             chunk.mark_dirty(true);
@@ -1475,6 +1481,12 @@ impl World {
                 // The records are now authoritative, even while the chunk stays cached for I/O.
                 chunk.live.store(false, Ordering::Release);
                 self.level.queue_entity_tick_update(pos);
+                drop(data);
+                self.plugin_event(|| {
+                    crate::plugin::api::events::world::entities_unload::EntitiesUnloadEvent::new(
+                        pos, count,
+                    )
+                });
             }
         }
     }
@@ -2414,10 +2426,12 @@ impl World {
         };
 
         let should_reset_weather = {
+            let kept = self.weather_kept_by_plugins();
             let mut weather = self
                 .weather
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            weather.keep(kept);
             weather.tick_weather(self);
             self.can_have_weather()
                 && weather.should_advance_cycle(self)
@@ -2425,20 +2439,22 @@ impl World {
         };
 
         if self.should_skip_night() {
-            let level_time = {
+            let skips = self.may_skip_time(24000 - time_of_day % 24000);
+            if skips {
                 let mut guard = self
                     .level_time
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let time = time_of_day + 24000;
                 guard.set_time(time - time % 24000);
-                guard.clone()
-            };
-            level_time.send_time(self);
+                let level_time = guard.clone();
+                drop(guard);
+                level_time.send_time(self);
+            }
 
             self.wake_up_all_players();
 
-            if should_reset_weather {
+            if skips && should_reset_weather && self.may_change_weather(false, false) {
                 let mut weather = self
                     .weather
                     .lock()
@@ -4238,10 +4254,18 @@ impl World {
         chunk.live.store(true, Ordering::Release);
         self.level
             .queue_entity_tick_update(Vector2::new(chunk.x, chunk.z));
+        let count = entity_nbts.len();
         // An in-flight save may still need the dormant records or be flushing them.
         if self.dimension_data_save_lock.try_lock().is_err() {
             *data = entity_nbts;
         }
+        drop(data);
+        self.plugin_event(|| {
+            crate::plugin::api::events::world::entities_load::EntitiesLoadEvent::new(
+                Vector2::new(chunk.x, chunk.z),
+                count,
+            )
+        });
         Some(entities)
     }
 
@@ -4778,8 +4802,18 @@ impl World {
         if event.cancelled {
             return false;
         }
-        if event.position != entity.get_entity().pos.load() {
-            entity.get_entity().set_pos(event.position);
+        let base = entity.get_entity();
+        if event.position != base.pos.load() {
+            base.set_pos(event.position);
+        }
+        if crate::entity::vehicle::is_vehicle(base.entity_type)
+            && self.cancelled_by_plugin(|| {
+                crate::plugin::api::events::vehicle::vehicle_create::VehicleCreateEvent::new(
+                    base.entity_id,
+                )
+            })
+        {
+            return false;
         }
 
         entity.init_data_tracker();
@@ -7556,8 +7590,11 @@ fn spawn_list_for_tick(
 }
 
 impl ChunkSaveHook for World {
-    fn before_chunk_save(&self, chunk: &ChunkData, unloading: bool) {
+    fn before_chunk_save(&self, chunk: &Arc<ChunkData>, unloading: bool) {
         self.sync_block_entities_to_chunk(chunk, unloading);
+        if chunk.is_dirty() {
+            self.tell_chunk_save(chunk);
+        }
     }
 
     fn before_world_save(&self) {

@@ -5,11 +5,13 @@ use crate::generation::biome_coords;
 use crate::generation::generator;
 use crate::generation::height_limit::HeightLimitView;
 use crate::generation::proto_chunk::GenerationCache;
+use crate::generation::structure::structures::StructureInstance;
 use crate::world::{BlockAccessor, WorldPortalExt};
 use pumpkin_config::lighting::LightingEngineConfig;
 use pumpkin_data::biome::Biome;
 use pumpkin_data::block_properties::is_air;
 use pumpkin_data::fluid::{Fluid, FluidState};
+use pumpkin_data::structures::StructureKeys;
 use pumpkin_data::{Block, BlockState, BlockStateId};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::HeightMap;
@@ -23,6 +25,8 @@ pub struct Cache {
     pub size: i32,
     pub chunks: Vec<Chunk>,
     surface_biomes: Option<Box<SurfaceBiomeNeighborhood>>,
+    /// The structures that start in the chunk, once it is finished.
+    pub(crate) structures: Vec<(StructureKeys, BlockPos)>,
 }
 
 struct SurfaceBiomePalette {
@@ -576,6 +580,7 @@ impl Cache {
             size,
             chunks: Vec::with_capacity((size * size) as usize),
             surface_biomes: None,
+            structures: Vec::new(),
         }
     }
 
@@ -785,6 +790,13 @@ impl Cache {
                 let chunk = self.chunks[mid].get_proto_chunk_mut();
                 debug_assert_eq!(chunk.stage, StagedChunkEnum::Spawn);
                 chunk.stage = StagedChunkEnum::Full;
+                let structures = chunk.structure_starts.iter();
+                self.structures = structures
+                    .filter_map(|(key, instance)| match instance {
+                        StructureInstance::Start(start) => Some((*key, start.start_pos)),
+                        StructureInstance::Reference(_) => None,
+                    })
+                    .collect();
                 self.chunks[mid].upgrade_to_level_chunk(generator.dimension(), lighting_config);
             }
             StagedChunkEnum::None => {}

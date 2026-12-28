@@ -292,7 +292,9 @@ impl AbstractMinecart {
             }
             if !entity.has_passengers() && can_be_picked_up(other.as_ref()) {
                 Self::start_riding(entity, world, other);
-            } else {
+            } else if is_minecart(other.get_entity().entity_type)
+                || self.vehicle.may_collide(other.get_entity())
+            {
                 other.push(caller);
             }
         }

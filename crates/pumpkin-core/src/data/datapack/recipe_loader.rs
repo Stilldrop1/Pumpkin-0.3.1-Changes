@@ -2,7 +2,7 @@ use pumpkin_data::item::Item;
 use pumpkin_data::recipes::RecipeCategoryTypes;
 use pumpkin_inventory::crafting::own_recipes;
 use pumpkin_protocol::codec::recipe::{
-    DynamicRecipe, OwnIngredient, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe,
+    DynamicRecipe, OwnFluid, OwnIngredient, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe,
     OwnedCookingRecipe, OwnedCookingRecipeType, OwnedCraftingRecipe, OwnedRecipeIngredient,
     OwnedRecipeResult, OwnedSmithingTransformRecipe, OwnedSmithingTrimRecipe,
     OwnedSpecialCraftingRecipe, OwnedStonecutterRecipe,
@@ -198,6 +198,26 @@ fn parse_own_ingredient(value: &Value) -> Option<OwnIngredient> {
     Some(OwnIngredient { items, test })
 }
 
+/// Reads a list of `{"fluid": "lava", "amount": 1000}`. The amount is counted as in tanks.
+fn parse_fluids(value: Option<&Value>) -> Option<Vec<(String, u64)>> {
+    let Some(value) = value else {
+        return Some(Vec::new());
+    };
+    let fluids = value.as_array().filter(|fluids| fluids.len() <= 16)?;
+    let fluids = fluids.iter().map(|fluid| {
+        let name = fluid.get("fluid")?.as_str()?;
+        let (sign, name) = name.strip_prefix('#').map_or(("", name), |tag| ("#", tag));
+        let name = if name.contains(':') {
+            format!("{sign}{name}")
+        } else {
+            format!("{sign}minecraft:{name}")
+        };
+        let amount = fluid.get("amount")?.as_u64().filter(|amount| *amount > 0)?;
+        Some((name, amount))
+    });
+    fluids.collect()
+}
+
 /// Reads a recipe with a type that a mod made up.
 fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> {
     let in_table = kind == own_recipes::CRAFTING;
@@ -230,6 +250,13 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
     };
     let result = value.get("result").and_then(parse_result);
     let computed = value.get("computed").is_some_and(|own| own == true);
+    let fluids = parse_fluids(value.get("fluids"))?;
+    let made_fluids = parse_fluids(value.get("result_fluids"))?;
+    let made_tag = made_fluids.iter().any(|(name, _)| name.starts_with('#'));
+    // Crafting tables have no tanks.
+    if made_tag || in_table && !(fluids.is_empty() && made_fluids.is_empty()) {
+        return None;
+    }
     if in_table && !computed && (result.is_none() || matches!(shape, OwnRecipeShape::Free)) {
         return None;
     }
@@ -239,6 +266,11 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
         shape,
         result,
         computed,
+        fluids: fluids
+            .into_iter()
+            .map(|(name, amount)| OwnFluid { name, amount })
+            .collect(),
+        made_fluids,
         json: value.to_string(),
     })
 }

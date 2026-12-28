@@ -166,6 +166,8 @@ pub struct LivingEntity {
 
     pub last_hurt_by_player: AtomicCell<Option<Uuid>>,
     pub last_hurt_by_player_memory_time: AtomicI32,
+    /// Whether something else than an orb got the experience of the dead entity.
+    pub experience_consumed: AtomicBool,
     pub no_action_time: AtomicI32,
 
     water_movement_speed_multiplier: f32,
@@ -617,6 +619,7 @@ impl LivingEntity {
             combat_tracker: std::sync::Mutex::new(CombatTracker::new()),
             last_hurt_by_player: AtomicCell::new(None),
             last_hurt_by_player_memory_time: AtomicI32::new(0),
+            experience_consumed: AtomicBool::new(false),
             no_action_time: AtomicI32::new(0),
             movement_input: AtomicCell::new(Vector3::default()),
             speed: AtomicCell::new(0.0),
@@ -3503,16 +3506,9 @@ impl LivingEntity {
             let perished = killer
                 .and_then(EntityBase::get_mob)
                 .is_none_or(|mob| mob.killed_entity(&*dyn_self));
-            let emit_death_game_event = dyn_self
-                .get_mob()
-                .is_some_and(Mob::emits_entity_die_game_event);
-            if emit_death_game_event {
-                if perished {
-                    self.entity
-                        .emit_own_game_event(&*dyn_self, GameEvent::EntityDie);
-                }
-            } else {
-                world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
+            if perished {
+                self.entity
+                    .emit_own_game_event(&*dyn_self, GameEvent::EntityDie);
             }
             let tool = cause.and_then(EntityBase::get_player).and_then(|player| {
                 let hand_stack = player
@@ -3562,6 +3558,7 @@ impl LivingEntity {
                 && params.killed_by_player.unwrap_or(false)
                 && world.level_info.load().game_rules.mob_drops
                 && dyn_self.should_drop_experience()
+                && !self.experience_consumed.load(Relaxed)
             {
                 amount = dyn_self.get_experience_reward(killer);
                 if let Some(killer) = killer {
@@ -3579,10 +3576,6 @@ impl LivingEntity {
             if amount > 0 && dyn_self.get_player().is_none() {
                 ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
             }
-            if !emit_death_game_event {
-                self.entity.pose.store(EntityPose::Dying);
-            }
-
             if should_drop_loot && dyn_self.get_player().is_none() {
                 self.drop_equipment(&*dyn_self, killer, &params);
             }
@@ -3590,10 +3583,8 @@ impl LivingEntity {
                 mob.drop_inventory();
                 self.drop_carried(&world);
             }
-            if emit_death_game_event {
-                world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
-                self.entity.pose.store(EntityPose::Dying);
-            }
+            world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
+            self.entity.pose.store(EntityPose::Dying);
 
             // Broadcast death message if it's a player and the gamerule is enabled
             self.broadcast_death_message(&*dyn_self, damage_type, source, cause, amount);
@@ -3877,7 +3868,6 @@ impl LivingEntity {
                     direct_entity_type: source
                         .map(|entity| entity.get_entity().entity_type.resource_name),
                 });
-                credit(AdvancementTrigger::KillMobNearSculkCatalyst);
             }
         }
     }

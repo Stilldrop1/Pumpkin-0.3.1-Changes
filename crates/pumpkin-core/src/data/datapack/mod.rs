@@ -11,6 +11,7 @@ pub mod dynamic_registry_manager;
 mod enchantment_loader;
 pub mod function_loader;
 mod game_event_loader;
+mod initial_spawn;
 pub mod item_modifier_loader;
 pub mod load_conditions;
 pub mod loot_table_loader;
@@ -275,6 +276,15 @@ impl DatapackManager {
         recipe_manager: &RecipeManager,
     ) {
         self.load_all_with_dimensions(world_path, enabled_packs, recipe_manager, None);
+    }
+
+    /// Where a new world starts if the owner of the server accepted the proposal of a pack.
+    pub(crate) fn initial_spawn(&self, from: &str) -> Option<initial_spawn::BlockPos> {
+        let packs = self.get_loaded_packs();
+        let packs: Vec<_> = packs.into_iter().map(|pack| pack.root_path).collect();
+        let overworld = &pumpkin_data::dimension::Dimension::OVERWORLD;
+        let top = overworld.min_y + overworld.height;
+        initial_spawn::accepted(&packs, from, overworld.min_y..top)
     }
 
     /// Whether the data of the mods can be loaded.
@@ -3705,6 +3715,21 @@ mod tests {
             let ids: Vec<_> = loaded.iter().map(|pack| pack.id.as_str()).collect();
             assert_eq!(ids, ["mod/lamps", "mod/wires"]);
         }
+    }
+
+    #[test]
+    fn mods_bring_tests() {
+        let folder = tempfile::tempdir().unwrap();
+        let tests = folder.path().join("data/lamps/test_instance");
+        std::fs::create_dir_all(&tests).unwrap();
+        let test = r#"{"type":"minecraft:block_based","environment":"minecraft:default","structure":"lamps:lit","max_ticks":20}"#;
+        std::fs::write(tests.join("lit.json"), test).unwrap();
+        std::fs::write(tests.join("broken.json"), "{}").unwrap();
+        let (id, root) = ("lamps".to_owned(), folder.path().to_owned());
+        let manager = DatapackManager::with_mod_packs(vec![crate::mods::ModPack { id, root }]);
+        manager.load_all(folder.path(), &[], &super::RecipeManager::new());
+        assert!(manager.get_test_instance("lamps:lit").is_some());
+        assert!(manager.get_test_instance("lamps:broken").is_none());
     }
 
     #[test]
