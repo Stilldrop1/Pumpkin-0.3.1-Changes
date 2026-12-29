@@ -1,5 +1,6 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
+use crate::mods::questions::CHUNK_SHOWN;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
     GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, RESULT_TAKEN, STACKING,
@@ -1516,6 +1517,9 @@ impl Player {
     ) {
         if chunks.is_empty() {
             return;
+        }
+        for chunk in chunks {
+            questions::tell(world, CHUNK_SHOWN, |data| data.with(self).with(chunk));
         }
         if let Some(player) = world.get_player_by_uuid(self.gameprofile.id) {
             world
