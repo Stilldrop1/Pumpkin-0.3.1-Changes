@@ -1,6 +1,6 @@
 //! Events that only mods hear of, besides the ones of plugins.
 use super::Event;
-use crate::types::{Id, Pos, Stack, State};
+use crate::types::{Id, Pos, Stack, State, Vec3};
 use crate::{Fixed, record};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -95,6 +95,67 @@ events! {
         target: Fixed<Id>,
         /// Before armor.
         damage: Fixed<f64>,
+    }
+
+    /// Whether an entity is immune to a hit. This comes before everything else about a hit.
+    Immune = "immune" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `minecraft:lava`.
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        immune: bool,
+    }
+
+    /// An entity blocks a hit with its item. With no, it does not.
+    Blocking = "blocking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        damage: Fixed<f32>,
+        blocked: f32,
+        /// How much this wears out the item.
+        wear: i32,
+    }
+
+    /// A hit wears out what an entity wears.
+    GearWearing = "gear_wearing" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        /// Not known here.
+        attacker: Fixed<Option<Id>>,
+        /// Such as `chest`.
+        slot: Fixed<String>,
+        item: Fixed<Stack>,
+        wear: i32,
+    }
+
+    /// Armor, effects and enchantments made a hit weaker. With no, nothing is left of it.
+    HitReduced = "hit_reduced" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        before: Fixed<f32>,
+        left: f32,
+    }
+
+    /// A hit landed.
+    HitLanded = "hit_landed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        lost_health: Fixed<f32>,
+    }
+
+    /// A teleport of a player ended, and the client of the player is there too.
+    Teleported = "teleported" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        position: Fixed<Vec3>,
     }
 
     /// A hit also reaches others that are this close to the entity that was hit.

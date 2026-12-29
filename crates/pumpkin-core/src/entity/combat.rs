@@ -515,7 +515,7 @@ impl FallLocation {
             || block == &pumpkin_data::Block::TWISTING_VINES_PLANT
         {
             Self::TwistingVines
-        } else if block == &pumpkin_data::Block::SCAFFOLDING {
+        } else if block.moves_like_scaffolding() {
             Self::Scaffolding
         } else {
             Self::OtherClimbable

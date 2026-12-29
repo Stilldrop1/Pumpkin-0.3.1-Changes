@@ -18,6 +18,7 @@ pub(super) fn chunk(x: i32, z: i32) -> ChunkData {
         dirty: std::sync::atomic::AtomicBool::new(false),
         inhabited_time: std::sync::atomic::AtomicU64::new(0),
         custom_data: std::sync::Mutex::new(pumpkin_nbt::compound::NbtCompound::new()),
+        own_light: pumpkin_world::chunk::own_light::OwnLight::default(),
         sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
         preserved_tags: std::sync::Mutex::new(pumpkin_nbt::compound::NbtCompound::new()),
         structure_spawn_bounds: pumpkin_world::chunk::StructureSpawnCache::empty(),

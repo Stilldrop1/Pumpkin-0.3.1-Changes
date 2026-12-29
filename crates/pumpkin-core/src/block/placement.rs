@@ -305,7 +305,7 @@ impl BlockRegistry {
             true,
         );
         event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled || !Arc::ptr_eq(&player.world(), &world) {
+        if event.cancelled || !event.can_build || !Arc::ptr_eq(&player.world(), &world) {
             return Ok(None);
         }
 

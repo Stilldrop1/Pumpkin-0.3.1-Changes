@@ -901,6 +901,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(root_tag.get_long("InhabitedTime").unwrap_or(0) as u64),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_root_tags(&root_tag)),
@@ -926,6 +927,8 @@ impl ChunkData {
             }
         }
 
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self
             .light_populated
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -1134,7 +1137,8 @@ impl ChunkData {
         // Same lock as the copy below, so a late quadrant flag can't slip in between.
         crate::lighting::SkyLightHeightMigration::persist_locked(self, &mut custom_data);
         if !custom_data.is_empty() {
-            root_compound.put_compound("PumpkinCustomData", custom_data.clone());
+            let custom_data = custom_data_of(&custom_data, last);
+            root_compound.put_compound("PumpkinCustomData", custom_data);
         }
 
         let nbt = pumpkin_nbt::Nbt::from(root_compound);
@@ -1150,6 +1154,8 @@ impl ChunkData {
         &self,
         custom_biome_name: impl Fn(u8) -> Option<Box<str>>,
     ) -> Result<Bytes, ChunkSerializingError> {
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self.light_populated.load(Ordering::Relaxed);
         let block_entities_nbt = {
             let entities_guard = self
@@ -1374,7 +1380,7 @@ impl ChunkData {
         out.put_u32(block_entities_nbt.len() as u32);
         for compound in block_entities_nbt
             .into_iter()
-            .chain(has_custom.then(|| custom_data.clone()))
+            .chain(has_custom.then(|| custom_data_of(&custom_data, last)))
             .chain(has_preserved.then(|| preserved_tags.clone()))
         {
             let bytes = pumpkin_nbt::Nbt::from(compound).try_write_unnamed()?;
@@ -1866,6 +1872,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(inhabited_time),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_tags),
@@ -1954,6 +1961,25 @@ impl ChunkData {
         self.get_custom_data(namespace, key).is_some()
     }
 }
+
+/// Where a chunk and a player remember the last entry of the journal for mods that they contain.
+pub const OWNER: &str = "pumpkin";
+pub const LAST: &str = "last_move";
+
+/// The custom data for contents that were read when `last` was the last entry.
+fn custom_data_of(now: &NbtCompound, last: Option<pumpkin_nbt::tag::NbtTag>) -> NbtCompound {
+    let mut data = now.clone();
+    if let Some(mut own) = data.get_compound(OWNER).cloned() {
+        own.child_tags.remove(LAST);
+        if let Some(last) = last {
+            own.put(LAST, last);
+        }
+        data.put_compound(OWNER, own);
+    }
+    data
+}
+
+const LAST_MOVE: &str = "pumpkin:last_move";
 
 impl PathFromLevelFolder for ChunkEntityData {
     #[inline]
@@ -2066,6 +2092,7 @@ impl ChunkEntityData {
             data: std::sync::Mutex::new(entities),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(upgraded),
+            last_move: root_tag.get_long(LAST_MOVE).unwrap_or(0).into(),
         })
     }
 
@@ -2084,6 +2111,10 @@ impl ChunkEntityData {
             .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
         root.put_list("Entities", entities_tag);
+        let last_move = self.last_move.load(Ordering::Relaxed);
+        if last_move != 0 {
+            root.put_long(LAST_MOVE, last_move);
+        }
 
         let nbt = pumpkin_nbt::Nbt::from(root);
         nbt.try_write().map_err(Into::into)
@@ -2840,6 +2871,7 @@ mod tests {
             data: vec![entity].into(),
             live: false.into(),
             dirty: true.into(),
+            last_move: 0.into(),
         };
         for result in [chunk.to_bytes(), chunk.to_pump_bytes(), entities.to_bytes()] {
             assert!(matches!(

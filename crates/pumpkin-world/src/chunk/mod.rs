@@ -18,6 +18,7 @@ use thiserror::Error;
 
 pub mod format;
 pub mod io;
+pub mod own_light;
 pub mod palette;
 
 // TODO
@@ -179,6 +180,8 @@ pub struct ChunkData {
     pub dirty: AtomicBool,
     pub inhabited_time: AtomicU64,
     pub custom_data: std::sync::Mutex<NbtCompound>,
+    /// Light that mods gave to single places.
+    pub own_light: own_light::OwnLight,
     pub sky_light_height_cache: std::sync::atomic::AtomicU32,
     /// Root tags this server does not model, kept verbatim so a save does not
     /// strip them. A vanilla chunk carries `structures`, `PostProcessing`,
@@ -199,6 +202,8 @@ pub struct ChunkEntityData {
     pub live: AtomicBool,
 
     pub dirty: AtomicBool,
+    /// The last entry of the journal for mods that these records contain.
+    pub last_move: std::sync::atomic::AtomicI64,
 }
 
 impl ChunkEntityData {
@@ -897,6 +902,7 @@ impl ChunkData {
             dirty: std::sync::atomic::AtomicBool::new(false),
             inhabited_time: std::sync::atomic::AtomicU64::new(0),
             custom_data: std::sync::Mutex::new(NbtCompound::new()),
+            own_light: own_light::OwnLight::default(),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(NbtCompound::new()),
             structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),

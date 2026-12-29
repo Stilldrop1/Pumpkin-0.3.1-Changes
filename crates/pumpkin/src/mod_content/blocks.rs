@@ -6,6 +6,7 @@ use pumpkin_core::entity::ai::pathfinder::node::PathType;
 use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
+use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
@@ -43,6 +44,9 @@ struct BlockForm {
     push: Option<PushForm>,
     #[serde(default)]
     needs_support: bool,
+    /// Whether one climbs it, falls softly and sinks when sneaking, like in scaffolding.
+    #[serde(default)]
+    scaffolding: bool,
     enchanting_power: Option<f32>,
     /// How it explodes, if it is like TNT.
     blast: Option<BlastForm>,
@@ -187,6 +191,9 @@ struct StateForm {
     comparator: Option<u8>,
     /// Boxes from one corner to the other, in sixteenths of a block as in models.
     shape: Option<Vec<[f64; 6]>>,
+    /// The fluid that is in it, such as `minecraft:lava`. A block takes those that one of its
+    /// states has, and changes to that state when a bucket is emptied into it.
+    fluid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +222,10 @@ struct ItemForm {
     /// Added to the levels of a stack that has them.
     #[serde(default)]
     enchantment_bonus: BTreeMap<String, i32>,
+    /// Its own data that can change without starting to mine again, such as `custom_data`. This is
+    /// for clients, as the server goes on anyway.
+    #[serde(default)]
+    keep_mining_on: Vec<String>,
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
@@ -367,6 +378,7 @@ impl Content {
                 flammable: None,
                 push: None,
                 needs_support: false,
+                scaffolding: false,
                 enchanting_power: None,
                 blast: None,
                 path_type: None,
@@ -420,18 +432,26 @@ pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Resu
     })
 }
 
+/// Reads components that are written as in the give command. There can be none.
+pub fn read_components(text: &str) -> Result<NbtCompound, String> {
+    if text.is_empty() {
+        return Ok(NbtCompound::new());
+    }
+    let mut reader = StringReader::new(text);
+    let read = SnbtParser::parse_for_commands(&mut reader).ok();
+    let read = read.filter(|_| !reader.can_read_char());
+    let read = read.and_then(|components| components.extract_compound().cloned());
+    read.ok_or_else(|| "the components can not be read".to_owned())
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
     let like = Item::from_registry_key(&form.like);
-    let components = if form.components.is_empty() {
-        NbtCompound::new()
-    } else {
-        let mut reader = StringReader::new(&form.components);
-        let read = SnbtParser::parse_for_commands(&mut reader).ok();
-        let read = read.filter(|_| !reader.can_read_char());
-        let read = read.and_then(|components| components.extract_compound().cloned());
-        read.ok_or("the components can not be read")?
-    };
+    for component in &form.keep_mining_on {
+        let known = DataComponent::try_from_name(component);
+        known.ok_or_else(|| format!("there is no component {component}"))?;
+    }
+    let components = read_components(&form.components)?;
     let levels = |levels: &BTreeMap<String, i32>| {
         let levels = levels.iter().map(|(name, level)| {
             let found = Enchantment::from_name(name);
@@ -718,6 +738,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             boxes.collect::<Result<Vec<_>, _>>()
         });
         Ok(mod_blocks::StateChange {
+            fluid: state.fluid.clone(),
             when,
             light: state.light,
             power: state.power,
@@ -750,6 +771,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         rules: mod_blocks::Rules {
             hooks,
             needs_support: form.needs_support,
+            scaffolding: form.scaffolding,
             enchanting_power: form.enchanting_power,
             blast: blast(form.blast, form.inherit, like)?,
             path_type: path_type(form.path_type.as_deref())?,

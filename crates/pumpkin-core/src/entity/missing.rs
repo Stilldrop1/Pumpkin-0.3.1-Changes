@@ -106,7 +106,7 @@ impl EntityBase for MissingEntity {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use crate::entity::ai::goal::zombie_attack::ZombieAttackGoal;
     use crate::entity::ai::test_support::{load_pack, server};
     use crate::entity::shearable::shearing_loot;
@@ -118,7 +118,7 @@ mod tests {
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_entities::{Declaration, publish};
+    use pumpkin_data::mod_entities::{Code, Declaration, can_be_example, publish};
     use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
@@ -138,31 +138,57 @@ mod tests {
             without: vec!["zombie_attack".to_owned()],
             spawns: Vec::new(),
             stores: Stores::default(),
+            code: Code::default(),
             retired,
         }
     }
 
+    /// The mobs of all tests, because they can only be added once.
+    pub fn add_test_mobs() {
+        static ADDED: std::sync::Once = std::sync::Once::new();
+        ADDED.call_once(|| {
+            let mut brute = declaration("caves:brute", false);
+            let store = |name: &str, holds| Store {
+                name: name.to_owned(),
+                holds,
+                only: Vec::new(),
+                sides: [Access::default(); 6],
+                by_hand: false,
+            };
+            let power = Holds::Amount {
+                unit: POWER.to_owned(),
+                capacity: 9,
+            };
+            let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
+            brute.stores = Stores::new(stores).unwrap();
+            let ram = Declaration {
+                like: &EntityType::SHEEP,
+                ..declaration("caves:ram", false)
+            };
+            let mut golem = declaration("own:golem", false);
+            golem.like = &EntityType::PIG;
+            golem.code = Code {
+                hooks: u32::MAX,
+                every: 1,
+            };
+            let mut mobs = vec![brute, declaration("caves:gone", true), ram, golem];
+            let bases = EntityType::ALL.iter().copied();
+            mobs.extend(bases.filter(|base| can_be_example(base)).map(|like| {
+                let name = format!("base:{}", like.resource_name);
+                Declaration {
+                    like,
+                    attributes: Vec::new(),
+                    without: Vec::new(),
+                    ..declaration(&name, false)
+                }
+            }));
+            publish(mobs).unwrap();
+        });
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
-        let mut brute = declaration("caves:brute", false);
-        let store = |name: &str, holds| Store {
-            name: name.to_owned(),
-            holds,
-            only: Vec::new(),
-            sides: [Access::default(); 6],
-            by_hand: false,
-        };
-        let power = Holds::Amount {
-            unit: POWER.to_owned(),
-            capacity: 9,
-        };
-        let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
-        brute.stores = Stores::new(stores).unwrap();
-        let ram = Declaration {
-            like: &EntityType::SHEEP,
-            ..declaration("caves:ram", false)
-        };
-        publish(vec![brute, declaration("caves:gone", true), ram]).unwrap();
+        add_test_mobs();
         let world = TestWorld::new();
         let kind = EntityType::from_name("caves:brute").unwrap();
         let brute = from_type(kind, Vector3::default(), &world, Uuid::new_v4());

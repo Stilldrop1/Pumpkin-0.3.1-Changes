@@ -977,8 +977,7 @@ impl Server {
     /// Returns a list of all registered advancement IDs on the server.
     #[must_use]
     pub fn get_all_advancement_ids(&self) -> Vec<String> {
-        pumpkin_data::Advancement::get_identifier_list()
-            .iter()
+        pumpkin_data::pack_advancements::all()
             .map(ToString::to_string)
             .collect()
     }

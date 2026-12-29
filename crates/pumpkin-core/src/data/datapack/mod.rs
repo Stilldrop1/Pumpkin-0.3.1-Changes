@@ -9,6 +9,8 @@ pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 mod enchantment_loader;
 pub mod function_loader;
+mod game_event_loader;
+mod initial_spawn;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
 mod mod_check;
@@ -271,6 +273,15 @@ impl DatapackManager {
         self.load_all_with_dimensions(world_path, enabled_packs, recipe_manager, None);
     }
 
+    /// Where a new world starts if the owner of the server accepted the proposal of a pack.
+    pub(crate) fn initial_spawn(&self, from: &str) -> Option<initial_spawn::BlockPos> {
+        let packs = self.get_loaded_packs();
+        let packs: Vec<_> = packs.into_iter().map(|pack| pack.root_path).collect();
+        let overworld = &pumpkin_data::dimension::Dimension::OVERWORLD;
+        let top = overworld.min_y + overworld.height;
+        initial_spawn::accepted(&packs, from, overworld.min_y..top)
+    }
+
     /// Whether the data of the mods can be loaded.
     pub fn check_mods(&self) -> Result<(), String> {
         mod_check::check(&self.mod_packs)
@@ -341,6 +352,7 @@ impl DatapackManager {
         let mut all_tags: HashMap<String, HashMap<String, tag_loader::DynamicTagEntry>> =
             HashMap::new();
 
+        let mut game_events = BTreeMap::new();
         let mut acc = PackContentAccumulators {
             recipes: &mut all_recipes,
             recipe_priorities: &mut all_recipe_priorities,
@@ -348,6 +360,7 @@ impl DatapackManager {
             function_tags: &mut all_function_tags,
             test_instances: &mut all_test_instances,
             damage_types: &mut all_damage_type_defs,
+            game_events: &mut game_events,
             context_int_providers: &mut all_context_int_providers,
             context_float_providers: &mut all_context_float_providers,
             loot_tables: &mut all_loot_tables,
@@ -418,6 +431,7 @@ impl DatapackManager {
                 // All servers of a process share these, and many tests run in one.
                 if !cfg!(test) {
                     publish_damage_types(&damage_type_registry);
+                    pumpkin_data::own_game_events::publish(game_event_loader::read(game_events));
                 }
                 *self
                     .damage_types
@@ -445,6 +459,10 @@ impl DatapackManager {
             .trade_registry
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_trade_registry;
+        // All servers of a process share these, and many tests run in one.
+        if !cfg!(test) {
+            advancement_loader::publish(&all_advancements);
+        }
         *self
             .advancements
             .write()
@@ -2021,6 +2039,8 @@ struct PackContentAccumulators<'a> {
     function_tags: &'a mut HashMap<String, Vec<String>>,
     test_instances: &'a mut TestInstanceRegistry,
     damage_types: &'a mut HashMap<String, DamageTypeDefinition>,
+    /// The files of game events, by name.
+    game_events: &'a mut BTreeMap<String, String>,
     context_int_providers: &'a mut ContextProviderRegistry,
     context_float_providers: &'a mut ContextProviderRegistry,
     loot_tables: &'a mut HashMap<String, Arc<DynamicLootTable>>,
@@ -2281,6 +2301,8 @@ fn load_pack_contents(
                     );
                 }
             }
+
+            game_event_loader::load(&namespace, &ns_path.join("game_event"), acc.game_events);
 
             // Load context int providers
             for int_sub in ["context_int_provider", "context_int_providers"] {
@@ -3586,6 +3608,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3645,6 +3668,21 @@ mod tests {
             let ids: Vec<_> = loaded.iter().map(|pack| pack.id.as_str()).collect();
             assert_eq!(ids, ["mod/lamps", "mod/wires"]);
         }
+    }
+
+    #[test]
+    fn mods_bring_tests() {
+        let folder = tempfile::tempdir().unwrap();
+        let tests = folder.path().join("data/lamps/test_instance");
+        std::fs::create_dir_all(&tests).unwrap();
+        let test = r#"{"type":"minecraft:block_based","environment":"minecraft:default","structure":"lamps:lit","max_ticks":20}"#;
+        std::fs::write(tests.join("lit.json"), test).unwrap();
+        std::fs::write(tests.join("broken.json"), "{}").unwrap();
+        let (id, root) = ("lamps".to_owned(), folder.path().to_owned());
+        let manager = DatapackManager::with_mod_packs(vec![crate::mods::ModPack { id, root }]);
+        manager.load_all(folder.path(), &[], &super::RecipeManager::new());
+        assert!(manager.get_test_instance("lamps:lit").is_some());
+        assert!(manager.get_test_instance("lamps:broken").is_none());
     }
 
     #[test]
@@ -3717,6 +3755,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3806,6 +3845,7 @@ mod tests {
                 function_tags: &mut function_tags,
                 test_instances: &mut test_instances,
                 damage_types: &mut damage_types,
+                game_events: &mut std::collections::BTreeMap::new(),
                 context_int_providers: &mut context_int_providers,
                 context_float_providers: &mut context_float_providers,
                 loot_tables: &mut loot_tables,

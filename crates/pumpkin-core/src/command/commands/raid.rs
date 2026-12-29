@@ -1,3 +1,4 @@
+use crate::plugin::api::events::raid::raid_stop::RaidStopEvent;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -41,6 +42,7 @@ impl CommandExecutor for StartExecutor {
         let pos = entity.block_pos.load();
         let world = entity.world.load();
 
+        let may_start = world.may_start_raid(&player, pos);
         let (is_already_started, raid_created, triggered) = {
             let _raids_tick = world
                 .raids_tick_lock
@@ -61,11 +63,13 @@ impl CommandExecutor for StartExecutor {
                 let omen = player
                     .get_effect(&StatusEffect::RAID_OMEN)
                     .map(|effect| effect.amplifier);
-                let (raid_id, triggered) =
-                    match raids.create_or_extend_raid(&player, pos, &world, omen) {
-                        Some((id, triggered)) => (Some(id), triggered),
-                        None => (None, false),
-                    };
+                let (raid_id, triggered) = match may_start
+                    .then(|| raids.create_or_extend_raid(&player, pos, &world, omen))
+                    .flatten()
+                {
+                    Some((id, triggered)) => (Some(id), triggered),
+                    None => (None, false),
+                };
                 if let Some(id) = raid_id
                     && let Some(raid) = raids.get_mut(id)
                 {
@@ -111,6 +115,19 @@ impl CommandExecutor for StopExecutor {
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
+
+        let has_raid = world
+            .raids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_raid_at(&pos)
+            .is_some();
+        if has_raid && world.cancelled_by_plugin(|| RaidStopEvent::new("command".to_owned())) {
+            context
+                .source
+                .send_feedback(TextComponent::text("A plugin keeps the raid going"), false);
+            return Ok(0);
+        }
 
         let stopped = {
             let _raids_tick = world

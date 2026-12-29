@@ -40,12 +40,7 @@ pub struct AdvancementDisplay {
 }
 
 fn as_translate(text: &TextComponent) -> TokenStream {
-    let Translate {
-        translate,
-        bedrock_translate: _,
-        with: _,
-    } = text.0.content.as_ref()
-    else {
+    let Translate { translate, .. } = text.0.content.as_ref() else {
         panic!("expected a translatable text component for advancement display")
     };
     quote! { #translate }
@@ -796,6 +791,7 @@ impl ToTokens for AdvancementTree {
                     roots,
                     tasks,
                 }
+                .with_packs()
             })
         })
     }
@@ -2159,7 +2155,7 @@ pub(crate) fn build() -> TokenStream {
             pub fn from_minecraft_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #minecraft_name_to_type
-                    _ => None
+                    _ => crate::pack_advancements::find(name)
                 }
             }
 

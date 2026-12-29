@@ -156,7 +156,7 @@ impl ItemStack {
                     .map(|component| get::<T>(component.as_ref()));
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if id == to_get_id {
                 return Some(get::<T>(*component));
             }
@@ -174,7 +174,7 @@ impl ItemStack {
                 return component.as_deref();
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 return Some(*component);
             }
@@ -208,7 +208,7 @@ impl ItemStack {
 
         // If not in patch, clone from item to patch and return mut
         let mut cloned = None;
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 cloned = Some((*id, Some(component.clone_dyn())));
                 break;
@@ -233,7 +233,7 @@ impl ItemStack {
                 return component.is_some();
             }
         }
-        for (id, _) in self.item.components {
+        for (id, _) in self.item.defaults() {
             if *id == to_get_id {
                 return true;
             }
@@ -286,7 +286,7 @@ impl ItemStack {
         let to_set_id = T::get_enum();
         if self
             .item
-            .components
+            .defaults()
             .iter()
             .any(|(id, default_val)| *id == to_set_id && component.equal(*default_val))
         {

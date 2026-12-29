@@ -1,6 +1,6 @@
 # Writing mods
 
-A mod is WebAssembly code and data files in one ZIP file. It adds blocks, items, mobs, effects and recipes, and it runs code when something happens. This guide shows how to make one. The documentation of the kit has the rest, and `cargo doc -p pumpkin-mod-sdk --open` shows it.
+A mod is WebAssembly code and data files in one ZIP file. It adds blocks, items, mobs, effects and recipes, and it runs code when something happens. This guide shows how to make one, and `HOWTO.md` has short answers and explains the errors. The documentation of the kit has the rest, and `cargo doc -p pumpkin-mod-sdk --open` shows it.
 
 Write a plugin instead if nothing new has to exist in the game, as plugins can be loaded and unloaded while the server runs.
 
@@ -63,7 +63,7 @@ A mod can always read the game, answer events and use its own blocks and data. I
 | `pumpkin:hold_areas` | Keeping chunks loaded |
 | `pumpkin:explode` | Explosions |
 
-The owner of the server allows them in the configuration. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
+The server asks its owner for each of them in the console, and asks again when the files of the mod changed. The owner can also allow them in the configuration, which is needed for a server without a console. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
 
 ```toml
 [mods.permissions]
@@ -78,7 +78,7 @@ The code implements `Mod`. `declare` runs once at the start and says what the mo
 |---|---|
 | `on_event` | Something happened that nobody can change |
 | `on_question` | Something is about to happen. Read it with `event::answer` |
-| `on_hook` | Something happens to a block, item, effect, menu or channel of the mod |
+| `on_hook` | Something happens to a block, item, mob, effect, menu or channel of the mod |
 | `on_command` | Someone uses a command |
 | `on_task` | A planned task is due |
 | `on_call` | Another mod calls a function |
@@ -122,16 +122,40 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 
 | Thing | Parts |
 |---|---|
-| Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
+| Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `scaffolding`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
 | Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `hooks`, `stores` |
-| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores` |
+| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
-`hooks` are the names in the documentation of `hook::BlockEvent` and `hook::ItemEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
+A block can take several fluids with a state for each: `"properties": {"level": ["0", "1", "2"]}` and `"states": [{"when": {"level": "1"}, "fluid": "minecraft:water"}, {"when": {"level": "2"}, "fluid": "lamps:oil"}]`. Buckets fill and empty it, and the fluid flows out of it like out of a waterlogged block.
+
+`hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
+
+The server adds four attributes for mods, which items, effects and mobs can use like those of vanilla: `pumpkin:swim_speed` (usually 1), `pumpkin:nametag_distance` (64), `pumpkin:creative_flight` and `pumpkin:gliding` (0, and above that it works).
 
 ## Data files
 
+A dimension of a mod is named in messages with the text `dimension.lamps.cave`, or with its id if a client has no such text.
+
 The files in `data` are those of a data pack, such as `data/lamps/recipe/lamp.json`. The crate `pumpkin-mod-data` writes them with a small program and finds mistakes early. Its example `press` writes those of the example mod.
+
+Code that changes chunks while they are made is a file of its own, because it runs on other threads and can not ask the server anything. It is built with `pumpkin-worldgen-api`, and lies as `data/lamps/worldgen_worker/caves.wasm` next to `caves.json`:
+
+```json
+{"dimension": "minecraft:overworld", "phases": ["features"], "priority": 0, "config": "deep"}
+```
+
+A structure can have a step of its own for each block: `data/lamps/worldgen/processor_code/glow.wasm` is a module that uses nothing and has the function `process(config: i32, x: i32, y: i32, z: i32, block: i32, place: i32, random: i64) -> i32`. A list of processors uses it with `{"processor_type": "lamps:glow", "blocks": ["minecraft:torch", "lamps:lamp"], "config": 3}`. The function hears which of these blocks this one is and which is in that place now, or -1. It returns the number of the block that comes there, -1 to keep it or -2 to leave it out. If it takes too long, the server goes on without it.
+
+The phases of a worker are `biomes`, `noise`, `surface`, `carvers` and `features`. If the code fails or takes too long, the server makes the chunks without it.
+
+Items that already exist get other default values with `data/lamps/item_changes/torches.json`. They count for all stacks that do not say something else, and `!` takes a value away:
+
+```json
+{"items": ["minecraft:torch"], "components": "{max_stack_size:16,rarity:'rare'}"}
+```
+
+The file of a dimension can say what its clock does not listen to: `"pumpkin:clock": {"ignores_time_rule": true, "ignores_pause": true}`.
 
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
@@ -144,6 +168,10 @@ A file can have conditions. The server leaves the file out if one of them does n
     }
 }
 ```
+
+## Tests
+
+Tests are built in the game with test blocks and a test instance block. Put the saved structure into `data/lamps/structure` and the test into `data/lamps/test_instance`. Then run them all with `pumpkin --tests=lamps:* --mods .` in the folder of a server that has the mod. The server says which ones failed and why, and ends with an error if one did.
 
 ## Settings
 

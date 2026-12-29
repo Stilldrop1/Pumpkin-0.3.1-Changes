@@ -663,6 +663,8 @@ impl Holders {
                 Key::Entity(id) => {
                     if let Some(player) = space.world.get_player_by_uuid(id) {
                         server.journal.player(&player);
+                    } else if let Some(entity) = space.world.get_entity_by_uuid(id) {
+                        server.journal.entity(&space.world, &entity);
                     }
                 }
                 Key::Slot(..) | Key::Loose(_) => {}
@@ -809,6 +811,7 @@ pub mod tests {
     use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::abilities::Ability;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
@@ -826,6 +829,7 @@ pub mod tests {
                 components: NbtCompound::new(),
                 rules: mod_items::Rules {
                     hooks,
+                    abilities: (name == "test:bag").then_some(Ability::LeadTie.bit()),
                     ..mod_items::Rules::default()
                 },
                 stores: Stores::new(stores).unwrap(),
@@ -847,6 +851,7 @@ pub mod tests {
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
+            let compass = item("test:compass", ItemHook::Carried.bit(), Vec::new());
             let mut slingshot = item("test:slingshot", 0, Vec::new());
             slingshot.like = &Item::BOW;
             slingshot.rules.launcher = Some(mod_items::Launcher {
@@ -858,7 +863,7 @@ pub mod tests {
                 projectile: Some(&EntityType::SNOWBALL),
                 creative_ammunition: &Item::FLINT,
             });
-            mod_items::publish(vec![ice, bag, bucket, slingshot]).unwrap();
+            mod_items::publish(vec![ice, bag, bucket, compass, slingshot]).unwrap();
         });
         Item::COUNT + 2
     }

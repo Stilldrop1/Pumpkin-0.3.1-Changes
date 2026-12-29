@@ -7,10 +7,14 @@ pub mod fields;
 pub mod hooks;
 mod names;
 pub mod operations;
+pub mod permissions;
 pub mod questions;
 mod stores;
+pub(crate) mod teleports;
 
 use crate::server::Server;
+use pumpkin_data::dimension::Dimension;
+use pumpkin_world::generation::generator::WorldgenOverlay;
 use std::path::PathBuf;
 use std::sync::Weak;
 
@@ -63,6 +67,12 @@ pub enum Answer {
 pub trait Mods: Send + Sync {
     /// The data of the mods, in the order that they were loaded in.
     fn data_packs(&self) -> Vec<ModPack>;
+
+    /// What mods add to the chunks of a world while they are made. This is asked once for each
+    /// world, before there are any.
+    fn world_workers(&self, _dimension: &Dimension, _seed: u64) -> Vec<WorldgenOverlay> {
+        Vec::new()
+    }
 
     /// What clients need to join. This stays the same while the server runs.
     fn client_needs(&self) -> &clients::ClientNeeds;
@@ -185,6 +195,7 @@ pub mod tests {
 
     /// The list is needed at the start, before any event is fired.
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn every_event_of_plugins_is_listed() {
         fn add(folder: &std::path::Path, count: &mut usize) {
             for entry in std::fs::read_dir(folder).unwrap() {

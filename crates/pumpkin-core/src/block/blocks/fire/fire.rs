@@ -425,20 +425,16 @@ impl BlockBehaviour for FireBlock {
                                     world.clone(),
                                     new_state_id,
                                 );
-                                if world
-                                    .fire_block_event(
-                                        &offset_pos,
-                                        Block::from_state_id(target_state_id),
-                                        event,
-                                    )
-                                    .is_none()
-                                {
+                                let target = Block::from_state_id(target_state_id);
+                                let Some(event) =
+                                    world.fire_block_event(&offset_pos, target, event)
+                                else {
                                     continue;
-                                }
+                                };
 
                                 world.set_block_state_if(
                                     &offset_pos,
-                                    new_state_id,
+                                    event.new_state_id,
                                     BlockFlags::NOTIFY_NEIGHBORS,
                                     |id| id == target_state_id,
                                 );

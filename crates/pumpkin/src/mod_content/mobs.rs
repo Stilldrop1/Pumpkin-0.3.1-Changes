@@ -1,9 +1,10 @@
 //! The mobs of mods.
 use super::blocks::{StoreForm, stores};
 use super::remember;
+use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::mod_entities::{self, Declaration, Size, Spawn};
+use pumpkin_data::mod_entities::{self, Code, Declaration, Size, Spawn};
 use pumpkin_data::mod_stores::Stores;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
@@ -32,6 +33,19 @@ struct MobForm {
     /// What each one carries, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+    /// What the mod has code for, such as `mob_use`.
+    #[serde(default)]
+    hooks: Vec<String>,
+    /// How many ticks pass between two `mob_tick`.
+    every: Option<u16>,
+    /// Whether those who ride on it stand instead of sitting. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_stands: bool,
+    /// Whether players can click it while they ride on it. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_can_click: bool,
 }
 
 /// In blocks.
@@ -78,6 +92,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         without: Vec::new(),
         spawns: Vec::new(),
         stores: Stores::default(),
+        code: Code::default(),
         retired: true,
     }));
     if all.is_empty() {
@@ -125,6 +140,12 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         without: form.without,
         spawns: form.spawns.iter().map(spawn).collect::<Result<_, _>>()?,
         stores: stores(&form.stores)?,
+        code: Code {
+            hooks: super::blocks::hooks(&form.hooks, |name| {
+                MobHook::from_name(name).map(MobHook::bit)
+            })?,
+            every: form.every.unwrap_or(1).into(),
+        },
         retired: false,
     })
 }
@@ -161,7 +182,7 @@ fn spawn(form: &SpawnForm) -> Result<Spawn, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::publish;
+    use super::{MobHook, publish};
     use pumpkin_data::chunk::Biome;
     use pumpkin_data::entity::{EntityType, MobCategory};
     use pumpkin_data::mod_entities::spawners;
@@ -176,6 +197,7 @@ mod tests {
         assert!(
             refused(r#"{"like": "pig", "attributes": {"max_health": -1}}"#).contains("max_health")
         );
+        assert!(refused(r#"{"like": "pig", "hooks": ["use"]}"#).contains("no hook use"));
         let nowhere = r##"{"like": "pig", "spawns": [{"biomes": ["#a:b"], "weight": 1, "min": 1, "max": 1}]}"##;
         assert!(refused(nowhere).contains("a:b"));
 
@@ -185,6 +207,8 @@ mod tests {
             "size": {"width": 0.5, "height": 0.5, "eye_height": 0.3},
             "attributes": {"minecraft:max_health": 4},
             "without": ["tempt"],
+            "hooks": ["mob_tick"],
+            "every": 20,
             "stores": {"cheeks": {"items": 2}},
             "spawns": [{"biomes": ["forest", "#minecraft:is_forest"], "weight": 8, "min": 1, "max": 2}]
         }"##;
@@ -192,6 +216,10 @@ mod tests {
         let mole = EntityType::from_name("kit:mole").unwrap();
         assert_eq!((mole.width(), mole.without().len()), (0.5, 1));
         assert_eq!(mole.stores().unwrap().slots(), 2);
+        assert_eq!(
+            (mole.code().hooks, mole.code().every),
+            (MobHook::Tick.bit(), 20)
+        );
         assert!(EntityType::from_name("kit:lost").unwrap().is_retired());
         let forest = spawners(&Biome::FOREST, &MobCategory::CREATURE);
         let moles = forest.iter().filter(|spawner| spawner.r#type == "kit:mole");

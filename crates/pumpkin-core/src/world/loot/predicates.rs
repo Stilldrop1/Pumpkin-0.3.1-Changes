@@ -650,7 +650,7 @@ fn get_item_data_component(
             return component.as_deref();
         }
     }
-    for (id, component) in item.item.components {
+    for (id, component) in item.item.defaults() {
         if *id == to_get_id {
             return Some(*component);
         }

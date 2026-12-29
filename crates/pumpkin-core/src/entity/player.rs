@@ -2,16 +2,20 @@ use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{
     self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
-    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, MINING_SPEED, RESULT_TAKEN, STACKING,
+    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, RESULT_TAKEN, STACKING,
 };
 use crate::plugin::api::events::inventory::{
     prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
 };
 use crate::world::portal::TeleportTransition;
+use pumpkin_data::mod_attributes::Own;
 use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
+mod carried_items;
 pub mod client_move;
 pub mod client_push;
+mod flight;
+mod mining_speed;
 mod shoulders;
 pub mod simulated_player;
 pub mod statistics;
@@ -773,6 +777,8 @@ pub struct Player {
     /// Indicates if the player is currently mining a block.
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
+    /// What mods said about how fast the present tool is.
+    mining_answer: Mutex<Option<mining_speed::MiningAnswer>>,
     pub tick_counter: AtomicI32,
     pub mining_pos: Mutex<BlockPos>,
     /// Face of the block being mined (vanilla `Direction` ordinal), for the mining world events.
@@ -1123,6 +1129,7 @@ impl Player {
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
             start_mining_time: AtomicI32::new(0),
+            mining_answer: Mutex::new(None),
             last_input: AtomicI8::new(0),
             carried_item: Mutex::new(None),
             experience_pick_up_delay: Mutex::new(0),
@@ -1695,7 +1702,7 @@ impl Player {
                     .advancements
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                player.award_kill(adv, trigger);
+                Self::award_kill(adv, trigger);
             }
             storage.player_data_storage.handle_player_leave(&player)
         });
@@ -2692,6 +2699,10 @@ impl Player {
 
         let (block, state_id) = world.get_block_and_state_id(pos);
 
+        let beside = |position| {
+            let yaw = super::dismount_helper::look_at_yaw(position, pos);
+            (position, yaw, 0.0)
+        };
         let (position, yaw, pitch) = if block == &Block::RESPAWN_ANCHOR
             && world.dimension.respawn_anchor_works
             && (respawn_point.force || AnchorProperties::from_state_id(state_id).charges > 0)
@@ -2706,11 +2717,7 @@ impl Player {
                     pumpkin_world::world::BlockFlags::NOTIFY_ALL,
                 );
             }
-            (
-                position,
-                super::dismount_helper::look_at_yaw(position, pos),
-                0.0,
-            )
+            beside(position)
         } else if block.has_tag(&tag::Block::MINECRAFT_BEDS)
             && world
                 .dimension
@@ -2727,11 +2734,9 @@ impl Player {
                 facing,
                 respawn_point.yaw,
             )?;
-            (
-                position,
-                super::dismount_helper::look_at_yaw(position, pos),
-                0.0,
-            )
+            beside(position)
+        } else if world.has_live_tag(block, "#pumpkin:respawn_places") {
+            beside(Self::find_anchor_spawn_position(&world, pos)?)
         } else if respawn_point.force
             && [*pos, pos.up()].into_iter().all(|at| {
                 let state = world.get_block_state(&at);
@@ -3063,7 +3068,9 @@ impl Player {
     fn check_bed_exists(&self) -> bool {
         self.sleeping_bed_pos.load().is_some_and(|bed_pos| {
             let (bed, state) = self.world().get_block_and_state(&bed_pos);
-            (bed == &Block::STRAW_BED || bed.has_tag(&tag::Block::MINECRAFT_BEDS))
+            (bed == &Block::STRAW_BED
+                || bed.has_tag(&tag::Block::MINECRAFT_BEDS)
+                || self.world().has_live_tag(bed, "#pumpkin:sleeping_places"))
                 && BedBlock::get_sleep_height(state).is_some()
         })
     }
@@ -3492,7 +3499,7 @@ impl Player {
         if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
             && let Some(server) = self.world().server.upgrade()
         {
-            let link_strings = links.iter().map(|l| l.url.clone()).collect();
+            let link_strings: Vec<_> = links.iter().map(|l| l.url.clone()).collect();
             let mut event =
                 crate::plugin::api::events::player::player_links_send::PlayerLinksSendEvent::new(
                     player_arc,
@@ -3502,6 +3509,19 @@ impl Player {
             if event.cancelled {
                 return;
             }
+            // A link of a plugin shows its address.
+            let changed = event.links.iter().map(|url| {
+                let known = links.iter().find(|link| link.url == url);
+                let own = || {
+                    let text = TextComponent::text(url.clone());
+                    pumpkin_protocol::Label::TextComponent(Box::new(text))
+                };
+                let label = known.map_or_else(own, |link| link.label.clone());
+                pumpkin_protocol::Link::new(label, url)
+            });
+            let changed: Vec<_> = changed.collect();
+            self.try_send_client_packet(&CPlayServerLinks::new(&changed));
+            return;
         }
         let packet = CPlayServerLinks::new(links);
         self.try_send_client_packet(&packet);
@@ -4125,6 +4145,8 @@ impl Player {
         self.tick_scoreboard_criteria(server);
         self.tick_raid_omen();
         self.tick_maps(server);
+        self.tick_carried_items();
+        self.tick_own_flight();
 
         // Anti-spam counter decay
         let anti_spam = &server.advanced_config.chat.anti_spam;
@@ -4363,7 +4385,7 @@ impl Player {
             && !entity.on_ground.load(Ordering::Relaxed)
             && !entity.has_vehicle()
             && !self.living_entity.has_effect(&StatusEffect::LEVITATION)
-            && !self.glider_slots().is_empty()
+            && (!self.glider_slots().is_empty() || self.has_own_attribute(Own::Gliding))
     }
 
     /// Vanilla `tryToStartFallFlying`, for the glide request of both editions
@@ -5138,8 +5160,8 @@ impl Player {
                 } else {
                     custom_time as i64
                 };
-                let paused = l_world.paused || !advance_time;
-                let rate = if paused { 0.0 } else { l_world.rate };
+                let runs = l_world.runs(advance_time);
+                let rate = if runs { l_world.rate } else { 0.0 };
                 (
                     CUpdateTime::new_clock(
                         l_world.world_age,
@@ -6662,7 +6684,14 @@ impl Player {
         if event.cancelled {
             return false;
         }
-        self.select_slot(slot);
+        let changed =
+            event.new_slot != slot && PlayerInventory::is_valid_hotbar_index(event.new_slot.into());
+        if changed {
+            self.select_slot(event.new_slot);
+            self.show_selected_slot();
+        } else {
+            self.select_slot(slot);
+        }
         true
     }
 
@@ -7121,10 +7150,13 @@ impl Player {
     }
 
     pub fn set_allow_flight(&self, allow: bool) {
-        self.abilities
+        let mut abilities = self
+            .abilities
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow_flying = allow;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        abilities.allow_flying = allow;
+        abilities.flies_by_attribute = false;
+        drop(abilities);
         self.send_abilities_update();
     }
 
@@ -7353,7 +7385,7 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    pub fn handle_killed(&self, death_msg: &TextComponent, keep_inventory: bool) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -7369,8 +7401,6 @@ impl Player {
             ResourceLocation::from(self.world().dimension.minecraft_name),
             BlockPos::floored_v(self.position()),
         ));
-
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
 
         if !keep_inventory {
             let (main_inv, equipment) = {
@@ -7632,11 +7662,7 @@ impl Player {
         if !self.living_entity.entity.on_ground.load(Ordering::Relaxed) {
             speed /= 5.0;
         }
-        let data = |data: Call| data.with(self).with(&block);
-        match questions::ask(&self.world(), MINING_SPEED, data, speed) {
-            (Answer::No, _) => 0.0,
-            (_, speed) => speed,
-        }
+        self.ask_mining_speed(block, &held_item, speed)
     }
 
     fn get_haste_amplifier(&self) -> u32 {
@@ -7733,8 +7759,8 @@ impl Player {
             return;
         }
 
-        let drop_amount = if drop_stack { item_stack.item_count } else { 1 };
-        let dropped_stack = item_stack.copy_with_count(drop_amount);
+        let mut drop_amount = if drop_stack { item_stack.item_count } else { 1 };
+        let mut dropped_stack = item_stack.copy_with_count(drop_amount);
 
         if let Some(server) = self.world().server.upgrade()
             && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
@@ -7746,9 +7772,11 @@ impl Player {
                     dropped_stack.item_count,
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
+            if event.cancelled || event.count == 0 {
                 return;
             }
+            drop_amount = event.count.min(item_stack.item_count);
+            dropped_stack.set_count(drop_amount);
         }
 
         item_stack.decrement(drop_amount);
@@ -8041,7 +8069,7 @@ impl Player {
 
     fn set_experience_for(
         &self,
-        level: i32,
+        mut level: i32,
         progress: f32,
         points: i32,
         player: impl FnOnce() -> Option<Arc<Self>>,
@@ -8056,7 +8084,10 @@ impl Player {
                 old_level,
                 level,
             );
-            server.plugin_manager.fire_blocking(&server, event);
+            level = server
+                .plugin_manager
+                .fire_blocking(&server, event)
+                .new_level;
         }
         // TODO: These should be atomic together, not isolated; make a struct containing these. can cause ABA issues
         self.experience_level.store(level, Ordering::Relaxed);
@@ -8278,11 +8309,12 @@ impl Player {
                     &stack, xp as f32,
                 )
                 .max(0.0) as i32;
-            let repair = to_repair.min(stack.get_damage());
+            let mut repair = to_repair.min(stack.get_damage());
             if repair <= 0 {
                 return 0;
             }
-            let remaining = xp - (i64::from(repair) * i64::from(xp) / i64::from(to_repair)) as i32;
+            let mut remaining =
+                xp - (i64::from(repair) * i64::from(xp) / i64::from(to_repair)) as i32;
 
             if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
                 && let Some(server) = self.world().server.upgrade()
@@ -8296,9 +8328,11 @@ impl Player {
                         cancelled: false,
                     };
                 event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
+                if event.cancelled || (event.repair_amount <= 0 && event.exp_consumed <= 0) {
                     return xp;
                 }
+                repair = event.repair_amount.clamp(0, stack.get_damage());
+                remaining = xp - event.exp_consumed.clamp(0, xp);
             }
 
             stack.repair_item(repair);
@@ -10236,6 +10270,8 @@ pub struct Abilities {
     pub fly_speed: f32,
     /// The field of view adjustment when the player is walking or sprinting.
     pub walk_speed: f32,
+    /// An attribute lets the player fly, so this ends with it and is not saved.
+    pub flies_by_attribute: bool,
 }
 
 impl NBTStorage for Abilities {
@@ -10243,7 +10279,8 @@ impl NBTStorage for Abilities {
         let mut component = NbtCompound::new();
         component.put_bool("invulnerable", self.invulnerable);
         component.put_bool("flying", self.flying);
-        component.put_bool("mayfly", self.allow_flying);
+        let may_fly = self.allow_flying && !self.flies_by_attribute;
+        component.put_bool("mayfly", may_fly);
         component.put_bool("instabuild", self.creative);
         component.put_bool("mayBuild", self.allow_modify_world);
         component.put_float("flySpeed", self.fly_speed);
@@ -10268,6 +10305,7 @@ impl Default for Abilities {
             allow_modify_world: true,
             fly_speed: 0.05,
             walk_speed: 0.1,
+            flies_by_attribute: false,
         }
     }
 }
@@ -10286,6 +10324,7 @@ impl Abilities {
     }
 
     pub const fn set_for_gamemode(&mut self, gamemode: GameMode) {
+        self.flies_by_attribute = false;
         match gamemode {
             GameMode::Creative => {
                 // self.flying = false; // Start not flying
@@ -11144,7 +11183,8 @@ impl InventoryPlayer for Player {
             enchantments_to_add.clone(),
         );
         event = server.plugin_manager.fire_blocking(&server, event);
-        if event.cancelled {
+        let level = self.experience_level.load(Ordering::Relaxed);
+        if event.cancelled || (event.exp_level_cost > level.max(exp_level_cost)) {
             return true;
         }
         *enchantments_to_add = event.enchantments_to_add;

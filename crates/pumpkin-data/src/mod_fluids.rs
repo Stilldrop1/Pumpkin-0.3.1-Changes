@@ -121,6 +121,12 @@ impl Entry {
     }
 }
 
+/// The number of the fluid with this name, before the fluids are there for all.
+pub(crate) fn number(fluids: &[Entry], name: &str) -> Option<u16> {
+    let place = fluids.iter().position(|entry| entry.fluid.name == name)?;
+    Some(FIRST + u16::try_from(place).ok()?)
+}
+
 fn entry(fluid: &Fluid) -> Option<&'static Entry> {
     let index = fluid.id.checked_sub(FIRST)?;
     mod_blocks::fluids().get(usize::from(index))

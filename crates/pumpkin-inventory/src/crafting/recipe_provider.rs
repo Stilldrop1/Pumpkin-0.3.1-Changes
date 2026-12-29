@@ -87,6 +87,7 @@ impl VanillaRecipes {
 }
 
 /// A recipe for furnaces and campfires, from vanilla, a pack or a plugin.
+#[derive(Clone)]
 pub struct FoundCookingRecipe {
     pub id: Cow<'static, str>,
     pub cooking_time: i32,

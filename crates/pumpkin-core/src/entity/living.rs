@@ -1,9 +1,11 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
+use crate::plugin::api::events::entity::entity_death::{EntityDeathEvent, PlayerDeathEvent};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
+use pumpkin_data::mod_attributes::Own;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
@@ -162,6 +164,8 @@ pub struct LivingEntity {
 
     pub last_hurt_by_player: AtomicCell<Option<Uuid>>,
     pub last_hurt_by_player_memory_time: AtomicI32,
+    /// Whether something else than an orb got the experience of the dead entity.
+    pub experience_consumed: AtomicBool,
     pub no_action_time: AtomicI32,
 
     water_movement_speed_multiplier: f32,
@@ -579,6 +583,7 @@ impl LivingEntity {
             combat_tracker: std::sync::Mutex::new(CombatTracker::new()),
             last_hurt_by_player: AtomicCell::new(None),
             last_hurt_by_player_memory_time: AtomicI32::new(0),
+            experience_consumed: AtomicBool::new(false),
             no_action_time: AtomicI32::new(0),
             movement_input: AtomicCell::new(Vector3::default()),
             speed: AtomicCell::new(0.0),
@@ -1495,6 +1500,7 @@ impl LivingEntity {
         }
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
+        let additional_health = event.amount;
         if health > 0.0 {
             self.set_health(health + additional_health);
         }
@@ -2291,7 +2297,8 @@ impl LivingEntity {
     pub fn should_prevent_fall_damage(&self) -> bool {
         let (prevents, block) = self.is_in_fall_damage_resetting();
 
-        if block == &Block::SCAFFOLDING && !self.entity.is_sneaking() {
+        let scaffolding = block.moves_like_scaffolding();
+        if scaffolding && !self.entity.is_sneaking() {
             return false;
         }
 
@@ -2312,7 +2319,7 @@ impl LivingEntity {
             }
         }
 
-        prevents
+        prevents || scaffolding
     }
 
     pub fn should_prevent_fall_damage_in_area(&self) -> bool {
@@ -2746,6 +2753,9 @@ impl LivingEntity {
         let mut friction = rules.friction.unwrap_or(usual);
 
         let mut speed = rules.swim_speed.unwrap_or(0.02);
+        if let Some(attribute) = Own::SwimSpeed.get() {
+            speed *= self.get_attribute_value(attribute);
+        }
 
         // Apply water movement efficiency attribute
         let mut water_movement_efficiency =
@@ -2914,7 +2924,7 @@ impl LivingEntity {
             return false;
         }
 
-        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) {
+        if block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block.moves_like_scaffolding() {
             return true;
         }
 
@@ -3363,6 +3373,7 @@ impl LivingEntity {
         {
             if let Some(mob) = dyn_self.get_mob() {
                 mob.on_die(cause.or(source));
+                super::own_mobs::died(&*dyn_self, damage_type, cause.or(source));
             }
             self.movement_input.store(Vector3::default());
             self.jumping.store(false, Relaxed);
@@ -3379,16 +3390,9 @@ impl LivingEntity {
             let perished = killer
                 .and_then(EntityBase::get_mob)
                 .is_none_or(|mob| mob.killed_entity(&*dyn_self));
-            let emit_death_game_event = dyn_self
-                .get_mob()
-                .is_some_and(Mob::emits_entity_die_game_event);
-            if emit_death_game_event {
-                if perished {
-                    self.entity
-                        .emit_own_game_event(&*dyn_self, GameEvent::EntityDie);
-                }
-            } else {
-                world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
+            if perished {
+                self.entity
+                    .emit_own_game_event(&*dyn_self, GameEvent::EntityDie);
             }
             let tool = cause.and_then(EntityBase::get_player).and_then(|player| {
                 let hand_stack = player
@@ -3433,23 +3437,29 @@ impl LivingEntity {
             }
 
             // Award experience
+            let mut amount = 0;
             if perished
                 && params.killed_by_player.unwrap_or(false)
                 && world.level_info.load().game_rules.mob_drops
                 && dyn_self.should_drop_experience()
+                && !self.experience_consumed.load(Relaxed)
             {
-                let mut amount = dyn_self.get_experience_reward(killer);
+                amount = dyn_self.get_experience_reward(killer);
                 if let Some(killer) = killer {
                     amount = EnchantmentHelper::modify_mob_experience(killer, amount, &params);
                 }
-                if amount > 0 {
-                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
-                }
             }
-            if !emit_death_game_event {
-                self.entity.pose.store(EntityPose::Dying);
+            let event = world.plugin_event(|| {
+                let amount = i32::try_from(amount).unwrap_or(i32::MAX);
+                EntityDeathEvent::new(self.entity.entity_id, amount)
+            });
+            if let Some(event) = event {
+                amount = u32::try_from(event.dropped_exp).unwrap_or(0);
             }
-
+            // The death event of players says how much they drop.
+            if amount > 0 && dyn_self.get_player().is_none() {
+                ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
+            }
             if should_drop_loot && dyn_self.get_player().is_none() {
                 self.drop_equipment(&*dyn_self, killer, &params);
             }
@@ -3457,13 +3467,11 @@ impl LivingEntity {
                 mob.drop_inventory();
                 self.drop_carried(&world);
             }
-            if emit_death_game_event {
-                world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
-                self.entity.pose.store(EntityPose::Dying);
-            }
+            world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
+            self.entity.pose.store(EntityPose::Dying);
 
             // Broadcast death message if it's a player and the gamerule is enabled
-            self.broadcast_death_message(&*dyn_self, damage_type, source, cause);
+            self.broadcast_death_message(&*dyn_self, damage_type, source, cause, amount);
 
             self.trigger_on_death_mob_effects(damage_type);
 
@@ -3580,6 +3588,7 @@ impl LivingEntity {
         damage_type: DamageType,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
+        experience: u32,
     ) {
         let world = self.entity.world.load();
         let show_death_messages = { world.level_info.load().game_rules.show_death_messages };
@@ -3587,23 +3596,30 @@ impl LivingEntity {
             let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
             let mut final_death_message = death_message;
             if let Some(player) = dyn_self.get_player() {
+                let mut experience = experience;
+                let mut keep_inventory = world.level_info.load().game_rules.keep_inventory;
                 if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id)
                     && let Some(server) = world.server.upgrade()
                 {
-                    let mut event =
-                        crate::plugin::api::events::entity::entity_death::PlayerDeathEvent::new(
-                            player_arc,
-                            final_death_message.clone(),
-                            0,
-                        );
+                    let mut event = PlayerDeathEvent::new(
+                        player_arc,
+                        final_death_message.clone(),
+                        i32::try_from(experience).unwrap_or(i32::MAX),
+                    );
+                    event.keep_inventory = keep_inventory;
                     event = server.plugin_manager.fire_blocking(&server, event);
                     if event.cancelled {
                         return;
                     }
                     final_death_message = event.death_message;
+                    experience = u32::try_from(event.dropped_exp).unwrap_or(0);
+                    keep_inventory = event.keep_inventory;
+                }
+                if experience > 0 {
+                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), experience);
                 }
 
-                player.handle_killed(&final_death_message);
+                player.handle_killed(&final_death_message, keep_inventory);
             }
 
             if show_death_messages && let Some(server) = world.server.upgrade() {
@@ -3736,7 +3752,6 @@ impl LivingEntity {
                     direct_entity_type: source
                         .map(|entity| entity.get_entity().entity_type.resource_name),
                 });
-                credit(AdvancementTrigger::KillMobNearSculkCatalyst);
             }
         }
     }
@@ -4038,6 +4053,13 @@ impl LivingEntity {
         }
 
         let damage_blocked = blocks_attacks.resolve_blocked_damage(damage_type, amount, angle_rad);
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type: *damage_type,
+            attacker: source,
+        };
+        let usual_wear = blocks_attacks.item_damage.apply(damage_blocked);
+        let (damage_blocked, durability_damage) = hit.blocked(amount, (damage_blocked, usual_wear));
         if damage_blocked <= 0.0 {
             return None;
         }
@@ -4066,7 +4088,6 @@ impl LivingEntity {
             };
 
             let mut blocking_item_key = None;
-            let durability_damage = blocks_attacks.item_damage.apply(damage_blocked);
             if let Some(player) = caller.get_player() {
                 let stack_before = player.inventory.get_stack_in_hand(hand);
                 if !stack_before.is_empty() {
@@ -4178,6 +4199,12 @@ impl LivingEntity {
             if !damage_on_hurt || !stack.is_damageable() || !stack.can_be_hurt_by(damage_type) {
                 continue;
             }
+            let hit = super::hit_changes::Hit {
+                target: &self.entity,
+                damage_type,
+                attacker: None,
+            };
+            let durability_damage = hit.wear(slot, &stack, durability_damage);
             self.damage_equipped_item(&world, slot, durability_damage);
         }
     }
@@ -4914,11 +4941,17 @@ impl LivingEntity {
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        if caller.is_invulnerable_to(&damage_type, source, cause)
-            || EnchantmentHelper::is_immune_to_damage(caller, damage_type, source, cause)
-            || self.health.load() <= 0.0
-            || self.dead.load(Relaxed)
-        {
+        if self.health.load() <= 0.0 || self.dead.load(Relaxed) || self.entity.is_removed() {
+            return false;
+        }
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type,
+            attacker: cause.or(source),
+        };
+        let immune = caller.is_invulnerable_to(&damage_type, source, cause)
+            || EnchantmentHelper::is_immune_to_damage(caller, damage_type, source, cause);
+        if hit.is_immune(immune) {
             return false;
         }
         let Some(mut amount) =
@@ -5114,14 +5147,6 @@ impl LivingEntity {
             } else {
                 self.set_health(0.0);
             }
-            let death_event =
-                crate::plugin::api::events::entity::entity_death::EntityDeathEvent::new(
-                    self.entity.entity_id,
-                    0,
-                );
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, death_event);
-            }
             if took_full_damage {
                 self.play_secondary_hurt_sound(caller, damage_type);
             }
@@ -5164,6 +5189,12 @@ impl LivingEntity {
             source,
             cause.or(source),
         );
+        let hit = super::hit_changes::Hit {
+            target: &self.entity,
+            damage_type,
+            attacker: cause.or(source),
+        };
+        let effective_amount = hit.reduced(damage, effective_amount);
         let damage_amount = effective_amount.max(0.0);
         let dmg_to_health = (damage_amount - self.absorption.load()).max(0.0);
 
@@ -5247,6 +5278,8 @@ impl LivingEntity {
                 );
             }
         }
+        hit.landed(dmg_to_health);
+        super::own_mobs::hurt(caller, damage_type, cause.or(source), dmg_to_health);
     }
 
     pub fn damage(&self, caller: &dyn EntityBase, amount: f32, damage_type: DamageType) -> bool {

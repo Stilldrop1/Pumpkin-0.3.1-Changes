@@ -61,6 +61,12 @@ impl Changes {
         self.add(0, |out| (position, state).write(out))
     }
 
+    /// Lets a place shine with up to 15, or more brightly than its block does by itself. This is
+    /// saved, and it lasts until another block is there. 0 takes it back.
+    pub fn light(&mut self, position: Pos, light: u8) -> &mut Self {
+        self.add(37, |out| (position, light).write(out))
+    }
+
     /// The block gets a scheduled tick after `delay` ticks.
     pub fn tick_block(&mut self, position: Pos, delay: u8) -> &mut Self {
         self.add(12, |out| (position, delay).write(out))
@@ -83,6 +89,17 @@ impl Changes {
         })
     }
 
+    pub fn particles(&mut self, particles: &Particles<'_>) -> &mut Self {
+        self.add(35, |out| {
+            write_text(particles.name, out);
+            (particles.position, particles.count).write(out);
+            let (x, y, z) = particles.spread;
+            (x, y, z).write(out);
+            (particles.speed, particles.far).write(out);
+            (particles.color, particles.size, particles.ticks).write(out);
+        })
+    }
+
     /// Hurts an entity. The kind is the name of a damage type, such as `player_attack`.
     pub fn damage(
         &mut self,
@@ -95,6 +112,21 @@ impl Changes {
             (target, amount).write(out);
             write_text(kind, out);
             attacker.write(out);
+        })
+    }
+
+    /// Tells a mob what to do. Goals of its own that it still has can decide something else later,
+    /// so take those away in its description.
+    pub fn order(&mut self, mob: Id, order: Order) -> &mut Self {
+        self.add(36, |out| {
+            mob.write(out);
+            match order {
+                Order::Walk(place, speed) => (0u8, place, speed).write(out),
+                Order::Look(place) => (1u8, place).write(out),
+                Order::Fight(target) => (2u8, target).write(out),
+                Order::Stand => 3u8.write(out),
+                Order::Leave => 4u8.write(out),
+            }
         })
     }
 
@@ -124,6 +156,16 @@ impl Changes {
         })
     }
 
+    /// Makes something happen that sculk sensors and wardens can hear, such as `step`. A mod can have
+    /// game events of its own: put a file in the folder `game_event` of its data, such as
+    /// `{"like": "step", "vibration_frequency": 7}`. `source` is the entity that made it.
+    pub fn game_event(&mut self, name: &str, position: Vec3, source: Option<Id>) -> &mut Self {
+        self.add(33, |out| {
+            write_text(name, out);
+            (position, source).write(out);
+        })
+    }
+
     pub fn take_effect(&mut self, target: Id, name: &str) -> &mut Self {
         self.add(23, |out| {
             target.write(out);
@@ -134,6 +176,41 @@ impl Changes {
     /// Gives a player experience points, or takes them away.
     pub fn experience(&mut self, player: Id, points: i32) -> &mut Self {
         self.add(7, |out| (player, points).write(out))
+    }
+
+    /// Lets a player respawn next to a block from now on. The block has to be in the tag
+    /// `pumpkin:respawn_places` now and at the time of the respawn.
+    pub fn respawn_place(&mut self, player: Id, position: Pos) -> &mut Self {
+        self.add(31, |out| (player, position).write(out))
+    }
+
+    /// Lets a player lie down on a block in the tag `pumpkin:sleeping_places`. The player gets up
+    /// when the block is gone. Whether it is dark enough is for you to check.
+    pub fn sleep(&mut self, player: Id, position: Pos) -> &mut Self {
+        self.add(32, |out| (player, position).write(out))
+    }
+
+    /// Meets the criteria of advancements that have this trigger, such as `lamps:lit`. `fields` is a
+    /// JSON object, which needs all conditions of the criterion with the same values.
+    pub fn trigger(&mut self, player: Id, name: &str, fields: &str) -> &mut Self {
+        self.add(27, |out| {
+            player.write(out);
+            write_text(name, out);
+            write_text(fields, out);
+        })
+    }
+
+    /// Meets a criterion of an advancement with a name such as `minecraft:story/root`, or all of
+    /// its criteria.
+    pub fn grant(&mut self, player: Id, name: &str, criterion: Option<&str>) -> &mut Self {
+        self.add(28, |out| {
+            player.write(out);
+            write_text(name, out);
+            criterion.is_some().write(out);
+            if let Some(criterion) = criterion {
+                write_text(criterion, out);
+            }
+        })
     }
 
     /// Gives a player levels, or takes them away.
@@ -382,4 +459,59 @@ pub fn recipes(changes: &[(&str, Option<&str>)]) -> Result {
         }
     }
     host::call(CHANGE_RECIPES, &request).map(drop)
+}
+
+/// Particles for [`Changes::particles`].
+#[derive(Clone, Copy, Debug)]
+pub struct Particles<'a> {
+    /// One of vanilla such as `flame`, or one of this mod such as `lamps:spark`. Only the client
+    /// half of the mod knows how its own ones look.
+    pub name: &'a str,
+    pub position: Vec3,
+    /// Up to 1024. With 0 there is one that moves by `spread` times `speed`.
+    pub count: i32,
+    /// How far they are from the position, to each side.
+    pub spread: (f32, f32, f32),
+    pub speed: f32,
+    /// Players see them from up to 512 blocks and not only from 32.
+    pub far: bool,
+    /// As `0xAARRGGBB`. Those of vanilla only take it if they come in colors, such as `dust`.
+    pub color: Option<i32>,
+    /// Up to 16. Those of vanilla only take it if they come in sizes, such as `dust`.
+    pub size: Option<f32>,
+    /// How long they last, up to 1200. Those of vanilla do not take it.
+    pub ticks: Option<i32>,
+}
+
+impl<'a> Particles<'a> {
+    /// One particle that stays where it is.
+    #[must_use]
+    pub const fn new(name: &'a str, position: Vec3) -> Self {
+        Self {
+            name,
+            position,
+            count: 1,
+            spread: (0.0, 0.0, 0.0),
+            speed: 0.0,
+            far: false,
+            color: None,
+            size: None,
+            ticks: None,
+        }
+    }
+}
+
+/// What a mob can be told with [`Changes::order`].
+#[derive(Clone, Copy, Debug)]
+pub enum Order {
+    /// Walks to a place. A speed of 1 is its usual one.
+    Walk(Vec3, f64),
+    Look(Vec3),
+    /// Has this entity as its target, or none. It needs a goal that attacks, such as those of a
+    /// zombie. [`Changes::damage`] with the mob as the attacker is a single hit.
+    Fight(Option<Id>),
+    /// Stops to walk.
+    Stand,
+    /// Goes away without a trace.
+    Leave,
 }

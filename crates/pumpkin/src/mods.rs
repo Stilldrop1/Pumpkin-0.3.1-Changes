@@ -1,15 +1,18 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
+use crate::mod_item_changes;
 use crate::mod_tasks::{self, Tasks};
+use crate::mod_workers;
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::calls;
 use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
-use pumpkin_core::mods::{Answer, ModPack, Mods, events};
+use pumpkin_core::mods::{Answer, ModPack, Mods, events, permissions};
 use pumpkin_core::server::Server;
 use pumpkin_data::Block;
+use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
@@ -21,6 +24,7 @@ use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use pumpkin_util::PermissionLvl;
+use pumpkin_world::generation::generator::WorldgenOverlay;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
@@ -136,7 +140,13 @@ pub fn load(
     let Some(loaded) = loaded else {
         return Ok(None);
     };
-    let needs = client_needs(&loaded);
+    let mut needs = client_needs(&loaded);
+    let roots = loaded.data.iter().map(|(_, root)| root.as_path());
+    let changed = mod_item_changes::publish(roots)
+        .map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    for (item, components) in changed {
+        needs.add_item_change(item.id, &components);
+    }
     let LoadedFolder {
         host,
         versions,
@@ -144,6 +154,7 @@ pub fn load(
         grants,
         ..
     } = loaded;
+    mod_workers::publish_steps(data.iter().map(|(_, root)| root.as_path()));
     let versions = versions.into_iter();
     calls::list(versions.map(|(id, version)| (id, version.to_string())));
     let ids: Vec<_> = host.ids().collect();
@@ -176,7 +187,15 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, 
         .permissions
         .iter()
         .map(|(id, permissions)| (id.clone(), permissions.iter().cloned().collect()));
+    let answers = directory.join("mods/.permissions");
     let profile = HostProfile {
+        ask: Some(Box::new(move |package, missing| {
+            let manifest = package.manifest();
+            let version = manifest.version.to_string();
+            permissions::decide(&answers, package.digest(), missing, |open| {
+                permissions::ask(&manifest.id, &version, open)
+            })
+        })),
         abi_versions: BTreeSet::from([INTERFACE]),
         grants: grants.collect(),
         trusted_keys: keys.collect::<Result<_, _>>()?,
@@ -243,6 +262,13 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
             _ => {}
         }
     }
+    let blocks = loaded.host.content().iter().filter_map(|declaration| {
+        let Declaration::Content { kind, name, .. } = declaration else {
+            return None;
+        };
+        matches!(kind, ContentKind::Block).then(|| Block::from_name(name))?
+    });
+    needs.add_replaceable(blocks);
     needs
 }
 
@@ -318,6 +344,10 @@ impl Mods for LoadedMods {
             root: root.clone(),
         };
         self.data.iter().map(pack).collect()
+    }
+
+    fn world_workers(&self, dimension: &Dimension, seed: u64) -> Vec<WorldgenOverlay> {
+        mod_workers::load(&self.data_packs(), dimension, seed)
     }
 
     fn client_needs(&self) -> &ClientNeeds {

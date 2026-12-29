@@ -154,20 +154,31 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
     Ok(table)
 }
 
-type Component = (DataComponent, &'static dyn DataComponentImpl);
+pub(crate) type Component = (DataComponent, &'static dyn DataComponentImpl);
 
 fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
     let mut components = declared.like.components.to_vec();
+    let name = ItemNameImpl {
+        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
+    };
+    components.retain(|(other, _)| *other != DataComponent::ItemName);
+    components.push((DataComponent::ItemName, &*Box::leak(name.to_dyn())));
+    change_components(&declared.name, &mut components, &declared.components)?;
+    Ok(Box::leak(components.into_boxed_slice()))
+}
+
+/// Puts the values of a description over those that are there.
+pub(crate) fn change_components(
+    item: &str,
+    components: &mut Vec<Component>,
+    changes: &NbtCompound,
+) -> Result<(), Refusal> {
     let mut set = |id, value: Option<&'static dyn DataComponentImpl>| {
         components.retain(|(other, _)| *other != id);
         components.extend(value.map(|value| (id, value)));
     };
-    let name = ItemNameImpl {
-        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
-    };
-    set(DataComponent::ItemName, Some(&*Box::leak(name.to_dyn())));
-    for (name, data) in &declared.components.child_tags {
-        let bad = || Refusal::BadComponent(declared.name.clone(), name.to_string());
+    for (name, data) in &changes.child_tags {
+        let bad = || Refusal::BadComponent(item.to_owned(), name.to_string());
         if let Some(name) = name.strip_prefix('!') {
             set(DataComponent::try_from_name(name).ok_or_else(bad)?, None);
         } else {
@@ -176,7 +187,7 @@ fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
             set(id, Some(&*Box::leak(value)));
         }
     }
-    Ok(Box::leak(components.into_boxed_slice()))
+    Ok(())
 }
 
 /// The items of all mods.
