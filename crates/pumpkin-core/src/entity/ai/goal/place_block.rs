@@ -118,6 +118,7 @@ impl PlaceBlockGoal {
             || !below_state.is_solid()
             || !below_state.is_full_cube()
             || below_block == &Block::BEDROCK
+            || world.has_live_tag(below_block, "#pumpkin:enderman_place_on_blacklist")
         {
             return false;
         }
