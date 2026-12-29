@@ -40,27 +40,6 @@ impl World {
         }
     }
 
-    pub fn load_entities(&self, chunk_pos: Vector2<i32>, entity_count: usize) {
-        let load_event = crate::plugin::api::events::world::entities_load::EntitiesLoadEvent::new(
-            chunk_pos,
-            entity_count,
-        );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, load_event);
-        }
-    }
-
-    pub fn unload_entities(&self, chunk_pos: Vector2<i32>, entity_count: usize) {
-        let unload_event =
-            crate::plugin::api::events::world::entities_unload::EntitiesUnloadEvent::new(
-                chunk_pos,
-                entity_count,
-            );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, unload_event);
-        }
-    }
-
     /// The state that an entity puts at `pos`, or `None` when a plugin cancels the change.
     pub fn entity_changes_block(
         &self,
@@ -89,33 +68,5 @@ impl World {
         !self.cancelled_by_plugin(|| {
             crate::plugin::api::events::world::time_skip::TimeSkipEvent::new(ticks)
         })
-    }
-
-    pub fn async_structure_generate(
-        &self,
-        world_name: String,
-        structure_name: String,
-        pos: BlockPos,
-    ) {
-        let event = crate::plugin::api::events::world::async_structure_generate::AsyncStructureGenerateEvent::new(
-            world_name,
-            structure_name,
-            pos,
-        );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    pub fn async_structure_spawn(&self, world_name: String, structure_name: String, pos: BlockPos) {
-        let event =
-            crate::plugin::api::events::world::async_structure_spawn::AsyncStructureSpawnEvent::new(
-                world_name,
-                structure_name,
-                pos,
-            );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
     }
 }
