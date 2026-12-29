@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::item::registry::should_try_block_placement;
+use crate::item::registry::{ItemRegistry, should_try_block_placement};
 use pumpkin_data::item::Item;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_protocol::bedrock::server::inventory_transaction::{
@@ -21,6 +21,14 @@ fn taken_from(stack: &ItemStack, before: &ItemStack, after: &ItemStack) -> u8 {
         after.item_count
     };
     before.item_count.saturating_sub(left).min(stack.item_count)
+}
+
+/// Whether an item places a boat, also when it is of a mod.
+fn is_boat(item: &'static Item) -> bool {
+    let example = pumpkin_data::mod_items::example(item.id).unwrap_or(item);
+    [item, example]
+        .iter()
+        .any(|item| item.has_tag(&tag::Item::MINECRAFT_BOATS))
 }
 
 impl BedrockClient {
@@ -256,19 +264,53 @@ impl BedrockClient {
                     let mut held_item = player.inventory().held_item();
 
                     let before_use = held_item.clone();
-                    let result = server.block_registry.use_with_item(
-                        block,
-                        player,
-                        &data.block_position,
-                        &BlockHitResult {
-                            face: &face,
-                            cursor_pos: &data.click_position,
-                        },
-                        &mut held_item,
-                        &EquipmentSlot::MAIN_HAND,
-                        &server,
-                        &world,
-                    );
+                    let hit = BlockHitResult {
+                        face: &face,
+                        cursor_pos: &data.click_position,
+                    };
+                    let position = &data.block_position;
+                    if ItemRegistry::use_first(&mut held_item, player, position, &hit, Hand::Right)
+                        .is_some()
+                    {
+                        let inventory = player.inventory();
+                        let selected = inventory.get_selected_slot() as usize;
+                        let now = inventory.get_stack(selected);
+                        if let Some(used) = Player::used_hand_stack(&now, &before_use, &held_item) {
+                            inventory.set_stack(selected, used);
+                        }
+                        // The client shows what the click does without the mod.
+                        player.sync_block_state(&world, *position);
+                        player.sync_block_state(&world, position.offset(face.to_offset()));
+                        player.sync_inventory_to_client();
+                        return;
+                    }
+                    if !Arc::ptr_eq(&player.world(), &world) {
+                        return;
+                    }
+
+                    // With these the block is used even when sneaking.
+                    let passes = |stack: &ItemStack| {
+                        stack.is_empty()
+                            || world.has_live_tag(stack.item, "#pumpkin:sneak_uses_block")
+                    };
+                    let uses_block = !player.get_entity().is_sneaking()
+                        || (passes(&held_item) && passes(&player.inventory().off_hand_item()));
+                    // The code of the item can have changed the block.
+                    let block = world.get_block(position);
+                    let result = if uses_block {
+                        server.block_registry.use_with_item(
+                            block,
+                            player,
+                            position,
+                            &hit,
+                            &mut held_item,
+                            &EquipmentSlot::MAIN_HAND,
+                            &server,
+                            &world,
+                        )
+                    } else {
+                        BlockActionResult::Pass
+                    };
 
                     if result.consumes_action() {
                         let inventory = player.inventory();
@@ -329,9 +371,7 @@ impl BedrockClient {
                     }
 
                     let server_held = player.inventory().held_item();
-                    if !server_held.is_empty()
-                        && server_held.item.has_tag(&tag::Item::MINECRAFT_BOATS)
-                    {
+                    if !server_held.is_empty() && is_boat(server_held.item) {
                         // Bedrock sends ClickBlock (not ClickAir) when placing a boat on a block.
                         if Arc::ptr_eq(&world, &player.world()) {
                             server
