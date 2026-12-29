@@ -6,7 +6,9 @@ use pumpkin_protocol::java::client::play::CExplosion;
 use pumpkin_protocol::{IdOr, SoundEvent, codec::var_int::VarInt};
 use pumpkin_util::math::vector3::Vector3;
 
-use crate::entity::EntityBase;
+use crate::entity::{Entity, EntityBase};
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, GRIEFING};
 
 use crate::world::World;
 use crate::world::explosion::{
@@ -14,6 +16,17 @@ use crate::world::explosion::{
 };
 
 impl World {
+    /// Whether a mob, or something of a mob, may change blocks and pick up items. Mods have a say.
+    #[must_use]
+    pub fn may_grief(&self, entity: &Entity) -> bool {
+        let usual = self.level_info.load().game_rules.mob_griefing;
+        let data = |data: Call| {
+            let data = data.with(&entity.entity_uuid);
+            data.with(&entity.block_pos.load())
+        };
+        questions::decide(self, GRIEFING, data, usual)
+    }
+
     pub fn explode(
         self: &Arc<Self>,
         position: Vector3<f64>,
@@ -32,8 +45,14 @@ impl World {
         power: f32,
         interaction: ExplosionInteraction,
     ) {
-        let explosion = Explosion::new(power, position, self.get_block_interaction(interaction))
-            .with_source(source);
+        let blocks = match interaction {
+            ExplosionInteraction::Mob if self.may_grief(source.get_entity()) => {
+                Self::get_destroy_type(self.level_info.load().game_rules.mob_explosion_drop_decay)
+            }
+            ExplosionInteraction::Mob => BlockInteraction::Keep,
+            other => self.get_block_interaction(other),
+        };
+        let explosion = Explosion::new(power, position, blocks).with_source(source);
         self.run_explosion(&explosion);
     }
 

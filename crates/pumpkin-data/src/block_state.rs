@@ -38,7 +38,7 @@ pub struct BlockState {
 pub struct BlockStateId(u16);
 
 /// Vanilla `BlockSoundSet`: the sounds a block makes when broken, stepped on, placed, hit or fallen on.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SoundType {
     /// The `block_sound_set` registry id, e.g. `minecraft:wood`. Empty for [`Self::EMPTY`].
     pub name: &'static str,
@@ -115,6 +115,15 @@ impl BlockState {
     #[must_use]
     pub const fn is_air(&self) -> bool {
         self.state_flags & IS_AIR != 0
+    }
+
+    /// Whether signals go through it, as they do through full blocks. The data map
+    /// `pumpkin:conducts_signals` of blocks can say yes or no.
+    #[must_use]
+    pub fn conducts_signals(&self) -> bool {
+        let own = crate::data_maps::state_value("pumpkin:conducts_signals", self.id);
+        let own = own.and_then(|own| own.as_bool());
+        own.unwrap_or_else(|| self.is_solid_block())
     }
 
     #[must_use]
@@ -252,6 +261,7 @@ impl BlockState {
     pub fn get_sound_type(&self) -> &'static SoundType {
         SOUND_TYPES
             .get(self.sound_type as usize)
+            .or_else(|| crate::mod_blocks::sounds(self.sound_type))
             .unwrap_or(&SoundType::EMPTY)
     }
 

@@ -17,6 +17,7 @@ pub mod fluid;
 pub mod mod_block;
 pub mod placement;
 pub mod registry;
+mod soil;
 pub mod viewer;
 
 use crate::block::registry::BlockActionResult;
@@ -683,6 +684,18 @@ pub(crate) fn drop_rolled_loot(
     }
 }
 
+/// Vanilla `Block.tryDropExperience` for a block that an explosion broke, so without a tool.
+pub(crate) fn drop_explosion_experience(world: &Arc<World>, block: &Block, pos: &BlockPos) {
+    let Some(experience) = &block.experience else {
+        return;
+    };
+    if world.level_info.load().game_rules.block_drops {
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
+        let amount = experience.experience.get(&mut random);
+        pop_experience(world, pos, pos.to_centered_f64(), amount);
+    }
+}
+
 fn pop_experience(world: &Arc<World>, pos: &BlockPos, origin: Vector3<f64>, amount: i32) {
     if amount <= 0 {
         return;
@@ -765,10 +778,9 @@ pub fn can_support_center(
 /// entity's own inventory as a comparator would.
 #[must_use]
 pub fn container_comparator_output(args: &GetComparatorOutputArgs<'_>) -> Option<u8> {
-    let inventory = args
-        .world
-        .get_block_entity(args.position)?
-        .get_inventory()?;
+    let entity = args.world.get_block_entity(args.position)?;
+    blocks::chests::unpack_loot_table(args.world, &entity, None);
+    let inventory = entity.get_inventory()?;
     Some(calculate_comparator_output(inventory.as_ref()))
 }
 

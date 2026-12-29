@@ -1,6 +1,6 @@
 use crate::entity::player::Player;
 use crate::entity::player::advancement::{AdvancementDataError, PlayerAdvancement};
-use pumpkin_data::Advancement;
+use pumpkin_data::pack_advancements;
 use pumpkin_util::identifier::Identifier;
 use std::fs::create_dir_all;
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ impl AdvancementManager {
     #[must_use]
     #[inline]
     pub fn get_advancements(&self) -> Vec<Identifier> {
-        Advancement::get_identifier_list().to_vec()
+        pack_advancements::all().map(|own| own.id.clone()).collect()
     }
 
     /// Creates and returns a new instance of `PlayerAdvancement` with the configured path.
