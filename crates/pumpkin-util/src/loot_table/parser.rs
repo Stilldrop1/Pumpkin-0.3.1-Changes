@@ -373,6 +373,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     .and_then(|value| self.condition(&value, depth + 1))
                     .unwrap_or_else(|| Condition::Reference(name.to_owned()))
             }
+            name if name.contains(':') => Condition::Code {
+                name: name.to_owned(),
+                json: value.to_string(),
+            },
             _ => return None,
         })
     }
@@ -706,6 +710,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             add,
                         }
                     }
+                    name if name.contains(':') => LootFunctionKind::Code {
+                        name: name.to_owned().into(),
+                        json: function.to_string().into(),
+                    },
                     _ => return None,
                 };
                 let enchantment = function

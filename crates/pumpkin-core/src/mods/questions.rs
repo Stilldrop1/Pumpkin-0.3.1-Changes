@@ -84,6 +84,22 @@ names! {
     /// An enchanting table enchanted an item. The data is the player. The value is what comes
     /// out, which can be another item.
     ENCHANTED = "pumpkin:enchanted";
+    /// Loot is about to be rolled.
+    ///
+    /// The data is the entity it is about, the one who killed it, the position and the tool, each
+    /// only if there is one. The value is the luck.
+    LOOT_LUCK = "pumpkin:loot_luck";
+    /// Loot depends on an enchantment. The data is like for `loot_luck`, and then the enchantment.
+    /// The value is its level.
+    LOOT_LEVEL = "pumpkin:loot_level";
+    /// A loot table has a condition of a mod.
+    ///
+    /// The data is like for `loot_luck`, and then the name
+    /// and the JSON of the condition. The value is whether it holds, and is no until a mod says yes.
+    TESTING_LOOT = "pumpkin:testing_loot";
+    /// A loot table has a function of a mod. The data is like for `testing_loot`. The value is the
+    /// item and how many of it there are. With no, there are none.
+    CHANGING_LOOT = "pumpkin:changing_loot";
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
@@ -161,6 +177,7 @@ pub mod tests {
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
+    use crate::world::loot::{LootContextParameters, generate_dynamic_loot_with_context};
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
@@ -169,6 +186,7 @@ pub mod tests {
     use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
     use pumpkin_inventory::screen_handler::{AnvilWork, InventoryPlayer, ScreenHandler};
     use pumpkin_protocol::java::server::play::SlotActionType;
+    use pumpkin_util::loot_table::parser::parse_loot_table;
     use pumpkin_util::math::vector3::Vector3;
     use std::sync::{Arc, Mutex, Weak};
 
@@ -287,6 +305,56 @@ pub mod tests {
         let left = |place| found.remaining_item_for_slot(place, &table.get_stack(place));
         assert_eq!(left(0).map(|stack| stack.item), Some(&Item::STICK));
         assert!(left(1).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_have_a_say_in_loot() -> Result<(), Box<dyn std::error::Error>> {
+        let usual = Answer::Usual;
+        let mods = Arc::new(Answers {
+            answers: vec![
+                (LOOT_LUCK, usual, bytes(&3.0f32)),
+                (LOOT_LEVEL, usual, bytes(&2i32)),
+                (TESTING_LOOT, Answer::Yes, Vec::new()),
+                (
+                    CHANGING_LOOT,
+                    usual,
+                    bytes(&(ItemStack::new(1, &Item::DIAMOND), 70i32)),
+                ),
+            ],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let roll = |json: &str, world| {
+            let table = parse_loot_table(json).ok_or("no table")?;
+            let params = LootContextParameters {
+                world,
+                ..Default::default()
+            };
+            let drops = generate_dynamic_loot_with_context(&table, 5, &params);
+            Ok::<_, &str>(
+                drops
+                    .iter()
+                    .map(|drop| (drop.item, drop.item_count))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let lucky = r#"{"pools": [{"rolls": 1, "bonus_rolls": 1, "entries": [
+            {"type": "item", "name": "stick"}]}]}"#;
+        assert_eq!(roll(lucky, Some(&*world))?.len(), 4);
+        assert_eq!(roll(lucky, None)?.len(), 1);
+        let looting = r#"{"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick",
+            "functions": [{"function": "enchanted_count_increase", "count": 3}]}]}]}"#;
+        assert_eq!(roll(looting, Some(&*world))?, [(&Item::STICK, 7)]);
+        let code = r#"{"pools": [{"rolls": 1, "conditions": [{"condition": "test:sunny"}],
+            "entries": [{"type": "item", "name": "stick",
+            "functions": [{"function": "test:enrich", "by": 2}]}]}]}"#;
+        let many = [(&Item::DIAMOND, 64), (&Item::DIAMOND, 6)];
+        assert_eq!(roll(code, Some(&*world))?, many);
+        assert!(roll(code, None)?.is_empty());
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
