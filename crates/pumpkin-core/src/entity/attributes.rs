@@ -1,8 +1,10 @@
 use crate::entity::living::{LivingEntity, attributes_by_id};
+use crate::mods::fields::Value;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
+use pumpkin_protocol::java::client::play::CCustomPayload;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
@@ -233,6 +235,32 @@ pub fn apply_attributes(living: &LivingEntity, packed: &[NbtTag]) {
     }
 }
 
+/// Tells clients with mods the values of attributes that vanilla does not have: the entity, and
+/// pairs of a name and a value.
+const MOD_ATTRIBUTES: &str = "pumpkin:attributes";
+
+fn tell_mod_attributes(living: &LivingEntity, attributes: &[Attributes]) {
+    let own = attributes.iter().filter(|attribute| {
+        attribute.client_syncable && !pumpkin_data::mod_attributes::is_vanilla(attribute)
+    });
+    let values = own.map(|attribute| {
+        let value = living.get_attribute_value(attribute);
+        (attribute.name.to_owned(), value)
+    });
+    let values: Vec<_> = values.collect();
+    if values.is_empty() {
+        return;
+    }
+    let world = living.entity.world.load();
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    if mods.is_some_and(|mods| mods.client_needs().any()) {
+        let mut message = Vec::new();
+        Value::write(&(living.entity.entity_id, values), &mut message);
+        world.broadcast_packet_all(&CCustomPayload::new(MOD_ATTRIBUTES, &message));
+    }
+}
+
 /// Send updates for multiple attributes in a single packet for the given living entity.
 pub fn send_attribute_updates_for_living(
     living: &crate::entity::living::LivingEntity,
@@ -249,6 +277,7 @@ pub fn send_attribute_updates_for_living(
 
     let mut je_properties: Vec<JeProperty> = Vec::with_capacity(attributes.len());
     let mut be_attributes: Vec<BeAttribute> = Vec::with_capacity(attributes.len());
+    tell_mod_attributes(living, &attributes);
 
     for attribute in attributes {
         let base_value = living.get_attribute_base(&attribute);
