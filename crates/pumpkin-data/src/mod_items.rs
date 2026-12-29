@@ -8,6 +8,7 @@ use crate::entity::EntityType;
 use crate::item::Item;
 use crate::item_stack::ItemStack;
 use crate::mod_stores::Stores;
+use crate::sound::Sound;
 use crate::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
 use std::collections::HashSet;
@@ -66,6 +67,21 @@ pub fn launcher(item: &Item) -> Option<&'static Launcher> {
     rules(item)?.launcher.as_ref()
 }
 
+/// How an item flies when a player throws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Throw {
+    /// In blocks for each tick. A snowball has 1.5.
+    pub speed: f32,
+    /// What it falls faster in each tick. A snowball has 0.03.
+    pub gravity: f64,
+    /// The part of its speed that it keeps in each tick. A snowball has 0.99.
+    pub drag: f64,
+    pub damage: f32,
+    /// The size of the explosion where it hits. TNT has 4.
+    pub explosion: Option<f32>,
+    pub sound: Sound,
+}
+
 /// What the game asks about a mod item.
 #[derive(Clone, Default)]
 pub struct Rules {
@@ -73,6 +89,8 @@ pub struct Rules {
     pub hooks: u32,
     /// How it shoots. Its example is the bow then.
     pub launcher: Option<Launcher>,
+    /// A click throws it.
+    pub throw: Option<Throw>,
     /// How much more than usual mending repairs.
     pub mending: Option<f32>,
     /// The bits of what it can do as a tool. Without this it can do what its example can.
