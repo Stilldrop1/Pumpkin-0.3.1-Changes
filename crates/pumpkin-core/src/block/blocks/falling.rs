@@ -1,3 +1,4 @@
+use crate::world::World;
 use crate::{
     block::{
         BlockBehaviour, BlockMetadata, GetStateForNeighborUpdateArgs, OnPlaceArgs,
@@ -10,9 +11,12 @@ use pumpkin_data::{
     fluid::Fluid,
     tag::{self, Taggable},
 };
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockAccessor;
+use serde_json::Value;
+use std::sync::Arc;
 
 pub struct FallingBlock;
 
@@ -35,6 +39,44 @@ impl FallingBlock {
         args.world
             .schedule_block_tick(args.block, *args.position, delay, TickPriority::Normal);
         args.state_id
+    }
+
+    /// What the data map `pumpkin:falling` of blocks says. `damage` is what a fall of one block
+    /// does to those below, and `max_damage` is the limit.
+    fn own_rules(block: &Block) -> Option<Value> {
+        data_maps::value(RegistryKey::Block, "pumpkin:falling", block.id.as_u16())
+    }
+
+    /// Whether packs let this block fall.
+    #[must_use]
+    pub fn has_own_rules(block: &Block) -> bool {
+        Self::own_rules(block).is_some()
+    }
+
+    pub(crate) fn plan_fall(world: &World, block: &Block, position: &BlockPos) {
+        world.schedule_block_tick(
+            block,
+            *position,
+            Self::DELAY_AFTER_PLACE,
+            TickPriority::Normal,
+        );
+    }
+
+    /// Lets the block fall if nothing is below it, and returns whether it does.
+    pub(crate) fn fall(world: &Arc<World>, position: &BlockPos) -> bool {
+        let (block, state) = world.get_block_and_state(&position.down());
+        if !Self::can_fall_through(state, block) || position.0.y < world.min_y {
+            return false;
+        }
+        let (block, state) = world.get_block_and_state(position);
+        let falling = FallingEntity::replace_spawn(world, *position, state.id);
+        if let (Some(falling), Some(rules)) = (&falling, Self::own_rules(block))
+            && let Some(damage) = rules["damage"].as_f64()
+        {
+            let most = rules["max_damage"].as_i64().unwrap_or(40);
+            falling.set_hurts_entities(damage as f32, most.clamp(0, 1000) as i32);
+        }
+        falling.is_some()
     }
 
     #[must_use]
@@ -136,11 +178,37 @@ impl BlockBehaviour for FallingBlock {
     }
 
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
-        let (block, state) = args.world.get_block_and_state(&args.position.down());
-        if !Self::can_fall_through(state, block) || args.position.0.y < args.world.min_y {
-            return;
-        }
-        let state = args.world.get_block_state(args.position);
-        FallingEntity::replace_spawn(args.world, *args.position, state.id);
+        Self::fall(args.world, args.position);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_let_blocks_fall() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "purpur_pillar": { "damage": 2 } } });
+        load_pack(&server, &[("pumpkin/data_maps/block/falling.json", values)])?;
+        let chunk = pumpkin_world::chunk::ChunkData::empty_sync(0, 0);
+        let pos = BlockPos::new(4, 70, 4);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        let falls = |block: &Block| {
+            let flags = pumpkin_world::world::BlockFlags::NOTIFY_LISTENERS;
+            world.set_block_state(&pos, block.default_state.id, flags);
+            FallingBlock::has_own_rules(block) && FallingBlock::fall(&world, &pos)
+        };
+        assert!(falls(&Block::PURPUR_PILLAR) && !falls(&Block::STONE));
+        assert_eq!(world.get_block(&pos), &Block::STONE);
+        server.shutdown().await;
+        Ok(())
     }
 }

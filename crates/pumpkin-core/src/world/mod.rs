@@ -1,5 +1,6 @@
 use crate::block::blocks::beehive::BeehiveBlock;
 use crate::block::blocks::chests::unpack_loot_table;
+use crate::block::blocks::falling::FallingBlock;
 use crate::block::blocks::infested::InfestedBlock;
 use crate::block::entities::beacon::BeaconBlockEntity;
 use crate::block::entities::command_block::CommandBlockEntity;
@@ -2534,6 +2535,9 @@ impl World {
             };
             let (block, state_id) = self.get_block_and_state_id(&pos);
             if block.id != scheduled_block.id {
+                continue;
+            }
+            if FallingBlock::has_own_rules(block) && FallingBlock::fall(self, &pos) {
                 continue;
             }
             if let Some(pumpkin_block) = self.block_registry.get_pumpkin_block(block.id) {

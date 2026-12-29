@@ -956,6 +956,10 @@ impl BlockRegistry {
             }
         }
 
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
+        }
+
         let pumpkin_block = self.get_pumpkin_block(block.id);
         if let Some(pumpkin_block) = pumpkin_block {
             pumpkin_block.on_state_placed(PlacedArgs {
@@ -1122,6 +1126,9 @@ impl BlockRegistry {
         neighbor_location: &BlockPos,
         neighbor_state_id: BlockStateId,
     ) -> BlockStateId {
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
+        }
         let soil = soil::carries(world.as_ref(), block, position);
         if soil == Some(false) {
             return BlockStateId::AIR;
