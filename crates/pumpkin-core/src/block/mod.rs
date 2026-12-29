@@ -683,6 +683,18 @@ pub(crate) fn drop_rolled_loot(
     }
 }
 
+/// Vanilla `Block.tryDropExperience` for a block that an explosion broke, so without a tool.
+pub(crate) fn drop_explosion_experience(world: &Arc<World>, block: &Block, pos: &BlockPos) {
+    let Some(experience) = &block.experience else {
+        return;
+    };
+    if world.level_info.load().game_rules.block_drops {
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
+        let amount = experience.experience.get(&mut random);
+        pop_experience(world, pos, pos.to_centered_f64(), amount);
+    }
+}
+
 fn pop_experience(world: &Arc<World>, pos: &BlockPos, origin: Vector3<f64>, amount: i32) {
     if amount <= 0 {
         return;
