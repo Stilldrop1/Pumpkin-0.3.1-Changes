@@ -144,7 +144,7 @@ impl BlockBehaviour for TNTBlock {
         if Self::prime_by(args.world, args.position, Some(args.player.get_entity())) {
             if args.player.gamemode.load() != GameMode::Creative {
                 if lights {
-                    let _ = args.item_stack.damage_item(1);
+                    let _ = args.player.damage_item_stack(args.item_stack, 1);
                 } else {
                     args.item_stack.decrement(1);
                 }

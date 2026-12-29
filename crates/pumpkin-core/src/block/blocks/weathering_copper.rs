@@ -542,7 +542,7 @@ impl BlockBehaviour for CopperGolemStatueBlock {
                 args.world.spawn_entity(golem);
 
                 if args.player.gamemode.load() != GameMode::Creative {
-                    let _ = args.item_stack.damage_item(1);
+                    let _ = args.player.damage_item_stack(args.item_stack, 1);
                 }
                 return BlockActionResult::Success;
             }

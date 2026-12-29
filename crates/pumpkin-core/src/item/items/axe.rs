@@ -96,7 +96,7 @@ impl ItemBehaviour for AxeItem {
             world.emit_game_event(GameEvent::BlockChange.name(), location.to_f64());
 
             if player.gamemode.load() != GameMode::Creative {
-                let _ = item.damage_item(i32::from(result.entry.item_damage_per_use));
+                let _ = player.damage_item_stack(item, i32::from(result.entry.item_damage_per_use));
             }
             return BlockActionResult::Success;
         }
