@@ -1,6 +1,7 @@
 //! The running mods of a server, and what they listen to.
 use crate::declarations::{Declaration, DeclaredMod, Listener};
 use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Status};
+use crate::settings::Settings;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -9,8 +10,10 @@ use thiserror::Error;
 
 /// Calls a function of another mod. The request is the name with its length, and then the data.
 const CALL_MOD: u32 = 32;
+/// Reads a setting of the mod that asks. The request is the part of the name after the id.
+const READ_SETTING: u32 = 33;
 #[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
-const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=CALL_MOD];
+const OPERATIONS: &[RangeInclusive<u32>] = &[CALL_MOD..=READ_SETTING];
 
 const NOTICE: Phase = Phase {
     export: "on-event",
@@ -68,6 +71,8 @@ struct Running {
     mods: Vec<Mutex<RunningMod>>,
     /// The mod of each function.
     functions: BTreeMap<String, usize>,
+    ids: Vec<String>,
+    settings: Settings,
 }
 
 /// What a mod can ask for during a call.
@@ -86,6 +91,12 @@ impl HostOperations for Operations {
     }
 
     fn call(&self, operation: u32, request: &[u8], most: usize) -> Result<Vec<u8>, Status> {
+        if operation == READ_SETTING {
+            let key = std::str::from_utf8(request).map_err(|_| Status::Malformed)?;
+            let name = format!("{}:{key}", self.running.ids[self.slot]);
+            let value = self.running.settings.get(&name);
+            return value.map(<[u8]>::to_vec).ok_or(Status::InvalidTarget);
+        }
         if operation != CALL_MOD {
             return self.server.call(operation, request, most);
         }
@@ -148,7 +159,6 @@ impl Running {
 
 /// The mods of a server. One mod handles one event at a time.
 pub struct ModHost {
-    ids: Vec<String>,
     content: Vec<Declaration>,
     running: Arc<Running>,
     /// By event, in the order that they run in.
@@ -158,7 +168,11 @@ pub struct ModHost {
 impl ModHost {
     /// Takes the mods in the order that they were loaded in. `events` are the ones that this
     /// server tells mods about.
-    pub fn new(mods: Vec<DeclaredMod>, events: &[&str]) -> Result<Self, ListenError> {
+    pub fn new(
+        mods: Vec<DeclaredMod>,
+        events: &[&str],
+        settings: Settings,
+    ) -> Result<Self, ListenError> {
         let mut by_event: BTreeMap<String, Vec<(usize, Listener)>> = BTreeMap::new();
         let ids = mods.iter().map(|declared| declared.running.id().to_owned());
         let ids = ids.collect();
@@ -173,6 +187,8 @@ impl ModHost {
                         functions.insert(name, slot);
                         continue;
                     }
+                    // These are read before.
+                    Declaration::Setting { .. } => continue,
                     other => {
                         content.push(other);
                         continue;
@@ -194,11 +210,12 @@ impl ModHost {
             listeners.insert(event, order(same)?);
         }
         Ok(Self {
-            ids,
             content,
             running: Arc::new(Running {
                 mods: running,
                 functions,
+                ids,
+                settings,
             }),
             listeners,
         })
@@ -206,7 +223,7 @@ impl ModHost {
 
     /// The mods in the order that they were loaded in.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.ids.iter().map(String::as_str)
+        self.running.ids.iter().map(String::as_str)
     }
 
     /// What the mods add to the game.
@@ -379,6 +396,7 @@ mod tests {
     use super::{Answer, ListenError, ModHost, order};
     use crate::declarations::{DeclaredMod, FUNCTION, LISTENER, Listener, declare};
     use crate::runtime::{HostOperations, RunLimits, Runtime};
+    use crate::settings::Settings;
     use crate::test_guest::{guest, text};
     use std::sync::Arc;
 
@@ -436,7 +454,7 @@ mod tests {
                 started(&runtime, "quiet", ""),
             ]
         };
-        let host = ModHost::new(start(), &[JOIN]).unwrap();
+        let host = ModHost::new(start(), &[JOIN], Settings::default()).unwrap();
         assert!(host.listens(JOIN) && !host.listens("pumpkin:other"));
 
         let operations: Arc<dyn HostOperations> = Arc::new(());
@@ -448,7 +466,7 @@ mod tests {
         assert!(host.notify(JOIN, &[], &operations).is_empty());
 
         assert!(matches!(
-            ModHost::new(start(), &[]),
+            ModHost::new(start(), &[], Settings::default()),
             Err(ListenError::Unknown { .. })
         ));
     }
@@ -471,7 +489,7 @@ mod tests {
             let ids = ["aa", "bb", "cc"];
             let mods = replies.iter().zip(ids);
             let mods = mods.map(|(bytes, id)| started(&runtime, id, &reply(bytes)));
-            let host = ModHost::new(mods.collect(), &[JOIN]).unwrap();
+            let host = ModHost::new(mods.collect(), &[JOIN], Settings::default()).unwrap();
             let operations: Arc<dyn HostOperations> = Arc::new(());
             let asked = host.ask(JOIN, vec![7], |data| data.len() == 1, &operations);
             (asked.answer, asked.data[0], asked.failed.len())
@@ -504,7 +522,7 @@ mod tests {
             (drop (call $push_reply (call $response (i32.const 0)) (i64.const 0) (i64.const 0) (i64.const 0)))
             (return (call $end_reply))";
         let ask = |mods| {
-            let host = ModHost::new(mods, &[JOIN]).unwrap();
+            let host = ModHost::new(mods, &[JOIN], Settings::default()).unwrap();
             let operations: Arc<dyn HostOperations> = Arc::new(());
             let asked = host.ask(JOIN, vec![7], |_| true, &operations);
             let failed: Vec<_> = asked.failed.iter().map(ToString::to_string).collect();

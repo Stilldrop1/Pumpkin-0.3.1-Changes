@@ -19,6 +19,7 @@ const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
 pub(crate) const LISTENER: u32 = FIRST_OPERATION + 34;
 pub(crate) const FUNCTION: u32 = FIRST_OPERATION + 35;
+pub(crate) const SETTING: u32 = FIRST_OPERATION + 36;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -36,6 +37,7 @@ const LIMITS: CallLimits = CallLimits {
 const MAX_DECLARATIONS: usize = 4096;
 const MAX_POTION_EFFECTS: usize = 16;
 const MAX_LISTENER_LINKS: usize = 64;
+const MAX_CHOICES: usize = 256;
 
 /// Something that a mod adds. The names are `mod:path`.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +63,28 @@ pub enum Declaration {
     /// Something that the mods which load after this one can call.
     Function {
         name: String,
+    },
+    /// Something that the owner of the server can change in a file.
+    Setting {
+        name: String,
+        kind: SettingKind,
+    },
+}
+
+/// What a setting can be, and what it is if the file does not say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingKind {
+    Flag {
+        default: bool,
+    },
+    Number {
+        default: i64,
+        min: i64,
+        max: i64,
+    },
+    /// One of these. The first is the default.
+    Choice {
+        choices: Vec<String>,
     },
 }
 
@@ -139,6 +163,23 @@ impl Declaration {
                 hears_refused: data.flag()?,
             }),
             FUNCTION => Self::Function { name },
+            SETTING => Self::Setting {
+                name,
+                kind: match data.byte()? {
+                    0 => SettingKind::Flag {
+                        default: data.flag()?,
+                    },
+                    1 => SettingKind::Number {
+                        default: data.i64()?,
+                        min: data.i64()?,
+                        max: data.i64()?,
+                    },
+                    2 => SettingKind::Choice {
+                        choices: data.list(MAX_CHOICES, Reader::text)?,
+                    },
+                    _ => return Err(Status::Malformed),
+                },
+            },
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -152,7 +193,8 @@ impl Declaration {
             | Self::Attribute { name, .. }
             | Self::Potion { name, .. }
             | Self::Listener(Listener { name, .. })
-            | Self::Function { name } => name,
+            | Self::Function { name }
+            | Self::Setting { name, .. } => name,
         }
     }
 
@@ -163,6 +205,7 @@ impl Declaration {
             Self::Potion { .. } => "potion",
             Self::Listener(_) => "listener",
             Self::Function { .. } => "function",
+            Self::Setting { .. } => "setting",
         }
     }
 
@@ -170,6 +213,15 @@ impl Declaration {
     fn problem(&self) -> Option<&'static str> {
         match self {
             Self::Statistic { .. } | Self::Listener(_) | Self::Function { .. } => None,
+            Self::Setting { kind, .. } => match kind {
+                SettingKind::Number { default, min, max } if min > default || default > max => {
+                    Some("the default is not between the smallest and largest value")
+                }
+                SettingKind::Choice { choices } if choices.is_empty() => {
+                    Some("there is nothing to choose from")
+                }
+                _ => None,
+            },
             Self::Attribute {
                 default, min, max, ..
             } => (min > default || default > max)

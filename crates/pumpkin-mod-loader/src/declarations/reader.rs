@@ -37,6 +37,10 @@ impl<'a> Reader<'a> {
         Ok(u32::from_be_bytes(self.bytes()?))
     }
 
+    pub(super) fn i64(&mut self) -> Result<i64, Status> {
+        Ok(i64::from_be_bytes(self.bytes()?))
+    }
+
     pub(super) fn f64(&mut self) -> Result<f64, Status> {
         let value = f64::from_be_bytes(self.bytes()?);
         value.is_finite().then_some(value).ok_or(Status::Malformed)

@@ -9,7 +9,7 @@ use pumpkin_mod_loader::startup::load_folder;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 /// The version of the interface between this server and mods.
 const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
@@ -57,8 +57,10 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<ModHost>, Strin
         require_signatures: config.require_signatures,
         ..HostProfile::default()
     };
-    let host = load_folder(&directory.join("mods"), &profile, EVENTS)
-        .map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    let host = load_folder(&directory.join("mods"), &profile, EVENTS, |problem| {
+        warn!("{problem}");
+    })
+    .map_err(|error| format!("The mods could not be loaded: {error}"))?;
     let any = host.ids().next().is_some();
     Ok(any.then_some(host))
 }
