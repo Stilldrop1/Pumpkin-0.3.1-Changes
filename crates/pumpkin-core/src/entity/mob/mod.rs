@@ -1731,6 +1731,18 @@ pub(crate) fn drop_from_gift_loot_table(
     dropped
 }
 
+/// Whether the data map `pumpkin:safe_from` of blocks keeps this kind of mob from taking the block
+/// away. It gives a kind, a tag or a list of them.
+#[must_use]
+pub fn is_safe_from(block: &pumpkin_data::Block, kind: &EntityType) -> bool {
+    use crate::entity::player::advancement::predicate::matches_any_tag_or_id;
+    use pumpkin_data::{data_maps, tag::RegistryKey};
+
+    data_maps::value(RegistryKey::Block, "pumpkin:safe_from", block.id.as_u16()).is_some_and(
+        |kinds| matches_any_tag_or_id(RegistryKey::EntityType, &kinds, kind.resource_name),
+    )
+}
+
 pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     let living = &mob.get_mob_entity().living_entity;
     let entity = &living.entity;
@@ -4986,6 +4998,28 @@ mod lifecycle_tests {
         assert!(adult_in_love);
         assert!(!cooldown_in_love);
         assert!(!baby_in_love);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_protect_blocks_from_chosen_mobs() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::Block;
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "stone": ["wither", "enderman"], "dirt": "#minecraft:undead" } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/safe_from.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert!(is_safe_from(&Block::STONE, &EntityType::WITHER));
+        assert!(!is_safe_from(&Block::STONE, &EntityType::ENDER_DRAGON));
+        assert!(is_safe_from(&Block::DIRT, &EntityType::ZOMBIE));
+        assert!(!is_safe_from(&Block::GRAVEL, &EntityType::WITHER));
+        server.shutdown().await;
         Ok(())
     }
 }
