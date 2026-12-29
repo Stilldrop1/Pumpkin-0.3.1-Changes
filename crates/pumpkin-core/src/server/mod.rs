@@ -2297,44 +2297,6 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-
-    pub async fn register_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_register::ServiceRegisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn unregister_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_unregister::ServiceUnregisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn tab_complete(self: &Arc<Self>, buffer: String, completions: Vec<String>) {
-        let tab_event = crate::plugin::api::events::server::tab_complete::TabCompleteEvent::new(
-            buffer,
-            completions,
-        );
-        self.plugin_manager.fire(self, tab_event).await;
-    }
-
-    pub async fn enable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let enable_event =
-            crate::plugin::api::events::server::plugin_enable::PluginEnableEvent::new(plugin_name);
-        self.plugin_manager.fire(self, enable_event).await;
-    }
-
-    pub async fn disable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let disable_event =
-            crate::plugin::api::events::server::plugin_disable::PluginDisableEvent::new(
-                plugin_name,
-            );
-        self.plugin_manager.fire(self, disable_event).await;
-    }
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {
