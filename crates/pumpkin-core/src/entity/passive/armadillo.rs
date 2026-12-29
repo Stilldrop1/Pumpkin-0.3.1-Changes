@@ -327,9 +327,10 @@ impl Animal for ArmadilloEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_ARMADILLO_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:armadillo_food")
     }
 
     fn can_fall_in_love(&self) -> bool {

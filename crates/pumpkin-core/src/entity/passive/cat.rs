@@ -307,9 +307,10 @@ impl Animal for CatEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .get_item()
-            .has_tag(&tag::Item::MINECRAFT_CAT_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.get_item(), "minecraft:cat_food")
     }
 
     fn can_mate(&self, partner: &dyn EntityBase) -> bool {
@@ -873,7 +874,7 @@ impl CatTemptGoal {
     fn new(cat: Weak<CatEntity>) -> Self {
         Self {
             cat,
-            tempt_goal: TemptGoal::with_tag(TEMPT_SPEED, &tag::Item::MINECRAFT_CAT_FOOD, true),
+            tempt_goal: TemptGoal::with_tag(TEMPT_SPEED, "minecraft:cat_food", true),
             selected_player: None,
         }
     }

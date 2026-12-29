@@ -165,7 +165,7 @@ impl RabbitEntity {
                 3,
                 Box::new(TemptGoal::with_tag(
                     FOLLOW_SPEED_MOD,
-                    &tag::Item::MINECRAFT_RABBIT_FOOD,
+                    "minecraft:rabbit_food",
                     false,
                 )),
             );
@@ -337,7 +337,10 @@ impl AgeableMob for RabbitEntity {
 
 impl Animal for RabbitEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_RABBIT_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:rabbit_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
