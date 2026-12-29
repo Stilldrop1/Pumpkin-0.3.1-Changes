@@ -147,6 +147,7 @@ pub fn load(
         grants,
         ..
     } = loaded;
+    mod_workers::publish_steps(data.iter().map(|(_, root)| root.as_path()));
     let versions = versions.into_iter();
     calls::list(versions.map(|(id, version)| (id, version.to_string())));
     let ids: Vec<_> = host.ids().collect();
