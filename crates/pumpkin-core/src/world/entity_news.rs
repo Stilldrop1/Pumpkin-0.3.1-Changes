@@ -1,14 +1,19 @@
 //! What mods hear of an entity after its tick, when no lock is held.
 use super::World;
+use crate::entity::r#type::entity_type_from_nbt;
 use crate::entity::{EntityBase, RemovalReason};
+use crate::mods::hooks::Call;
 use crate::mods::questions::{
-    self, ENTITY_ADDED, ENTITY_REMOVED, EQUIPMENT_CHANGED, SECTION_CHANGED,
+    self, ENTITY_ADDED, ENTITY_LOADING, ENTITY_REMOVED, EQUIPMENT_CHANGED, SECTION_CHANGED,
 };
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::tag::Taggable;
+use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::get_section_cord;
 use pumpkin_util::math::vector3::Vector3;
+use pumpkin_world::chunk::ChunkEntityData;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 /// An entity that came into a world or left it.
@@ -25,6 +30,24 @@ enum How {
 }
 
 impl World {
+    /// The saved entities that mods do not let back. They are asked without a lock.
+    pub(super) fn refused_entities(&self, chunk: &ChunkEntityData) -> Vec<Uuid> {
+        if !questions::has_listeners(self, ENTITY_LOADING) || chunk.live.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let saved = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved = saved.clone();
+        let refused = saved.iter().filter_map(|nbt| {
+            let (entity, kind) = (nbt.get_uuid("UUID")?, entity_type_from_nbt(nbt)?);
+            let place = nbt.get_list("Pos")?;
+            let place = |index: usize| place.get(index).and_then(NbtTag::extract_double);
+            let place = Vector3::new(place(0)?, place(1)?, place(2)?);
+            let data = |data: Call| data.with(&entity).with(&kind).with(&place);
+            (!questions::decide(self, ENTITY_LOADING, data, true)).then_some(entity)
+        });
+        refused.collect()
+    }
+
     pub(super) fn note_added(&self, entity: &dyn EntityBase, saved: bool) {
         self.note_move(ENTITY_ADDED, entity, How::Added { saved });
     }
@@ -203,9 +226,41 @@ mod move_tests {
     use super::*;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::entity::r#type::from_type;
+    use crate::mods::Answer;
     use crate::mods::questions::tests::Answers;
     use pumpkin_data::dimension::Dimension;
+    use pumpkin_nbt::compound::NbtCompound;
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_keep_saved_entities_out() -> Result<(), Box<dyn std::error::Error>> {
+        for (answer, expected) in [(Answer::Usual, 1), (Answer::No, 0)] {
+            let mods = Arc::new(Answers {
+                answers: vec![(ENTITY_LOADING, answer, vec![1])],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            let place = Vector3::new(1.0, 80.0, 1.0);
+            let cow = from_type(&EntityType::COW, place, &world, Uuid::new_v4());
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "minecraft:cow".to_owned());
+            cow.write_nbt(&mut nbt);
+            let chunk = Arc::new(ChunkEntityData {
+                x: 0,
+                z: 0,
+                data: Mutex::new(vec![nbt]),
+                live: AtomicBool::new(false),
+                dirty: AtomicBool::new(false),
+            });
+            let entities = world.activate_entity_chunk(&chunk).ok_or("not live")?;
+            assert_eq!(entities.len(), expected);
+            server.shutdown().await;
+        }
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mods_hear_who_comes_and_goes() -> Result<(), Box<dyn std::error::Error>> {

@@ -82,6 +82,11 @@ names! {
     /// The data is the entity, its kind, where it is and whether it was saved. This is told once a
     /// tick, so it can be gone again. Players are told by the events of plugins.
     ENTITY_ADDED = "pumpkin:entity_added";
+    /// The data is a saved entity, its kind and where it is. The value is whether it comes back.
+    ///
+    /// If not, it is gone for good, with everything that rides it. This is asked before its chunk
+    /// comes to life, so the entity can not be found yet.
+    ENTITY_LOADING = "pumpkin:entity_loading";
     /// An entity is not in the world any more.
     ///
     /// The data is the entity, its kind, where it was and why it left: `killed`, `discarded`,

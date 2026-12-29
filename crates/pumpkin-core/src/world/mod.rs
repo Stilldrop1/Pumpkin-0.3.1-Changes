@@ -4260,6 +4260,7 @@ impl World {
         self: &Arc<Self>,
         chunk: &pumpkin_world::level::SyncEntityChunk,
     ) -> Option<Vec<Arc<dyn EntityBase>>> {
+        let refused = self.refused_entities(chunk);
         let mut data = chunk
             .data
             .lock()
@@ -4268,7 +4269,12 @@ impl World {
             return None;
         }
 
-        let entity_nbts = std::mem::take(&mut *data);
+        let mut entity_nbts = std::mem::take(&mut *data);
+        if !refused.is_empty() {
+            let is_refused = |id| refused.contains(&id);
+            entity_nbts.retain(|nbt| !nbt.get_uuid("UUID").is_some_and(is_refused));
+            chunk.dirty.store(true, Ordering::Release);
+        }
         let mut entities = Vec::new();
         for entity_nbt in &entity_nbts {
             let Some(root) = load_entity_from_nbt(entity_nbt, Vector3::default(), self) else {
