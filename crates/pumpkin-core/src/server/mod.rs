@@ -8,6 +8,8 @@ use crate::entity::NBTStorage;
 use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, CHANGING_OPERATOR, DIFFICULTY};
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
 use crate::plugin::PluginManager;
@@ -29,14 +31,18 @@ use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig}
 use pumpkin_data::dimension::Dimension;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
+use pumpkin_util::permission::PermissionLvl;
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_util::version::JavaMinecraftVersion;
-use pumpkin_world::generation::generator::{GeneratorInit, WorldGenerator};
+use pumpkin_world::generation::generator::{
+    GeneratorInit, HybridChunkGenerator, WorldGenerator, WorldgenOverlay,
+};
 use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
 use pumpkin_world::world_info::data_files::read_world_gen_settings;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
 use pumpkin_protocol::java::client::play::{CChangeDifficulty, CPlayerInfoUpdate, CTabList};
@@ -81,6 +87,7 @@ pub mod server_test_manager;
 pub mod session_key_exchange;
 pub mod structure_editor;
 mod test_environment;
+mod tick_history;
 pub mod tick_rate_manager;
 pub mod ticker;
 pub mod timings;
@@ -194,6 +201,7 @@ pub struct Server {
     pub tick_times_nanos: std::sync::Mutex<[i64; 100]>,
     /// Aggregated tick times for efficient rolling average calculation
     pub aggregated_tick_times_nanos: AtomicI64,
+    tick_history: std::sync::Mutex<tick_history::TickHistory>,
     /// Total number of ticks processed by the server
     pub tick_count: AtomicI32,
     /// Owns the server-wide tick profiling session used by `/debug`.
@@ -250,6 +258,25 @@ fn worker_pool(
         .map_err(|e| WorldInfoError::IoError(std::io::Error::other(e)))
 }
 
+/// Lets the workers of mods change the new chunks of a world.
+fn add_workers(level: &Level, workers: Vec<WorldgenOverlay>) {
+    for worker in workers {
+        let current = level.world_gen.load();
+        let Some(generator) = HybridChunkGenerator::from_world_generator(&current) else {
+            tracing::warn!("A flat world can not have workers of mods");
+            return;
+        };
+        let (next, _) = generator.with_overlay(
+            worker.priority,
+            worker.owner,
+            worker.generator,
+            worker.phases,
+        );
+        let next = WorldGenerator::Hybrid(Box::new(next));
+        level.world_gen.store(Arc::new(next));
+    }
+}
+
 impl Server {
     pub async fn new(
         basic_config: BasicConfiguration,
@@ -300,6 +327,7 @@ impl Server {
 
         let block_registry = super::block::registry::default_registry();
 
+        let mut is_new = false;
         let level_info = match AnvilLevelInfo.read_world_info(&world_path) {
             Ok(mut level_info) => {
                 DatapackManager::configure_world_packs(&world_path, &mut level_info, false);
@@ -324,6 +352,8 @@ impl Server {
                 );
                 let mut default_data =
                     LevelData::from_world_generator(basic_config.seed, &overworld_gen);
+                default_data.world_gen_settings =
+                    crate::data::datapack::new_world_type(&world_path, &mod_packs, &basic_config)?;
                 if basic_config.hardcore {
                     default_data.enable_hardcore();
                 }
@@ -333,6 +363,7 @@ impl Server {
                 };
                 DatapackManager::configure_world_packs(&world_path, &mut default_data, true);
                 AnvilLevelInfo.write_world_info(&default_data, &world_path)?;
+                is_new = true;
                 default_data
             }
             Err(
@@ -491,6 +522,7 @@ impl Server {
             tick_rate_manager,
             tick_times_nanos: std::sync::Mutex::new([0; 100]),
             aggregated_tick_times_nanos: AtomicI64::new(0),
+            tick_history: std::sync::Mutex::new(tick_history::TickHistory::new()),
             tick_count: AtomicI32::new(0),
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
@@ -586,10 +618,16 @@ impl Server {
             &server.recipe_manager,
             Some(&mut dimension_definitions),
         );
+        if is_new {
+            server.accept_initial_spawn()?;
+        }
         let mut generators = level_data.world_gen_settings.dimensions.clone();
-        let own = server
-            .datapack_manager
-            .own_dimensions(&mut dimension_definitions, &mut generators);
+        let mut seeds = std::collections::HashMap::new();
+        let own = server.datapack_manager.own_dimensions(
+            &mut dimension_definitions,
+            &mut generators,
+            &mut seeds,
+        );
         let dimensions = DatapackManager::resolve_dimensions(
             generators,
             dimension_definitions,
@@ -614,7 +652,7 @@ impl Server {
             let level = Level::from_root_folder_with_generator(
                 &config,
                 world_path.clone(),
-                seed,
+                seeds.get(dim.minecraft_name).copied().unwrap_or(seed),
                 dim.clone(),
                 generator,
             )
@@ -629,6 +667,9 @@ impl Server {
                 }
                 other => WorldInfoError::DeserializationError(other.to_string()),
             })?;
+            if let Some(mods) = &server.mods {
+                add_workers(&level, mods.world_workers(&dim, level.seed.0));
+            }
             let world = World::load(
                 level,
                 server.level_info.clone(),
@@ -891,6 +932,19 @@ impl Server {
         };
         self.fire_world_init(&world);
         Ok(world)
+    }
+
+    /// Moves the spawn point of a new world to where a pack wants it, if the owner agreed.
+    fn accept_initial_spawn(&self) -> Result<(), WorldInfoError> {
+        let from = &self.basic_config.initial_spawn_from;
+        let Some(pos) = self.datapack_manager.initial_spawn(from) else {
+            return Ok(());
+        };
+        let mut info = (**self.level_info.load()).clone();
+        (info.spawn_x, info.spawn_y, info.spawn_z) = (pos.0.x, pos.0.y, pos.0.z);
+        AnvilLevelInfo.write_world_info(&info, &self.basic_config.get_world_path())?;
+        self.level_info.store(Arc::new(info));
+        Ok(())
     }
 
     fn lock_world_creation(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -1828,6 +1882,29 @@ impl Server {
                 },
             );
         }
+        self.tell_difficulty();
+    }
+
+    pub(crate) fn tell_difficulty(&self) {
+        if let Some(mods) = self.mods.as_ref().filter(|mods| mods.listens(DIFFICULTY)) {
+            let difficulty = format!("{:?}", self.level_info.load().difficulty).to_lowercase();
+            mods.notify(DIFFICULTY, Call::data_only().with(&difficulty).data());
+        }
+    }
+
+    /// Whether mods let someone become an operator of this level, where zero is none. Do not ask
+    /// while the list of operators is locked.
+    pub fn may_change_operator(&self, name: &str, uuid: Uuid, level: PermissionLvl) -> bool {
+        let data = |data: Call| {
+            let data = data.with(&name.to_owned()).with(&uuid);
+            data.with(&(level as u8))
+        };
+        questions::decided(questions::ask_mods(
+            self.mods.as_deref(),
+            CHANGING_OPERATOR,
+            data,
+            true,
+        ))
     }
 
     /// Sets the difficulty lock status of the server and broadcasts the update to all players.
@@ -1970,6 +2047,12 @@ impl Server {
             }
         }
         None
+    }
+
+    /// Finds an online player by the entity number that events and packets use.
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Arc<Player>> {
+        let worlds = self.worlds.load();
+        worlds.iter().find_map(|world| world.get_player_by_id(id))
     }
 
     /// Counts connected players across all worlds, excluding simulated players.
@@ -2188,7 +2271,9 @@ impl Server {
 
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
+            let start = std::time::Instant::now();
             world.tick(self);
+            world.add_tick_time(start.elapsed());
         });
 
         self.journal.write(self);
@@ -2225,6 +2310,13 @@ impl Server {
     /// Updates the tick time statistics with the duration of the last tick.
     pub fn update_tick_times(&self, tick_duration_nanos: i64) {
         let tick_count = self.tick_count.fetch_add(1, Ordering::Relaxed);
+        let mut history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let second = history.start.elapsed().as_secs();
+        history.record(second);
+        drop(history);
         let index = (tick_count % 100) as usize;
 
         let mut tick_times = self
@@ -2290,50 +2382,25 @@ impl Server {
         1000.0 / mspt
     }
 
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    ///
+    /// Until a full second has passed, this is the target rate.
+    pub fn get_tps_averages(&self) -> [f64; 3] {
+        let history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = history.start.elapsed().as_secs_f64();
+        let target = f64::from(self.tick_rate_manager.tickrate());
+        [1, 5, 15].map(|minutes| history.average(now, minutes * 60).unwrap_or(target))
+    }
+
     /// Returns a copy of the last 100 tick times.
     pub fn get_tick_times_nanos_copy(&self) -> [i64; 100] {
         *self
             .tick_times_nanos
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub async fn register_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_register::ServiceRegisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn unregister_service(self: &Arc<Self>, service_name: String) {
-        let service_event =
-            crate::plugin::api::events::server::service_unregister::ServiceUnregisterEvent::new(
-                service_name,
-            );
-        self.plugin_manager.fire(self, service_event).await;
-    }
-
-    pub async fn tab_complete(self: &Arc<Self>, buffer: String, completions: Vec<String>) {
-        let tab_event = crate::plugin::api::events::server::tab_complete::TabCompleteEvent::new(
-            buffer,
-            completions,
-        );
-        self.plugin_manager.fire(self, tab_event).await;
-    }
-
-    pub async fn enable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let enable_event =
-            crate::plugin::api::events::server::plugin_enable::PluginEnableEvent::new(plugin_name);
-        self.plugin_manager.fire(self, enable_event).await;
-    }
-
-    pub async fn disable_plugin(self: &Arc<Self>, plugin_name: String) {
-        let disable_event =
-            crate::plugin::api::events::server::plugin_disable::PluginDisableEvent::new(
-                plugin_name,
-            );
-        self.plugin_manager.fire(self, disable_event).await;
     }
 }
 
@@ -2893,5 +2960,30 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod player_lookup_tests {
+    use std::sync::Arc;
+
+    use pumpkin_data::dimension::Dimension;
+
+    use crate::entity::{EntityBase, ai::test_support};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn players_are_found_by_entity_number() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (steve, _steve_peer) = test_support::java_sound_recipient(&server, &world, "Steve")?;
+        let (alex, _alex_peer) = test_support::java_sound_recipient(&server, &world, "Alex")?;
+        for player in [&steve, &alex] {
+            let found = server.get_player_by_entity_id(player.get_entity().entity_id);
+            assert!(found.is_some_and(|found| Arc::ptr_eq(&found, player)));
+        }
+        assert!(server.get_player_by_entity_id(-1).is_none());
+        server.shutdown().await;
+        Ok(())
     }
 }

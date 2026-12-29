@@ -22,13 +22,13 @@ struct ListExecutor;
 impl CommandExecutor for ListExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let world = context.source.world();
-        let dimension = world.dimension.minecraft_name.to_string();
+        let dimension = world.display_name();
 
         context.source.send_feedback(
             pumpkin_macros::translate_cross!(
                 translation::java::COMMANDS_WAYPOINT_LIST_EMPTY,
                 translation::java::COMMANDS_WAYPOINT_LIST_EMPTY,
-                TextComponent::text(dimension)
+                dimension
             ),
             false,
         );

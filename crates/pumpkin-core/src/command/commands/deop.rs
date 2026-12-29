@@ -24,8 +24,11 @@ struct DeopExecutor;
 
 impl CommandExecutor for DeopExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let targets = GameProfileArgumentType::get(context, "targets")?;
+        let mut targets = GameProfileArgumentType::get(context, "targets")?;
         let server = context.source.server();
+        targets.retain(|profile| {
+            server.may_change_operator(&profile.name, profile.id, PermissionLvl::Zero)
+        });
         let mut config = server.data.operator_config.write().unwrap();
 
         let mut succeeded_deops: i32 = 0;
