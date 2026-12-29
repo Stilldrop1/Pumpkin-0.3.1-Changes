@@ -241,12 +241,11 @@ impl SilverfishWakeUpFriendsGoal {
                     && world
                         .break_block_if_state(&pos, state.id, flags, Some(mob))
                         .is_some()
+                    && left != BlockStateId::AIR
                 {
-                    if left != BlockStateId::AIR {
-                        world.set_block_state_if(&pos, left, BlockFlags::NOTIFY_ALL, |id| {
-                            id == BlockStateId::AIR
-                        });
-                    }
+                    world.set_block_state_if(&pos, left, BlockFlags::NOTIFY_ALL, |id| {
+                        id == BlockStateId::AIR
+                    });
                 }
             } else if let Some(host) = world.entity_changes_block(entity, pos, host) {
                 world.set_block_state_if(&pos, host, BlockFlags::NOTIFY_ALL, |id| id == state.id);

@@ -49,10 +49,11 @@ impl Server {
 
     pub fn set_view_distance(&self, distance: NonZero<u8>) {
         let settings = &self.management_hub.settings;
-        settings.view_distance.store(distance.get().into(), Relaxed);
+        let chunks = distance.get();
+        settings.view_distance.store(chunks.into(), Relaxed);
         for player in self.get_all_players() {
             if let Some(client) = player.client.java() {
-                let radius = i32::from(distance.get()).into();
+                let radius = i32::from(chunks).into();
                 client.try_send_packet(&CSetChunkCacheRadius::new(radius));
                 update_position(&player);
             }
@@ -67,11 +68,11 @@ impl Server {
 
     pub fn set_simulation_distance(&self, distance: NonZero<u8>) {
         let settings = &self.management_hub.settings;
-        let chunks = u32::from(distance.get());
-        settings.simulation_distance.store(chunks, Relaxed);
+        let chunks = distance.get();
+        settings.simulation_distance.store(chunks.into(), Relaxed);
         for player in self.get_all_players() {
             if let Some(client) = player.client.java() {
-                let distance = i32::from(distance.get()).into();
+                let distance = i32::from(chunks).into();
                 client.try_send_packet(&CSetSimulationDistance::new(distance));
             }
         }

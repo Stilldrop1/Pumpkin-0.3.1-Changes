@@ -87,7 +87,6 @@ pub async fn start_query_handler(server: Arc<Server>, query_addr: SocketAddr) {
 // Errors of packets that don't meet the format aren't returned since we won't handle them anyway
 // The only errors that are thrown are because of a null terminator in a CString
 // since those errors need to be corrected by server owner
-#[expect(clippy::too_many_lines)]
 #[inline]
 async fn handle_packet(
     buf: Vec<u8>,
