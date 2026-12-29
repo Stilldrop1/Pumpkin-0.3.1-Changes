@@ -311,6 +311,7 @@ pub mod pack_damage;
 pub mod pack_dimensions;
 pub mod pack_enchantments;
 pub mod pack_features;
+pub mod pack_structures;
 pub mod pack_tags;
 #[cfg(feature = "tag")]
 #[rustfmt::skip]
