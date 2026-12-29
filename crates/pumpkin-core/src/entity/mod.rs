@@ -3816,8 +3816,9 @@ impl Entity {
         fluids.into_values().collect()
     }
 
+    /// Vanilla `CurrentAccumulator.applyTo`: a weak push still moves what lies still.
     fn push_by_fluid(&self, speed: f64, mut push: Vector3<f64>, n: usize) {
-        if push.length_squared() != 0.0 {
+        if push.length_squared() >= 1.0e-5 {
             if n > 0 {
                 push = push * (1.0 / (n as f64));
             }
@@ -3830,8 +3831,7 @@ impl Entity {
 
             let velo = self.velocity.load();
 
-            if velo.x.abs() < 0.003 && velo.z.abs() < 0.003 && velo.length_squared() < 0.000_020_25
-            {
+            if velo.x.abs() < 0.003 && velo.z.abs() < 0.003 && push.length() < 0.0045 {
                 push = push.normalize() * 0.0045;
             }
 

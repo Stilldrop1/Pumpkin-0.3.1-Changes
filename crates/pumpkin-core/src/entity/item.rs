@@ -523,7 +523,7 @@ impl ItemEntity {
             });
     }
 
-    fn apply_fluid_drag_or_gravity(&self, mut velo: Vector3<f64>) -> Vector3<f64> {
+    pub(crate) fn apply_fluid_drag_or_gravity(&self, mut velo: Vector3<f64>) -> Vector3<f64> {
         let entity = &self.entity;
         let own = entity.fluid_rules().item_friction;
 
