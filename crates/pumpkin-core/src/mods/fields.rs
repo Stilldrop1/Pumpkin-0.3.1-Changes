@@ -5,6 +5,7 @@ use crate::entity::player::Player;
 use crate::plugin::api::events;
 use crate::world::World;
 use bytes::Bytes;
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::{Block, BlockDirection, BlockStateId, Enchantment, entity::EntityType};
 use pumpkin_util::GameMode;
@@ -303,6 +304,17 @@ macro_rules! by_name {
         }
     )*};
 }
+
+impl Value for &'static Item {
+    fn write(&self, out: &mut Vec<u8>) {
+        write_part(self.registry_key.as_bytes(), out);
+    }
+    fn read(input: &mut Input<'_>) -> Option<Self> {
+        let name = std::str::from_utf8(input.part()?).ok()?;
+        Item::from_registry_key(name.strip_prefix("minecraft:").unwrap_or(name))
+    }
+}
+
 by_name!(Block: name, EntityType: resource_name, Enchantment: name);
 
 macro_rules! fixed {
