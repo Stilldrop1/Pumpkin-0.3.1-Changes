@@ -10,6 +10,7 @@ use crate::block_state::{
     USE_SHAPE_FOR_LIGHT_OCCLUSION,
 };
 use crate::blocks::{Flammable, PropertySlot};
+use crate::fluid::Fluid;
 use crate::mod_fluids;
 use crate::mod_stores::Stores;
 use crate::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
@@ -95,6 +96,8 @@ pub struct StateChange {
     pub power: Option<u8>,
     pub comparator: Option<u8>,
     pub shape: Option<Vec<BoundingBox>>,
+    /// The name of the fluid that is in it, such as `minecraft:lava`.
+    pub fluid: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +108,8 @@ pub enum Refusal {
     BadName(String),
     NameTwice(String),
     BadProperties(String),
+    /// A state holds a fluid that is not known.
+    NoFluid(String),
     /// Air and fluids are no good example for a block. One with stores can not inherit.
     BadExample(String),
 }
@@ -123,6 +128,8 @@ struct Table {
     fluids: Vec<mod_fluids::Entry>,
     /// Of each state.
     signals: Vec<Signal>,
+    /// The number of the fluid in each state, or 0.
+    contents: Vec<u16>,
     shapes: Vec<BoundingBox>,
 }
 
@@ -153,8 +160,10 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         stores: Vec::new(),
         fluids: Vec::new(),
         signals: Vec::new(),
+        contents: Vec::new(),
         shapes: Vec::new(),
     };
+    let mut holders = Vec::new();
     let mut names = HashSet::new();
     for declared in declarations {
         let name = declared.name.clone();
@@ -173,12 +182,39 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         {
             return Err(Refusal::BadExample(name));
         }
+        for change in &declared.states {
+            if let Some(fluid) = &change.fluid {
+                holders.push((table.blocks.len(), change.when.clone(), fluid.clone()));
+            }
+        }
         table.add(declared)?;
     }
+    table.fill(holders)?;
     Ok(table)
 }
 
 impl Table {
+    /// Works out what the states hold. The fluid of a mod can come after the block that holds it.
+    fn fill(&mut self, holders: Vec<(usize, Vec<Property>, String)>) -> Result<(), Refusal> {
+        self.contents = vec![0; self.states.len()];
+        for (block, when, name) in holders {
+            let number = match name.strip_prefix("minecraft:").unwrap_or(&name) {
+                "water" => Some(Fluid::WATER.id),
+                "lava" => Some(Fluid::LAVA.id),
+                _ => mod_fluids::number(&self.fluids, &name),
+            };
+            let number = number.ok_or(Refusal::NoFluid(name))?;
+            let block = &self.blocks[block];
+            for state in block.states {
+                let values: Vec<_> = block.property_values(state.id).collect();
+                if when.iter().all(|value| values.contains(value)) {
+                    self.contents[index(state.id.as_u16(), BlockStateId::COUNT)] = number;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn add(&mut self, declared: Declaration) -> Result<(), Refusal> {
         let slots = slots(&declared)?;
         let count = slots
@@ -218,6 +254,9 @@ impl Table {
                 if change.when.iter().all(|value| values.contains(value)) {
                     if let Some(light) = change.light {
                         state.luminance = light.min(15);
+                    }
+                    if change.fluid.is_some() {
+                        state.state_flags |= IS_LIQUID;
                     }
                     signal.power = change.power.unwrap_or(signal.power).min(15);
                     signal.comparator = change
@@ -488,6 +527,42 @@ pub fn signal(id: BlockStateId) -> Signal {
     found.unwrap_or_default()
 }
 
+/// The fluid that a mod put into this state of its block. Those with the property `waterlogged` are
+/// not meant.
+#[must_use]
+pub fn content(id: BlockStateId) -> Option<&'static Fluid> {
+    let number = *TABLE
+        .get()?
+        .contents
+        .get(index(id.as_u16(), BlockStateId::COUNT))?;
+    Fluid::from_id(number).filter(|_| number != 0)
+}
+
+/// The state of the same block with this fluid in it, or emptied. What else it looks like stays as
+/// far as possible. A fluid only goes into an empty state.
+#[must_use]
+pub fn with_content(id: BlockStateId, fluid: Option<&Fluid>) -> Option<BlockStateId> {
+    let table = TABLE.get()?;
+    let held = |id: BlockStateId| {
+        let number = table.contents.get(index(id.as_u16(), BlockStateId::COUNT));
+        number.copied()
+    };
+    let wanted = fluid.map_or(0, |fluid| fluid.id);
+    if (held(id)? == 0) == (wanted == 0) {
+        return None;
+    }
+    let block = id.to_block();
+    let now: Vec<_> = block.property_values(id).collect();
+    let changed = |other: &BlockStateId| {
+        let values = block.property_values(*other).zip(&now);
+        values.filter(|(new, old)| new != *old).count()
+    };
+    let states = block.states.iter().map(|state| state.id);
+    states
+        .filter(|state| held(*state) == Some(wanted))
+        .min_by_key(changed)
+}
+
 /// The state that clients are told about.
 #[cold]
 pub(crate) fn sent_state(id: BlockStateId) -> BlockStateId {
@@ -616,6 +691,7 @@ mod tests {
                     power: None,
                     comparator: Some(3),
                     shape: Some(vec![half]),
+                    fluid: None,
                 },
                 StateChange {
                     when: vec![Property::Lit(true)],
@@ -623,6 +699,7 @@ mod tests {
                     power: Some(20),
                     comparator: None,
                     shape: None,
+                    fluid: None,
                 },
             ],
         }
