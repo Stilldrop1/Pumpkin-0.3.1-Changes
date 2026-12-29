@@ -554,6 +554,120 @@ async fn wind_burst_block_toggles_draw_from_the_world_random()
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines)]
+async fn hatched_and_crushed_blocks_are_removed_for_clients()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::{
+        block::{
+            BlockBehaviour, OnEntityCollisionArgs, OnScheduledTickArgs,
+            blocks::{
+                dried_ghast::DriedGhastBlock, frogspawn::FrogspawnBlock,
+                sniffer_egg::SnifferEggBlock,
+            },
+        },
+        entity::r#type::from_type,
+    };
+    use pumpkin_data::{
+        block_properties::{DriedGhastLikeProperties, SnifferEggLikeProperties},
+        entity::EntityType,
+    };
+    use pumpkin_world::world::BlockFlags;
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+    force_test_chunk(&world);
+    let support = BlockPos::new(8, 64, 8);
+    let pos = support.up();
+    let place = |pos: &BlockPos, state| {
+        world.set_block_state(
+            pos,
+            state,
+            BlockFlags::UPDATE_KNOWN_SHAPE | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+        );
+        world.unsent_block_changes.lock().unwrap().clear();
+    };
+    let sent = || {
+        world
+            .unsent_block_changes
+            .lock()
+            .unwrap()
+            .get(&pos)
+            .copied()
+    };
+    let count = |entity_type: &'static EntityType| {
+        world
+            .entities
+            .load()
+            .iter()
+            .filter(|entity| entity.get_entity().entity_type == entity_type)
+            .count()
+    };
+    let air = Block::AIR.default_state.id;
+    let water = Block::WATER.default_state.id;
+    let mut egg = SnifferEggLikeProperties::default(&Block::SNIFFER_EGG);
+    egg.hatch = 2;
+    let mut ghast = DriedGhastLikeProperties::default(&Block::DRIED_GHAST);
+    ghast.hydration = 3;
+    ghast.waterlogged = true;
+
+    place(&support, water);
+    let hatching: [(&dyn BlockBehaviour, &Block, _, _, _); 3] = [
+        (
+            &FrogspawnBlock,
+            &Block::FROGSPAWN,
+            Block::FROGSPAWN.default_state.id,
+            air,
+            &EntityType::TADPOLE,
+        ),
+        (
+            &SnifferEggBlock,
+            &Block::SNIFFER_EGG,
+            egg.to_state_id(&Block::SNIFFER_EGG),
+            air,
+            &EntityType::SNIFFER,
+        ),
+        (
+            &DriedGhastBlock,
+            &Block::DRIED_GHAST,
+            ghast.to_state_id(&Block::DRIED_GHAST),
+            water,
+            &EntityType::HAPPY_GHAST,
+        ),
+    ];
+    for (behaviour, block, state_id, left, hatched) in hatching {
+        place(&pos, state_id);
+        behaviour.on_scheduled_tick(OnScheduledTickArgs {
+            world: &world,
+            block,
+            state_id,
+            position: &pos,
+        });
+        assert_eq!(world.get_block_state_id(&pos), left, "{}", block.name);
+        assert_eq!(sent(), Some(left), "{}", block.name);
+        assert!(count(hatched) > 0, "{}", block.name);
+    }
+
+    let state = Block::FROGSPAWN.default_state;
+    place(&pos, state.id);
+    let sand = from_type(
+        &EntityType::FALLING_BLOCK,
+        pos.to_f64(),
+        &world,
+        Uuid::new_v4(),
+    );
+    FrogspawnBlock.on_entity_collision(OnEntityCollisionArgs {
+        server: &server,
+        world: &world,
+        block: &Block::FROGSPAWN,
+        state,
+        position: &pos,
+        entity: sand.as_ref(),
+    });
+    assert_eq!(sent(), Some(air));
+    Ok(())
+}
+
 fn force_test_chunk(world: &super::World) {
     let chunk = Vector2::new(0, 0);
     world.level.loaded_chunks.insert(

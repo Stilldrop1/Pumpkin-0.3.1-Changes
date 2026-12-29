@@ -4,6 +4,8 @@ use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{BlockState, BlockStateId};
 use pumpkin_macros::pumpkin_block;
+use pumpkin_util::math::wrap_degrees;
+use pumpkin_util::random::RandomImpl;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
 use rand::RngExt;
@@ -79,8 +81,11 @@ impl BlockBehaviour for SnifferEggBlock {
             args.world
                 .schedule_block_tick(args.block, *args.position, delay, TickPriority::Normal);
         } else {
-            args.world
-                .break_block(args.position, None, BlockFlags::SKIP_DROPS);
+            args.world.break_block(
+                args.position,
+                None,
+                BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
+            );
 
             args.world.play_sound(
                 Sound::BlockSnifferEggHatch,
@@ -97,6 +102,14 @@ impl BlockBehaviour for SnifferEggBlock {
             if let Some(mob) = sniffer.get_mob() {
                 mob.spawn_as_baby();
             }
+            let yaw = args
+                .world
+                .random
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .next_f32()
+                * 360.0;
+            sniffer.get_entity().set_rotation(wrap_degrees(yaw), 0.0);
             args.world.spawn_entity(sniffer);
         }
     }

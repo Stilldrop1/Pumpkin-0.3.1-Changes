@@ -1,5 +1,5 @@
 use pumpkin_data::{
-    BlockState, BlockStateId,
+    Block, BlockState, BlockStateId,
     block_properties::{DriedGhastLikeProperties, HorizontalFacing},
     entity::EntityType,
     fluid::Fluid,
@@ -102,8 +102,11 @@ impl BlockBehaviour for DriedGhastBlock {
                     BlockFlags::NOTIFY_LISTENERS,
                 );
             } else {
-                args.world
-                    .remove_block(args.position, None, BlockFlags::SKIP_DROPS);
+                args.world.set_block_state(
+                    args.position,
+                    Block::WATER.default_state.id,
+                    BlockFlags::NOTIFY_ALL,
+                );
                 let spawn_pos = Vector3::new(
                     f64::from(args.position.0.x) + 0.5,
                     f64::from(args.position.0.y),
