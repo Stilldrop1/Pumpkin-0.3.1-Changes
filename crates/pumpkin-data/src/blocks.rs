@@ -194,14 +194,38 @@ impl Block {
         }
     }
 
-    #[must_use]
-    pub const fn get_speed_factor(&self) -> f32 {
-        self.velocity_multiplier
+    /// What the data map `pumpkin:movement` of blocks says about this one.
+    fn own_movement(&self, key: &str, usual: f32, most: f32) -> f32 {
+        let id = self.id.as_u16();
+        let own = crate::data_maps::value(RegistryKey::Block, "pumpkin:movement", id);
+        let own = own.and_then(|own| own.get(key)?.as_f64());
+        own.map_or(usual, |own| (own as f32).clamp(0.0, most))
     }
 
+    /// How far things slide on it, which packs can change with `slipperiness`. Most blocks have
+    /// 0.6, which is also the least, and ice has 0.98.
     #[must_use]
-    pub const fn get_jump_velocity_multiplier(&self) -> f32 {
-        self.jump_velocity_multiplier
+    pub fn get_slipperiness(&self) -> f32 {
+        let own = self.own_movement("slipperiness", self.slipperiness, 1.0);
+        own.max(0.6)
+    }
+
+    /// How much of its speed something bounces back with. Packs can change it with `bounce`.
+    #[must_use]
+    pub fn get_bounce(&self) -> f32 {
+        self.own_movement("bounce", self.bounce_restitution, 1.0)
+    }
+
+    /// Packs can change it with `speed`.
+    #[must_use]
+    pub fn get_speed_factor(&self) -> f32 {
+        self.own_movement("speed", self.velocity_multiplier, 10.0)
+    }
+
+    /// Packs can change it with `jump`.
+    #[must_use]
+    pub fn get_jump_velocity_multiplier(&self) -> f32 {
+        self.own_movement("jump", self.jump_velocity_multiplier, 10.0)
     }
 
     pub(crate) fn shape_offset_delta(&self, pos: &BlockPos) -> Vector3<f64> {

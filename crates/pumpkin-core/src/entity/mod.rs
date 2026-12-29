@@ -3857,12 +3857,12 @@ impl Entity {
             .world
             .load()
             .get_block(&self.block_pos.load())
-            .jump_velocity_multiplier;
+            .get_jump_velocity_multiplier();
 
         let g = self
             .get_block_with_y_offset(BELOW_AFFECTING_MOVEMENT_OFFSET)
             .1
-            .jump_velocity_multiplier;
+            .get_jump_velocity_multiplier();
 
         if f == 1f32 { g } else { f }
     }
@@ -6847,7 +6847,7 @@ impl Entity {
     fn leash_angular_friction(&self) -> f32 {
         if self.on_ground.load(Ordering::Relaxed) {
             let below = self.get_block_pos_below_that_affects_my_movement();
-            self.world.load().get_block(&below).slipperiness * 0.91
+            self.world.load().get_block(&below).get_slipperiness() * 0.91
         } else if self.touching_water.load(Ordering::Relaxed)
             || self.touching_lava.load(Ordering::Relaxed)
         {
