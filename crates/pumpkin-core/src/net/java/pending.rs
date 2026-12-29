@@ -34,6 +34,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
 
+use crate::plugin::api::events::player::async_player_pre_login::LoginResult;
 use crate::{
     entity::player::ChatMode,
     net::{
@@ -83,6 +84,8 @@ pub struct PendingConnection {
     /// Whether a login was started. Used to reject a second `SLoginStart`, which
     /// would otherwise replace an already authenticated profile.
     pub login_started: bool,
+    /// The refusal by the server that a plugin overruled.
+    pub overruled_refusal: LoginResult,
     /// Whether `CLoginSuccess` has been sent, mirroring vanilla's
     /// `State::PROTOCOL_SWITCHING`. Login acknowledgement is only valid after it.
     pub login_success_sent: bool,
@@ -151,6 +154,7 @@ impl PendingConnection {
             brand: None,
             packet_limiter,
             login_started: false,
+            overruled_refusal: LoginResult::Allowed,
             login_success_sent: false,
             known_packs_started: false,
             awaiting_known_packs: false,
@@ -691,7 +695,7 @@ impl PendingConnection {
                 };
                 let config = self.config.clone().unwrap_or_default();
                 self.connection_state.store(ConnectionState::Play);
-                if let Some(reason) = can_not_join(&profile, &self.address, server).await {
+                if let Some(reason) = self.refusal(&profile, server) {
                     self.kick(reason).await;
                     Ok(Some(PacketHandlerResult::Stop))
                 } else {
@@ -743,6 +747,18 @@ impl PendingConnection {
                 packet.id
             ))),
         }
+    }
+
+    /// Checks again whether the player may join, right before entering the world.
+    pub(super) fn refusal(&self, profile: &GameProfile, server: &Server) -> Option<TextComponent> {
+        can_not_join(
+            profile,
+            &self.address,
+            server,
+            server.advanced_config.networking.java.max_players,
+            self.overruled_refusal,
+        )
+        .map(|(_, message)| message)
     }
 
     pub async fn handle_client_information_config(

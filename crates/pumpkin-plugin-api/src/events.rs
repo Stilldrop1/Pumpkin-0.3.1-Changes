@@ -30,7 +30,8 @@ use std::{fmt, marker::PhantomData, sync::Arc};
 
 pub use crate::host::event::{
     BucketEmptyDetails, BucketFillDetails, EntityDeathDetails, Event, EventPriority, EventType,
-    LootDetails, RespawnDetails, RespawnPlace, TeleportCause, TeleportDetails, TeleportWorlds,
+    LoginDetails, LoginResult, LootDetails, RespawnDetails, RespawnPlace, TeleportCause,
+    TeleportDetails, TeleportWorlds,
 };
 use crate::{
     Context, Server,

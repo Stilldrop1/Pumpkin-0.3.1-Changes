@@ -95,6 +95,14 @@ interface event {
         unknown,
     }
 
+    /// What the server decided about a login.
+    enum login-result {
+        allowed,
+        banned,
+        not-whitelisted,
+        server-full,
+    }
+
     /// Why a player is teleported.
     enum teleport-cause {
         ender-pearl,
