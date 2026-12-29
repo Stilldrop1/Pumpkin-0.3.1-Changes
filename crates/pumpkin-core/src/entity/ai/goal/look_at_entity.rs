@@ -125,6 +125,25 @@ impl LookAtEntityGoal {
         Box::new(Self::new(mob_weak, target_type, range, 0.02, false))
     }
 
+    /// Without a look at the riders of the mob, which are looked at too.
+    pub(crate) fn at_kind(target: &'static EntityType, range: f32) -> Self {
+        let target_match = TargetMatch::Type(target);
+        let mut target_predicate = TargetPredicate::create_non_attackable();
+        target_predicate.base_max_distance = f64::from(range);
+        Self {
+            goal_control: Controls::LOOK,
+            target: None,
+            range,
+            look_time: 0,
+            chance: 0.02,
+            look_forward: false,
+            target_match,
+            target_predicate,
+            slot_keep_alive: None,
+            target_slot: None,
+        }
+    }
+
     fn create_target_predicate(
         mob_weak: Weak<dyn Mob>,
         target_match: TargetMatch,
