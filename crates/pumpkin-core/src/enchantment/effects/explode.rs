@@ -78,9 +78,10 @@ impl super::EnchantmentEntityEffectExt for ExplodeEffect {
         let r = self.calculate_radius(enchantment_level);
         let center = position + self.offset;
         let immune_blocks = self.immune_blocks.and_then(|tag| {
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Block)
-                .get(tag.strip_prefix('#').unwrap_or(tag))
-                .copied()
+            pumpkin_data::pack_tags::find(
+                pumpkin_data::tag::RegistryKey::Block,
+                tag.strip_prefix('#').unwrap_or(tag),
+            )
         });
         let calculator = std::sync::Arc::new(crate::world::SimpleExplosionDamageCalculator::new(
             self.block_interaction != ExplosionInteraction::None,
@@ -103,6 +104,7 @@ impl super::EnchantmentEntityEffectExt for ExplodeEffect {
             world.get_block_interaction(self.block_interaction),
         )
         .with_damage_calculator(calculator)
+        .with_fire(self.create_fire)
         .with_particles_and_sound(
             self.small_particle.unwrap_or(Particle::Explosion),
             self.large_particle.unwrap_or(Particle::ExplosionEmitter),

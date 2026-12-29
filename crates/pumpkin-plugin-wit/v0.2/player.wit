@@ -53,6 +53,19 @@ interface player {
         wind-charge,
     }
 
+    /// Working stations that can be opened without a block.
+    @since(version = 0.2.1)
+    enum station {
+        crafting-table,
+        anvil,
+        grindstone,
+        loom,
+        smithing-table,
+        stonecutter,
+        cartography-table,
+        enchanting-table,
+    }
+
     /// Types of clientbound game events.
     enum client-game-event {
         no-respawn-block-available,
@@ -1164,6 +1177,14 @@ interface player {
         respawn: async func();
         /// Opens a GUI for the player.
         open-gui: async func(gui-ref: gui);
+        /// Opens a working station without a block. It works at the place of the player.
+        /// Returns whether it opened.
+        @since(version = 0.2.1)
+        open-station: async func(station: station) -> bool;
+        /// Shows this player the inventory of another one, with armor and off hand in the last row.
+        /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+        @since(version = 0.2.1)
+        open-inventory-of: async func(owner: player, title: text-component, allow-edit: bool) -> bool;
         /// Closes the player's currently open container or GUI screen.
         close-inventory: async func();
         /// Returns whether the player currently has an external container or GUI screen open.
@@ -1366,10 +1387,20 @@ interface player {
         get-last-death-location: func() -> option<tuple<string, block-pos>>;
         /// Returns the view distance reported by the player's client settings.
         get-client-view-distance: func() -> u8;
-        /// Hides another player from this player's view (vanish).
-        hide-player: func(other: player);
-        /// Shows a previously hidden player to this player.
-        show-player: func(other: player);
+        /// Hides another player from this player, also in the tab list and in commands.
+        /// The other player stays hidden until every plugin that hid them shows them again.
+        hide-player: async func(other: player);
+        /// Shows a player again that this plugin hid from this player.
+        show-player: async func(other: player);
+        /// Hides an entity from this player until every plugin that hid it shows it again.
+        @since(version = 0.2.1)
+        hide-entity: async func(other: entity);
+        /// Shows an entity again that this plugin hid from this player.
+        @since(version = 0.2.1)
+        show-entity: async func(other: entity);
+        /// Checks whether no plugin hides an entity from this player.
+        @since(version = 0.2.1)
+        can-see-entity: func(other: entity) -> bool;
         /// Checks if this player can see another specified player.
         can-see: func(other: player) -> bool;
         /// Checks if this player can see another specified player.
@@ -1393,7 +1424,12 @@ interface player {
         /// Performs a raycast from the player's eyes to find the exact block and face being targeted.
         get-target-block-exact: func(max-distance: f64, include-fluids: bool) -> option<ray-trace-block-result>;
         /// Launches a projectile from the player's eyes in their line of sight.
-        launch-projectile: func(%type: projectile-type) -> option<entity>;
+        /// Returns nothing if a plugin cancelled it.
+        launch-projectile: async func(%type: projectile-type) -> option<entity>;
+        /// Launches a firework rocket from the player's eyes in their line of sight.
+        /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+        @since(version = 0.2.1)
+        launch-firework: async func(rocket: item-stack) -> option<entity>;
         /// Returns the progress of the specified advancement for this player, if the advancement exists.
         get-advancement-progress: func(advancement-id: string) -> option<advancement-progress>;
         /// Awards a specific criterion of an advancement to the player.

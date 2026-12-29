@@ -3,7 +3,6 @@ use crate::world::World;
 use pumpkin_data::data_component_impl::{
     CustomNameImpl, DataComponentImpl, NoteBlockSoundImpl, ProfileImpl,
 };
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
@@ -118,18 +117,6 @@ impl BlockEntity for SkullBlockEntity {
         }
     }
 
-    fn is_loot_item(&self, block: &pumpkin_data::Block, stack: &ItemStack) -> bool {
-        stack.item.id == block.item_id
-    }
-
-    fn collect_loot_components(&self, stack: &mut ItemStack, _tool: Option<&ItemStack>) {
-        if stack.item == &Item::PLAYER_HEAD {
-            self.collect_item_components(stack);
-        } else if let Some(name) = self.get_custom_name() {
-            stack.set_data_component(CustomNameImpl { name });
-        }
-    }
-
     fn remove_components_from_tag(&self, nbt: &mut NbtCompound) {
         for key in ["profile", "note_block_sound", "custom_name"] {
             nbt.child_tags.remove(key);
@@ -213,7 +200,7 @@ mod tests {
     use super::*;
     use crate::entity::{EntityBase, ai::test_support};
     use crate::test_support::TestServer;
-    use pumpkin_data::{Block, dimension::Dimension};
+    use pumpkin_data::{Block, dimension::Dimension, item::Item};
     use pumpkin_protocol::java::server::play::SPickItemFromBlock;
     use pumpkin_util::{GameMode, PermissionLvl, math::vector3::Vector3};
     use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
@@ -301,8 +288,17 @@ mod tests {
         assert_eq!(drops.len(), 1);
         assert!(drops[0].are_equal(&stack));
 
-        let mut mob = ItemStack::new(1, &Item::DRAGON_HEAD);
-        loaded.collect_loot_components(&mut mob, None);
+        let mob = crate::block::roll_loot(
+            &world,
+            &Block::DRAGON_HEAD,
+            &pos,
+            &crate::world::loot::LootContextParameters {
+                block_state: Some(Block::DRAGON_HEAD.default_state),
+                block_entity: Some(loaded),
+                ..Default::default()
+            },
+        );
+        let mob = mob.first().ok_or("missing dragon head")?;
         assert_eq!(mob.get_custom_name(), stack.get_custom_name());
         assert!(mob.get_data_component::<ProfileImpl>().is_none());
         assert!(mob.get_data_component::<NoteBlockSoundImpl>().is_none());

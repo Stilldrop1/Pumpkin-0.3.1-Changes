@@ -23,6 +23,9 @@ impl EnderDragonEntity {
 
     pub(super) fn strafe_player(&self, player: &Arc<Player>) {
         self.set_phase(EnderDragonPhase::Strafing);
+        if self.current_phase() != EnderDragonPhase::Strafing {
+            return;
+        }
         *self
             .phase_manager
             .attack_target

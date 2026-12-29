@@ -363,6 +363,13 @@ impl Goal for UseSpellGoal {
         if self.warmup != 0 {
             return;
         }
+        let spell = match self.spell {
+            Spell::Mirror => IllagerSpell::Disappear,
+            Spell::Blindness { .. } => IllagerSpell::Blindness,
+        };
+        if !spell.may_be_cast_by(mob) {
+            return;
+        }
         match self.spell {
             Spell::Mirror => {
                 // The Java client renders and moves the four images of the invisible entity.
