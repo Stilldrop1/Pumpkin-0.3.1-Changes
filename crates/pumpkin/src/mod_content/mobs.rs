@@ -1,12 +1,14 @@
 //! The mobs of mods.
 use super::blocks::{StoreForm, stores};
 use super::remember;
+use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::mod_entities::{self, Declaration, Goal, GoalKind, Size, Spawn};
+use pumpkin_data::mod_entities::{self, Code, Declaration, Goal, GoalKind, Part, Size, Spawn};
 use pumpkin_data::mod_stores::Stores;
-use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
+use pumpkin_data::{mod_groups, mod_sounds};
+use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,6 +18,8 @@ use std::path::Path;
 struct MobForm {
     /// The vanilla mob that decides everything which is not said here.
     like: String,
+    /// Which mobs it is counted with when mobs appear by themselves, such as `creature`.
+    group: Option<String>,
     size: Option<SizeForm>,
     #[serde(default)]
     attributes: BTreeMap<String, f64>,
@@ -35,6 +39,39 @@ struct MobForm {
     /// What each one carries, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+    /// What the mod has code for, such as `mob_use`.
+    #[serde(default)]
+    hooks: Vec<String>,
+    /// How many ticks pass between two `mob_tick`.
+    every: Option<u16>,
+    /// Boxes of their own that can be hit, such as a head.
+    #[serde(default)]
+    parts: Vec<PartForm>,
+    /// Whether those who ride on it stand instead of sitting. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_stands: bool,
+    /// Whether players can click it while they ride on it. This is for clients.
+    #[serde(default)]
+    #[expect(dead_code, reason = "clients get the whole description")]
+    rider_can_click: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartForm {
+    name: String,
+    /// In blocks from the feet: to its left, up and forward.
+    offset: [f64; 3],
+    width: f32,
+    height: f32,
+    /// A hit there does this many times the damage.
+    #[serde(default = "whole")]
+    damage: f32,
+}
+
+const fn whole() -> f32 {
+    1.0
 }
 
 #[derive(Deserialize)]
@@ -96,6 +133,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
     all.extend(gone.into_iter().map(|name| Declaration {
         name,
         like: &EntityType::MARKER,
+        group: None,
         size: None,
         attributes: Vec::new(),
         fire_immune: None,
@@ -107,6 +145,8 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         goals: Vec::new(),
         spawns: Vec::new(),
         stores: Stores::default(),
+        code: Code::default(),
+        parts: Vec::new(),
         retired: true,
     }));
     if all.is_empty() {
@@ -119,10 +159,8 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
 fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
     let like = EntityType::from_name(&form.like).filter(|kind| mod_entities::can_be_example(kind));
     let sound = |name: Option<String>| {
-        let found = name.map(|name| {
-            let sound = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(&name));
-            sound.ok_or_else(|| format!("there is no sound {name}"))
-        });
+        let found = name
+            .map(|name| mod_sounds::find(&name).ok_or_else(|| format!("there is no sound {name}")));
         found.transpose()
     };
     let attributes = form.attributes.iter().map(|(name, value)| {
@@ -141,7 +179,11 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
     if size.is_some_and(|size| !possible(size.width) || !possible(size.height)) {
         return Err("its size is not possible".to_owned());
     }
+    let group = form
+        .group
+        .map(|name| mod_groups::by_name(&name).ok_or_else(|| format!("there is no group {name}")));
     Ok(Declaration {
+        group: group.transpose()?,
         name: name.to_owned(),
         like: like.ok_or_else(|| format!("there is no mob {}", form.like))?,
         size,
@@ -155,8 +197,45 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         goals: form.goals.iter().map(goal).collect::<Result<_, _>>()?,
         spawns: form.spawns.iter().map(spawn).collect::<Result<_, _>>()?,
         stores: stores(&form.stores)?,
+        code: Code {
+            hooks: super::blocks::hooks(&form.hooks, |name| {
+                MobHook::from_name(name).map(MobHook::bit)
+            })?,
+            every: form.every.unwrap_or(1).into(),
+        },
+        parts: parts(form.parts)?,
         retired: false,
     })
+}
+
+fn parts(forms: Vec<PartForm>) -> Result<Vec<Part>, String> {
+    let mut names = BTreeSet::new();
+    let parts = forms.into_iter().map(|form| {
+        let possible = |length: f32| length > 0.0 && length <= 64.0;
+        let near = form.offset.iter().all(|way| way.abs() <= 64.0);
+        if !names.insert(form.name.clone()) {
+            return Err(format!("the part {} is there twice", form.name));
+        }
+        if !near
+            || !possible(form.width)
+            || !possible(form.height)
+            || !(0.0..=1000.0).contains(&form.damage)
+        {
+            return Err(format!(
+                "the numbers of the part {} are not possible",
+                form.name
+            ));
+        }
+        let [left, up, forward] = form.offset;
+        Ok(Part {
+            name: form.name,
+            offset: Vector3::new(left, up, forward),
+            width: form.width,
+            height: form.height,
+            damage: form.damage,
+        })
+    });
+    parts.collect()
 }
 
 fn goal(form: &GoalForm) -> Result<Goal, String> {
@@ -210,7 +289,7 @@ fn spawn(form: &SpawnForm) -> Result<Spawn, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::publish;
+    use super::{MobHook, publish};
     use pumpkin_data::chunk::Biome;
     use pumpkin_data::entity::{EntityType, MobCategory};
     use pumpkin_data::mod_entities::spawners;
@@ -225,6 +304,11 @@ mod tests {
         assert!(
             refused(r#"{"like": "pig", "attributes": {"max_health": -1}}"#).contains("max_health")
         );
+        assert!(refused(r#"{"like": "pig", "hooks": ["use"]}"#).contains("no hook use"));
+        let part = r#"{"name": "head", "offset": [0, 1, 1], "width": 0, "height": 1}"#;
+        let part = refused(&format!(r#"{{"like": "pig", "parts": [{part}]}}"#));
+        assert!(part.contains("the part head"));
+        assert!(refused(r#"{"like": "pig", "group": "kit:no"}"#).contains("no group kit:no"));
         let goal = r#"{"like": "pig", "goals": [{"goal": "dance", "priority": 1}]}"#;
         assert!(refused(goal).contains("no goal dance"));
         let nowhere = r##"{"like": "pig", "spawns": [{"biomes": ["#a:b"], "weight": 1, "min": 1, "max": 1}]}"##;
@@ -233,9 +317,13 @@ mod tests {
         fs::write(world.path().join("mod_mobs.txt"), "kit:lost\n").unwrap();
         let mole = r##"{
             "like": "minecraft:pig",
+            "group": "ambient",
             "size": {"width": 0.5, "height": 0.5, "eye_height": 0.3},
             "attributes": {"minecraft:max_health": 4},
             "without": ["tempt"],
+            "hooks": ["mob_tick"],
+            "every": 20,
+            "parts": [{"name": "head", "offset": [0, 0.5, 1], "width": 0.5, "height": 0.5, "damage": 2}],
             "goals": [{"goal": "hunt", "priority": 2, "target": "cow"}],
             "stores": {"cheeks": {"items": 2}},
             "spawns": [{"biomes": ["forest", "#minecraft:is_forest"], "weight": 8, "min": 1, "max": 2}]
@@ -244,9 +332,15 @@ mod tests {
         let mole = EntityType::from_name("kit:mole").unwrap();
         assert_eq!((mole.width(), mole.without().len()), (0.5, 1));
         assert_eq!(mole.stores().unwrap().slots(), 2);
+        assert_eq!((mole.parts().len(), mole.parts()[0].damage), (1, 2.0));
+        assert_eq!(
+            (mole.code().hooks, mole.code().every),
+            (MobHook::Tick.bit(), 20)
+        );
         assert_eq!(mole.goals()[0].target.as_deref(), Some("cow"));
         assert!(EntityType::from_name("kit:lost").unwrap().is_retired());
-        let forest = spawners(&Biome::FOREST, &MobCategory::CREATURE);
+        assert_eq!(mole.category, &MobCategory::AMBIENT);
+        let forest = spawners(&Biome::FOREST, &MobCategory::AMBIENT);
         let moles = forest.iter().filter(|spawner| spawner.r#type == "kit:mole");
         assert_eq!(moles.count(), 1);
     }
