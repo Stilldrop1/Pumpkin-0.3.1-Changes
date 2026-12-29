@@ -13,6 +13,7 @@ use super::{
 use crate::block::blocks::weathering_copper;
 use crate::block::entities::mod_stores::StoresBlockEntity;
 use crate::mods::hooks::{BlockHook, Call, Use};
+use crate::stores::hand;
 use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
 use pumpkin_data::fluid::Fluid;
@@ -162,6 +163,11 @@ impl BlockBehaviour for ModBlock {
             call.with(args.hit.cursor_pos).with(&*args.item_stack)
         });
         match Use::read_with_stack(&reply.unwrap_or_default(), args.item_stack) {
+            Use::Pass
+                if hand::use_item(args.world, args.position, args.player, args.item_stack) =>
+            {
+                BlockActionResult::Success
+            }
             Use::Pass => self.like.use_with_item(args),
             Use::Done => BlockActionResult::Success,
             Use::Refused => BlockActionResult::Consume,
@@ -356,6 +362,7 @@ pub mod tests {
                 holds,
                 only: Vec::new(),
                 sides,
+                by_hand: name == "tank",
             };
             let fluid = Holds::Amount {
                 unit: FLUID.to_owned(),
