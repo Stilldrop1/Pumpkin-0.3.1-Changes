@@ -242,6 +242,11 @@ pub trait InventoryPlayer: Send + Sync {
     /// Plays a block sound at the open container position.
     fn play_block_sound(&self, sound: Sound, pitch: f32);
 
+    /// Counts the bookshelves that power the enchanting table the player has open.
+    fn enchantment_power(&self) -> i32 {
+        0
+    }
+
     /// Fires a prepare item enchant event. Returns true if cancelled.
     fn fire_prepare_item_enchant_event(
         &self,
