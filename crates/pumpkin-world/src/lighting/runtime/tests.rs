@@ -534,3 +534,32 @@ async fn broken_emitter_does_not_restore_phantom_light_from_queued_emission() {
 
     assert_eq!(engine.get_block_light_level(&level, &pos), Some(0));
 }
+
+/// Light that a mod gave to a place spreads, is saved and goes away again.
+#[tokio::test]
+async fn a_place_can_shine_by_itself() {
+    let (level, _dir) = level_with(&[(0, 0)]);
+    let chunk = level
+        .loaded_chunks
+        .get(&Vector2::new(0, 0))
+        .expect("loaded")
+        .clone();
+    let engine = DynamicLightEngine::new();
+    let pos = BlockPos::new(8, SURFACE + 2, 8);
+    let next = BlockPos::new(9, SURFACE + 2, 8);
+    let light = |light| {
+        let changed = chunk.set_own_light(&pos, light);
+        engine.update_lighting_at(pos);
+        settle(&engine, &level);
+        let level = |pos| engine.get_block_light_level(&level, pos);
+        (changed, level(&pos), level(&next))
+    };
+    assert_eq!(light(12), (true, Some(12), Some(11)));
+    assert_eq!(light(12), (false, Some(12), Some(11)));
+    let custom_data = chunk.custom_data.lock().expect("lock").clone();
+    let saved = crate::chunk::own_light::OwnLight::read(&custom_data);
+    assert_eq!((saved.at(&pos), saved.at(&next)), (12, 0));
+    assert_eq!(saved.heights(), [SURFACE + 2]);
+    assert_eq!(light(5), (true, Some(5), Some(4)));
+    assert_eq!(light(0), (true, Some(0), Some(0)));
+}

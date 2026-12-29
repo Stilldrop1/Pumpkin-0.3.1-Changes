@@ -16,7 +16,7 @@ use pumpkin_protocol::java::server::play::{
     SClientCommand, SClientInformationPlay, SClientTickEnd, SCloseContainer, SCommandSuggestion,
     SConfigurationAcknowledged, SConfirmTeleport, SContainerButtonClick,
     SContainerSlotStateChanged, SCookieResponse as SPCookieResponse, SCustomPayload,
-    SDebugSampleSubscription, SDebugSubscriptionRequest, SEditBook, SEntityTagQuery, SInteract,
+    SDebugSampleSubscription, SDebugSubscriptions, SEditBook, SEntityTagQuery, SInteract,
     SJigsawGenerate, SLockDifficulty, SMoveVehicle, SPaddleBoat, SPickItemFromBlock, SPlaceRecipe,
     SPlayPingRequest, SPlayPong, SPlayResourcePack, SPlayerAbilities, SPlayerAction,
     SPlayerCommand, SPlayerInput, SPlayerLoaded, SPlayerPosition, SPlayerPositionRotation,
@@ -175,6 +175,8 @@ pub struct JavaClient {
     pub config: ArcSwap<PlayerConfig>,
     /// The Address used to connect to the Server, Sent in the Handshake. Direct field.
     pub server_address: String,
+    /// Whether another server sent the client here.
+    pub transferred: bool,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub connection_state: AtomicCell<ConnectionState>,
     /// The client's IP address. Direct field (lock-free).
@@ -287,6 +289,7 @@ impl JavaClient {
             gameprofile,
             config: ArcSwap::from_pointee(config),
             server_address: pending.server_address,
+            transferred: pending.transferred,
             address: pending.address,
             connection_state: pending.connection_state,
             close_token: pending.close_token,
@@ -1405,10 +1408,10 @@ impl JavaClient {
             id if id == SSetTestBlock::to_id(version) => {
                 self.handle_set_test_block(player, &SSetTestBlock::read(&mut payload, &version)?);
             }
-            id if id == SDebugSubscriptionRequest::to_id(version) => {
+            id if id == SDebugSubscriptions::to_id(version) => {
                 self.handle_debug_subscription_request(
                     player,
-                    &SDebugSubscriptionRequest::read(&mut payload, &version)?,
+                    &SDebugSubscriptions::read(&mut payload, &version)?,
                 );
             }
             id if id == SDebugSampleSubscription::to_id(version) => {

@@ -1,7 +1,10 @@
 use pumpkin_data::dimension::Dimension;
 use pumpkin_protocol::{bedrock::client::set_time::CSetTime, java::client::play::CUpdateTime};
+use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 use pumpkin_world::world_info::LevelData;
+use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
 
 use crate::server::Server;
 use crate::world::World;
@@ -78,8 +81,28 @@ impl ClockInstance {
     }
 }
 
+/// What the clock of a dimension does not listen to. Data packs say it with
+/// `pumpkin:clock` in the file of the dimension.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClockRules {
+    /// It goes on when the rule `advance_time` is off.
+    pub ignores_time_rule: bool,
+    /// It goes on after `/time pause`.
+    pub ignores_pause: bool,
+}
+
+/// Those of the dimensions of packs, by name.
+static CLOCKS: RwLock<BTreeMap<String, ClockRules>> = RwLock::new(BTreeMap::new());
+
+pub(crate) fn publish_clock(dimension: &str, rules: ClockRules) {
+    let mut clocks = CLOCKS.write().unwrap_or_else(PoisonError::into_inner);
+    clocks.insert(dimension.to_owned(), rules);
+}
+
 #[derive(Clone, Debug)]
 pub struct LevelTime {
+    pub rules: ClockRules,
     pub time_of_day: i64,
     pub world_age: i64,
     pub partial_tick: f32,
@@ -93,10 +116,32 @@ impl Default for LevelTime {
     }
 }
 
+impl World {
+    /// Takes the time of a tick into the average, in which about the last 100 count.
+    pub fn add_tick_time(&self, time: Duration) {
+        let now = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        let average = match self.tick_nanos.load(Relaxed) {
+            0 => now,
+            old => old - old / 100 + now / 100,
+        };
+        self.tick_nanos.store(average, Relaxed);
+    }
+
+    /// The milliseconds that a tick of this world takes.
+    #[must_use]
+    pub fn mspt(&self) -> f64 {
+        self.tick_nanos.load(Relaxed) as f64 / 1_000_000.0
+    }
+}
+
 impl LevelTime {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            rules: ClockRules {
+                ignores_time_rule: false,
+                ignores_pause: false,
+            },
             time_of_day: 0,
             world_age: 0,
             partial_tick: 0.0,
@@ -114,6 +159,9 @@ impl LevelTime {
             level_time.time_of_day
         };
         level_time.load_from(time_of_day, level_data.time);
+        let clocks = CLOCKS.read().unwrap_or_else(PoisonError::into_inner);
+        let rules = clocks.get(dimension.minecraft_name).copied();
+        level_time.rules = rules.unwrap_or_default();
         level_time
     }
 
@@ -126,12 +174,18 @@ impl LevelTime {
     /// (`forceGameTimeSynchronization`) must do so before this increment.
     pub fn tick(&mut self, advance_time: bool) {
         self.world_age = self.world_age.saturating_add(1);
-        if advance_time && !self.paused {
+        if self.runs(advance_time) {
             self.partial_tick += self.rate;
             let full_ticks = self.partial_tick.floor() as i32;
             self.partial_tick -= full_ticks as f32;
             self.time_of_day += full_ticks as i64;
         }
+    }
+
+    /// Whether the day goes on.
+    #[must_use]
+    pub const fn runs(&self, advance_time: bool) -> bool {
+        (advance_time || self.rules.ignores_time_rule) && (!self.paused || self.rules.ignores_pause)
     }
 
     pub fn send_time(&self, world: &World) {
@@ -143,7 +197,13 @@ impl LevelTime {
         let (total_ticks, partial_tick, rate) = self.pack_network_state(advance_time);
 
         world.broadcast_editioned(
-            &CUpdateTime::new_clock(self.world_age, 0, total_ticks, partial_tick, rate),
+            &CUpdateTime::new_clock(
+                self.world_age,
+                world.clock_id(),
+                total_ticks,
+                partial_tick,
+                rate,
+            ),
             &CSetTime::new(self.time_of_day as _), // TODO do we need to tell bedrock that time is frozen?
         );
     }
@@ -193,8 +253,11 @@ impl LevelTime {
 
     #[must_use]
     pub const fn pack_network_state(&self, advance_time: bool) -> (i64, f32, f32) {
-        let paused = self.paused || !advance_time;
-        let rate = if paused { 0.0 } else { self.rate };
+        let rate = if self.runs(advance_time) {
+            self.rate
+        } else {
+            0.0
+        };
         (self.time_of_day, self.partial_tick, rate)
     }
 
@@ -220,6 +283,12 @@ impl LevelTime {
 }
 
 impl World {
+    /// The place of the clock of this world in the registry of clocks.
+    #[must_use]
+    pub fn clock_id(&self) -> i32 {
+        i32::from(self.dimension == Dimension::THE_END)
+    }
+
     pub fn get_world_age(&self) -> i64 {
         self.level_time
             .lock()
@@ -456,6 +525,50 @@ mod tests {
         .await??;
         // The clock rate is the last field: 0 while time is frozen.
         assert_eq!(clock[clock.len() - 4..], 0f32.to_be_bytes());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn a_clock_can_ignore_the_rule_and_the_pause() {
+        let goes_on = |rules, advance_time, paused| {
+            let mut time = LevelTime::new();
+            time.rules = rules;
+            time.set_paused(paused);
+            time.tick(advance_time);
+            let told = time.pack_network_state(advance_time).2 > 0.0;
+            assert_eq!(told, time.time_of_day == 1);
+            told
+        };
+        let usual = ClockRules::default();
+        let no_rule = ClockRules {
+            ignores_time_rule: true,
+            ..usual
+        };
+        let no_pause = ClockRules {
+            ignores_pause: true,
+            ..usual
+        };
+        for (rules, without_rule, while_paused) in [
+            (usual, false, false),
+            (no_rule, true, false),
+            (no_pause, false, true),
+        ] {
+            assert!(goes_on(rules, true, false));
+            assert_eq!(goes_on(rules, false, false), without_rule);
+            assert_eq!(goes_on(rules, true, true), while_paused);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worlds_know_how_long_their_ticks_take() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        world.add_tick_time(Duration::from_millis(10));
+        assert!((world.mspt() - 10.0).abs() < 0.01);
+        world.add_tick_time(Duration::from_millis(110));
+        assert!((world.mspt() - 11.0).abs() < 0.01);
         server.shutdown().await;
         Ok(())
     }

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 
 use crate::block::entities::sign::{SignEntityRef, Text, display_line};
 use crate::block::{
@@ -6,6 +6,7 @@ use crate::block::{
 };
 use crate::command::CommandSender;
 use crate::command::context::command_source::CommandSource;
+use crate::plugin::api::events::dialog::dialog_cancelled_by_plugin;
 use crate::world::game_event::GameEventContext;
 use bytes::Bytes;
 use pumpkin_data::Block;
@@ -22,8 +23,9 @@ use pumpkin_data::translation;
 use pumpkin_data::{BlockState, game_event::GameEvent};
 use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_macros::pumpkin_block_from_tag;
+use pumpkin_nbt::deserializer::NbtReadHelperJava;
 use pumpkin_nbt::serializer::{NbtWriteHelper, NbtWriteHelperJava};
-use pumpkin_nbt::tag::NbtTag;
+use pumpkin_nbt::{Nbt, tag::NbtTag};
 use pumpkin_protocol::IdOr;
 use pumpkin_protocol::java::client::dialog::DialogNBT;
 use pumpkin_util::math::vector2::Vector2;
@@ -464,19 +466,29 @@ fn click_payload_bytes(payload: &ClickPayload) -> Bytes {
     bytes.into()
 }
 
-fn show_dialog(server: &crate::server::Server, player: &Player, dialog: &ClickPayload) {
+fn show_dialog(server: &crate::server::Server, player: &Arc<Player>, dialog: &ClickPayload) {
     if let Some(name) = dialog.0.as_str() {
         if let Some(id) = server
             .datapack_manager
             .get_dynamic_registry_raw_id("minecraft:dialog", name)
             .and_then(|id| u16::try_from(id).ok())
         {
+            let nbt = server
+                .datapack_manager
+                .get_dynamic_registry_entry_data("minecraft:dialog", name)
+                .and_then(|data| {
+                    Nbt::read_unnamed(&mut NbtReadHelperJava::new(Cursor::new(&*data))).ok()
+                });
+            if nbt.is_some_and(|nbt| dialog_cancelled_by_plugin(player, &nbt.root_tag)) {
+                return;
+            }
             player.try_send_client_packet(&CPlayShowDialog::new(IdOr::Id(id)));
         }
         return;
     }
     if let NbtTag::Compound(compound) = dialog.to_nbt()
         && !compound.is_empty()
+        && !dialog_cancelled_by_plugin(player, &compound)
     {
         let packet = CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(&compound)));
         player.try_send_client_packet(&packet);
@@ -606,6 +618,14 @@ fn facing_front(state: BlockStateId, block: &Block, relative: Vector3<f64>) -> b
 mod tests {
     use super::*;
     use crate::entity::ai::test_support;
+    use crate::plugin::{
+        BoxFuture, EventRwHandler,
+        api::events::{
+            EventPriority, block::sign_change::SignChangeEvent,
+            player::player_open_sign::PlayerOpenSignEvent,
+        },
+    };
+    use crate::server::Server;
     use crate::test_support::TestServer;
     use pumpkin_data::{
         data_component_impl::BlockEntityDataImpl, dimension::Dimension, item::Item,
@@ -691,6 +711,80 @@ mod tests {
         player.get_entity().set_rotation(180.0, 0.0);
         let state = place(north, BlockDirection::South).ok_or("cardinal wall sign")?;
         assert_eq!(wall_facing(state), BlockDirection::East);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugins_refuse_sign_editors_and_edits() -> Result<(), Box<dyn std::error::Error>> {
+        struct Refuse;
+        impl EventRwHandler<PlayerOpenSignEvent> for Refuse {
+            fn handle<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PlayerOpenSignEvent,
+            ) -> BoxFuture<'a, ()> {
+                event.cancelled = !event.is_front;
+                Box::pin(std::future::ready(()))
+            }
+        }
+        impl EventRwHandler<SignChangeEvent> for Refuse {
+            fn handle<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut SignChangeEvent,
+            ) -> BoxFuture<'a, ()> {
+                event.cancelled = event.lines[0] == "bad";
+                event.lines[1] = "checked".into();
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Writer")?;
+        let refuse = Arc::new(Refuse);
+        let plugins = &server.plugin_manager;
+        plugins.register_blocking::<PlayerOpenSignEvent, _>(
+            refuse.clone(),
+            EventPriority::Normal,
+            None,
+        );
+        plugins.register_blocking::<SignChangeEvent, _>(refuse, EventPriority::Normal, None);
+
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        player.get_entity().set_pos(pos.to_centered_f64());
+        let state = Block::OAK_SIGN.default_state.id;
+        world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+        let live = world.get_block_entity(&pos).ok_or("missing sign")?;
+        let sign = SignEntityRef::from_block_entity(&*live).ok_or("wrong sign")?;
+        let editor = || *sign.currently_editing_player().lock().unwrap();
+        // The back is refused, and a player who placed a sign starts with the front.
+        player.open_sign_editor(pos, false);
+        assert!(editor().is_none());
+        let place = || {
+            let registry = &server.block_registry;
+            registry.player_placed(
+                &world,
+                &Block::OAK_SIGN,
+                state,
+                &pos,
+                BlockDirection::Up,
+                &player,
+            );
+            assert_eq!(editor(), Some(player.gameprofile.id));
+        };
+        let line = |number| sign.front_text().get_message(number, false);
+        place();
+        player.update_sign_text(pos, true, ["bad", "", "", ""]);
+        assert!(!sign.front_text().has_message(false));
+        place();
+        player.update_sign_text(pos, true, ["good", "", "", ""]);
+        assert!(line(0).contains("good"));
+        assert!(line(1).contains("checked"));
         Ok(())
     }
 

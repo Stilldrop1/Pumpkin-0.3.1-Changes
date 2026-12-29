@@ -86,6 +86,9 @@ fn is_same_fence(from: &Block, to: &Block) -> bool {
 }
 
 fn connects_to(from: &Block, to: &Block, to_state: &BlockState, direction: BlockDirection) -> bool {
+    if let Some(own) = super::own_connection(to_state.id, direction.opposite()) {
+        return own;
+    }
     let same_fence = is_same_fence(from, to);
     let gate = to.has_tag(&tag::Block::MINECRAFT_FENCE_GATES) && {
         let fence_gate_props = FenceGateProperties::from_state_id(to_state.id);
@@ -95,4 +98,33 @@ fn connects_to(from: &Block, to: &Block, to_state: &BlockState, direction: Block
     (!is_exception_for_connection(to) && to_state.is_side_solid(direction.opposite()))
         || same_fence
         || gate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_fences_join() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "lodestone": { "north": false }, "soul_torch": true } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/connects.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let joins =
+            |to: &Block, direction| connects_to(&Block::OAK_FENCE, to, to.default_state, direction);
+        // Its north side is the one that a fence to the north of it sees.
+        assert!(!joins(&Block::LODESTONE, BlockDirection::South));
+        assert!(joins(&Block::LODESTONE, BlockDirection::North));
+        assert!(joins(&Block::SOUL_TORCH, BlockDirection::East));
+        assert!(!joins(&Block::LEVER, BlockDirection::East));
+        server.shutdown().await;
+        Ok(())
+    }
 }
