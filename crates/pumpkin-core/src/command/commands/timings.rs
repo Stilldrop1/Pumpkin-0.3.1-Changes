@@ -13,7 +13,7 @@ use pumpkin_util::text::TextComponent;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-const DESCRIPTION: &str = "Shows which blocks, entities and plugins take the most time.";
+const DESCRIPTION: &str = "Shows which blocks, entities, plugins and mods take the most time.";
 const PERMISSION: &str = "pumpkin:command.pumpkin.timings";
 const ARG_SECONDS: &str = "seconds";
 const DEFAULT_SECONDS: i32 = 10;

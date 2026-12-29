@@ -4,6 +4,7 @@
 //! [`report`] never waits long for it.
 use super::fields::{Input, Value};
 use super::hooks::BlockHook;
+use crate::server::timings::{Timed, Timings};
 use pumpkin_data::item::Item;
 use pumpkin_data::{Block, mod_items};
 use pumpkin_util::math::position::BlockPos;
@@ -14,6 +15,11 @@ use std::time::{Duration, Instant};
 
 /// A mod says something that should be in the next crash report. The request is a name and a text.
 pub const NOTE: u32 = 75;
+/// A mod starts a part of its code, so that it has its own line in `/pumpkin timings`. The request
+/// is the name of the part. Without a name, the last part ends.
+pub const PART: u32 = 76;
+/// The parts of a mod that can be inside of each other.
+const MAX_PARTS: usize = 16;
 /// The notes that a mod can have.
 const MAX_NOTES: usize = 16;
 const MAX_NAME: usize = 64;
@@ -88,6 +94,8 @@ struct Running {
     place: Place,
     since: Instant,
     thread: Thread,
+    /// What [`PART`] started.
+    parts: Vec<(String, Instant)>,
 }
 
 struct Finished {
@@ -175,11 +183,49 @@ pub fn begin(owner: &str, export: &str, request: &[u8]) -> u64 {
         place,
         since: Instant::now(),
         thread: std::thread::current(),
+        parts: Vec::new(),
     });
     number
 }
 
-pub fn end(number: u64, failed: bool) {
+/// Starts or ends a part of the call that this thread is in.
+pub fn part(request: &[u8], timings: &Timings) -> Option<()> {
+    let name = if request.is_empty() {
+        None
+    } else {
+        let mut input = Input(request);
+        let name = String::read(&mut input)?;
+        if !input.0.is_empty() || name.is_empty() || name.len() > MAX_NAME {
+            return None;
+        }
+        Some(name)
+    };
+    let here = std::thread::current().id();
+    let mut calls = lock(&CALLS);
+    // The newest, as a mod can call another one.
+    let own = calls.running.iter_mut();
+    let own = own.filter(|call| call.thread.id() == here);
+    let call = own.max_by_key(|call| call.number)?;
+    if let Some(name) = name {
+        if call.parts.len() == MAX_PARTS {
+            return None;
+        }
+        call.parts.push((name, Instant::now()));
+        return Some(());
+    }
+    let names: Vec<_> = call.parts.iter().map(|(name, _)| name.as_str()).collect();
+    let names = names.join("/");
+    let (_, since) = call.parts.pop()?;
+    let mut place = call.place.clone();
+    drop(calls);
+    timings.end(timings.begin().map(|_| since), || {
+        place.name = format!("{} ({names})", place.name);
+        (Timed::Mod(Box::new(place)), None)
+    });
+    Some(())
+}
+
+pub fn end(number: u64, failed: bool, timings: Option<&Timings>) {
     let mut calls = lock(&CALLS);
     let found = calls.running.iter().position(|call| call.number == number);
     let Some(index) = found else {
@@ -187,6 +233,10 @@ pub fn end(number: u64, failed: bool) {
     };
     let call = calls.running.swap_remove(index);
     let took = call.since.elapsed();
+    if let Some(timings) = timings {
+        let begun = timings.begin().map(|_| call.since);
+        timings.end(begun, || (Timed::Mod(Box::new(call.place.clone())), None));
+    }
     calls.last = Some(Finished {
         place: call.place,
         took,
@@ -272,7 +322,20 @@ mod tests {
 
         let number = begin("calls", "on-event", text(evil).data());
         let running = report();
-        end(number, true);
+        let timings = Timings::default();
+        timings.start();
+        for request in [text("inner").data(), text("deep").data(), b"", b""] {
+            assert!(part(request, &timings).is_some());
+        }
+        assert!(part(b"", &timings).is_none());
+        end(number, true, Some(&timings));
+        let costs = timings.finish();
+        let rows: Vec<_> = costs.rows().iter().map(|(it, _)| it.to_string()).collect();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter().any(|row| row.ends_with("(inner/deep)")),
+            "{rows:?}"
+        );
         let finished = report();
         assert!(running.contains("Mod: calls 1.2.3\n    \"goal\": \"x\\n--- Server"));
         assert!(!running.contains("first"));

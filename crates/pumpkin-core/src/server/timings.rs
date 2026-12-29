@@ -1,4 +1,5 @@
 //! What takes the time of the server, for `/pumpkin timings`.
+use crate::mods::calls;
 use pumpkin_util::math::position::BlockPos;
 use rustc_hash::FxHashMap;
 use std::cmp::Reverse;
@@ -18,6 +19,8 @@ pub enum Timed {
     Entity(&'static str, i32),
     /// The plugin, if it is known, and the event.
     Plugin(Option<String>, &'static str),
+    /// The place is a part of it.
+    Mod(Box<calls::Place>),
 }
 
 /// Where it was.
@@ -124,6 +127,7 @@ impl Display for Timed {
                 let name = name.as_deref().unwrap_or("unknown").escape_debug();
                 write!(f, "plugin {name} in {event}")
             }
+            Self::Mod(place) => write!(f, "mod {place}"),
         }
     }
 }
