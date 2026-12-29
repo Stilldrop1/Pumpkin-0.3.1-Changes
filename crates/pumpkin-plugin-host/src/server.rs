@@ -15,6 +15,7 @@ use pumpkin_core::{
             BannedIpEntry as CoreBannedIpEntry, BannedPlayerEntry as CoreBannedPlayerEntry,
         },
         datapack::dynamic_registry_manager::RegisterEntryError,
+        saved_player::SavedPlayer as CoreSavedPlayer,
     },
     net::DisconnectReason,
     plugin::permissions,
@@ -22,7 +23,7 @@ use pumpkin_core::{
 };
 use pumpkin_data::dimension::Dimension as CoreDimension;
 use pumpkin_macros::api;
-use pumpkin_nbt::{Nbt, compound::NbtCompound};
+use pumpkin_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use pumpkin_protocol::java::client::play::CDeleteChat;
 use pumpkin_util::{PermissionLvl, identifier::Identifier};
 use pumpkin_world::generation::generator::{
@@ -45,6 +46,12 @@ pub const API_REEXPORTS: &[&str] = &[
     "datapack.datapack-info",
 ];
 
+#[api(import = "common")]
+pub type Position = (f64, f64, f64);
+#[api(import = "common")]
+pub type BlockPos = crate::common::BlockPos;
+#[api(import = "common", name = "nbt-tree")]
+pub type NbtOutput = crate::item_stack::NbtOutput;
 #[api(import = "player")]
 pub type Player = Arc<pumpkin_core::entity::player::Player>;
 #[api(import = "world")]
@@ -180,6 +187,60 @@ pub struct ProcessInfo {
     pub used_memory: Option<u64>,
     /// How long the server has been running, in seconds.
     pub uptime_seconds: Option<u64>,
+}
+
+/// The place where a player respawns.
+#[api(since = "0.2.1")]
+pub struct SavedRespawn {
+    /// The dimension, such as `minecraft:overworld`.
+    pub dimension: String,
+    pub pos: BlockPos,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Set by a command, not by a bed or respawn anchor.
+    pub forced: bool,
+}
+
+/// What is saved about a player. For somebody online, it is the present state.
+#[api(since = "0.2.1")]
+pub struct OfflinePlayer {
+    /// The last known name.
+    pub name: Option<String>,
+    pub online: bool,
+    /// The dimension the player was last in, such as `minecraft:overworld`.
+    pub dimension: Option<String>,
+    pub position: Option<Position>,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub game_mode: Option<GameMode>,
+    /// The saved respawn point. The bed or anchor may be gone by now.
+    pub respawn: Option<SavedRespawn>,
+    /// The dimension and place of the last death.
+    pub last_death: Option<(String, BlockPos)>,
+}
+
+impl From<CoreSavedPlayer> for OfflinePlayer {
+    fn from(saved: CoreSavedPlayer) -> Self {
+        Self {
+            name: saved.name,
+            online: saved.online,
+            dimension: saved.dimension,
+            position: saved.position.map(Into::into),
+            yaw: saved.yaw,
+            pitch: saved.pitch,
+            game_mode: saved.game_mode,
+            respawn: saved.respawn.map(|respawn| SavedRespawn {
+                dimension: respawn.dimension,
+                pos: respawn.position.into(),
+                yaw: respawn.yaw,
+                pitch: respawn.pitch,
+                forced: respawn.forced,
+            }),
+            last_death: saved
+                .last_death
+                .map(|(dimension, pos)| (dimension, pos.into())),
+        }
+    }
 }
 
 /// Snapshot of server tick timing and tick-rate state.
@@ -777,6 +838,20 @@ impl Server {
     #[must_use]
     pub fn get_player_by_entity_id(&self, id: i32) -> Option<Player> {
         self.0.get_player_by_entity_id(id)
+    }
+
+    /// Reads what is saved about a player, also while they are offline.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_offline_player(&self, id: Uuid) -> Option<OfflinePlayer> {
+        self.0.saved_player(id.into()).map(Into::into)
+    }
+
+    /// Reads all saved data of a player, also while they are offline.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_offline_player_data(&self, id: Uuid) -> Option<NbtOutput> {
+        self.0.saved_player_data(id.into()).map(NbtTag::Compound)
     }
 
     /// Returns a list of all worlds on this server.

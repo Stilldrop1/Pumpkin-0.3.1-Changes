@@ -14,6 +14,7 @@ pub mod banned_player;
 pub mod datapack;
 pub mod player_server;
 pub mod recipe_book;
+pub mod saved_player;
 pub mod usercache;
 pub mod whitelist;
 
