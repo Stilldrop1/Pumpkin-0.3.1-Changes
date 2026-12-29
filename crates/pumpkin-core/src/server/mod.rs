@@ -300,6 +300,7 @@ impl Server {
 
         let block_registry = super::block::registry::default_registry();
 
+        let mut is_new = false;
         let level_info = match AnvilLevelInfo.read_world_info(&world_path) {
             Ok(mut level_info) => {
                 DatapackManager::configure_world_packs(&world_path, &mut level_info, false);
@@ -333,6 +334,7 @@ impl Server {
                 };
                 DatapackManager::configure_world_packs(&world_path, &mut default_data, true);
                 AnvilLevelInfo.write_world_info(&default_data, &world_path)?;
+                is_new = true;
                 default_data
             }
             Err(
@@ -586,6 +588,9 @@ impl Server {
             &server.recipe_manager,
             Some(&mut dimension_definitions),
         );
+        if is_new {
+            server.accept_initial_spawn()?;
+        }
         let mut generators = level_data.world_gen_settings.dimensions.clone();
         let own = server
             .datapack_manager
@@ -891,6 +896,19 @@ impl Server {
         };
         self.fire_world_init(&world);
         Ok(world)
+    }
+
+    /// Moves the spawn point of a new world to where a pack wants it, if the owner agreed.
+    fn accept_initial_spawn(&self) -> Result<(), WorldInfoError> {
+        let from = &self.basic_config.initial_spawn_from;
+        let Some(pos) = self.datapack_manager.initial_spawn(from) else {
+            return Ok(());
+        };
+        let mut info = (**self.level_info.load()).clone();
+        (info.spawn_x, info.spawn_y, info.spawn_z) = (pos.0.x, pos.0.y, pos.0.z);
+        AnvilLevelInfo.write_world_info(&info, &self.basic_config.get_world_path())?;
+        self.level_info.store(Arc::new(info));
+        Ok(())
     }
 
     fn lock_world_creation(&self) -> std::sync::MutexGuard<'_, ()> {

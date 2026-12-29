@@ -307,6 +307,10 @@ pub struct BasicConfiguration {
     /// Data packs a new world starts without, like vanilla's `initial-disabled-packs`.
     #[toml(default = Self::default().initial_disabled_packs)]
     pub initial_disabled_packs: Vec<String>,
+    /// The namespace of a mod or data pack whose spawn point a new world takes, such as `lamps`.
+    /// The log of a new world says which ones propose one.
+    #[toml(default = Self::default().initial_spawn_from)]
+    pub initial_spawn_from: String,
 }
 
 impl Default for BasicConfiguration {
@@ -334,6 +338,7 @@ impl Default for BasicConfiguration {
             status_contact_details: String::new(),
             initial_enabled_packs: vec!["vanilla".to_string()],
             initial_disabled_packs: Vec::new(),
+            initial_spawn_from: String::new(),
         }
     }
 }
