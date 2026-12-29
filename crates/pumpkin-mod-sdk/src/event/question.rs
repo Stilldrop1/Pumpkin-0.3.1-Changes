@@ -331,4 +331,15 @@ events! {
         /// A bit for each side: down, up, north, south, west and east.
         sides: u8,
     }
+
+    /// A player is about to hit an entity. A critical hit does not sweep.
+    Hitting = "hitting" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        target: Fixed<Id>,
+        critical: bool,
+        sweeps: bool,
+        /// What a critical hit multiplies the damage with.
+        factor: f64,
+    }
 }

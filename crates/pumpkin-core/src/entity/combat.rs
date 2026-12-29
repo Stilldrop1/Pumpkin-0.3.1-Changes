@@ -1,6 +1,6 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
-use crate::mods::questions::{self, SWEEPING};
+use crate::mods::questions::{self, HITTING, SWEEPING};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -71,6 +71,21 @@ impl AttackType {
         }
 
         if is_strong { Self::Strong } else { Self::Weak }
+    }
+
+    /// What it is after mods had a say, and what a critical hit multiplies the damage with.
+    pub fn after_mods(self, player: &Player, victim: &dyn EntityBase) -> (Self, f64) {
+        let usual = ((self == Self::Critical, self == Self::Sweeping), 1.5f64);
+        let data = |data: Call| data.with(player).with(victim);
+        let (_, ((critical, sweeps), factor)) =
+            questions::ask(&player.world(), HITTING, data, usual);
+        let kind = match self {
+            _ if critical => Self::Critical,
+            _ if sweeps => Self::Sweeping,
+            Self::Critical | Self::Sweeping => Self::Strong,
+            other => other,
+        };
+        (kind, factor)
     }
 }
 
