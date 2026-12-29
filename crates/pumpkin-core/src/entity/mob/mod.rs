@@ -43,6 +43,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_entities::Voice;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -3036,14 +3037,19 @@ pub trait Mob: EntityBase + Send + Sync {
             .store(-self.get_ambient_sound_interval(), Relaxed);
     }
 
-    fn tick_ambient_sound(&self) {
+    fn tick_ambient_sound(&self, caller: &dyn EntityBase) {
         let mob = self.get_mob_entity();
         if mob.living_entity.is_alive()
             && self.get_random().random_range(0..1000)
                 < mob.ambient_sound_time.fetch_add(1, Relaxed)
         {
             self.reset_ambient_sound_time();
-            self.play_ambient_sound();
+            let kind = mob.living_entity.entity.entity_type;
+            if let Some(sound) = kind.own_sound(Voice::Ambient) {
+                mob.living_entity.make_voice_sound(caller, sound);
+            } else {
+                self.play_ambient_sound();
+            }
         }
     }
 

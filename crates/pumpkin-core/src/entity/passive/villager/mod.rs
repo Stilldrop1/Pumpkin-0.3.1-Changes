@@ -45,6 +45,8 @@ pub mod breeding;
 pub mod data;
 pub mod golem;
 pub mod gossip;
+#[cfg(test)]
+mod mod_job_tests;
 pub mod reputation;
 pub mod sleep;
 pub use data::{
@@ -967,6 +969,15 @@ impl VillagerEntity {
             .profession_enum();
         if let Some(sound) = profession.work_sound() {
             self.get_entity().play_sound(sound);
+        } else if let VillagerProfession::Own(number) = profession
+            && let Some(sound) = pumpkin_data::mod_jobs::sound(number)
+        {
+            let entity = self.get_entity();
+            if !entity.is_silent() {
+                let (category, position) = (self.sound_source(), entity.pos.load());
+                let world = entity.world.load();
+                world.play_any_sound(&sound, category, &position, 1.0, 1.0);
+            }
         }
     }
 

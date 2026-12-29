@@ -458,7 +458,10 @@ impl PoiRegion {
 }
 
 fn poi_type_string(poi_type: PoiType) -> String {
-    format!("minecraft:{}", poi_type.name())
+    match poi_type {
+        PoiType::Own(_) => poi_type.name().to_owned(),
+        vanilla => format!("minecraft:{}", vanilla.name()),
+    }
 }
 
 fn typed_record(entry: &PoiEntry) -> Option<PoiRecord> {
@@ -609,10 +612,11 @@ impl PoiStorage {
         region.section_entries(section).is_some_and(|entries| {
             entries.values().any(|entry| {
                 typed_record(entry).is_some_and(|record| {
-                    record
-                        .poi_type
-                        .has_tag(&PointOfInterestType::MINECRAFT_VILLAGE)
-                        && record.is_occupied()
+                    let village = matches!(record.poi_type, PoiType::Own(_))
+                        || record
+                            .poi_type
+                            .has_tag(&PointOfInterestType::MINECRAFT_VILLAGE);
+                    village && record.is_occupied()
                 })
             })
         })

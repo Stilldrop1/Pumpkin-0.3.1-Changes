@@ -114,6 +114,7 @@ pub mod tests {
     use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
+    use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
@@ -128,6 +129,7 @@ pub mod tests {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: None,
             attributes: vec![(Attributes::MAX_HEALTH, 60.0)],
             fire_immune: None,
@@ -174,6 +176,10 @@ pub mod tests {
             };
             let mut hydra = declaration("own:hydra", false);
             hydra.like = &EntityType::PIG;
+            hydra.hurt_sound = Some(IdOr::Value(SoundEvent {
+                sound_name: "own:hiss".to_owned(),
+                range: Some(40.0),
+            }));
             hydra.parts = vec![Part {
                 name: "head".to_owned(),
                 offset: Vector3::new(1.0, 1.5, 3.0),

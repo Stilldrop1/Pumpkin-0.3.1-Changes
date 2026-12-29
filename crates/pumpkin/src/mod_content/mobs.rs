@@ -5,8 +5,9 @@ use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::mod_entities::{self, Code, Declaration, Part, Size, Spawn};
+use pumpkin_data::mod_groups;
+use pumpkin_data::mod_sounds;
 use pumpkin_data::mod_stores::Stores;
-use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
 use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
@@ -18,6 +19,8 @@ use std::path::Path;
 struct MobForm {
     /// The vanilla mob that decides everything which is not said here.
     like: String,
+    /// Which mobs it is counted with when mobs appear by themselves, such as `creature`.
+    group: Option<String>,
     size: Option<SizeForm>,
     #[serde(default)]
     attributes: BTreeMap<String, f64>,
@@ -103,6 +106,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
     all.extend(gone.into_iter().map(|name| Declaration {
         name,
         like: &EntityType::MARKER,
+        group: None,
         size: None,
         attributes: Vec::new(),
         fire_immune: None,
@@ -127,10 +131,8 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
 fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
     let like = EntityType::from_name(&form.like).filter(|kind| mod_entities::can_be_example(kind));
     let sound = |name: Option<String>| {
-        let found = name.map(|name| {
-            let sound = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(&name));
-            sound.ok_or_else(|| format!("there is no sound {name}"))
-        });
+        let found = name
+            .map(|name| mod_sounds::find(&name).ok_or_else(|| format!("there is no sound {name}")));
         found.transpose()
     };
     let attributes = form.attributes.iter().map(|(name, value)| {
@@ -149,7 +151,11 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
     if size.is_some_and(|size| !possible(size.width) || !possible(size.height)) {
         return Err("its size is not possible".to_owned());
     }
+    let group = form
+        .group
+        .map(|name| mod_groups::by_name(&name).ok_or_else(|| format!("there is no group {name}")));
     Ok(Declaration {
+        group: group.transpose()?,
         name: name.to_owned(),
         like: like.ok_or_else(|| format!("there is no mob {}", form.like))?,
         size,
@@ -254,12 +260,14 @@ mod tests {
         let part = r#"{"name": "head", "offset": [0, 1, 1], "width": 0, "height": 1}"#;
         let part = refused(&format!(r#"{{"like": "pig", "parts": [{part}]}}"#));
         assert!(part.contains("the part head"));
+        assert!(refused(r#"{"like": "pig", "group": "kit:no"}"#).contains("no group kit:no"));
         let nowhere = r##"{"like": "pig", "spawns": [{"biomes": ["#a:b"], "weight": 1, "min": 1, "max": 1}]}"##;
         assert!(refused(nowhere).contains("a:b"));
 
         fs::write(world.path().join("mod_mobs.txt"), "kit:lost\n").unwrap();
         let mole = r##"{
             "like": "minecraft:pig",
+            "group": "ambient",
             "size": {"width": 0.5, "height": 0.5, "eye_height": 0.3},
             "attributes": {"minecraft:max_health": 4},
             "without": ["tempt"],
@@ -279,7 +287,8 @@ mod tests {
             (MobHook::Tick.bit(), 20)
         );
         assert!(EntityType::from_name("kit:lost").unwrap().is_retired());
-        let forest = spawners(&Biome::FOREST, &MobCategory::CREATURE);
+        assert_eq!(mole.category, &MobCategory::AMBIENT);
+        let forest = spawners(&Biome::FOREST, &MobCategory::AMBIENT);
         let moles = forest.iter().filter(|spawner| spawner.r#type == "kit:mole");
         assert_eq!(moles.count(), 1);
     }

@@ -9,12 +9,14 @@ use crate::net::DisconnectReason;
 use crate::world::game_event::GameEventContext;
 use bytes::Bytes;
 use pumpkin_data::Advancement;
+use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
-use pumpkin_protocol::java::client::play::CCustomPayload;
+use pumpkin_protocol::codec::data_component::data_to_proto_sound;
+use pumpkin_protocol::java::client::play::{CCustomPayload, CSoundEffect};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::text::TextComponent;
 use pumpkin_world::tick::TickPriority;
@@ -77,7 +79,7 @@ pub enum ModRequest {
         velocity: Vector3<f64>,
     },
     Sound {
-        sound: Sound,
+        sound: IdOr<SoundEvent>,
         category: SoundCategory,
         position: Vector3<f64>,
         volume: f32,
@@ -222,7 +224,7 @@ enum Checked {
         velocity: Vector3<f64>,
     },
     Sound {
-        sound: Sound,
+        sound: IdOr<SoundEvent>,
         category: SoundCategory,
         position: Vector3<f64>,
         volume: f32,
@@ -624,11 +626,13 @@ impl World {
                 players,
             } => {
                 if players.is_empty() {
-                    self.play_sound_fine(sound, category, &position, volume, pitch);
+                    self.play_any_sound(&sound, category, &position, volume, pitch);
                 }
+                let sound = data_to_proto_sound(&sound);
                 let seed = rand::random();
+                let packet = CSoundEffect::new(sound, category, &position, volume, pitch, seed);
                 for player in players {
-                    player.play_sound(sound as u16, category, &position, volume, pitch, seed);
+                    player.try_send_client_packet(&packet);
                 }
             }
             Checked::Player(player, change) => change.run(&player),

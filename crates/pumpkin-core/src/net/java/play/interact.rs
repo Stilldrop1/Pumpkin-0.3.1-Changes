@@ -130,6 +130,7 @@ impl JavaClient {
                             }
                             let before = stack.clone();
                             let native_interaction =
+                                used.interact_at(player, &mut stack, hand, interact.target_position);
                             let mut interacted = native_interaction
                                 .unwrap_or_else(|| used.interact(player, &mut stack));
                             let item_id = before.item.id;

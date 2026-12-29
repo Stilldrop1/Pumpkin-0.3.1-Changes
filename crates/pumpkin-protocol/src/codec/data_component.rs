@@ -936,7 +936,7 @@ impl DataComponentCodec<Self> for SwingAnimationImpl {
 
 impl DataComponentCodec<Self> for RarityImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.rarity.to_id()))
+        seq.write_var_int(&VarInt::from(self.rarity.for_clients().to_id()))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
