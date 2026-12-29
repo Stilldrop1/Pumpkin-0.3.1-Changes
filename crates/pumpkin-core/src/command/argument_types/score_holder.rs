@@ -165,7 +165,11 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
         );
         let _ = parser.parse();
         parser.fill_suggestions(&builder, |mut suggestions| {
+            let hidden = context.source.hidden_entities();
             for player in context.server().get_all_players() {
+                if hidden.contains_key(&player.gameprofile.id) {
+                    continue;
+                }
                 suggestions = suggestions.filter_and_suggest_one(player.gameprofile.name.clone());
             }
             suggestions

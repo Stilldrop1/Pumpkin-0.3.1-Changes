@@ -1,3 +1,5 @@
+use crate::entity::shearable::shearing_table;
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -17,7 +19,6 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::suspicious_effects::get_suspicious_effects;
-use pumpkin_data::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::CParticle;
@@ -88,11 +89,7 @@ impl MooshroomEntity {
             goal_selector.add_goal(2, BreedGoal::new(1.0));
             goal_selector.add_goal(
                 3,
-                Box::new(TemptGoal::with_tag(
-                    1.25,
-                    &pumpkin_data::tag::Item::MINECRAFT_COW_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.25, "minecraft:cow_food", false)),
             );
             goal_selector.add_goal(4, Box::new(FollowParentGoal::new(1.25)));
             goal_selector.add_goal(5, Box::new(WanderAroundGoal::water_avoiding(1.0)));
@@ -249,7 +246,9 @@ impl Shearable for MooshroomEntity {
                     1,
                     Particle::Explosion,
                 );
-                let Some(table) = world.get_loot_table(SHEAR_MOOSHROOM_LOOT_TABLE) else {
+                let Some(table) =
+                    world.get_loot_table(&shearing_table(entity, SHEAR_MOOSHROOM_LOOT_TABLE))
+                else {
                     return;
                 };
                 let params = LootContextParameters {
@@ -303,9 +302,10 @@ impl AgeableMob for MooshroomEntity {
 
 impl Animal for MooshroomEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_COW_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:cow_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -434,7 +434,7 @@ impl Mob for MooshroomEntity {
             return true;
         }
 
-        if item == &Item::SHEARS && self.ready_for_shearing() {
+        if item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return shear_by_player(self, player, item_stack);
         }
 

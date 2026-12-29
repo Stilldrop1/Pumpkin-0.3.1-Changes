@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -196,10 +197,11 @@ pub(crate) fn is_swallowable_item(stack: &ItemStack) -> bool {
         .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_SWALLOWABLE)
 }
 
-fn is_food(stack: &ItemStack) -> bool {
-    stack
-        .item
-        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_FOOD)
+fn is_food(mob: &dyn Mob, stack: &ItemStack) -> bool {
+    mob.get_entity()
+        .world
+        .load()
+        .has_live_tag(stack.item, "minecraft:sulfur_cube_food")
 }
 
 const fn modifier_operation(operation: Operation) -> ModifierOperation {
@@ -274,7 +276,7 @@ impl SulfurCubeEntity {
                 1.0,
                 |mob, stack| {
                     if mob.as_ageable().is_some_and(AgeableMob::is_baby) {
-                        is_food(stack)
+                        is_food(mob, stack)
                     } else {
                         is_swallowable_item(stack)
                     }
@@ -497,7 +499,7 @@ impl SulfurCubeEntity {
 
         let world = entity.world.load();
         if world.level_info.load().game_rules.tnt_explodes {
-            let interaction = if world.level_info.load().game_rules.mob_griefing {
+            let interaction = if world.may_grief(entity) {
                 ExplosionInteraction::Tnt
             } else {
                 ExplosionInteraction::None
@@ -1001,20 +1003,37 @@ impl Mob for SulfurCubeEntity {
             let burning_arrow = source
                 .and_then(|source| source.cast_any().downcast_ref::<ArrowEntity>())
                 .is_some_and(ArrowEntity::is_on_fire);
-            if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FIRE)
+            if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_fire")
                 || burning_arrow
             {
                 self.prime_time(false);
-            } else if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+            } else if self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:is_explosion")
+            {
                 self.prime_time(true);
             }
         }
-        if !damage_type
-            .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:sulfur_cube_with_block_immune_to")
         {
             return None;
         }
-        if !damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
+        if !self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:no_knockback")
+        {
             self.mob_entity
                 .living_entity
                 .deal_default_knockback(self, position, source, cause, amount);
@@ -1139,7 +1158,7 @@ impl Mob for SulfurCubeEntity {
         let item = item_stack.get_item();
 
         if AgeableMob::is_baby(self) {
-            if is_food(item_stack) && self.can_age_up() {
+            if is_food(self, item_stack) && self.can_age_up() {
                 let age = self.get_age();
                 item_stack.decrement_unless_creative(player.gamemode.load(), 1);
                 self.age_up(get_speed_up_seconds_when_feeding(-age), true);
@@ -1154,9 +1173,9 @@ impl Mob for SulfurCubeEntity {
         }
 
         if !self.can_explode()
-            || (item.id != Item::FLINT_AND_STEEL.id && item.id != Item::FIRE_CHARGE.id)
+            || (!item.can(Ability::FirestarterLight) && item.id != Item::FIRE_CHARGE.id)
         {
-            if item.id == Item::SHEARS.id && self.has_body_item() {
+            if item.can(Ability::ShearsRemoveArmor) && self.has_body_item() {
                 let entity = self.get_entity();
                 let world = entity.world.load();
                 if let Some(server) = world.server.upgrade() {
@@ -1179,7 +1198,7 @@ impl Mob for SulfurCubeEntity {
                 let _ = player.damage_item_stack(item_stack, 1);
                 player.trigger_advancement(AdvancementTrigger::PlayerShearedEquipment {
                     entity_type: "minecraft:sulfur_cube".to_string(),
-                    item_id: format!("minecraft:{}", sheared_item.item.registry_key),
+                    item_id: sheared_item.item.key(),
                 });
                 return true;
             }
@@ -1211,7 +1230,7 @@ impl Mob for SulfurCubeEntity {
         self.prime_time(false);
         let sound_pos = self.get_entity().block_pos.load().to_centered_f64();
         let mut rng = rand::rng();
-        if item.id == Item::FLINT_AND_STEEL.id {
+        if item.can(Ability::FirestarterLight) {
             world.play_sound_fine(
                 Sound::ItemFlintandsteelUse,
                 SoundCategory::Players,

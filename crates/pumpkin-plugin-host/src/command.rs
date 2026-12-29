@@ -174,6 +174,13 @@ impl CommandNode {
         Ok(())
     }
 
+    /// Only lets senders with a permission use this node and the nodes below it.
+    /// Others don't see it. Takes the full name, such as `my-plugin:warp`.
+    #[api(since = "0.2.1")]
+    pub fn require_permission(&mut self, permission: String) {
+        self.0 = self.take().requires(permission);
+    }
+
     pub const fn require_with_handler_id(&mut self, handler_id: u32) -> HostResult<()> {
         let _ = handler_id;
         Err("require_with_handler_id not implemented")
@@ -197,6 +204,14 @@ impl Node {
         match self {
             Self::Literal(b) => Self::Literal(b.then(child.into_detached_node())),
             Self::Argument(b) => Self::Argument(b.then(child.into_detached_node())),
+        }
+    }
+
+    #[must_use]
+    fn requires(self, permission: String) -> Self {
+        match self {
+            Self::Literal(b) => Self::Literal(b.requires(permission)),
+            Self::Argument(b) => Self::Argument(b.requires(permission)),
         }
     }
 
@@ -343,13 +358,13 @@ impl<'a> From<&'a Sender> for &'a CommandSender {
 impl CommandSender {
     #[must_use]
     pub fn get_command_sender_type(&self) -> CommandSenderType {
-        match self.0.clone() {
+        match self.0.original().clone() {
             Sender::Console => CommandSenderType::Console,
             Sender::Player(player) => CommandSenderType::Player(player),
             Sender::CommandBlock(block_entity, world, _) => {
                 CommandSenderType::CommandBlock((block_entity, world))
             }
-            Sender::Dummy => CommandSenderType::Dummy,
+            Sender::Dummy | Sender::Captured(_) => CommandSenderType::Dummy,
         }
     }
 
@@ -376,21 +391,18 @@ impl CommandSender {
     }
 
     #[must_use]
-    pub const fn is_player(&self) -> bool {
-        matches!(self.0, Sender::Player(_))
+    pub fn is_player(&self) -> bool {
+        matches!(self.0.original(), Sender::Player(_))
     }
 
     #[must_use]
-    pub const fn is_console(&self) -> bool {
-        matches!(self.0, Sender::Console)
+    pub fn is_console(&self) -> bool {
+        matches!(self.0.original(), Sender::Console)
     }
 
     #[must_use]
     pub fn as_player(&self) -> Option<Player> {
-        match &self.0 {
-            Sender::Player(player) => Some(player.clone()),
-            _ => None,
-        }
+        self.0.as_player()
     }
 
     #[must_use]
