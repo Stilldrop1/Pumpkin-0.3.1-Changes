@@ -90,6 +90,9 @@ pub mod advancement_data;
 #[cfg(feature = "advancement")]
 pub use advancement::*;
 
+#[cfg(feature = "advancement")]
+pub mod pack_advancements;
+
 #[cfg(feature = "recipes")]
 #[rustfmt::skip]
 #[path = "generated/recipes.rs"]
@@ -300,12 +303,17 @@ pub mod bedrock_recipe;
 #[path = "generated/bedrock_voxel_shape.rs"]
 pub mod bedrock_voxel_shape;
 
-pub mod pack_biomes;
 #[cfg(feature = "tag")]
+#[cfg(feature = "game_event")]
+pub mod own_game_events;
+#[cfg(feature = "banner_pattern")]
+pub mod pack_banner_patterns;
+pub mod pack_biomes;
 pub mod pack_damage;
 pub mod pack_dimensions;
 pub mod pack_enchantments;
 pub mod pack_features;
+pub mod pack_structures;
 pub mod pack_tags;
 #[cfg(feature = "tag")]
 #[rustfmt::skip]
@@ -332,11 +340,6 @@ pub mod suspicious_effects;
 #[rustfmt::skip]
 #[path = "generated/effect.rs"]
 pub mod effect;
-
-#[cfg(feature = "effect")]
-#[rustfmt::skip]
-#[path = "generated/status_effect.rs"]
-pub mod status_effect;
 
 #[cfg(feature = "structures")]
 #[rustfmt::skip]
@@ -568,12 +571,17 @@ pub mod map_decoration;
 #[rustfmt::skip]
 #[path = "generated/dye_color.rs"]
 pub mod dye_color;
+pub mod item_changes;
 pub mod mod_blocks;
 #[cfg(feature = "item")]
 pub mod mod_effects;
 pub mod mod_entities;
 pub mod mod_fluids;
+pub mod mod_groups;
 pub mod mod_items;
+pub mod mod_jobs;
+pub mod mod_rarities;
+pub mod mod_sounds;
 pub mod mod_stores;
 
 #[cfg(feature = "entity_variant")]

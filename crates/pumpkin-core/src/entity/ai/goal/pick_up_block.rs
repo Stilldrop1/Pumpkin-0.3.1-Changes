@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use std::sync::Weak;
 
 use super::{Goal, to_goal_ticks};
@@ -34,7 +35,7 @@ impl Goal for PickUpBlockGoal {
 
         let entity = &mob.get_mob_entity().living_entity.entity;
         let world = entity.world.load();
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return false;
         }
 
@@ -66,7 +67,9 @@ impl Goal for PickUpBlockGoal {
 
         let block = world.get_block(&target_pos);
 
-        if !block.has_tag(&tag::Block::MINECRAFT_ENDERMAN_HOLDABLE) {
+        if !block.has_tag(&tag::Block::MINECRAFT_ENDERMAN_HOLDABLE)
+            || is_safe_from(block, entity.entity_type)
+        {
             return;
         }
 
@@ -87,20 +90,11 @@ impl Goal for PickUpBlockGoal {
             return;
         }
 
-        let mut event =
-            crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent::new(
-                entity.entity_id,
-                target_pos,
-                "minecraft:air".to_string(),
-            );
-        if let Some(server) = world.server.upgrade() {
-            event = server.plugin_manager.fire_blocking(&server, event);
-        }
-        if event.cancelled {
+        let Some(left) = world.entity_changes_block(entity, target_pos, BlockStateId::AIR) else {
             return;
-        }
+        };
 
-        world.set_block_state(&target_pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
+        world.set_block_state(&target_pos, left, BlockFlags::NOTIFY_ALL);
         let source: &dyn EntityBase = enderman.as_ref();
         world.emit_game_event_with_context(
             GameEvent::BlockDestroy.name(),
