@@ -107,6 +107,18 @@ pub enum DatapackEnablePosition {
     After(String),
 }
 
+/// Whether other servers can run in this process, as in tests. They would all share what is
+/// published.
+#[cfg(not(test))]
+const fn has_other_servers() -> bool {
+    false
+}
+
+#[cfg(test)]
+fn has_other_servers() -> bool {
+    !crate::mods::restart_tests::is_one_start()
+}
+
 pub struct DatapackManager {
     /// Loaded before the packs of the world, so that these can change them.
     mod_packs: Vec<ModPack>,
@@ -449,7 +461,7 @@ impl DatapackManager {
             |registries| {
                 register_command_damage_types(&damage_type_registry);
                 // All servers of a process share these, and many tests run in one.
-                if !cfg!(test) {
+                if !has_other_servers() {
                     publish_damage_types(&damage_type_registry);
                     pumpkin_data::own_game_events::publish(game_event_loader::read(game_events));
                 }
@@ -467,7 +479,7 @@ impl DatapackManager {
             tracing::error!("Failed to load dynamic registries (biome limit is 256): {err:?}");
         }
         // All servers of a process share these, and many tests run in one.
-        if registries_changed && !cfg!(test) {
+        if registries_changed && !has_other_servers() {
             self.publish_enchantments(all_enchantments, &all_tags);
         }
         *self
@@ -480,7 +492,7 @@ impl DatapackManager {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_trade_registry;
         // All servers of a process share these, and many tests run in one.
-        if !cfg!(test) {
+        if !has_other_servers() {
             advancement_loader::publish(&all_advancements);
         }
         *self
@@ -500,7 +512,7 @@ impl DatapackManager {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
         // All servers of a process share these, and many tests run in one.
-        if !cfg!(test) {
+        if !has_other_servers() {
             if registries_changed {
                 pumpkin_data::pack_banner_patterns::publish(self.banner_patterns());
             }

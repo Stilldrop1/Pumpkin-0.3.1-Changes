@@ -90,6 +90,8 @@ The code implements `Mod`. `declare` runs once at the start and says what the mo
 
 A function that returns an error is ignored, but what it already did stays. A mod that panics, takes too long or answers nonsense is stopped until the server starts again, and the log says why. If one mod says yes to a question and another says no, it is a no. Keep what matters with `save`, as the memory of the mod is empty after a restart.
 
+Looking at a creaking, which makes it stop, asks the question `Staring`, the same as looking at an enderman. Change `stares` to decide yourself whether the look counts.
+
 These modules ask the server for things:
 
 | Module | For |

@@ -489,4 +489,87 @@ mod tests {
         );
         Ok(())
     }
+
+    /// Brushes a block until it is empty. The server restarts before the strokes of `restarts`.
+    async fn excavate(
+        seed: i64,
+        restarts: &[usize],
+    ) -> Result<(String, u8), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, keep_chunk, server};
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let mut current = server(&folder).await?;
+        let mut world = current.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 200, 8);
+        let chunk = pos.chunk_position();
+        keep_chunk(&world, chunk).await.ok_or("no chunk")?;
+        for (pos, block) in [(pos.down(), &Block::STONE), (pos, &Block::SUSPICIOUS_SAND)] {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        }
+        let mut tag = NbtCompound::new();
+        tag.put_string("LootTable", "minecraft:archaeology/desert_pyramid".into());
+        tag.put_long("LootTableSeed", seed);
+        assert_eq!(world.load_block_entity_nbt(pos, &tag), Some(true));
+        let brush = ItemStack::new(1, &Item::BRUSH);
+        for stroke in 0..40 {
+            if restarts.contains(&stroke) {
+                current.shutdown().await;
+                drop(world);
+                current = server(&folder).await?;
+                world = current.get_world_from_dimension(&Dimension::OVERWORLD);
+                keep_chunk(&world, chunk).await.ok_or("no chunk")?;
+            }
+            let (player, _peer) = java_sound_recipient(&current, &world, "Digger")?;
+            let time = 10 * i64::try_from(stroke)?;
+            let clock = world.level_time.lock();
+            clock.map_err(|_| "time")?.load_from(0, time);
+            let entity = world.get_block_entity(&pos).ok_or("missing sand")?;
+            let sand = entity.as_any().downcast_ref::<BrushableBlockBlockEntity>();
+            let sand = sand.ok_or("wrong entity")?;
+            let done = sand.brush(&world, &player, BlockDirection::West, &brush);
+            world.remove_player(&player, false).await;
+            if !done {
+                continue;
+            }
+            assert_eq!(world.get_block(&pos), &Block::SAND);
+            let found: Vec<_> = {
+                let entities = world.entities.load();
+                let items = entities
+                    .iter()
+                    .filter_map(|entity| entity.get_item_entity());
+                let stacks = items.map(|item| {
+                    let stack = item.get_item_stack().lock();
+                    stack
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                });
+                stacks
+                    .map(|stack| (stack.item.registry_key.to_owned(), stack.item_count))
+                    .collect()
+            };
+            current.shutdown().await;
+            assert_eq!(found.len(), 1, "{found:?}");
+            return found.into_iter().next().ok_or_else(|| "no loot".into());
+        }
+        Err("it was never empty".into())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_restart_in_the_middle_gives_the_same_loot() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut kinds = std::collections::BTreeSet::new();
+        // Seeds that are near each other give the same first number, as in vanilla.
+        for seed in [1, 123_456_789_012, -98_765_432_109] {
+            let usual = excavate(seed, &[]).await?;
+            // Before the item is chosen, after that, and both with another one near the end.
+            for restarts in [&[0][..], &[1], &[5], &[0, 4, 9]] {
+                let found = excavate(seed, restarts).await?;
+                assert_eq!(found, usual, "seed {seed}, restarts {restarts:?}");
+            }
+            kinds.insert(usual.0);
+        }
+        assert!(kinds.len() > 1, "the seeds do not matter: {kinds:?}");
+        Ok(())
+    }
 }

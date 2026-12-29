@@ -18,6 +18,8 @@ pub mod permissions;
 pub(crate) mod player_tests;
 pub mod questions;
 #[cfg(test)]
+pub mod restart_tests;
+#[cfg(test)]
 pub(crate) mod rule_tests;
 #[cfg(test)]
 mod start_tests;
