@@ -146,6 +146,11 @@ pub enum ModRequest {
         criterion: Option<String>,
     },
     Particles(ModParticles),
+    /// Lets a place shine, whatever its block does by itself.
+    Light {
+        position: BlockPos,
+        light: u8,
+    },
     Order {
         mob: Uuid,
         order: MobOrder,
@@ -226,6 +231,7 @@ enum Checked {
     },
     Player(Arc<Player>, PlayerChange),
     Particles(ModParticles),
+    Light(BlockPos, u8),
     Order(Arc<dyn EntityBase>, MobOrder),
     Action(ModAction),
 }
@@ -349,6 +355,15 @@ impl World {
             ModRequest::Action(action) => {
                 self.check_mod_action(owner, &action)?;
                 Checked::Action(action)
+            }
+            ModRequest::Light { position, light } => {
+                if light > 15 {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                if !self.is_in_build_limit(position) || !self.is_loaded(&position) {
+                    return Err(RequestRefusal::NoPlace);
+                }
+                Checked::Light(position, light)
             }
             ModRequest::Order { mob, order } => {
                 let mob = entity(mob)?;
@@ -539,6 +554,11 @@ impl World {
     fn run_mod_request(self: &Arc<Self>, owner: &str, request: Checked) {
         match request {
             Checked::Action(action) => self.run_mod_action(owner, action),
+            Checked::Light(position, light) => {
+                if self.set_own_light(&position, light) {
+                    self.level.light_engine.update_lighting_at(position);
+                }
+            }
             Checked::Order(mob, order) => order.run(mob.as_ref()),
             Checked::Particles(particles) => self.show_mod_particles(&particles),
             Checked::Damage {
