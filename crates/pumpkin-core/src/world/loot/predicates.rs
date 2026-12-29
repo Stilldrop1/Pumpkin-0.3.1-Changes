@@ -1,3 +1,6 @@
+use crate::block::blocks::powder_snow::can_entity_walk_on_powder_snow;
+use crate::entity::mob::piglin_ai::PiglinAi;
+use pumpkin_data::{abilities::Ability, entity::EntityType, tag};
 use std::sync::atomic::Ordering;
 
 use pumpkin_data::{
@@ -247,6 +250,12 @@ fn entity_matches(
                         .is_some_and(|expected| actual.equal(expected.as_ref()))
                 })
             }),
+            "pumpkin:piglin_safe_armor" => ["head", "chest", "legs", "feet"].iter().any(|slot| {
+                let armor = get_entity_equipment_stack(entity, slot);
+                armor.item.has_tag(&tag::Item::MINECRAFT_PIGLIN_SAFE_ARMOR)
+            }),
+            "pumpkin:snow_boots" => can_entity_walk_on_powder_snow(entity),
+            "pumpkin:thrown_trident" => entity.get_entity().entity_type == &EntityType::TRIDENT,
             "type_specific" | "sub_predicate" => expected.as_object().is_some_and(|obj| {
                 let kind = obj
                     .get("type")
@@ -632,6 +641,11 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
                         "stored_enchantments" => match_enchantments(tool, requirements, true),
                         "damage" => match_damage(tool, requirements),
                         "custom_data" => match_custom_data(tool, requirements),
+                        "pumpkin:piglin_currency" => PiglinAi::is_barter_currency(tool),
+                        "pumpkin:item_ability" => requirements
+                            .as_str()
+                            .and_then(Ability::from_name)
+                            .is_some_and(|ability| tool.item.can(ability)),
                         _ => false,
                     }
                 })
@@ -971,4 +985,52 @@ pub(super) fn matches_value(
         }
     };
     float_matches(f64::from(num), range)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_data::item::Item;
+
+    #[test]
+    fn items_are_asked_what_they_can_do_and_pay() {
+        let check = |item, test: serde_json::Value| {
+            let tests = serde_json::json!({ "predicates": test });
+            item_matches(&ItemStack::new(1, item), &tests)
+        };
+        let strips = serde_json::json!({ "pumpkin:item_ability": "axe_strip" });
+        assert!(check(&Item::IRON_AXE, strips.clone()) && !check(&Item::BRUSH, strips));
+        let pays = serde_json::json!({ "pumpkin:piglin_currency": {} });
+        assert!(check(&Item::GOLD_INGOT, pays.clone()) && !check(&Item::BRUSH, pays));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn entities_are_asked_what_they_wear() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{Entity, ai::test_support::server, mob::zombie::zombie::ZombieEntity};
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let zombie = ZombieEntity::new(Entity::new(world, place, &EntityType::ZOMBIE));
+        let check = |name: &str| {
+            let test = serde_json::json!({ name: {} });
+            entity_matches(zombie.as_ref(), &test, &LootContextParameters::default())
+        };
+        assert!(!check("pumpkin:piglin_safe_armor") && !check("pumpkin:snow_boots"));
+        for (slot, item) in [
+            (EquipmentSlot::FEET, &Item::LEATHER_BOOTS),
+            (EquipmentSlot::HEAD, &Item::GOLDEN_HELMET),
+        ] {
+            let living = zombie.get_living_entity().ok_or("not living")?;
+            let equipment = living.entity_equipment.lock();
+            let mut equipment = equipment.map_err(|_| "lock")?;
+            equipment.put(&slot, ItemStack::new(1, item));
+        }
+        assert!(check("pumpkin:piglin_safe_armor") && check("pumpkin:snow_boots"));
+        assert!(!check("pumpkin:thrown_trident"));
+        server.shutdown().await;
+        Ok(())
+    }
 }
