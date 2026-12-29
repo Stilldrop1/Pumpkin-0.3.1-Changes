@@ -30,7 +30,7 @@ pub struct VillagerHostilesSensor;
 
 /// Packs can change it with the data map `pumpkin:acceptable_villager_distances` of mobs. `null`
 /// is a mob that villagers do not fear. Other mobs of mods are like the vanilla mob they follow.
-fn hostile_distance(entity_type: &'static EntityType) -> Option<f32> {
+pub(crate) fn hostile_distance(entity_type: &'static EntityType) -> Option<f32> {
     let map = "pumpkin:acceptable_villager_distances";
     if let Some(own) = data_maps::value(RegistryKey::EntityType, map, entity_type.id) {
         return own.as_f64().map(|distance| distance as f32);

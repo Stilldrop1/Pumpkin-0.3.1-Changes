@@ -467,7 +467,7 @@ fn bucket_content(item: &Item) -> &'static Fluid {
 }
 
 /// `BucketItem.emptyContents`: water evaporates at `pos`.
-fn bucket_evaporates(item: &Item, world: &World, pos: &BlockPos) -> bool {
+pub(crate) fn bucket_evaporates(item: &Item, world: &World, pos: &BlockPos) -> bool {
     let own = own_rules(item).vaporizes;
     own.unwrap_or_else(|| bucket_content(item).has_tag(&tag::Fluid::MINECRAFT_WATER))
         && world.water_evaporates(pos)

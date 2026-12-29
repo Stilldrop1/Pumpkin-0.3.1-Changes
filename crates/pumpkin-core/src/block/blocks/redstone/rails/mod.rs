@@ -167,7 +167,7 @@ impl Rail {
 ///
 /// Those with the tag `pumpkin:straight_rails` never curve, and those with
 /// `pumpkin:flat_rails` never climb.
-pub(super) fn fitting_shape(block: &Block, shape: RailShape, flat: RailShape) -> RailShape {
+pub(crate) fn fitting_shape(block: &Block, shape: RailShape, flat: RailShape) -> RailShape {
     let is = |tag| block.is_tagged_with(tag) == Some(true);
     match shape {
         RailShape::NorthSouth | RailShape::EastWest => shape,

@@ -565,7 +565,28 @@ pub mod tests {
                     "#minecraft:planks".to_owned(),
                 ])),
             });
-            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin(), glue];
+            let mut brine = block("test:brine", &Block::WATER);
+            brine.inherits = true;
+            brine.fluid = Some(mod_fluids::Rules {
+                hydrates: Some(true),
+                ..mod_fluids::Rules::default()
+            });
+            let hears = |name| {
+                let mut block = block(name, &Block::STONE);
+                block.rules.hooks = BlockHook::Neighbor.bit();
+                block
+            };
+            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin(), glue, brine];
+            blocks.extend([hears("test:alarm"), hears("test:deaf")]);
+            blocks.push(block("test:mist", &Block::AIR));
+            for (name, like) in [
+                ("test:pusher", &Block::POWERED_RAIL),
+                ("test:tipper", &Block::ACTIVATOR_RAIL),
+            ] {
+                let mut rail = block(name, like);
+                rail.inherits = true;
+                blocks.push(rail);
+            }
             blocks.extend(families());
             publish(blocks).unwrap();
         });

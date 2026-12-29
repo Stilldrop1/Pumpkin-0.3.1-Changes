@@ -15,6 +15,8 @@ mod our_calls;
 mod permission_tests;
 pub mod permissions;
 pub mod questions;
+#[cfg(test)]
+pub(crate) mod rule_tests;
 mod stores;
 pub(crate) mod teleports;
 

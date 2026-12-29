@@ -1,4 +1,4 @@
-mod behavior;
+pub(crate) mod behavior;
 mod chest;
 pub mod command_block;
 pub(crate) mod container;

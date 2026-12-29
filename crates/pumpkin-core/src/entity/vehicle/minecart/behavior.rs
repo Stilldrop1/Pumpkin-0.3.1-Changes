@@ -166,7 +166,7 @@ pub fn normalize(vector: Vector3<f64>) -> Vector3<f64> {
 }
 
 /// Vanilla `EntitySelector.pushableBy`.
-pub(super) fn pushable_by(own_id: i32, own_team: Option<&Team>, other: &dyn EntityBase) -> bool {
+pub fn pushable_by(own_id: i32, own_team: Option<&Team>, other: &dyn EntityBase) -> bool {
     other.get_entity().entity_id != own_id
         && !other.is_spectator()
         && other.is_pushable()
@@ -349,5 +349,33 @@ impl AbstractMinecart {
         }
         let (_, rail) = self.current_rail(&entity.world.load());
         rail.is_some_and(|rail| rail.shape.is_ascending() || rail.powered_rail() == Some(true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rails_of_mods_push_and_tip_carts() {
+        crate::mods::rule_tests::add_test_tags();
+        let roles = |block: &'static Block, powered: bool| {
+            let is = |state: &&pumpkin_data::BlockState| {
+                PoweredRailLikeProperties::from_state_id(state.id).powered == powered
+            };
+            let state = block.states.iter().find(is).unwrap().id;
+            let rail = Rail::of(BlockPos::new(0, 0, 0), block, state).unwrap();
+            (rail.powered_rail(), rail.activator_rail())
+        };
+        for powered in [true, false] {
+            for (own, vanilla) in [
+                ("test:pusher", &Block::POWERED_RAIL),
+                ("test:tipper", &Block::ACTIVATOR_RAIL),
+            ] {
+                let own = Block::from_name(own).unwrap();
+                assert_eq!(roles(own, powered), roles(vanilla, powered));
+            }
+            assert_eq!(roles(&Block::POWERED_RAIL, powered), (Some(powered), None));
+        }
     }
 }
