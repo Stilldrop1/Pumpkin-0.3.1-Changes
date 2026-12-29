@@ -13,8 +13,8 @@ use crate::world::World;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::{
-    AttackRangeImpl, AttributeModifiersImpl, EnchantmentsImpl, EquipmentSlot, KineticWeaponImpl,
-    Operation, PiercingWeaponImpl, WeaponImpl,
+    AttackRangeImpl, AttributeModifiersImpl, EquipmentSlot, KineticWeaponImpl, Operation,
+    PiercingWeaponImpl, WeaponImpl,
 };
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityStatus, EntityType};
@@ -505,7 +505,7 @@ impl SpearItem {
     }
 
     fn enchantment_damage(stack: &ItemStack, target: &Entity) -> f64 {
-        let Some(enchantments) = stack.get_data_component::<EnchantmentsImpl>() else {
+        let Some(enchantments) = stack.active_enchantments() else {
             return 0.0;
         };
         enchantments
@@ -534,7 +534,7 @@ impl SpearItem {
 
     fn knockback_level(stack: &ItemStack) -> u32 {
         stack
-            .get_data_component::<EnchantmentsImpl>()
+            .active_enchantments()
             .and_then(|enchantments| {
                 enchantments
                     .enchantment

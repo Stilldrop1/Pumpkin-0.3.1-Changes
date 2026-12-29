@@ -9,7 +9,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_nbt::compound::NbtCompound;
 
@@ -145,8 +144,11 @@ impl TadpoleEntity {
         );
     }
 
-    fn is_food(item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_FROG_FOOD)
+    fn is_food(&self, item_stack: &ItemStack) -> bool {
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:frog_food")
     }
 
     fn feed(&self, player: &Player, item_stack: &mut ItemStack) {
@@ -198,7 +200,7 @@ impl Mob for TadpoleEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if Self::is_food(item_stack) && !self.is_age_locked() {
+        if self.is_food(item_stack) && !self.is_age_locked() {
             self.feed(player, item_stack);
             return true;
         }

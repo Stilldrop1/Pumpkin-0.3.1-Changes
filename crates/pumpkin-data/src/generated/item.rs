@@ -88,6 +88,8 @@ impl PartialEq for JavaToBedrockItemMapping {
     }
 }
 impl Item {
+    #[doc = r" The number of vanilla items."]
+    pub const COUNT: u16 = 1686u16;
     pub const ABANDONED_CAMP_MAP: Self = Self {
         id: 1277,
         registry_key: "abandoned_camp_map",
@@ -141149,12 +141151,12 @@ impl Item {
             "zombie_spawn_egg" => Some(&Self::ZOMBIE_SPAWN_EGG),
             "zombie_villager_spawn_egg" => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             "zombified_piglin_spawn_egg" => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
-            _ => None,
+            _ => crate::mod_items::by_name(name),
         }
     }
     #[doc = "Try to parse an item from a raw id."]
     #[must_use]
-    pub const fn from_id(id: u16) -> Option<&'static Self> {
+    pub fn from_id(id: u16) -> Option<&'static Self> {
         match id {
             1277 => Some(&Self::ABANDONED_CAMP_MAP),
             1006 => Some(&Self::ACACIA_BOAT),
@@ -142842,7 +142844,7 @@ impl Item {
             1358 => Some(&Self::ZOMBIE_SPAWN_EGG),
             1361 => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             1388 => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
-            _ => None,
+            _ => crate::mod_items::by_id(id),
         }
     }
 }
@@ -169368,7 +169370,7 @@ impl JavaToBedrockItemMapping {
         bedrock_block_state: 0,
     };
     #[must_use]
-    pub const fn from_java_item_id(item_id: u16) -> Option<&'static Self> {
+    pub fn from_java_item_id(item_id: u16) -> Option<&'static Self> {
         match item_id {
             1277 => Some(&Self::ABANDONED_CAMP_MAP),
             1006 => Some(&Self::ACACIA_BOAT),
@@ -171056,7 +171058,7 @@ impl JavaToBedrockItemMapping {
             1358 => Some(&Self::ZOMBIE_SPAWN_EGG),
             1361 => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             1388 => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
-            _ => None,
+            _ => Self::from_java_item_id(crate::mod_items::example(item_id)?.id),
         }
     }
     #[must_use]

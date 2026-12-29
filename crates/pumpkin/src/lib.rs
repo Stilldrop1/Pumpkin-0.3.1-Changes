@@ -18,6 +18,7 @@ pub struct GameTestOptions {
     pub verify: bool,
     pub repeat_count: i32,
     pub packs: Option<PathBuf>,
+    pub mods: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -45,6 +46,9 @@ struct GameTestArgs {
     /// A folder of datapacks to include in the world.
     #[arg(long)]
     packs: Option<PathBuf>,
+    /// A server folder whose mods are loaded, so that their tests run too.
+    #[arg(long)]
+    mods: Option<PathBuf>,
 }
 
 /// Holds the recognised options for dedicated startup.
@@ -106,6 +110,7 @@ pub fn parse_startup_command(
         verify: options.verify,
         repeat_count: options.repeat_count,
         packs: options.packs,
+        mods: options.mods,
     }))
 }
 

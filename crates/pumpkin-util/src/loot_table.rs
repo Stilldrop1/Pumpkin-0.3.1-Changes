@@ -18,6 +18,8 @@ pub enum LootCondition {
     RandomChance {
         chance: f32,
     },
+    /// A chance that is rolled first.
+    RandomChanceOf(&'static LootNumberProvider),
     RandomChanceWithEnchantmentLevel {
         base: f32,
         per_level_above_first: f32,
@@ -68,10 +70,12 @@ pub enum LootCondition {
         period: Option<u64>,
     },
     ValueCheck {
-        value: LootNumberProvider,
+        value: &'static LootNumberProvider,
         range: &'static std::sync::LazyLock<serde_json::Value>,
     },
     Reference(&'static str),
+    /// Read from a data pack.
+    Loaded(&'static DynamicLootCondition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,17 +93,49 @@ pub enum LootBonusFormula {
     BinomialWithBonusCount { extra: i32, probability: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LootNumberProvider {
     Constant(f64),
-    Uniform { min: f64, max: f64 },
-    Binomial { n: i32, probability: f32 },
+    Uniform {
+        min: f64,
+        max: f64,
+    },
+    Binomial {
+        n: i32,
+        probability: f32,
+    },
+    /// Every other provider.
+    Data(LootFunctionData),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LootStewEffect {
     pub effect: Cow<'static, str>,
     pub duration: LootNumberProvider,
+}
+
+/// The JSON of a loot function or number provider, from the built-in tables or a data pack.
+#[derive(Clone, Debug)]
+pub enum LootFunctionData {
+    Static(&'static std::sync::LazyLock<serde_json::Value>),
+    Dynamic(std::sync::Arc<serde_json::Value>),
+}
+
+impl std::ops::Deref for LootFunctionData {
+    type Target = serde_json::Value;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Static(value) => value,
+            Self::Dynamic(value) => value,
+        }
+    }
+}
+
+impl PartialEq for LootFunctionData {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +164,13 @@ pub enum LootFunctionKind {
         skip_existing_chunks: bool,
     },
     DiscardWithoutMapId,
+    /// Code of a mod changes the item.
+    Code {
+        name: Cow<'static, str>,
+        json: Cow<'static, str>,
+    },
+    /// A function that is kept as it is written and read when the loot is rolled.
+    Data(LootFunctionData),
     SetPotion(Cow<'static, str>),
     SetDamage {
         damage: LootNumberProvider,
@@ -139,6 +182,11 @@ pub enum LootFunctionKind {
         name: Cow<'static, str>,
         is_translate: bool,
         target_item_name: bool,
+    },
+    /// Copies the listed components of the broken block's entity, or all of them without a list.
+    CopyBlockEntityComponents {
+        include: Option<Cow<'static, [Cow<'static, str>]>>,
+        exclude: Cow<'static, [Cow<'static, str>]>,
     },
     CopyState {
         block: Cow<'static, str>,
@@ -188,7 +236,7 @@ pub struct LootEntry {
     pub functions: &'static [LootFunction],
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LootPool {
     pub entries: &'static [LootEntry],
     pub rolls: LootNumberProvider,
@@ -219,9 +267,18 @@ pub enum DynamicLootCondition {
     NoSilkTouchOrShears,
     SurvivesExplosion,
     KilledByPlayer,
+    /// The name of an ability that the tool has to have.
+    ToolCan(String),
+    /// Code of a mod checks it.
+    Code {
+        name: String,
+        json: String,
+    },
     RandomChance {
         chance: f32,
     },
+    /// A chance that is rolled first.
+    RandomChanceOf(LootNumberProvider),
     RandomChanceWithEnchantmentLevel {
         base: f32,
         per_level_above_first: f32,
@@ -275,8 +332,6 @@ pub enum DynamicLootCondition {
         value: LootNumberProvider,
         range: serde_json::Value,
     },
-    /// A random chance that is itself rolled.
-    RolledChance(LootNumberProvider),
     /// Every named scoreboard objective of the entity is within its range.
     EntityScores {
         target: LootEntityTarget,
@@ -302,6 +357,7 @@ impl From<LootCondition> for DynamicLootCondition {
             LootCondition::SurvivesExplosion => Self::SurvivesExplosion,
             LootCondition::KilledByPlayer => Self::KilledByPlayer,
             LootCondition::RandomChance { chance } => Self::RandomChance { chance },
+            LootCondition::RandomChanceOf(chance) => Self::RandomChanceOf(chance.clone()),
             LootCondition::RandomChanceWithEnchantmentLevel {
                 base,
                 per_level_above_first,
@@ -377,10 +433,11 @@ impl From<LootCondition> for DynamicLootCondition {
                 period,
             },
             LootCondition::ValueCheck { value, range } => Self::ValueCheck {
-                value,
+                value: value.clone(),
                 range: (**range).clone(),
             },
             LootCondition::Reference(name) => Self::Reference(name.to_string()),
+            LootCondition::Loaded(condition) => condition.clone(),
         }
     }
 }
@@ -506,7 +563,7 @@ impl From<&LootTable> for DynamicLootTable {
             pools: table
                 .pools
                 .iter()
-                .copied()
+                .cloned()
                 .map(DynamicLootPool::from)
                 .collect(),
             functions: table

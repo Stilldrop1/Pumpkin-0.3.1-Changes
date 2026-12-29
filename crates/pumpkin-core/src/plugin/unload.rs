@@ -1,3 +1,6 @@
+use crate::plugin::api::events::server::{
+    plugin_disable::PluginDisableEvent, service_unregister::ServiceUnregisterEvent,
+};
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
@@ -402,10 +405,12 @@ impl PluginManager {
         context.close();
         let children_unloading = !self.unload_children(name).await;
         let owner = self.loader_owner(&loader).await;
+        let services = self.services.read().await.names_of(name);
         let mut registrations = self.take_registrations(name).await;
         context.unregister_commands();
         context.unregister_permissions();
         context.unregister_worldgen_overlays();
+        context.release_chunks();
 
         if let Some(instance) = &instance {
             let mut unloading = UNLOADING_PLUGINS.try_with(Clone::clone).unwrap_or_default();
@@ -428,9 +433,12 @@ impl PluginManager {
         // Last sweep: the plugin's own tasks can't register past it
         context.seal();
         context.unregister_commands();
+        context.show_hidden_entities();
         context.unregister_permissions();
         context.unregister_worldgen_overlays();
+        context.release_chunks();
         self.pin_owner(&context, owner.as_deref());
+        self.tell_disabled(&context.server, name, services).await;
 
         // The loader keeps the library, so the record stays as an inactive copy until restart
         if !loader.can_unload() {
@@ -582,6 +590,21 @@ impl PluginManager {
         })
         .await
         .is_ok()
+    }
+
+    /// Tells the other plugins that a plugin and its services are gone.
+    async fn tell_disabled(
+        &self,
+        server: &Arc<crate::server::Server>,
+        name: &str,
+        services: Vec<String>,
+    ) {
+        for service in services {
+            let event = ServiceUnregisterEvent::new(service);
+            self.fire(server, event).await;
+        }
+        let event = PluginDisableEvent::new(name.to_owned());
+        self.fire(server, event).await;
     }
 
     /// Takes a plugin's handlers, services and loaders off and returns them, and drops its
