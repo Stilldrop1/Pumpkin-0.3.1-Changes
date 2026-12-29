@@ -1,0 +1,34 @@
+package pumpkin:mod@0.2.0;
+
+/// How data gets in and out of a mod. It goes in words of eight bytes, the first byte on top, and
+/// what is missing at the end is zero. Steps answer with a status, where 0 is good.
+interface invocation {
+    get-limit: func(id: u32) -> u32;
+
+    request-length: func() -> u32;
+    request-word: func(index: u32) -> u64;
+
+    begin-call: func(operation: u32, length: u32) -> u32;
+    push-call-chunk: func(a: u64, b: u64, c: u64, d: u64) -> u32;
+    end-call: func() -> u32;
+    call-response-length: func() -> u32;
+    call-response-word: func(index: u32) -> u64;
+
+    begin-reply: func(length: u32) -> u32;
+    push-reply-chunk: func(a: u64, b: u64, c: u64, d: u64) -> u32;
+    end-reply: func() -> u32;
+}
+
+/// The functions return 0 if they worked, 1 to refuse and 2 if the mod can not go on.
+world server {
+    import invocation;
+
+    /// Runs once, when the server starts.
+    export declare: func() -> u32;
+    export on-event: func() -> u32;
+    export on-question: func() -> u32;
+    export on-call: func() -> u32;
+    export on-task: func() -> u32;
+    export on-command: func() -> u32;
+    export on-hook: func() -> u32;
+}

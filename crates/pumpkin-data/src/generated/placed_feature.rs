@@ -300,6 +300,8 @@ pub enum PlacedFeature {
     WildflowersMeadow,
     YellowPoplar,
     YellowPoplarLeafLitter,
+    #[doc = r" One of a data pack or mod, by its place in the list of these."]
+    Pack(u16),
 }
 impl PlacedFeature {
     pub fn from_name(name: &str) -> Option<Self> {
@@ -604,10 +606,10 @@ impl PlacedFeature {
             "wildflowers_meadow" => Some(Self::WildflowersMeadow),
             "yellow_poplar" => Some(Self::YellowPoplar),
             "yellow_poplar_leaf_litter" => Some(Self::YellowPoplarLeafLitter),
-            _ => None,
+            _ => crate::pack_features::by_name(name),
         }
     }
-    pub const fn to_name(&self) -> &'static str {
+    pub fn to_name(&self) -> &'static str {
         match self {
             Self::Acacia => "acacia",
             Self::AcaciaChecked => "acacia_checked",
@@ -908,6 +910,7 @@ impl PlacedFeature {
             Self::WildflowersMeadow => "wildflowers_meadow",
             Self::YellowPoplar => "yellow_poplar",
             Self::YellowPoplarLeafLitter => "yellow_poplar_leaf_litter",
+            Self::Pack(index) => crate::pack_features::name(*index),
         }
     }
     #[must_use]
