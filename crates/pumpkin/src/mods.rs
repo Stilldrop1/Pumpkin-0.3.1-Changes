@@ -1,5 +1,6 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
+use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
@@ -21,6 +22,7 @@ struct GameOperations {
     server: OnceLock<Weak<Server>>,
     /// The permissions of each mod.
     grants: BTreeMap<String, BTreeSet<String>>,
+    tasks: Tasks,
 }
 
 impl HostOperations for GameOperations {
@@ -35,6 +37,9 @@ impl HostOperations for GameOperations {
         request: &[u8],
         most: usize,
     ) -> Result<Vec<u8>, Status> {
+        if matches!(operation, mod_tasks::PLAN | mod_tasks::DROP) {
+            return self.tasks.change(id, operation, request);
+        }
         let server = self.server.get().and_then(Weak::upgrade);
         let server = server.ok_or(Status::WrongScope)?;
         let grants = self.grants.get(id);
@@ -86,9 +91,12 @@ pub fn load(
     };
     let ids: Vec<_> = host.ids().collect();
     info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
+    let tasks = Tasks::open(world)
+        .map_err(|error| format!("The tasks of mods could not be read: {error}"))?;
     let game = Arc::new(GameOperations {
         server: OnceLock::new(),
         grants,
+        tasks,
     });
     Ok(Some(Arc::new(LoadedMods {
         host,
@@ -152,6 +160,18 @@ impl Mods for LoadedMods {
             root: root.clone(),
         };
         self.data.iter().map(pack).collect()
+    }
+
+    fn tick(&self, time: i64) {
+        for task in self.game.tasks.take_due(time) {
+            let (owner, name) = (&task.owner, &task.name);
+            report(
+                &self
+                    .host
+                    .run_task(owner, name, &task.data, &self.operations),
+            );
+        }
+        self.game.tasks.save();
     }
 
     fn listens(&self, event: &str) -> bool {

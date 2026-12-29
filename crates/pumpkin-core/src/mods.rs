@@ -48,6 +48,9 @@ pub trait Mods: Send + Sync {
     /// Gives the mods the server that they can ask things of.
     fn connect(&self, server: Weak<Server>);
 
+    /// Runs what mods planned for this tick. `time` is the age of the world in ticks.
+    fn tick(&self, time: i64);
+
     /// Whether a mod listens to `event`. Ask this before collecting the data of an event.
     fn listens(&self, event: &str) -> bool;
 
@@ -80,6 +83,7 @@ mod tests {
             Vec::new()
         }
         fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
+        fn tick(&self, _time: i64) {}
         fn listens(&self, event: &str) -> bool {
             event == "pumpkin:block_break"
         }
