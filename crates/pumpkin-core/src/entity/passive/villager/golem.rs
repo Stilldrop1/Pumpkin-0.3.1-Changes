@@ -97,3 +97,76 @@ impl VillagerEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support;
+    use crate::entity::r#type::from_type;
+    use pumpkin_data::{Block, dimension::Dimension};
+    use pumpkin_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Villagers over a stone floor that is under water, or under slabs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_iron_farm_in_water_makes_golems() -> TestResult {
+        for (fluid, works) in [(&Block::WATER, true), (&Block::STONE_SLAB, false)] {
+            let folder = tempfile::tempdir()?;
+            let server = test_support::server(&folder).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    let chunks = &world.level.loaded_chunks;
+                    chunks.insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+                }
+            }
+            for x in 0..16 {
+                for z in 0..16 {
+                    for (y, block) in [(69, &Block::STONE), (70, fluid)] {
+                        let state = block.default_state.id;
+                        let place = BlockPos::new(x, y, z);
+                        world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+                    }
+                }
+            }
+            let mut villagers = Vec::new();
+            for x in [6.5, 8.5, 10.5] {
+                let place = Vector3::new(x, 73.0, 8.5);
+                let id = uuid::Uuid::new_v4();
+                let villager = from_type(&EntityType::VILLAGER, place, &world, id);
+                assert!(world.spawn_entity(villager.clone()));
+                villagers.push(villager);
+            }
+            for villager in &villagers {
+                let villager = villager.cast_any().downcast_ref::<VillagerEntity>();
+                let villager = villager.ok_or("a villager")?;
+                villager.mob_entity.with_brain(villager, |brain| {
+                    brain.set(types::LAST_SLEPT, 0);
+                });
+            }
+            let first = villagers[0].cast_any().downcast_ref::<VillagerEntity>();
+            let first = first.ok_or("a villager")?;
+            // Each try looks at ten random places.
+            for _ in 0..20 {
+                first.mob_entity.with_brain(first, |brain| {
+                    first.spawn_golem_if_needed(brain, &world, 100, 3);
+                });
+            }
+            let entities = world.entities.load();
+            let golems: Vec<_> = entities
+                .iter()
+                .filter(|entity| entity.get_entity().entity_type == &EntityType::IRON_GOLEM)
+                .collect();
+            // After the first one they all know that there is a golem.
+            assert_eq!(golems.len(), usize::from(works), "{}", fluid.name);
+            if let Some(golem) = golems.first() {
+                let place = golem.get_entity().block_pos.load();
+                assert_eq!(world.get_block(&place), &Block::WATER);
+            }
+            server.shutdown().await;
+        }
+        Ok(())
+    }
+}

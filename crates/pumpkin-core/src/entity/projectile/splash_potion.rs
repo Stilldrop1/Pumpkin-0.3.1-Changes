@@ -504,4 +504,76 @@ mod tests {
         assert_eq!(lingering_water, (1900, 100));
         Ok(())
     }
+
+    /// Splash and lingering potions, each with a lasting and an instant effect.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn both_kinds_of_potions_are_heard_when_they_break() -> TestResult {
+        use super::super::lingering_potion::LingeringPotionEntity;
+        use crate::entity::ai::test_support;
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use pumpkin_protocol::java::client::play::{CKeepAlive, CWorldEvent};
+        use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
+        use pumpkin_protocol::packet::MultiVersionJavaPacket;
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let (player, peer) = test_support::java_sound_recipient(&server, &world, "Hears")?;
+        let place = Vector3::new(0.5, 64.0, 0.5);
+        player.get_entity().set_pos(place);
+        let java = player.client.java().ok_or("a Java client")?;
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let mut marker = 0;
+        for lingers in [false, true] {
+            for (potion, silent, sound) in [
+                (&Potion::SWIFTNESS, false, Some(1053)),
+                (&Potion::HEALING, false, Some(1054)),
+                (&Potion::HEALING, true, None),
+            ] {
+                let entity = |kind| {
+                    let entity = Entity::new(world.clone(), place, kind);
+                    entity.silent.store(silent, Ordering::Relaxed);
+                    entity
+                };
+                let hit = crate::entity::projectile::ProjectileHit::Block {
+                    pos: BlockPos::new(0, 63, 0),
+                    face: pumpkin_data::BlockDirection::Up,
+                    hit_pos: place,
+                    normal: Vector3::new(0.0, 1.0, 0.0),
+                    world_border: false,
+                };
+                if lingers {
+                    let entity = entity(&EntityType::LINGERING_POTION);
+                    let potion_entity = LingeringPotionEntity::new(entity);
+                    potion_entity.set_item_stack(potion_stack(potion));
+                    potion_entity.on_hit(hit);
+                } else {
+                    let potion_entity = SplashPotionEntity::new(entity(&EntityType::SPLASH_POTION));
+                    potion_entity.set_item_stack(potion_stack(potion));
+                    potion_entity.on_hit(hit);
+                }
+                marker += 1;
+                assert!(java.try_send_packet(&CKeepAlive::new(marker)));
+                let packets = test_support::read_java_packets_through_marker(
+                    &mut decoder,
+                    CURRENT_MC_VERSION,
+                    marker,
+                )
+                .await?;
+                let mut sounds = Vec::new();
+                for packet in packets {
+                    if packet.id == CWorldEvent::to_id(CURRENT_MC_VERSION) {
+                        let event = packet.payload.get(..4).ok_or("an event")?;
+                        let event = i32::from_be_bytes(event.try_into()?);
+                        // The others are particles.
+                        sounds.extend((event < 2000).then_some(event));
+                    }
+                }
+                let sound: Vec<i32> = sound.into_iter().collect();
+                assert_eq!(sounds, sound, "{} {lingers}", potion.name);
+            }
+        }
+        server.shutdown().await;
+        Ok(())
+    }
 }
