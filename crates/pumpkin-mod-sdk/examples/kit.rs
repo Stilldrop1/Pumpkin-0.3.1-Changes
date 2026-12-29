@@ -4,7 +4,8 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Setting, Shape};
-use pumpkin_mod_sdk::{Data, Input, Mod, Result, Status, export_mod};
+use pumpkin_mod_sdk::event::{self, BlockBreak};
+use pumpkin_mod_sdk::{Answer, Data, Event, Input, Mod, Result, Status, export_mod};
 
 struct Kit;
 
@@ -29,6 +30,7 @@ impl Mod for Kit {
             ..Listener::new("kit:early", "pumpkin:server_started")
         }
         .declare()?;
+        declare::listener("kit:broken", BlockBreak::NAME)?;
         declare::function("kit:double")?;
         declare::setting("kit:loud", Setting::Flag { usual: true })?;
         let number = Setting::Number {
@@ -51,6 +53,16 @@ impl Mod for Kit {
         let last = Shape::Maybe(&Shape::Text);
         declare::data("kit:clicks", 1, &[clicks, last])?;
         declare::channel("kit:talk", false)
+    }
+
+    fn on_question(_: &str, data: Input<'_>) -> Result<Vec<u8>> {
+        event::answer(data, |event: &mut BlockBreak, answer| {
+            event.exp *= 2;
+            if event.block == "bedrock" {
+                *answer = Answer::No;
+            }
+            Ok(())
+        })
     }
 
     fn on_call(name: &str, mut data: Input<'_>) -> Result<Vec<u8>> {
