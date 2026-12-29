@@ -17,6 +17,7 @@ const OPERATIONS: &[RangeInclusive<u32>] = &[FIRST_OPERATION..=FIRST_OPERATION +
 const STATISTIC: u32 = FIRST_OPERATION + 27;
 const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
+pub(crate) const LISTENER: u32 = FIRST_OPERATION + 34;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -33,6 +34,7 @@ const LIMITS: CallLimits = CallLimits {
 };
 const MAX_DECLARATIONS: usize = 4096;
 const MAX_POTION_EFFECTS: usize = 16;
+const MAX_LISTENER_LINKS: usize = 64;
 
 /// Something that a mod adds. The names are `mod:path`.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +56,20 @@ pub enum Declaration {
         color: u32,
         effects: Vec<PotionEffect>,
     },
+    Listener(Listener),
+}
+
+/// Code of a mod that runs when something happens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listener {
+    pub name: String,
+    pub event: String,
+    /// Higher numbers run first.
+    pub priority: i32,
+    /// The listeners of any mod that this one runs before and after, if they are there. This
+    /// counts more than the priority.
+    pub before: Vec<String>,
+    pub after: Vec<String>,
 }
 
 /// How a statistic is shown.
@@ -107,6 +123,13 @@ impl Declaration {
                     })
                 })?,
             },
+            LISTENER => Self::Listener(Listener {
+                name,
+                event: data.text()?,
+                priority: data.u32()?.cast_signed(),
+                before: data.list(MAX_LISTENER_LINKS, Reader::text)?,
+                after: data.list(MAX_LISTENER_LINKS, Reader::text)?,
+            }),
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -118,7 +141,8 @@ impl Declaration {
         match self {
             Self::Statistic { name, .. }
             | Self::Attribute { name, .. }
-            | Self::Potion { name, .. } => name,
+            | Self::Potion { name, .. }
+            | Self::Listener(Listener { name, .. }) => name,
         }
     }
 
@@ -127,13 +151,14 @@ impl Declaration {
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",
             Self::Potion { .. } => "potion",
+            Self::Listener(_) => "listener",
         }
     }
 
     /// What is wrong with the values.
     fn problem(&self) -> Option<&'static str> {
         match self {
-            Self::Statistic { .. } => None,
+            Self::Statistic { .. } | Self::Listener(_) => None,
             Self::Attribute {
                 default, min, max, ..
             } => (min > default || default > max)
@@ -273,7 +298,7 @@ pub fn declare_all(
         .collect()
 }
 
-fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareError> {
+pub(crate) fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareError> {
     let collector = Arc::new(Collector {
         id: running.id().to_owned(),
         taken: Mutex::default(),
