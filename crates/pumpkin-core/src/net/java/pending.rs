@@ -94,6 +94,8 @@ pub struct PendingConnection {
     pub awaiting_known_packs: bool,
     /// Whether `CFinishConfig` was sent. `SAcknowledgeFinishConfig` is only valid after it.
     pub finish_config_sent: bool,
+    /// Whether the client showed that it has the mods it needs.
+    pub mods_checked: bool,
     /// For the connection packet events.
     server: Weak<Server>,
 }
@@ -146,6 +148,7 @@ impl PendingConnection {
             known_packs_started: false,
             awaiting_known_packs: false,
             finish_config_sent: false,
+            mods_checked: false,
             pending_stream_keys: None,
             requested_compression: None,
             verify_token: None,
@@ -644,8 +647,12 @@ impl PendingConnection {
                 Ok(None)
             }
             id if id == SPluginMessage::to_id(version) => {
-                self.handle_plugin_message(SPluginMessage::read(&mut payload, &version)?)
-                    .await;
+                let message = SPluginMessage::read(&mut payload, &version)?;
+                if message.channel == crate::mods::clients::CHANNEL {
+                    let refused = !self.check_mods(server, Some(message.data)).await;
+                    return Ok(refused.then_some(PacketHandlerResult::Stop));
+                }
+                self.handle_plugin_message(message).await;
                 Ok(None)
             }
             id if id == SAcknowledgeFinishConfig::to_id(version) => {
@@ -671,6 +678,10 @@ impl PendingConnection {
                     return Err(ReadingError::Message(
                         "Unexpected known packs response".into(),
                     ));
+                }
+                // Its answer about mods would have come before this one.
+                if !self.mods_checked && !self.check_mods(server, None).await {
+                    return Ok(Some(PacketHandlerResult::Stop));
                 }
                 self.handle_known_packs(server).await;
                 Ok(None)

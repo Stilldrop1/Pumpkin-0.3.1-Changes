@@ -222,6 +222,7 @@ impl CachedStatus {
             enforce_secure_chat: true,
             contact: (!config.status_contact_details.is_empty())
                 .then(|| config.status_contact_details.clone()),
+            mods: Vec::new(),
         }
     }
 }

@@ -2,10 +2,11 @@
 use crate::conditions::apply;
 use crate::declarations::{DeclareError, declare_all};
 use crate::host::{ListenError, ModHost};
-use crate::package::{PackageError, verify_zip};
+use crate::package::{ClientRequirement, PackageError, verify_zip};
 use crate::runtime::{RunError, RunLimits, Runtime};
 use crate::server_plan::{HostProfile, PackageInput, PlanError, PlannedMod, plan_server};
 use crate::settings::Settings;
+use semver::Version;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -44,6 +45,31 @@ pub struct LoadedFolder {
     pub data: Vec<(String, PathBuf)>,
     /// The permissions of each mod.
     pub grants: BTreeMap<String, BTreeSet<String>>,
+    /// The mods that clients have to know of, in load order.
+    pub for_clients: Vec<ClientMod>,
+}
+
+/// A mod that a client can not do without.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientMod {
+    pub id: String,
+    pub version: Version,
+    /// The checksum of the files for clients, if the client needs its half of the mod.
+    pub files: Option<[u8; 32]>,
+}
+
+fn for_clients(planned: &PlannedMod) -> Option<ClientMod> {
+    let manifest = planned.manifest();
+    let files = match manifest.client_requirement {
+        ClientRequirement::ServerOnly => return None,
+        ClientRequirement::DeclarativeContent => None,
+        ClientRequirement::RequiredClientModule => planned.package().client_digest(),
+    };
+    Some(ClientMod {
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        files,
+    })
 }
 
 /// Starts the mods in `folder`, which are the files that end with `.zip`.
@@ -101,7 +127,12 @@ pub fn load_folder(
         .iter()
         .map(|planned| (planned.manifest().id.clone(), planned.grants().clone()));
     let grants = grants.collect();
-    Ok(LoadedFolder { host, data, grants })
+    Ok(LoadedFolder {
+        host,
+        data,
+        grants,
+        for_clients: plan.iter().filter_map(for_clients).collect(),
+    })
 }
 
 /// Replaces `folder` with the data of the mods.
@@ -168,12 +199,12 @@ fn signature(package: &Path) -> Result<Option<[u8; 64]>, LoadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoadedFolder, load_folder};
+    use super::{ClientMod, LoadedFolder, Version, load_folder};
     use crate::declarations::LISTENER;
     use crate::package::tests::{manifest_of, package};
+    use crate::package::{Manifest, verify_zip};
     use crate::server_plan::HostProfile;
     use crate::test_guest::{guest, text};
-    use semver::Version;
     use std::collections::BTreeSet;
     use std::fs;
 
@@ -209,6 +240,44 @@ mod tests {
         assert!(!folder.path().join(".data/gone").exists());
         assert_eq!(host.ids().collect::<Vec<_>>(), ["lamps"]);
         assert!(host.listens("pumpkin:start"));
+
+        let code = guest(&[], "");
+        let files = [
+            ("server.wasm", code.as_slice()),
+            ("client.wasm", code.as_slice()),
+            ("assets/lamp.png", b"picture"),
+            ("data/secret.json", b"{}"),
+        ];
+        let both = manifest_of("bells", "", &files)
+            .replace("server-only", "required-client-module")
+            .replace(
+                "[content]",
+                "[modules.client]\npath = \"client.wasm\"\nworld = \"pumpkin:mod/client@1.0.0\"\n[content]\nasset_roots = [\"assets\"]",
+            );
+        let digest = Manifest::parse(&both).unwrap();
+        let inventory = files.map(|(name, bytes)| (name.to_owned(), bytes.to_vec()));
+        let digest = digest.package_digest(&inventory.into()).unwrap();
+        let old = both
+            .split("digest = ")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        let both = both.replace(old, &format!("{digest:?}"));
+        let zip = package(&both, &files).into_inner();
+        let bells = verify_zip(std::io::Cursor::new(&zip)).unwrap();
+        let names: Vec<_> = bells.client_files().map(|(name, _)| name).collect();
+        assert_eq!(names, ["assets/lamp.png", "client.wasm"]);
+        fs::remove_file(folder.path().join("lamps.zip")).unwrap();
+        fs::write(folder.path().join("bells.zip"), zip).unwrap();
+        let bells = ClientMod {
+            id: "bells".into(),
+            version: Version::new(1, 0, 0),
+            files: bells.client_digest(),
+        };
+        assert_eq!(load().err().map(|error| error.to_string()), None);
+        assert_eq!(load().unwrap().for_clients, [bells]);
 
         fs::write(folder.path().join("broken.zip"), "not a package").unwrap();
         let error = load().err().unwrap().to_string();
