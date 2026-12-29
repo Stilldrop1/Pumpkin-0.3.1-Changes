@@ -372,6 +372,16 @@ impl DragonFight {
                     player.send_bossbar(&bar);
                 }
             }
+            if was_visible && let Some(server) = world.server.upgrade() {
+                // Who left for another world still has the bar.
+                for id in &previous {
+                    if world.get_player_by_uuid(*id).is_none()
+                        && let Some(player) = server.get_player_by_uuid(*id)
+                    {
+                        player.remove_bossbar(bar.uuid);
+                    }
+                }
+            }
             fight = fight_mutex
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

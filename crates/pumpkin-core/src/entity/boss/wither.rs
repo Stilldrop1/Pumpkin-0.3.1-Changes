@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use std::sync::{
@@ -392,6 +393,7 @@ impl WitherEntity {
         ) {
             let (block, state) = world.get_block_and_state(&bpos);
             if Self::can_destroy(block)
+                && !is_safe_from(block, entity.entity_type)
                 && world
                     .break_block_if_state(&bpos, state.id, BlockFlags::NOTIFY_ALL, Some(self))
                     .is_some()
@@ -544,7 +546,7 @@ impl WitherEntity {
                 self.destroy_blocks_tick
                     .store(next_destroy, Ordering::Relaxed);
 
-                if next_destroy == 0 && world.level_info.load().game_rules.mob_griefing {
+                if next_destroy == 0 && world.may_grief(self.get_entity()) {
                     self.destroy_blocks();
                 }
             }

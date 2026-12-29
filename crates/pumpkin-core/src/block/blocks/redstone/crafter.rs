@@ -2,6 +2,7 @@ use rand::{Rng, RngExt, rng};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use crate::block::blocks::chests::{open_container, unpack_loot_table};
 use crate::block::blocks::redstone::block_receives_redstone_power;
 use crate::block::entities::crafter::CrafterBlockEntity;
 use crate::block::entities::hopper::HopperBlockEntity;
@@ -125,6 +126,7 @@ impl CrafterBlock {
         let Some(block_entity) = world.get_block_entity(pos) else {
             return;
         };
+        unpack_loot_table(world, &block_entity, None);
         let Some(crafter) = block_entity.as_any().downcast_ref::<CrafterBlockEntity>() else {
             return;
         };
@@ -317,7 +319,7 @@ impl BlockBehaviour for CrafterBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let block_entity = args.world.get_block_entity(args.position)?;
+        let block_entity = open_container(&args)?;
         let crafter = Arc::downcast::<CrafterBlockEntity>(block_entity).ok()?;
         Some(Box::new(CrafterScreenFactory {
             crafter,
@@ -439,6 +441,7 @@ impl BlockBehaviour for CrafterBlock {
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
         if let Some(block_entity) = args.world.get_block_entity(args.position) {
+            unpack_loot_table(args.world, &block_entity, None);
             let crafter = block_entity.as_any().downcast_ref::<CrafterBlockEntity>()?;
             Some(crafter.get_redstone_signal())
         } else {

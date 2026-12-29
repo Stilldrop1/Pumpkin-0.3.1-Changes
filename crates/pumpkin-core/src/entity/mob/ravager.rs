@@ -140,7 +140,7 @@ impl RavagerEntity {
         }
         let entity = self.get_entity();
         let world = entity.world.load();
-        let mob_griefing = world.level_info.load().game_rules.mob_griefing;
+        let mob_griefing = world.may_grief(entity);
         let bb = entity.bounding_box.load().expand_all(4.0);
 
         for cand in world.get_all_at_box(&bb) {
@@ -302,9 +302,7 @@ impl Mob for RavagerEntity {
 
         let entity = &living.entity;
         let world = entity.world.load();
-        if entity.horizontal_collision.load(Ordering::Relaxed)
-            && world.level_info.load().game_rules.mob_griefing
-        {
+        if entity.horizontal_collision.load(Ordering::Relaxed) && world.may_grief(entity) {
             let bb = entity.bounding_box.load().expand_all(0.2);
             let min = BlockPos::floored_v(bb.min);
             let max = BlockPos::floored_v(bb.max);
