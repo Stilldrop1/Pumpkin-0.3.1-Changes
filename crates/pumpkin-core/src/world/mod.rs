@@ -4713,6 +4713,9 @@ impl World {
         if event.cancelled {
             return false;
         }
+        if event.position != entity.get_entity().pos.load() {
+            entity.get_entity().set_pos(event.position);
+        }
 
         entity.init_data_tracker();
         self.add_entity_with(entity, before_spawn)

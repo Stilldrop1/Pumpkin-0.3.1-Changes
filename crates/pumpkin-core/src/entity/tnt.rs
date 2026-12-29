@@ -95,6 +95,11 @@ impl TNTEntity {
         self.power.store(Self::blast_of(state).0);
     }
 
+    /// Sets the power of the explosion.
+    pub fn set_power(&self, power: f32) {
+        self.power.store(power);
+    }
+
     /// Vanilla `PrimedTnt.getRandomShortFuse`.
     #[must_use]
     pub fn random_short_fuse(fuse: u32) -> u32 {
