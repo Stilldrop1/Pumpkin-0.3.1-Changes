@@ -379,11 +379,10 @@ fn remove_fluid_pickup(
 ) -> Option<&'static Item> {
     let removed = match pickup {
         FluidPickup::PowderSnow => world
-            .break_block_if_state(
+            .remove_block(
                 &block_pos,
-                target_state_id,
+                Some(target_state_id),
                 BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
-                None,
             )
             .is_some(),
         FluidPickup::BubbleColumn

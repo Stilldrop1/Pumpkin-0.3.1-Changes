@@ -13,7 +13,6 @@ use super::super::super::memory::position_tracker::{BlockPosTracker, PositionTra
 use super::super::super::memory::walk_target::WalkTarget;
 use super::super::super::memory::{MemoryModuleId, MemoryStatus, types};
 use super::super::timed::Behavior;
-use crate::entity::EntityBase;
 use crate::entity::passive::villager::{VillagerEntity, VillagerProfession};
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
@@ -137,12 +136,12 @@ impl Behavior for HarvestFarmland {
 
             if is_crop_block(block) && is_max_age(block, state.id) {
                 tick.defer(move |mob| {
-                    if world
-                        .break_block_if_state(&farmland_pos, state.id, BlockFlags::NOTIFY_ALL, None)
-                        .is_some()
-                    {
-                        emit_crop_event(&world, farmland_pos, mob, GameEvent::BlockDestroy);
-                    }
+                    world.break_block_if_state(
+                        &farmland_pos,
+                        state.id,
+                        BlockFlags::NOTIFY_ALL,
+                        Some(mob),
+                    );
                 });
             } else if state.is_air()
                 && is_farmland(&world, block_below)
@@ -178,14 +177,6 @@ impl Behavior for HarvestFarmland {
     }
 }
 
-fn emit_crop_event(world: &World, pos: BlockPos, source: &dyn EntityBase, event: GameEvent) {
-    world.emit_game_event_with_context(
-        event.name(),
-        pos.to_centered_f64(),
-        &GameEventContext::new(Some(source), None),
-    );
-}
-
 fn plant_seed(world: &Arc<World>, pos: BlockPos, villager: &VillagerEntity) {
     let seed = villager
         .inventory
@@ -216,7 +207,11 @@ fn plant_seed(world: &Arc<World>, pos: BlockPos, villager: &VillagerEntity) {
     {
         return;
     }
-    emit_crop_event(world, pos, villager, GameEvent::BlockPlace);
+    world.emit_game_event_with_context(
+        GameEvent::BlockPlace.name(),
+        pos.to_centered_f64(),
+        &GameEventContext::new(Some(villager), None),
+    );
     world.play_sound(Sound::ItemCropPlant, SoundCategory::Blocks, &pos.to_f64());
 
     let mut inventory = villager

@@ -185,7 +185,7 @@ impl BlockBehaviour for RedstoneWireBlock {
             update_power_strength(args.world, args.position);
         } else {
             args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+                .remove_block(args.position, None, BlockFlags::NOTIFY_ALL);
         }
     }
 

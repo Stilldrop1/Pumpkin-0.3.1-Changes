@@ -5811,7 +5811,41 @@ impl World {
         cause: Option<&Arc<Player>>,
         flags: BlockFlags,
     ) -> Option<BlockStateId> {
-        self.break_block_inner(position, cause, flags, None, None, None)
+        let broken = self.break_block_inner(position, cause, flags, None, None, None)?;
+        // `Block.playerWillDestroy` sends the event for a player's break.
+        if cause.is_none() {
+            self.emit_block_destroy(position, broken, None);
+        }
+        Some(broken)
+    }
+
+    /// Vanilla `dropResources` and `removeBlock`: unlike `destroyBlock`, this sends no
+    /// `BLOCK_DESTROY` game event.
+    pub(crate) fn remove_block(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        expected: Option<BlockStateId>,
+        flags: BlockFlags,
+    ) -> Option<BlockStateId> {
+        self.break_block_inner(position, None, flags, expected, None, None)
+    }
+
+    /// The game event at the end of vanilla `Level.destroyBlock`.
+    fn emit_block_destroy(
+        &self,
+        position: &BlockPos,
+        broken: BlockStateId,
+        breaker: Option<&dyn EntityBase>,
+    ) {
+        // `setBlock` fails when the block is its own fluid, so vanilla sends nothing.
+        if Fluid::fluid_state_of(broken).1.block_state_id == broken {
+            return;
+        }
+        self.emit_game_event_with_context(
+            pumpkin_data::game_event::GameEvent::BlockDestroy.name(),
+            position.to_centered_f64(),
+            &game_event::GameEventContext::new(breaker, Some(broken.to_state())),
+        );
     }
 
     /// Direct player mining, excluding secondary breaks such as the other half of a door.
@@ -5844,7 +5878,10 @@ impl World {
         if !self.is_in_build_limit(*position) {
             return None;
         }
-        self.break_block_inner(position, None, flags, Some(expected), breaker, None)
+        let broken =
+            self.break_block_inner(position, None, flags, Some(expected), breaker, None)?;
+        self.emit_block_destroy(position, broken, breaker);
+        Some(broken)
     }
 
     fn reject_protected_break(&self, cause: Option<&Arc<Player>>, position: &BlockPos) -> bool {
