@@ -2431,6 +2431,20 @@ impl Player {
         }
     }
 
+    /// Puts what a use made of the stack `before` into this hand and tells the client. What a
+    /// listener put there meanwhile stays.
+    pub(crate) fn finish_use(&self, hand: Hand, before: &ItemStack, after: &ItemStack) {
+        let current = self.inventory.get_stack_in_hand(hand);
+        if let Some(stack) = Self::used_hand_stack(&current, before, after) {
+            self.inventory.set_stack_in_hand(hand, stack);
+        }
+        let slot = match hand {
+            Hand::Right => self.inventory.get_selected_slot() as usize,
+            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+        };
+        self.sync_hand_slot(slot, self.inventory.get_stack_in_hand(hand));
+    }
+
     /// The stack a used hand slot gets after a use turned `before` into `after`, or `None` to
     /// keep `current`. Vanilla shrinks the stack object it started with, so a listener's edit
     /// of that stack still shrinks, while a stack it put in the slot instead stays as it is.

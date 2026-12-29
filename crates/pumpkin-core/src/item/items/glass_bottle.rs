@@ -57,12 +57,13 @@ impl GlassBottleItem {
     fn turn_bottle_into_item(
         player: &Player,
         hand: pumpkin_util::Hand,
-        mut held: ItemStack,
+        before: &ItemStack,
         stack_to_give: ItemStack,
     ) {
         player.increment_stat(StatisticCategory::Used, i32::from(Item::GLASS_BOTTLE.id), 1);
+        let mut held = before.clone();
         create_filled_result(&mut held, player, stack_to_give, true);
-        player.inventory().set_stack_in_hand(hand, held);
+        player.finish_use(hand, before, &held);
     }
 }
 
@@ -115,7 +116,7 @@ impl ItemBehaviour for GlassBottleItem {
                 Self::turn_bottle_into_item(
                     player,
                     hand,
-                    held,
+                    &held,
                     ItemStack::new(1, &Item::DRAGON_BREATH),
                 );
                 return;
@@ -140,7 +141,7 @@ impl ItemBehaviour for GlassBottleItem {
                     &hit_pos.to_f64(),
                 );
                 world.emit_game_event(GameEvent::FluidPickup.name(), hit_pos.to_f64());
-                Self::turn_bottle_into_item(player, hand, held, water_bottle());
+                Self::turn_bottle_into_item(player, hand, &held, water_bottle());
             }
         }
     }

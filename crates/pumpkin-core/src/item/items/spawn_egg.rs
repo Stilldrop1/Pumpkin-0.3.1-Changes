@@ -30,7 +30,6 @@ use pumpkin_data::mod_items;
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::translation;
 use pumpkin_data::{Block, BlockDirection};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -304,13 +303,9 @@ impl ItemBehaviour for SpawnEggItem {
                 return;
             }
 
+            let before = stack.clone();
             stack.decrement_unless_creative(player.gamemode.load(), 1);
-            player.inventory.set_stack_in_hand(hand, stack.clone());
-            let slot_index = match hand {
-                Hand::Right => player.inventory.get_selected_slot() as usize,
-                Hand::Left => PlayerInventory::OFF_HAND_SLOT,
-            };
-            player.sync_hand_slot(slot_index, stack);
+            player.finish_use(hand, &before, &stack);
             world.emit_game_event(GameEvent::EntityPlace.name(), pos);
             player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
         }

@@ -33,11 +33,12 @@ fn boost_vehicle(
         && steerable.boost()
     {
         let mut stack = player.inventory.get_stack_in_hand(hand);
+        let before = stack.clone();
         if !stack.is_empty() {
             if player.damage_held_stack(&mut stack, damage, hand) == DamageResult::Broken {
                 stack = ItemStack::new(1, &Item::FISHING_ROD);
             }
-            player.inventory.set_stack_in_hand(hand, stack);
+            player.finish_use(hand, &before, &stack);
         }
         return;
     }

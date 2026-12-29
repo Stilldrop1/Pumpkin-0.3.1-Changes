@@ -6,7 +6,6 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::tag;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_util::Hand;
 
 pub struct BundleItem;
@@ -70,6 +69,7 @@ impl ItemBehaviour for BundleItem {
         if held.is_empty() || held.item.id != stack.item.id {
             return;
         }
+        let before = held.clone();
 
         if let Some(bundle_contents) = held.get_data_component_mut::<BundleContentsImpl>()
             && let Some(extracted_stack) = bundle_contents.try_extract()
@@ -85,14 +85,7 @@ impl ItemBehaviour for BundleItem {
             let updated_bundle = held.clone();
 
             player.drop_item(extracted_stack);
-            player
-                .inventory
-                .set_stack_in_hand(hand, updated_bundle.clone());
-            let slot_index = match hand {
-                Hand::Right => player.inventory.get_selected_slot() as usize,
-                Hand::Left => PlayerInventory::OFF_HAND_SLOT,
-            };
-            player.sync_hand_slot(slot_index, updated_bundle.clone());
+            player.finish_use(hand, &before, &updated_bundle);
             *player
                 .living_entity
                 .item_in_use
