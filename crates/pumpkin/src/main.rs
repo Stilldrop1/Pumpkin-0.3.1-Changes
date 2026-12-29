@@ -37,6 +37,8 @@ use tracing::warn;
 mod banner;
 mod dedicated_server;
 mod game_test_server;
+#[cfg(test)]
+mod loading_tests;
 mod mod_content;
 mod mod_item_changes;
 mod mod_tasks;
