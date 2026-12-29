@@ -790,15 +790,7 @@ impl MoveToTargetPos for RaidGardenTarget {
 impl Goal for RaidGardenGoal {
     fn can_start(&mut self, mob: &dyn Mob) -> bool {
         if self.inner.cooldown <= 0 {
-            if !mob
-                .get_entity()
-                .world
-                .load()
-                .level_info
-                .load()
-                .game_rules
-                .mob_griefing
-            {
+            if !mob.get_entity().world.load().may_grief(mob.get_entity()) {
                 return false;
             }
 

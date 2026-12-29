@@ -3,13 +3,25 @@ use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
 
+use crate::command::CommandSource;
 use crate::command::argument_builder::{ArgumentBuilder, command};
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::server::Server;
+use std::sync::Arc;
 
 const DESCRIPTION: &str = "Reloads the server's datapacks.";
 const PERMISSION: &str = "minecraft:command.reload";
+
+/// Tells the player if the old data stays.
+pub(super) fn reload(server: &Arc<Server>, source: &CommandSource) {
+    if let Err(error) = server.reload_datapacks(server) {
+        tracing::error!("The data was not reloaded: {error}");
+        let failure = translation::java::COMMANDS_RELOAD_FAILURE;
+        source.send_error(TextComponent::translate_cross(failure, failure, []));
+    }
+}
 
 struct ReloadExecutor;
 
@@ -27,8 +39,7 @@ impl CommandExecutor for ReloadExecutor {
         );
 
         let server = context.server().clone();
-        server.reload_datapacks(&server);
-
+        reload(&server, &context.source);
         Ok(0)
     }
 }
