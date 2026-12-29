@@ -1,3 +1,5 @@
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, LIGHTNING_STRIKING};
 use rustc_hash::FxHashSet;
 use std::sync::{
     Arc, Mutex, Weak,
@@ -255,7 +257,13 @@ impl EntityBase for LightningBoltEntity {
                         continue;
                     }
                     let hit_id = hit_entity.get_entity().entity_id;
-                    if hit_guard.insert(hit_id) {
+                    let data = |data: Call| {
+                        let data = data.with(hit_entity.as_ref());
+                        data.with(self as &dyn EntityBase)
+                    };
+                    if hit_guard.insert(hit_id)
+                        && questions::decide(&world, LIGHTNING_STRIKING, data, true)
+                    {
                         hit_entity.on_lightning_strike(hit_entity.as_ref(), self);
                         if let Some(player) = self.get_cause() {
                             let type_name = hit_entity.get_entity().entity_type.key();

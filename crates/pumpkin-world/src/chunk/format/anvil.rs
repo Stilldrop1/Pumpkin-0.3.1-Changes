@@ -73,7 +73,10 @@ impl Compression {
     const LZ4_ID: u8 = 4;
     const CUSTOM_ID: u8 = 127;
 
-    fn decompress_data(self, compressed_data: &[u8]) -> Result<Box<[u8]>, CompressionError> {
+    pub(crate) fn decompress_data(
+        self,
+        compressed_data: &[u8],
+    ) -> Result<Box<[u8]>, CompressionError> {
         fn decode<R: std::io::Read>(mut reader: R, capacity: usize) -> std::io::Result<Box<[u8]>> {
             let mut buf = Vec::with_capacity(capacity);
             reader.read_to_end(&mut buf)?;
@@ -97,7 +100,7 @@ impl Compression {
     }
 
     const LZ4_COMPRESSION_LEVEL_BASE: u32 = 10;
-    fn compress_data(
+    pub(crate) fn compress_data(
         self,
         uncompressed_data: &[u8],
         compression_level: u32,
