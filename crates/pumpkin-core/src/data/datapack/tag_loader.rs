@@ -1,13 +1,17 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use pumpkin_data::tag::{RegistryKey, get_tag_values};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DynamicTagEntry {
     pub id: String,
     pub values: Vec<String>,
+    /// A pack replaced the tag, so the built-in values no longer count.
+    pub replace: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -111,6 +115,7 @@ fn load_tag_category_recursive<S: std::hash::BuildHasher>(
                         DynamicTagEntry {
                             id: tag_id,
                             values: string_values,
+                            replace: true,
                         },
                     );
                 } else {
@@ -120,6 +125,7 @@ fn load_tag_category_recursive<S: std::hash::BuildHasher>(
                             .or_insert_with(|| DynamicTagEntry {
                                 id: tag_id,
                                 values: Vec::new(),
+                                replace: false,
                             });
                     for val in string_values {
                         if !entry.values.contains(&val) {
@@ -130,6 +136,50 @@ fn load_tag_category_recursive<S: std::hash::BuildHasher>(
             }
         }
     }
+}
+
+fn strip_default_namespace(id: &str) -> &str {
+    id.strip_prefix("minecraft:").unwrap_or(id)
+}
+
+/// Whether `entry` is in `tag` (without `#`), counting the built-in values, the values packs
+/// add and the tags nested in them.
+pub(super) fn is_in_tag<S: std::hash::BuildHasher>(
+    category_tags: Option<&HashMap<String, DynamicTagEntry, S>>,
+    registry: RegistryKey,
+    tag: &str,
+    entry: &str,
+) -> bool {
+    let mut pending = vec![tag];
+    let mut next = 0;
+    while let Some(&tag) = pending.get(next) {
+        next += 1;
+        let full_tag = if tag.contains(':') {
+            Cow::Borrowed(tag)
+        } else {
+            Cow::Owned(format!("minecraft:{tag}"))
+        };
+        let pack_tag = category_tags.and_then(|tags| tags.get(full_tag.as_ref()));
+        for value in pack_tag.into_iter().flat_map(|tag| &tag.values) {
+            if let Some(nested) = value.strip_prefix('#') {
+                if !pending.contains(&nested) {
+                    pending.push(nested);
+                }
+            } else if strip_default_namespace(value) == strip_default_namespace(entry) {
+                return true;
+            }
+        }
+        if pack_tag.is_none_or(|tag| !tag.replace)
+            && get_tag_values(registry, &full_tag).is_some_and(|values| {
+                values
+                    .iter()
+                    .any(|value| strip_default_namespace(value) == strip_default_namespace(entry))
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -154,5 +204,37 @@ mod tests {
         let block_map = map.get("block").expect("block tags");
         let entry = block_map.get("custom:custom_tag").expect("custom_tag");
         assert_eq!(entry.values, ["minecraft:stone", "minecraft:dirt"]);
+    }
+
+    #[test]
+    fn lookup_joins_built_in_pack_and_nested_values() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let item_tags = temp.path().join("item");
+        fs::create_dir_all(&item_tags)?;
+        fs::write(
+            item_tags.join("piglin_safe_armor.json"),
+            r##"{"values": ["#minecraft:hats"]}"##,
+        )?;
+        fs::write(
+            item_tags.join("hats.json"),
+            r##"{"values": ["minecraft:iron_helmet", "#minecraft:piglin_safe_armor"]}"##,
+        )?;
+        fs::write(
+            item_tags.join("gaze_disguise_equipment.json"),
+            r#"{"replace": true, "values": ["minecraft:iron_helmet"]}"#,
+        )?;
+        let mut tags: HashMap<String, HashMap<String, DynamicTagEntry>> = HashMap::new();
+        load_tags_from_dir("minecraft", temp.path(), &mut tags);
+        let contains = |tag, entry| is_in_tag(tags.get("item"), RegistryKey::Item, tag, entry);
+
+        assert!(contains("minecraft:piglin_safe_armor", "golden_helmet"));
+        assert!(contains("piglin_safe_armor", "minecraft:iron_helmet"));
+        assert!(!contains("minecraft:piglin_safe_armor", "diamond_helmet"));
+        assert!(contains("minecraft:gaze_disguise_equipment", "iron_helmet"));
+        assert!(!contains(
+            "minecraft:gaze_disguise_equipment",
+            "carved_pumpkin"
+        ));
+        Ok(())
     }
 }
