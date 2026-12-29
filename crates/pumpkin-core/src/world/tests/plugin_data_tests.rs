@@ -69,3 +69,38 @@ async fn each_dimension_keeps_its_own_plugin_data() -> Result<(), Box<dyn std::e
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn damaged_plugin_data_is_kept() -> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_nbt::tag::NbtTag;
+
+    let folder = tempfile::tempdir()?;
+    let world = crate::entity::ai::test_support::world(&folder);
+    let path = crate::world::custom_data_path(&world.level.level_folder);
+    world.set_custom_data("plugin", "visits", NbtTag::Int(7));
+    world.save().await?;
+    let mut damaged = std::fs::read(&path)?;
+    damaged.truncate(damaged.len() - 3);
+
+    // Damaged while the server runs: the save reports it and leaves the file alone.
+    std::fs::write(&path, &damaged)?;
+    assert!(world.save().await.is_err());
+    assert_eq!(std::fs::read(&path)?, damaged);
+    world.level.shutdown().await;
+
+    // Found damaged at the start: it is kept aside and new data can be saved.
+    let world = crate::entity::ai::test_support::world(&folder);
+    assert!(!world.has_custom_data("plugin", "visits"));
+    world.set_custom_data("plugin", "visits", NbtTag::Int(8));
+    world.save().await?;
+    assert_eq!(std::fs::read(path.with_extension("nbt.damaged0"))?, damaged);
+    world.level.shutdown().await;
+
+    let world = crate::entity::ai::test_support::world(&folder);
+    assert_eq!(
+        world.get_custom_data("plugin", "visits"),
+        Some(NbtTag::Int(8))
+    );
+    world.level.shutdown().await;
+    Ok(())
+}
