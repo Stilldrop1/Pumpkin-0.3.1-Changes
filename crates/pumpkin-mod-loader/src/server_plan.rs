@@ -11,6 +11,11 @@ pub struct PackageInput {
     pub signature: Option<[u8; 64]>,
 }
 
+/// Asks the owner for permissions that a mod was not given, and returns those it gets.
+///
+/// Each has whether the mod does not run without it.
+pub type Ask = Box<dyn Fn(&VerifiedPackage, &[(&str, bool)]) -> BTreeSet<String>>;
+
 /// What this server offers to mods, and what its operator allows.
 #[derive(Default)]
 pub struct HostProfile {
@@ -19,6 +24,7 @@ pub struct HostProfile {
     pub features: BTreeMap<String, Version>,
     /// The permissions that each mod was given.
     pub grants: BTreeMap<String, BTreeSet<String>>,
+    pub ask: Option<Ask>,
     pub trusted_keys: Vec<[u8; 32]>,
     pub require_signatures: bool,
 }
@@ -171,19 +177,6 @@ fn admit(input: PackageInput, host: &HostProfile) -> Result<Option<PlannedMod>, 
         }
     }
 
-    let mut grants = BTreeSet::new();
-    let host_grants = host.grants.get(id);
-    for (permission, request) in &manifest.permissions {
-        if host_grants.is_some_and(|allowed| allowed.contains(permission)) {
-            grants.insert(permission.clone());
-        } else if *request == Permission::Required {
-            return Err(PlanError::Permission {
-                id: id.clone(),
-                permission: permission.clone(),
-            });
-        }
-    }
-
     if !wasmparser::Parser::is_component(bytes) {
         return Err(PlanError::Component {
             id: id.clone(),
@@ -197,6 +190,28 @@ fn admit(input: PackageInput, host: &HostProfile) -> Result<Option<PlannedMod>, 
             path: module.path.clone(),
             source,
         })?;
+
+    let mut grants = BTreeSet::new();
+    let mut missing = Vec::new();
+    let given = host.grants.get(id);
+    for (permission, request) in &manifest.permissions {
+        if given.is_some_and(|given| given.contains(permission)) {
+            grants.insert(permission.clone());
+        } else {
+            missing.push((permission.as_str(), *request == Permission::Required));
+        }
+    }
+    if let Some(ask) = host.ask.as_ref().filter(|_| !missing.is_empty()) {
+        grants.extend(ask(&package, &missing));
+    }
+    for (permission, required) in missing {
+        if required && !grants.contains(permission) {
+            return Err(PlanError::Permission {
+                id: id.clone(),
+                permission: permission.to_owned(),
+            });
+        }
+    }
 
     Ok(Some(PlannedMod {
         package,
@@ -262,6 +277,13 @@ mod tests {
         }
         let granted = BTreeSet::from(["pumpkin:network".to_owned()]);
         host.grants = BTreeMap::from([("lamps".to_owned(), granted.clone())]);
+        let plan = plan_server(vec![input("lamps", asks, COMPONENT)], &host).unwrap();
+        assert_eq!(plan[0].grants(), &granted);
+        host.grants.clear();
+        host.ask = Some(Box::new(|package, missing| {
+            assert_eq!(package.manifest().id, "lamps");
+            missing.iter().map(|(name, _)| (*name).to_owned()).collect()
+        }));
         let plan = plan_server(vec![input("lamps", asks, COMPONENT)], &host).unwrap();
         assert_eq!(plan[0].grants(), &granted);
         host.require_signatures = true;

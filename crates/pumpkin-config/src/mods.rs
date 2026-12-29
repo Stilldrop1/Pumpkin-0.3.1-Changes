@@ -16,7 +16,8 @@ pub struct ModsConfig {
     /// The public keys of mod authors, each as 64 hexadecimal digits.
     #[toml(default = Self::default().trusted_keys)]
     pub trusted_keys: Vec<String>,
-    /// The permissions of each mod, by the id of the mod.
+    /// The permissions of each mod, by the id of the mod. They also count for newer versions of it.
+    /// For others, the server asks in the console, and remembers the answer until the mod changes.
     ///
     /// ```toml
     /// [mods.permissions]

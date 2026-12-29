@@ -7,7 +7,7 @@ use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
-use pumpkin_core::mods::{Answer, ModPack, Mods, events};
+use pumpkin_core::mods::{Answer, ModPack, Mods, events, permissions};
 use pumpkin_core::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::effect::StatusEffect;
@@ -176,7 +176,15 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, 
         .permissions
         .iter()
         .map(|(id, permissions)| (id.clone(), permissions.iter().cloned().collect()));
+    let answers = directory.join("mods/.permissions");
     let profile = HostProfile {
+        ask: Some(Box::new(move |package, missing| {
+            let manifest = package.manifest();
+            let version = manifest.version.to_string();
+            permissions::decide(&answers, package.digest(), missing, |open| {
+                permissions::ask(&manifest.id, &version, open)
+            })
+        })),
         abi_versions: BTreeSet::from([INTERFACE]),
         grants: grants.collect(),
         trusted_keys: keys.collect::<Result<_, _>>()?,
