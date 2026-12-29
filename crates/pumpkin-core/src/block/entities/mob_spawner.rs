@@ -740,6 +740,45 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mobs_of_vanilla_and_of_mods_come_out_of_a_spawner()
+    -> Result<(), Box<dyn std::error::Error>> {
+        crate::entity::missing::tests::add_test_mobs();
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let place = Vector3::new(3.5, 64.0, 8.5);
+        let _player = server
+            .spawn_simulated_player(&world, "Digger", place, GameMode::Survival)
+            .await?;
+        for name in ["minecraft:zombie", "base:zombie"] {
+            let mut entity = NbtCompound::new();
+            entity.put_string("id", name.into());
+            entity.put_list("Pos", vec![10.5.into(), 64.0.into(), 8.5.into()]);
+            let mut data = NbtCompound::new();
+            data.put_compound("entity", entity);
+            let mut rules = NbtCompound::new();
+            rules.put_int("block_light_limit", 0);
+            data.put_compound("custom_spawn_rules", rules);
+            let mut tag = NbtCompound::new();
+            tag.put_short("Delay", 0);
+            tag.put_short("SpawnCount", 1);
+            tag.put_compound("SpawnData", data);
+            MobSpawnerBlockEntity::from_nbt(&tag, pos).tick(&world);
+            let entities = world.entities.load_full();
+            let mut mobs = entities.iter().filter(|entity| entity.get_mob().is_some());
+            let mob = mobs.next().ok_or(name)?;
+            let kind = name.strip_prefix("minecraft:").unwrap_or(name);
+            assert_eq!(mob.get_entity().entity_type.resource_name, kind);
+            mob.get_entity().remove();
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn configured_slime_keeps_its_size_after_reload() -> Result<(), Box<dyn std::error::Error>>
     {
         let folder = tempfile::tempdir()?;

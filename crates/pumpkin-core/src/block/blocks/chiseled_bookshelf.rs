@@ -256,4 +256,62 @@ mod tests {
         assert_eq!(reloaded.inventory().count_item(&Item::BOOK), 66);
         Ok(())
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn six_books_go_in_and_a_hopper_takes_them_out() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::block::entities::hopper::HopperBlockEntity;
+        use pumpkin_data::{Block, BlockDirection};
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Reader")?;
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(pos.chunk_position(), chunk);
+        let block = &Block::CHISELED_BOOKSHELF;
+        world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        let entity = world.get_block_entity(&pos).ok_or("no shelf")?;
+        let shelf = entity
+            .as_any()
+            .downcast_ref::<ChiseledBookshelfBlockEntity>()
+            .ok_or("another block entity")?;
+        let signal = || {
+            ChiseledBookshelfBlock.get_comparator_output(GetComparatorOutputArgs {
+                world: &world,
+                block,
+                state: world.get_block_state(&pos),
+                position: &pos,
+                direction: BlockDirection::North,
+            })
+        };
+        let used = || {
+            let state = world.get_block_state_id(&pos);
+            let properties = ChiseledBookshelfLikeProperties::from_state_id(state);
+            let used = |slot: &usize| ChiseledBookshelfBlock::is_slot_used(properties, *slot);
+            (0..6).filter(used).count()
+        };
+        assert_eq!((signal(), used()), (Some(0), 0));
+        let mut books = ItemStack::new(6, &Item::BOOK);
+        for slot in 0..6usize {
+            ChiseledBookshelfBlock::add_book(&world, &player, &pos, shelf, slot, &mut books);
+            assert_eq!(signal(), u8::try_from(slot + 1).ok());
+            assert_eq!(used(), slot + 1);
+        }
+        assert!(books.is_empty());
+
+        let hopper = HopperBlockEntity::new(pos.down());
+        for left in (0..6).rev() {
+            let taken = HopperBlockEntity::try_take_from_source(&hopper, shelf);
+            assert!(matches!(taken, Ok(true)));
+            assert_eq!(used(), left);
+        }
+        assert_eq!(hopper.get_stack(0).item_count, 6);
+        assert!(shelf.is_empty());
+        server.shutdown().await;
+        Ok(())
+    }
 }
