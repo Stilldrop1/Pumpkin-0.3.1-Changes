@@ -4,13 +4,18 @@ use std::sync::Arc;
 
 use pumpkin_data::Block;
 use pumpkin_data::attributes::Attributes;
+use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity_variant::{AxolotlVariant, FoxVariant, HorseVariant, RabbitVariant};
+use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_attributes;
 use pumpkin_util::random::RandomImpl;
 
 use crate::entity::EntityBase;
 use crate::entity::attributes::{Modifier, ModifierOperation};
 use crate::entity::mob::MobEntity;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, MOB_SPAWNING};
 use crate::world::World;
 use crate::world::brightness::light_level_curve;
 use pumpkin_data::chunk::Biome;
@@ -18,6 +23,7 @@ use pumpkin_data::fluid::Fluid;
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockAccessor;
+use tracing::warn;
 
 pub(crate) const RANDOM_SPAWN_BONUS_ID: &str = "minecraft:random_spawn_bonus";
 
@@ -299,10 +305,75 @@ pub fn finalize_spawn(
     reason: EntitySpawnReason,
     group_data: Option<SpawnGroupData>,
 ) -> Option<SpawnGroupData> {
-    match entity.get_mob() {
-        Some(mob) => mob.finalize_spawn(world, reason, group_data),
-        None => group_data,
+    let Some(mob) = entity.get_mob() else {
+        return group_data;
+    };
+    let group_data = mob.finalize_spawn(world, reason, group_data);
+    equip_for_mods(mob.get_mob_entity(), world, reason);
+    group_data
+}
+
+/// Lets mods set the gear and the attributes of a new mob.
+fn equip_for_mods(mob: &MobEntity, world: &World, reason: EntitySpawnReason) {
+    if !questions::has_listeners(world, MOB_SPAWNING) {
+        return;
     }
+    let living = &mob.living_entity;
+    let entity = &living.entity;
+    let reason = match reason {
+        EntitySpawnReason::ChunkGeneration(_) => "ChunkGeneration".to_owned(),
+        reason => format!("{reason:?}"),
+    };
+    let data = |data: Call| {
+        let data = data.with(&entity.entity_type.resource_name.to_owned());
+        let data = data.with(&entity.entity_uuid).with(&entity.pos.load());
+        data.with(&reason)
+    };
+    let gear: Vec<(String, ItemStack)> = Vec::new();
+    let attributes: Vec<(String, f64)> = Vec::new();
+    let (_, given) = questions::ask(world, MOB_SPAWNING, data, (gear, attributes));
+    let (gear, attributes) = given;
+    let mut worn = Vec::new();
+    for (slot, stack) in gear {
+        if let Some(slot) = EquipmentSlot::get_from_name(&slot) {
+            worn.push((slot.clone(), stack));
+        } else {
+            warn!("A mod gives a new mob something for the slot {slot}, which is not there");
+        }
+    }
+    {
+        let mut equipment = living
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (slot, stack) in &worn {
+            equipment.put(slot, stack.clone());
+        }
+    }
+    living.send_equipment_changes(&worn);
+    let mut stronger = false;
+    for (name, value) in attributes {
+        let attribute = attribute_by_name(&name).filter(|_| value.is_finite());
+        if let Some(attribute) = attribute {
+            living.set_attribute_base(attribute, value);
+            stronger |= attribute.id == Attributes::MAX_HEALTH.id;
+        } else {
+            warn!("A mod sets {name} of a new mob to {value}, which does not work");
+        }
+    }
+    if stronger {
+        living.set_health(living.get_max_health());
+    }
+}
+
+fn attribute_by_name(name: &str) -> Option<&'static Attributes> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let mut ids = 0..=u8::MAX;
+    ids.find_map(|id| {
+        let attribute = mod_attributes::by_id(id)?;
+        let own = attribute.name.strip_prefix("minecraft:");
+        (own.unwrap_or(attribute.name) == name).then_some(attribute)
+    })
 }
 
 impl MobEntity {
@@ -334,5 +405,48 @@ impl MobEntity {
             std::sync::atomic::Ordering::Relaxed,
         );
         entity.refresh_dimensions();
+    }
+}
+
+#[cfg(test)]
+mod mod_tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::r#type::from_type;
+    use crate::mods::Answer;
+    use crate::mods::questions::tests::Answers;
+    use crate::mods::questions::tests::bytes;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_data::item::Item;
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::Mutex;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_equip_new_mobs() -> Result<(), Box<dyn std::error::Error>> {
+        let gear = vec![("head".to_owned(), ItemStack::new(1, &Item::GOLDEN_HELMET))];
+        let values = vec![("minecraft:max_health".to_owned(), 50.0f64)];
+        let mods = Arc::new(Answers {
+            answers: vec![(MOB_SPAWNING, Answer::Usual, bytes(&(gear, values)))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let position = Vector3::new(1.0, 64.0, 1.0);
+        let pig = from_type(&EntityType::PIG, position, &world, uuid::Uuid::new_v4());
+        finalize_spawn(&pig, &world, EntitySpawnReason::Command, None);
+        let living = pig.get_living_entity().ok_or("not living")?;
+        assert_eq!(
+            (living.get_max_health(), living.health.load()),
+            (50.0, 50.0)
+        );
+        let worn = {
+            let worn = living.entity_equipment.lock().map_err(|_| "lock")?;
+            worn.get(&EquipmentSlot::HEAD).item
+        };
+        assert_eq!(worn, &Item::GOLDEN_HELMET);
+        server.shutdown().await;
+        Ok(())
     }
 }

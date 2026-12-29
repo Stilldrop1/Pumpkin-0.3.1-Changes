@@ -4,6 +4,8 @@ pub mod configured_features;
 // using the `configured_features`, there is the logic for how we are going to place the
 // feature.
 pub mod pack_features;
+mod pack_plants;
+mod pack_trees;
 pub mod placed_features;
 
 pub mod features;

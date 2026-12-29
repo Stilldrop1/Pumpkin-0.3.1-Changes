@@ -1,6 +1,10 @@
 use crate::block::GetStateForNeighborUpdateArgs;
-use crate::block::{BlockBehaviour, BlockMetadata, CanPlaceAtArgs};
+use crate::block::blocks::bonemealable_feature_placer::place_feature;
+use crate::block::{BlockBehaviour, BlockMetadata, BonemealArgs, CanPlaceAtArgs};
+use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
 use pumpkin_data::BlockStateId;
+use pumpkin_data::configured_feature::ConfiguredFeature as FeatureKey;
+use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockId, tag};
 
@@ -36,5 +40,111 @@ impl BlockBehaviour for FungusBlock {
             return Block::AIR.default_state.id;
         }
         args.state_id
+    }
+
+    fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {
+        let nylium = if args.block == &Block::WARPED_FUNGUS {
+            &Block::WARPED_NYLIUM
+        } else {
+            &Block::CRIMSON_NYLIUM
+        };
+        args.world.get_block(&args.position.down()) == nylium
+            && args.world.is_in_height_limit(args.position.up().0.y)
+    }
+
+    fn is_bonemeal_success(&self, _args: BonemealArgs<'_>) -> bool {
+        rand::random::<f32>() < 0.4
+    }
+
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+        let event = StructureGrowEvent::new(*args.position, TreeType::Custom, true);
+        if args
+            .world
+            .fire_block_event(args.position, args.block, event)
+            .is_none()
+        {
+            return;
+        }
+        let (key, placed) = if args.block == &Block::WARPED_FUNGUS {
+            (FeatureKey::WarpedFungusPlanted, PlacedFeature::WarpedFungi)
+        } else {
+            (
+                FeatureKey::CrimsonFungusPlanted,
+                PlacedFeature::CrimsonFungi,
+            )
+        };
+        place_feature(args.world, *args.position, key, placed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    use super::*;
+    use crate::test_support::TestServer;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_grows_a_huge_fungus_only_on_its_own_nylium() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert((x, z).into(), ChunkData::empty_sync(x, z));
+            }
+        }
+        for (y, block, own, other, stem) in [
+            (
+                40,
+                &Block::CRIMSON_FUNGUS,
+                &Block::CRIMSON_NYLIUM,
+                &Block::WARPED_NYLIUM,
+                &Block::CRIMSON_STEM,
+            ),
+            (
+                90,
+                &Block::WARPED_FUNGUS,
+                &Block::WARPED_NYLIUM,
+                &Block::CRIMSON_NYLIUM,
+                &Block::WARPED_STEM,
+            ),
+        ] {
+            let pos = BlockPos::new(8, y, 8);
+            let args = || BonemealArgs {
+                world: &world,
+                block,
+                state_id: block.default_state.id,
+                position: &pos,
+            };
+            let flags = BlockFlags::NOTIFY_LISTENERS;
+            world.set_block_state(&pos, block.default_state.id, flags);
+            world.set_block_state(&pos.down(), other.default_state.id, flags);
+            assert!(!FungusBlock.is_valid_bonemeal_target(args()));
+            world.set_block_state(&pos.down(), own.default_state.id, flags);
+            assert!(FungusBlock.is_valid_bonemeal_target(args()));
+
+            FungusBlock.perform_bonemeal(args());
+            for dy in 0..4 {
+                assert_eq!(world.get_block(&pos.up_height(dy)), stem, "{}", block.name);
+            }
+
+            // Without room below the build limit the bone meal is refused.
+            let mut top = pos;
+            while world.is_in_build_limit(top) {
+                top = top.up();
+            }
+            let top = top.down();
+            world.set_block_state(&top.down(), own.default_state.id, flags);
+            world.set_block_state(&top, block.default_state.id, flags);
+            assert!(!FungusBlock.is_valid_bonemeal_target(BonemealArgs {
+                position: &top,
+                ..args()
+            }));
+        }
     }
 }

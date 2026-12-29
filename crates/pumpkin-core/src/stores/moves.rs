@@ -663,6 +663,8 @@ impl Holders {
                 Key::Entity(id) => {
                     if let Some(player) = space.world.get_player_by_uuid(id) {
                         server.journal.player(&player);
+                    } else if let Some(entity) = space.world.get_entity_by_uuid(id) {
+                        server.journal.entity(&space.world, &entity);
                     }
                 }
                 Key::Slot(..) | Key::Loose(_) => {}
@@ -809,6 +811,8 @@ pub mod tests {
     use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::abilities::Ability;
+    use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
     use pumpkin_nbt::compound::NbtCompound;
@@ -825,6 +829,7 @@ pub mod tests {
                 components: NbtCompound::new(),
                 rules: mod_items::Rules {
                     hooks,
+                    abilities: (name == "test:bag").then_some(Ability::LeadTie.bit()),
                     ..mod_items::Rules::default()
                 },
                 stores: Stores::new(stores).unwrap(),
@@ -841,7 +846,9 @@ pub mod tests {
                 unit: POWER.to_owned(),
                 capacity: 500,
             };
-            let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
+            let hooks = [ItemHook::Ground, ItemHook::Wear, ItemHook::Destroyed];
+            let hooks = hooks.iter().map(|hook| hook.bit()).sum();
+            let ice = item("test:ice", hooks, Vec::new());
             let bag = store("pocket", Holds::Items(2));
             let hooks = ItemHook::Landed.bit() | ItemHook::Worn.bit();
             let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
@@ -867,7 +874,30 @@ pub mod tests {
             });
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let compass = item("test:compass", ItemHook::Carried.bit(), Vec::new());
+            let mut slingshot = item("test:slingshot", 0, Vec::new());
+            slingshot.like = &Item::BOW;
+            slingshot.rules.launcher = Some(mod_items::Launcher {
+                ammunition: vec!["minecraft:flint".to_owned()],
+                held_ammunition: vec!["minecraft:clay_ball".to_owned()],
+                draw_time: 5.0,
+                velocity: 2.0,
+                spread: 0.0,
+                projectile: Some(&EntityType::SNOWBALL),
+                creative_ammunition: &Item::FLINT,
+            });
+            let mut egg = item("test:egg", 0, Vec::new());
+            egg.like = &Item::COW_SPAWN_EGG;
+            let placing = |name: &str, like, kind: &str| {
+                let mut item = item(name, 0, Vec::new());
+                item.like = like;
+                item.rules.places = Some(kind.to_owned());
+                item
+            };
+            let raft = placing("test:raft", &Item::OAK_BOAT, "caves:raft");
+            let cart = placing("test:cart", &Item::CHEST_MINECART, "caves:cart");
+            let brute = placing("test:brute_egg", &Item::PIG_SPAWN_EGG, "caves:brute");
+            let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
         });
         Item::COUNT + 2
     }

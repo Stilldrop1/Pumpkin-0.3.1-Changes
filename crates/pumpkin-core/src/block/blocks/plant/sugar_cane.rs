@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use pumpkin_data::BlockStateId;
 use pumpkin_data::block_properties::HorizontalFacing;
 use pumpkin_data::tag::Taggable;
@@ -31,11 +32,11 @@ impl BlockBehaviour for SugarCaneBlock {
             let state_id = args.world.get_block_state(args.position).id;
             let age = CactusLikeProperties::from_state_id(state_id).age;
             if age == 15 {
-                args.world.set_block_state(
-                    &args.position.up(),
-                    args.block.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
+                let state = args.block.default_state.id;
+                let above = args.position.up();
+                if !grow_to(args.world, &above, state, BlockFlags::NOTIFY_ALL) {
+                    return;
+                }
                 let props = CactusLikeProperties { age: 0 };
                 args.world.set_block_state(
                     args.position,
