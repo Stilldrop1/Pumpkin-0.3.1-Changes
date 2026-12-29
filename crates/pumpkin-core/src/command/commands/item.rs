@@ -2,9 +2,8 @@ use pumpkin_data::command_registry::context_key_set;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use pumpkin_protocol::java::client::play::CSetContainerSlot;
+use pumpkin_protocol::java::client::play::CSetPlayerInventory;
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
@@ -164,8 +163,8 @@ impl CommandExecutor for EntityReplaceExecutor {
 
                             let stack_serializer = ItemStackSerializer::from(item_stack.clone());
                             let packet =
-                                CSetContainerSlot::new(0, 0, slot as i16, &stack_serializer);
-                            player_arc.enqueue_slot_packet(&packet, None, 0);
+                                CSetPlayerInventory::new((slot as i32).into(), &stack_serializer);
+                            player_arc.try_send_slot_set_packet(&packet);
 
                             let eq_slot = if slot == 36 {
                                 Some(EquipmentSlot::FEET)
