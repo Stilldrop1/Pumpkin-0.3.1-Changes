@@ -9,6 +9,7 @@ use crate::block::{
     BlockBehaviour, EmitsRedstonePowerArgs, GetRedstonePowerArgs, OnProjectileHitArgs,
     OnScheduledTickArgs, PlacedArgs,
 };
+use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::projectile::abstract_arrow::is_abstract_arrow;
 
 fn get_redstone_strength(hit_pos: &Vector3<f64>) -> u8 {
@@ -45,22 +46,11 @@ impl BlockBehaviour for TargetBlock {
     }
 
     fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
-        if let Some(player) = args
-            .projectile
-            .get_projectile_owner()
-            .and_then(|owner| owner.get_player(args.world))
-        {
-            player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::TargetHit as i32,
-                1,
-            );
-        }
+        let power = get_redstone_strength(args.hit_pos);
         if !args
             .world
             .is_block_tick_scheduled(args.position, args.block)
         {
-            let power = get_redstone_strength(args.hit_pos);
             let mut props = TargetProperties::from_state_id(args.state.id);
             props.r#power = power;
             args.world.set_block_state(
@@ -76,6 +66,23 @@ impl BlockBehaviour for TargetBlock {
             };
             args.world
                 .schedule_block_tick(args.block, *args.position, delay, TickPriority::Normal);
+        }
+
+        if let Some(player) = args
+            .projectile
+            .get_projectile_owner()
+            .and_then(|owner| owner.get_player(args.world))
+        {
+            player.increment_stat(
+                pumpkin_data::statistic::StatisticCategory::Custom,
+                pumpkin_data::statistic::CustomStatistic::TargetHit as i32,
+                1,
+            );
+            let distance = player.position() - args.projectile.get_entity().pos.load();
+            player.trigger_advancement(AdvancementTrigger::TargetHit {
+                signal_strength: power,
+                horizontal_distance: distance.horizontal_length(),
+            });
         }
     }
 
@@ -104,7 +111,8 @@ impl BlockBehaviour for TargetBlock {
                 args.world.set_block_state(
                     args.position,
                     props.to_state_id(args.block),
-                    BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE,
+                    // Vanilla flags 18: no shape updates, so watching observers stay quiet.
+                    BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE,
                 );
             }
         }
@@ -113,7 +121,16 @@ impl BlockBehaviour for TargetBlock {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use pumpkin_data::{Advancement, dimension::Dimension, entity::EntityType};
+    use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
+    use pumpkin_world::chunk::ChunkData;
+
     use super::*;
+    use crate::entity::ai::test_support;
+    use crate::entity::projectile::snowball::SnowballEntity;
+    use crate::entity::{Entity, EntityBase};
 
     #[test]
     fn target_redstone_strength_matches_vanilla_formula() {
@@ -127,5 +144,57 @@ mod tests {
         assert_eq!(get_redstone_strength(&Vector3::new(0.05, 0.5, 0.0)), 2);
         // Edge hit gives minimum power 1
         assert_eq!(get_redstone_strength(&Vector3::new(0.0, 0.5, 0.0)), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bullseye_needs_a_centre_hit_from_thirty_blocks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Marksman")?;
+        world.players.store(Arc::new(vec![player.clone()]));
+        player
+            .advancements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_player(&player);
+
+        let target = BlockPos::new(8, 64, 8);
+        let shoot = |hit_pos: Vector3<f64>, distance: f64| {
+            world.set_block_state(
+                &target,
+                Block::TARGET.default_state.id,
+                BlockFlags::NOTIFY_LISTENERS,
+            );
+            player
+                .get_entity()
+                .set_pos(hit_pos.add_raw(0.0, 0.0, -distance));
+            let snowball = SnowballEntity::new_shot(
+                Entity::new(world.clone(), hit_pos, &EntityType::SNOWBALL),
+                player.get_entity(),
+            );
+            snowball.get_entity().set_pos(hit_pos);
+            world.block_registry.on_projectile_hit(
+                &Block::TARGET,
+                &world,
+                &snowball,
+                &target,
+                world.get_block_state(&target),
+                &hit_pos,
+                &server,
+            );
+            player.has_advancement(Advancement::ADVENTURE_BULLSEYE)
+        };
+        let centre = Vector3::new(8.5, 64.5, 8.0);
+        assert!(!shoot(centre, 29.0));
+        assert!(!shoot(Vector3::new(8.05, 64.5, 8.0), 40.0));
+        assert!(shoot(centre, 31.0));
+        server.shutdown().await;
+        Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use std::sync::Arc;
 
 use crate::{
@@ -229,11 +230,8 @@ impl CropBlockBase for SweetBerryBushBlock {
         let (block, state) = world.get_block_and_state_id(pos);
         let age = self.get_age(state, block);
         if age < self.max_age() && world.get_raw_brightness(&pos.up(), 0) >= MIN_GROWTH_LIGHT {
-            world.set_block_state(
-                pos,
-                self.state_with_age(block, state, age + 1),
-                BlockFlags::NOTIFY_LISTENERS,
-            );
+            let grown = self.state_with_age(block, state, age + 1);
+            grow_to(world, pos, grown, BlockFlags::NOTIFY_LISTENERS);
         }
     }
 }

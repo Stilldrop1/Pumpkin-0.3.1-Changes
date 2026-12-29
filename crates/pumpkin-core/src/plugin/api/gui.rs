@@ -1,12 +1,16 @@
 use std::any::Any;
-use std::sync::Arc;
-use std::sync::RwLock;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, RwLock};
+
+use crate::entity::{EntityBase, player::Player};
+use crate::server::Server;
+use pumpkin_data::Block;
 
 use pumpkin_data::{item_stack::ItemStack, screen::WindowType};
 use pumpkin_inventory::inventory::SimpleInventory;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_inventory::screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour};
-use pumpkin_inventory::slot::{NormalSlot, Slot};
+use pumpkin_inventory::slot::{ArmorSlot, NormalSlot, Slot};
 use pumpkin_inventory::{Clearable, Inventory};
 use pumpkin_util::text::TextComponent;
 
@@ -143,8 +147,10 @@ impl Inventory for PluginInventory {
 }
 
 pub struct PluginScreenHandler {
-    pub inventory: Arc<PluginInventory>,
+    pub inventory: Arc<dyn Inventory>,
     behaviour: ScreenHandlerBehaviour,
+    /// Whose inventory it shows. The screen closes when they leave.
+    owner: Option<Arc<Player>>,
 }
 
 impl PluginScreenHandler {
@@ -165,6 +171,7 @@ impl PluginScreenHandler {
         let mut handler = Self {
             inventory: inventory.clone(),
             behaviour,
+            owner: None,
         };
 
         for i in 0..inventory.size() {
@@ -183,6 +190,144 @@ impl PluginScreenHandler {
         }
 
         handler
+    }
+
+    /// Shows the inventory of `owner` itself: 36 slots, then feet, legs, chest, head and off
+    /// hand. The last four slots of the screen are locked.
+    fn for_player(sync_id: u8, viewer: &Player, owner: &Arc<Player>, allow_edit: bool) -> Self {
+        let window_type = WindowType::Generic9x5;
+        let mut behaviour = ScreenHandlerBehaviour::new(sync_id, Some(window_type));
+        behaviour.allow_grab_items = allow_edit;
+        behaviour.allow_put_items = allow_edit;
+        behaviour.container_slots = PluginGui::inventory_size(window_type);
+
+        let inventory: Arc<dyn Inventory> = owner.inventory().clone();
+        let mut handler = Self {
+            inventory: inventory.clone(),
+            behaviour,
+            owner: Some(owner.clone()),
+        };
+        let filler: Arc<dyn Inventory> = Arc::new(SimpleInventory::new(4));
+        for index in 0..PluginGui::inventory_size(window_type) {
+            let slot: Arc<dyn Slot> = if index < inventory.size() {
+                let equipment = owner.inventory().equipment_slots.get(&index).cloned();
+                let slot: Box<dyn Slot> = match equipment {
+                    Some(equipment) if equipment.is_armor_slot() => {
+                        Box::new(ArmorSlot::new(inventory.clone(), index, equipment))
+                    }
+                    _ => Box::new(NormalSlot::new(inventory.clone(), index)),
+                };
+                Arc::new(OwnedSlot {
+                    slot,
+                    owner: owner.clone(),
+                })
+            } else {
+                Arc::new(PluginPreviewSlot(NormalSlot::new(
+                    filler.clone(),
+                    index - inventory.size(),
+                )))
+            };
+            handler.add_slot(slot);
+        }
+        let viewer_inventory: Arc<dyn Inventory> = viewer.inventory().clone();
+        handler.add_player_slots(&viewer_inventory);
+        handler
+    }
+}
+
+impl Player {
+    /// Shows this player the inventory of another one, and lets them change it with `allow_edit`.
+    ///
+    /// Returns `false` for their own inventory and when the other player is not online.
+    pub fn open_inventory_of(
+        &self,
+        owner: &Arc<Self>,
+        allow_edit: bool,
+        title: &TextComponent,
+    ) -> bool {
+        if std::ptr::eq(self, owner.as_ref()) || owner.client.closed() {
+            return false;
+        }
+        self.increment_screen_handler_sync_id();
+        let handler = PluginScreenHandler::for_player(
+            self.screen_handler_sync_id.load(Ordering::Relaxed),
+            self,
+            owner,
+            allow_edit && !self.is_spectator(),
+        );
+        self.open_handled_screen_direct(Arc::new(Mutex::new(handler)), title);
+        true
+    }
+
+    /// Opens the screen of a block, such as an anvil, without the block. It works at the place
+    /// of the player.
+    pub fn open_station(self: &Arc<Self>, server: &Server, station: &Block) -> bool {
+        let position = self.get_entity().block_pos.load();
+        server
+            .block_registry
+            .get_screen_handler_factory(station, self, &position, server, &self.world())
+            .is_some_and(|factory| self.open_handled_screen(factory.as_ref(), None).is_some())
+    }
+}
+
+/// A slot of another player, whose client and viewers are told about changes.
+struct OwnedSlot {
+    slot: Box<dyn Slot>,
+    owner: Arc<Player>,
+}
+
+impl OwnedSlot {
+    fn show_on_owner(&self) {
+        let index = self.slot.get_index();
+        let stack = self.slot.get_stack();
+        if let Some(equipment) = self.owner.inventory().equipment_slots.get(&index)
+            && equipment.is_armor_slot()
+        {
+            self.owner.enqueue_equipment_change(equipment, &stack);
+        } else {
+            self.owner.sync_hand_slot(index, stack);
+        }
+    }
+}
+
+impl Slot for OwnedSlot {
+    fn get_inventory(&self) -> Arc<dyn Inventory> {
+        self.slot.get_inventory()
+    }
+
+    fn get_index(&self) -> usize {
+        self.slot.get_index()
+    }
+
+    fn set_id(&self, index: usize) {
+        self.slot.set_id(index);
+    }
+
+    fn mark_dirty(&self) {
+        self.slot.mark_dirty();
+    }
+
+    fn get_max_item_count(&self) -> u8 {
+        self.slot.get_max_item_count()
+    }
+
+    fn can_insert(&self, stack: &ItemStack) -> bool {
+        self.slot.can_insert(stack)
+    }
+
+    fn can_take_items(&self, player: &dyn InventoryPlayer) -> bool {
+        self.slot.can_take_items(player)
+    }
+
+    fn set_stack_no_callbacks(&self, stack: ItemStack) {
+        self.slot.set_stack_no_callbacks(stack);
+        self.show_on_owner();
+    }
+
+    fn take_stack(&self, amount: u8) -> ItemStack {
+        let taken = self.slot.take_stack(amount);
+        self.show_on_owner();
+        taken
     }
 }
 
@@ -215,6 +360,12 @@ impl Slot for PluginPreviewSlot {
 }
 
 impl ScreenHandler for PluginScreenHandler {
+    fn can_use(&self, _player: &dyn InventoryPlayer) -> bool {
+        self.owner
+            .as_ref()
+            .is_none_or(|owner| !owner.client.closed())
+    }
+
     fn on_closed(&mut self, player: &dyn InventoryPlayer) {
         self.default_on_closed(player);
         self.inventory.on_close();
@@ -280,8 +431,6 @@ impl ScreenHandler for PluginScreenHandler {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use pumpkin_data::{
         data_component_impl::{BundleContentsImpl, EquipmentSlot},
         item::Item,
@@ -298,6 +447,60 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stations_and_inventories_of_others_open() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use crate::test_support::TestServer;
+        use pumpkin_data::dimension::Dimension;
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, _viewer_peer) = test_support::java_sound_recipient(&server, &world, "Viewer")?;
+        let (owner, _owner_peer) = test_support::java_sound_recipient(&server, &world, "Owner")?;
+        let current = || {
+            viewer
+                .current_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
+        let window = || {
+            current()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .window_type()
+        };
+
+        for (station, expected) in [
+            (&Block::CRAFTING_TABLE, WindowType::Crafting),
+            (&Block::ANVIL, WindowType::Anvil),
+            (&Block::ENCHANTING_TABLE, WindowType::Enchantment),
+        ] {
+            assert!(viewer.open_station(&server, station));
+            assert_eq!(window(), Some(expected));
+        }
+        assert!(!viewer.open_station(&server, &Block::STONE));
+
+        let title = TextComponent::text("Owner");
+        assert!(!viewer.open_inventory_of(&viewer, true, &title));
+        assert!(viewer.open_inventory_of(&owner, true, &title));
+        assert_eq!(window(), Some(WindowType::Generic9x5));
+        let slots = current()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_behaviour()
+            .slots
+            .clone();
+        let stone = ItemStack::new(3, &Item::STONE);
+        slots[5].set_stack(stone.clone());
+        assert_eq!(owner.inventory().get_stack(5).item_count, 3);
+        // Stone is no boots, and the last slots belong to nobody.
+        assert!(!slots[36].can_insert(&stone));
+        assert!(slots[40].can_insert(&stone));
+        assert!(!slots[41].can_insert(&stone));
+        Ok(())
+    }
 
     struct TestPlayer(Arc<PlayerInventory>);
 

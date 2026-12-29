@@ -356,7 +356,11 @@ impl Mob for GuardianEntity {
         _cause: Option<&dyn EntityBase>,
     ) {
         if !self.state.moving.load(Relaxed)
-            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_AVOIDS_GUARDIAN_THORNS)
+            && !self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:avoids_guardian_thorns")
             && damage_type != DamageType::THORNS
             && let Some(attacker) = source
             && attacker.get_living_entity().is_some()

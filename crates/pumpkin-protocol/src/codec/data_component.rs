@@ -649,6 +649,10 @@ impl DataComponentCodec<Self> for EquippableImpl {
 
 impl DataComponentCodec<Self> for PotionContentsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        if let Some(sent) = pumpkin_data::mod_potions::client_form(self) {
+            return sent.serialize(seq);
+        }
+
         // Potion ID (optional)
         if let Some(potion_id) = self.potion_id {
             seq.write_bool(true)?;
@@ -699,12 +703,12 @@ impl DataComponentCodec<Self> for PotionContentsImpl {
             .then(|| seq.get_str().map(String::from))
             .transpose()?;
 
-        Ok(Self {
+        Ok(pumpkin_data::mod_potions::from_client(Self {
             potion_id,
             custom_color,
             custom_effects,
             custom_name,
-        })
+        }))
     }
 }
 
@@ -932,7 +936,7 @@ impl DataComponentCodec<Self> for SwingAnimationImpl {
 
 impl DataComponentCodec<Self> for RarityImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.rarity.to_id()))
+        seq.write_var_int(&VarInt::from(self.rarity.for_clients().to_id()))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
@@ -1403,7 +1407,7 @@ fn serialize_item_stack_template(
     stack: &pumpkin_data::item_stack::ItemStack,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
-    seq.write_var_int(&VarInt::from(stack.item.id))?;
+    seq.write_var_int(&VarInt::from(stack.item.network_id()))?;
     seq.write_var_int(&VarInt::from(stack.item_count))?;
 
     let mut to_add = 0u8;
@@ -1684,7 +1688,7 @@ impl DataComponentCodec<Self> for MinimumAttackChargeImpl {
 
 impl DataComponentCodec<Self> for DamageTypeImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.damage_type.id as i32))
+        seq.write_var_int(&VarInt::from(self.damage_type.network_id() as i32))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
@@ -1851,8 +1855,14 @@ impl DataComponentCodec<Self> for CanBreakImpl {
 
 impl DataComponentCodec<Self> for AttributeModifiersImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.attribute_modifiers.len() as i32))?;
-        for modifier in self.attribute_modifiers.iter() {
+        // A client without mods can't read an attribute it doesn't know.
+        let known = || {
+            self.attribute_modifiers
+                .iter()
+                .filter(|modifier| pumpkin_data::mod_attributes::is_vanilla(modifier.r#type))
+        };
+        seq.write_var_int(&VarInt::from(known().count() as i32))?;
+        for modifier in known() {
             seq.write_var_int(&VarInt::from(modifier.r#type.id as i32))?;
             seq.write_string(&modifier.id)?;
             seq.write_f64(modifier.amount)?;
@@ -2555,11 +2565,13 @@ impl DataComponentCodec<Self> for DyeImpl {
 }
 
 impl DataComponentCodec<Self> for MapDecorationsImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        // The marks are not kept, but their bytes have to be read.
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?;
         Ok(Self)
     }
 }
@@ -2730,14 +2742,15 @@ impl DataComponentCodec<Self> for TrimImpl {
 }
 
 impl DataComponentCodec<Self> for DebugStickStateImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            properties: Vec::new(),
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid debug_stick_state".to_string()))
     }
 }
 
@@ -2952,14 +2965,15 @@ impl DataComponentCodec<Self> for ProvidesBannerPatternsImpl {
 }
 
 impl DataComponentCodec<Self> for RecipesImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            recipes: Cow::Borrowed(&[]),
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid recipes".to_string()))
     }
 }
 
@@ -3160,6 +3174,12 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
             match &layer.pattern {
                 BannerPatternHolder::Reference(pattern) => {
                     seq.write_var_int(&VarInt::from(pattern.id() as i32 + 1))?;
+                }
+                // Written out, so nothing depends on the registry of the client.
+                BannerPatternHolder::Pack(own) => {
+                    seq.write_var_int(&VarInt(0))?;
+                    seq.write_string(&own.asset_id.to_string())?;
+                    seq.write_string(&own.translation_key)?;
                 }
                 BannerPatternHolder::Inline {
                     asset_id,
@@ -3380,15 +3400,15 @@ impl DataComponentCodec<Self> for LockImpl {
 }
 
 impl DataComponentCodec<Self> for ContainerLootImpl {
-    fn serialize(&self, _seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        Ok(())
+    fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
+        seq.write_nbt(self.write_data())
     }
 
-    fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        Ok(Self {
-            loot_table: String::new(),
-            seed: 0,
-        })
+    fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_4)?
+            .as_ref()
+            .and_then(Self::read_data)
+            .ok_or_else(|| ReadingError::Message("Invalid container_loot".to_string()))
     }
 }
 
@@ -4429,5 +4449,41 @@ mod tests {
             BannerPatternsImpl::read_data(&inline.write_data()),
             Some(inline)
         );
+    }
+}
+
+#[cfg(test)]
+mod nbt_component_tests {
+    use super::*;
+
+    #[test]
+    fn components_without_an_own_form_are_sent_as_nbt() -> Result<(), Box<dyn std::error::Error>> {
+        let loot = ContainerLootImpl {
+            loot_table: "minecraft:chests/igloo_chest".to_owned(),
+            seed: 11,
+        };
+        let mut bytes = Vec::new();
+        loot.serialize(&mut bytes)?;
+        MapDecorationsImpl.serialize(&mut bytes)?;
+        let mut read = bytes.as_slice();
+        let back = ContainerLootImpl::deserialize(&mut read)?;
+        assert_eq!((back.loot_table, back.seed), (loot.loot_table, loot.seed));
+        assert!(!read.is_empty());
+        MapDecorationsImpl::deserialize(&mut read)?;
+
+        let recipes = RecipesImpl {
+            recipes: vec!["minecraft:cake".into()].into(),
+        };
+        let stick = DebugStickStateImpl {
+            properties: vec![("minecraft:oak_log".to_owned(), "axis".to_owned())],
+        };
+        let mut bytes = Vec::new();
+        recipes.serialize(&mut bytes)?;
+        stick.serialize(&mut bytes)?;
+        let mut read = bytes.as_slice();
+        assert_eq!(RecipesImpl::deserialize(&mut read)?, recipes);
+        assert_eq!(DebugStickStateImpl::deserialize(&mut read)?, stick);
+        assert!(read.is_empty());
+        Ok(())
     }
 }

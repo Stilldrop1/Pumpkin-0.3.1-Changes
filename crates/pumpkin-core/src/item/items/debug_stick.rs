@@ -32,7 +32,7 @@ impl DebugStickItem {
         state_id: BlockStateId,
         cycle: bool,
     ) -> bool {
-        let block_key = format!("minecraft:{}", block.name);
+        let block_key = block.key();
         let Some(props) = block.properties(state_id) else {
             player.send_system_message_raw(
                 &TextComponent::translate(

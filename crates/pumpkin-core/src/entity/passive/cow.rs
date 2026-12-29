@@ -67,11 +67,7 @@ impl CowEntity {
             goal_selector.add_goal(2, BreedGoal::new(1.0));
             goal_selector.add_goal(
                 3,
-                Box::new(TemptGoal::with_tag(
-                    1.25,
-                    &pumpkin_data::tag::Item::MINECRAFT_COW_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.25, "minecraft:cow_food", false)),
             );
             goal_selector.add_goal(4, Box::new(FollowParentGoal::new(1.25)));
             goal_selector.add_goal(5, Box::new(WanderAroundGoal::water_avoiding(1.0)));
@@ -143,10 +139,10 @@ impl AgeableMob for CowEntity {
 
 impl Animal for CowEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        use pumpkin_data::tag::Taggable;
-        item_stack
-            .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_COW_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:cow_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -294,5 +290,47 @@ impl Mob for CowEntity {
             return true;
         }
         self.animal_interact(player, item_stack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::{Block, dimension::Dimension};
+    use pumpkin_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+    use pumpkin_world::world::BlockFlags;
+
+    use super::*;
+    use crate::entity::ai::test_support::server;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cow_drowns_like_in_vanilla() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world.level.loaded_chunks.insert(
+            Vector2::new(0, 0),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        for pos in BlockPos::iterate(BlockPos::new(3, 64, 3), BlockPos::new(5, 67, 5)) {
+            world.set_block_state(&pos, Block::WATER.default_state.id, BlockFlags::FORCE_STATE);
+        }
+        let cow = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(4.5, 64.0, 4.5),
+            &EntityType::COW,
+        ));
+        cow.mob_entity.set_no_ai(true);
+        let health = &cow.mob_entity.living_entity.health;
+
+        // 300 ticks of air, then 20 more until the first damage.
+        for _ in 0..319 {
+            cow.tick(cow.as_ref(), &server);
+        }
+        assert_eq!(health.load(), 10.0);
+        cow.tick(cow.as_ref(), &server);
+        assert_eq!(health.load(), 8.0);
+
+        server.shutdown().await;
+        Ok(())
     }
 }

@@ -1,4 +1,5 @@
 mod late_peaceful_tests;
+mod plugin_data_tests;
 mod tnt_bench;
 
 #[tokio::test]
@@ -86,6 +87,61 @@ async fn gateway_result_only_completes_the_original_use() -> Result<(), Box<dyn 
     world.pending_portal_teleports.push(latest);
     world.drain_pending_portal_teleports();
     assert_eq!(pearl.get_entity().pos.load(), exit.to_f64());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kept_experience_is_sent_again_after_a_respawn() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CRespawn, CSetExperience},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    world.level_info.rcu(|info| {
+        let mut info = (**info).clone();
+        info.game_rules.keep_inventory = true;
+        info
+    });
+    force_test_chunk(&world);
+    let (player, peer) = test_support::java_sound_recipient(&server, &world, "Keeper")?;
+    player.set_client_loaded(true);
+    player.set_experience(5, 0.5, 8);
+
+    let marker = 47;
+    let respawn = async {
+        player.living_entity.set_health(0.0);
+        world.respawn_player(&player, false).await;
+        player.set_client_loaded(true);
+        player.tick_experience();
+        let client = player.client.java().ok_or("missing Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let (sent, packets) = tokio::join!(
+        respawn,
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+    );
+    sent?;
+    let packets = packets?;
+    let respawn = packets
+        .iter()
+        .position(|packet| packet.id == CRespawn::to_id(CURRENT_MC_VERSION))
+        .ok_or("missing respawn")?;
+    let experience: Vec<_> = packets[respawn..]
+        .iter()
+        .filter(|packet| packet.id == CSetExperience::to_id(CURRENT_MC_VERSION))
+        .collect();
+    assert_eq!(experience.len(), 1);
+    // Progress as a big-endian float, then level and total points as one-byte VarInts.
+    assert_eq!(experience[0].payload.as_ref(), [0x3f, 0, 0, 0, 5, 8]);
     Ok(())
 }
 
@@ -504,6 +560,7 @@ fn force_test_chunk(world: &super::World) {
         chunk,
         pumpkin_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y),
     );
+    crate::test_support::load_around(world, chunk);
     world
         .forced_chunks
         .lock()
@@ -881,6 +938,62 @@ async fn comparator_callback_updates_and_saves_a_second_chest_in_the_same_flush(
         (false, 5)
     );
     server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn container_removal_updates_a_comparator_behind_a_solid_block()
+-> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_data::block_properties::{ComparatorLikeProperties, HorizontalFacing};
+    use pumpkin_world::world::BlockFlags;
+
+    let folder = tempfile::tempdir()?;
+    let world = crate::entity::ai::test_support::world(&folder);
+    force_test_chunk(&world);
+    let mut comparator = ComparatorLikeProperties::default(&Block::COMPARATOR);
+    comparator.facing = HorizontalFacing::West;
+    // The signal the container gave before its removal.
+    comparator.powered = true;
+    let comparator = comparator.to_state_id(&Block::COMPARATOR);
+    let setup = BlockFlags::UPDATE_KNOWN_SHAPE | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+
+    let containers = [
+        &Block::FURNACE,
+        &Block::BLAST_FURNACE,
+        &Block::SMOKER,
+        &Block::CHEST,
+        &Block::TRAPPED_CHEST,
+        &Block::COPPER_CHEST,
+        &Block::SHULKER_BOX,
+        &Block::BARREL,
+        &Block::BREWING_STAND,
+        &Block::HOPPER,
+        &Block::DISPENSER,
+        &Block::DROPPER,
+        &Block::CRAFTER,
+    ];
+    for (z, container) in (0..).zip(containers) {
+        let container_pos = BlockPos::new(4, 64, z);
+        let comparator_pos = container_pos.add(2, 0, 0);
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&container_pos, container.default_state.id, setup);
+        world.set_block_state(&container_pos.add(1, 0, 0), stone, setup);
+        world.set_block_state(&comparator_pos.add(0, -1, 0), stone, setup);
+        world.set_block_state(&comparator_pos, comparator, setup);
+        assert!(!world.is_block_tick_scheduled(&comparator_pos, &Block::COMPARATOR));
+
+        world.set_block_state(
+            &container_pos,
+            Block::AIR.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        assert!(
+            world.is_block_tick_scheduled(&comparator_pos, &Block::COMPARATOR),
+            "{}",
+            container.name
+        );
+    }
+    world.level.shutdown().await;
     Ok(())
 }
 
@@ -1792,6 +1905,10 @@ async fn saved_moving_blocks_resume_in_the_block_ticking_ring()
     // Vanilla creates the block entities of every loaded chunk, also in the ring.
     let folder = tempfile::tempdir()?;
     let world = crate::entity::ai::test_support::world(&folder);
+    // All chunks around it but the one with the block are there.
+    let moving = Vector2::new(1, 0);
+    crate::test_support::load_around(&world, Vector2::new(0, 0));
+    world.level.loaded_chunks.remove(&moving);
     world
         .forced_chunks
         .lock()
@@ -2015,6 +2132,7 @@ async fn observer_pulse_survives_a_save_and_reload_mid_tick()
     let target = BlockPos::new(1, 64, 1);
     let observer = BlockPos::new(1, 64, 2);
     let force = |world: &Arc<World>| {
+        crate::test_support::load_around(world, pos);
         world
             .forced_chunks
             .lock()
@@ -2156,6 +2274,13 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .level
             .loaded_chunks
             .insert(chunk_pos, std::sync::Arc::new(chunk));
+        let neighbor = ChunkData::empty_sync(1, 0);
+        neighbor.set_block_absolute_y(0, 64, 8, log);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.east().chunk_position(), neighbor);
+        crate::test_support::load_around(&world, chunk_pos);
         world
             .forced_chunks
             .lock()
@@ -2163,12 +2288,6 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .insert(chunk_pos);
         world.update_active_chunks();
         load_entities(&world, chunk_pos);
-        let neighbor = ChunkData::empty_sync(1, 0);
-        neighbor.set_block_absolute_y(0, 64, 8, log);
-        world
-            .level
-            .loaded_chunks
-            .insert(pos.east().chunk_position(), neighbor);
         for _ in 0..20 {
             world.tick_chunks();
         }
@@ -2476,6 +2595,7 @@ async fn listener_collision_changes_in_ticking_chunks_invalidate_nearby_routes()
         | BlockFlags::UPDATE_KNOWN_SHAPE;
     world.set_block_state(&near, Block::STONE.default_state.id, flags);
     assert_eq!(next_node_index(), Some(1));
+    crate::test_support::load_around(&world, chunk);
     world
         .forced_chunks
         .lock()
@@ -2664,6 +2784,58 @@ async fn watching_during_entity_unload_restores_mobs_once() -> Result<(), Box<dy
     );
     assert!(world.activate_entity_chunk(&chunk).is_none());
     world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use crate::entity::{Entity, EntityBase, item::ItemEntity};
+    use pumpkin_data::item_stack::ItemStack;
+    use pumpkin_data::{dimension::Dimension, entity::EntityType, item::Item};
+    use pumpkin_util::math::{vector2::Vector2, vector3::Vector3};
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, _peer) = java_sound_recipient(&server, &world, "Collector")?;
+    let drop = || {
+        let at = Vector3::new(8.5, 64.0, 8.5);
+        let entity = Entity::new(world.clone(), at, &EntityType::ITEM);
+        let item = Arc::new(ItemEntity::new(entity, ItemStack::new(3, &Item::DIAMOND)));
+        item.set_pickup_delay(0);
+        item
+    };
+    let pos = Vector2::new(0, 0);
+    let chunk = world.level.get_entity_chunk(pos).await;
+    let saved = || {
+        let records = chunk
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let items = records
+            .iter()
+            .filter(|record| record.get_compound("Item").is_some());
+        items.count()
+    };
+
+    // The chunk is saved, but the item is not marked as removed yet.
+    let first = drop();
+    let list: [Arc<dyn EntityBase>; 1] = [first.clone()];
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
+    first.on_player_collision(&player);
+    assert_eq!(player.inventory.count_item(&Item::DIAMOND), 0);
+    assert_eq!(saved(), 1);
+
+    // Picked up just before, it is not saved.
+    let second = drop();
+    second.on_player_collision(&player);
+    assert_eq!(player.inventory.count_item(&Item::DIAMOND), 3);
+    let list: [Arc<dyn EntityBase>; 1] = [second];
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
+    assert_eq!(saved(), 1);
+    server.shutdown().await;
     Ok(())
 }
 
@@ -3622,6 +3794,250 @@ async fn generated_shape_removal_respects_cancellation_and_retries_replacements(
     );
     server.shutdown().await;
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mount_leaves_and_returns_with_its_only_rider() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::entity::{
+        EntityBase, ai::test_support::java_sound_recipient, r#type::load_entity_from_nbt,
+    };
+    use crate::test_support::TestServer;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::vector3::Vector3;
+    use std::sync::Arc;
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let mut apples = NbtCompound::new();
+    apples.put_byte("Slot", 1);
+    apples.put_string("id", "minecraft:apple".to_string());
+    apples.put_int("count", 5);
+    let mut donkey = NbtCompound::new();
+    donkey.put_string("id", "minecraft:donkey".to_string());
+    donkey.put_bool("Tame", true);
+    donkey.put_bool("ChestedHorse", true);
+    donkey.put_list("Items", vec![apples.into()]);
+    let donkey =
+        load_entity_from_nbt(&donkey, Vector3::new(8.5, 64.0, 8.5), &world).ok_or("no donkey")?;
+    let uuid = donkey.get_entity().entity_uuid;
+    assert!(world.add_entity_silent(donkey.clone()));
+    let chunk_pos = donkey.get_entity().chunk_pos.load();
+    // Each leaving player takes one watch away, and one has to remain.
+    world.level.mark_chunks_as_newly_watched(&[chunk_pos; 3]);
+    let in_world = || {
+        world
+            .entities
+            .load()
+            .iter()
+            .filter(|entity| entity.get_entity().entity_uuid == uuid)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let saved = |entity: &dyn EntityBase| {
+        let mut nbt = NbtCompound::new();
+        entity.write_nbt(&mut nbt);
+        nbt
+    };
+    let (rider, _rider_peer) = java_sound_recipient(&server, &world, "Rider")?;
+    let (friend, _friend_peer) = java_sound_recipient(&server, &world, "Friend")?;
+    for player in [&rider, &friend] {
+        assert!(
+            donkey
+                .get_entity()
+                .add_passenger_forced(donkey.clone(), player.clone())
+        );
+    }
+
+    // With a second rider the donkey stays.
+    friend.remove().await;
+    assert_eq!(in_world().len(), 1);
+    let friend_data = saved(friend.as_ref());
+    let root = friend_data
+        .get_compound("RootVehicle")
+        .ok_or("no vehicle")?;
+    assert!(root.get_compound("Entity").is_none());
+
+    // The chunk leaves it to the player who rides it.
+    world
+        .save_entities_by_chunk(&in_world(), [chunk_pos], false, 0)
+        .await;
+    let chunk = world.level.get_entity_chunk(chunk_pos).await;
+    assert!(chunk.data.lock().map_err(|e| e.to_string())?.is_empty());
+
+    rider.remove().await;
+    assert!(in_world().is_empty());
+    let data = saved(rider.as_ref());
+
+    let (rejoined, mut peer) = java_sound_recipient(&server, &world, "Rider")?;
+    tokio::spawn(async move { tokio::io::copy(&mut peer, &mut tokio::io::sink()).await });
+    rejoined.read_nbt_non_mut(&data);
+    rejoined
+        .has_played_before
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        world
+            .spawn_java_player(&server.basic_config, &rejoined, &server)
+            .await
+    );
+    world
+        .entity_tracker
+        .update_player_chunks(&rejoined, &world, &[chunk_pos]);
+    let donkeys = in_world();
+    assert_eq!(donkeys.len(), 1);
+    assert!(
+        rejoined
+            .get_entity()
+            .get_vehicle()
+            .is_some_and(|vehicle| Arc::ptr_eq(&vehicle, &donkeys[0]))
+    );
+    let items = saved(donkeys[0].as_ref());
+    let items = items.get_list("Items").ok_or("no chest")?;
+    let apples = items
+        .first()
+        .and_then(|item| item.extract_compound())
+        .ok_or("the chest is empty")?;
+    assert_eq!(apples.get_string("id"), Some("minecraft:apple"));
+    assert_eq!(apples.get_int("count"), Some(5));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_effects_are_sent_again_after_a_change_of_world()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::{
+        dimension::Dimension, effect::StatusEffect, packet::CURRENT_MC_VERSION, potion::Effect,
+    };
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CRespawn, CUpdateMobEffect},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::chunk::ChunkData;
+
+    let server = TestServer::new();
+    let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    let pos = BlockPos::new(2, 64, 2);
+    nether
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+    let (player, peer) = test_support::java_sound_recipient(&server, &overworld, "Traveller")?;
+    player.living_entity.add_effect(Effect {
+        effect_type: &StatusEffect::SPEED,
+        duration: 600,
+        amplifier: 1,
+        ambient: false,
+        show_particles: true,
+        show_icon: true,
+        blend: false,
+    });
+
+    let marker = 46;
+    let travel = async {
+        player
+            .teleport_world(nether.clone(), pos.to_f64(), None, None)
+            .await;
+        let client = player.client.java().ok_or("missing Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let (sent, packets) = tokio::join!(
+        travel,
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+    );
+    sent?;
+    let packets = packets?;
+    assert!(std::sync::Arc::ptr_eq(&player.world(), &nether));
+
+    let respawn = packets
+        .iter()
+        .position(|packet| packet.id == CRespawn::to_id(CURRENT_MC_VERSION))
+        .ok_or("missing respawn")?;
+    let effects = packets[respawn..]
+        .iter()
+        .filter(|packet| packet.id == CUpdateMobEffect::to_id(CURRENT_MC_VERSION))
+        .count();
+    assert_eq!(effects, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hidden_player_leaves_the_tab_list_until_every_plugin_shows_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::{EntityBase, ai::test_support};
+    use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CPlayerInfoUpdate, CRemovePlayerInfo},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (hidden, _hidden_peer) = test_support::java_sound_recipient(&server, &world, "Hidden")?;
+    let (viewer, peer) = test_support::java_sound_recipient(&server, &world, "Viewer")?;
+    let client = viewer.client.java().ok_or("missing Java client")?;
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let other: Arc<dyn EntityBase> = hidden.clone();
+    let id = hidden.gameprofile.id;
+
+    viewer.hide_entity("a", &other);
+    viewer.hide_entity("b", &other);
+    let source = viewer.get_command_source(&server);
+    assert!(source.hidden_entities().contains_key(&id));
+    viewer.show_entity("a", &other);
+    assert!(!viewer.can_see(&id));
+    viewer.show_all_hidden_by("b");
+    assert!(viewer.can_see(&id));
+
+    let marker = 1234;
+    assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+    let packets =
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+            .await?;
+    let remove_id = CRemovePlayerInfo::to_id(CURRENT_MC_VERSION);
+    let add_id = CPlayerInfoUpdate::to_id(CURRENT_MC_VERSION);
+    let list: Vec<_> = packets
+        .iter()
+        .map(|packet| packet.id)
+        .filter(|id| *id == remove_id || *id == add_id)
+        .collect();
+    assert_eq!(list, [remove_id, add_id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_block_entity_of_a_chunk_is_counted_once() {
+    use crate::block::entities::chest::ChestBlockEntity;
+    use pumpkin_world::chunk::ChunkData;
+
+    let folder = tempfile::tempdir().unwrap();
+    let world = crate::entity::ai::test_support::world(&folder);
+    let chunk = ChunkData::empty_sync(0, 0);
+    let loaded = &world.level.loaded_chunks;
+    loaded.insert(Vector2::new(0, 0), chunk.clone());
+    assert_eq!(world.count_block_entities(&chunk), 0);
+    // One is only loaded, one is in use, and one is both.
+    let [first, second, third] = [1, 2, 3].map(|x| BlockPos::new(x, 64, 1));
+    let mut waiting = chunk.pending_block_entities.lock().unwrap();
+    for place in [first, third] {
+        waiting.insert(place, NbtCompound::new());
+    }
+    drop(waiting);
+    for place in [second, third] {
+        world.add_block_entity(Arc::new(ChestBlockEntity::new(place)));
+    }
+    assert_eq!(world.count_block_entities(&chunk), 3);
 }
 
 #[tokio::test]
