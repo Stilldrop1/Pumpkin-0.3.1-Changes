@@ -22,12 +22,13 @@ pub mod registry;
 mod soil;
 pub mod viewer;
 
+use crate::block::entities::beehive::BeehiveBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::entity::EntityBase;
 use crate::server::Server;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::data_component_impl::EquipmentSlot;
+use pumpkin_data::data_component_impl::{BeesImpl, EquipmentSlot};
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -623,6 +624,35 @@ pub(crate) fn fire_block_drop_event(
     }
 }
 
+/// [`fire_block_drop_event`]. If a mod takes away the hive that the bees would have been in, they
+/// come out.
+pub(crate) fn drop_event_with_bees(
+    world: &Arc<World>,
+    pos: &BlockPos,
+    breaker: Option<&dyn EntityBase>,
+    items: Vec<ItemStack>,
+    params: &LootContextParameters<'_>,
+) -> Vec<ItemStack> {
+    let had_bees = holds_bees(&items);
+    let items = fire_block_drop_event(world, pos, breaker, items);
+    if had_bees
+        && !holds_bees(&items)
+        && let Some(state) = params.block_state
+        && let Some(entity) = &params.block_entity
+        && let Some(hive) = entity.as_any().downcast_ref::<BeehiveBlockEntity>()
+    {
+        hive.empty_all_living_from_hive(world, state.id, None);
+    }
+    items
+}
+
+fn holds_bees(items: &[ItemStack]) -> bool {
+    let mut bees = items
+        .iter()
+        .filter_map(|item| item.get_data_component::<BeesImpl>());
+    bees.any(|hive| !hive.bees.is_empty())
+}
+
 pub fn drop_loot(
     world: &Arc<World>,
     block: &Block,
@@ -642,7 +672,8 @@ pub(crate) fn drop_rolled_loot(
     params: &LootContextParameters,
     items: Vec<ItemStack>,
 ) {
-    for stack in fire_block_drop_event(world, pos, params.this_entity, items) {
+    let items = drop_event_with_bees(world, pos, params.this_entity, items, params);
+    for stack in items {
         world.drop_stack(pos, stack);
     }
 
