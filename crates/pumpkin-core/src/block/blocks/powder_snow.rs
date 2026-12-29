@@ -36,7 +36,13 @@ pub(crate) fn can_entity_walk_on_powder_snow(entity: &dyn EntityBase) -> bool {
         equipment
             .equipment
             .get(&EquipmentSlot::FEET)
-            .is_some_and(|boots| boots.item == &Item::LEATHER_BOOTS)
+            .is_some_and(|boots| {
+                boots.item == &Item::LEATHER_BOOTS
+                    || base
+                        .world
+                        .load()
+                        .has_live_tag(boots.item, "#pumpkin:walks_on_powder_snow")
+            })
     })
 }
 
@@ -108,5 +114,38 @@ impl BlockBehaviour for PowderSnowBlock {
 
     fn is_pathfindable(&self, _state: &BlockState, _computation_type: PathComputationType) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_the_boots_for_powder_snow() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use crate::entity::{Entity, living::LivingEntity};
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_data::item_stack::ItemStack;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["golden_boots"] });
+        load_pack(
+            &server,
+            &[("pumpkin/tags/item/walks_on_powder_snow.json", values)],
+        )?;
+        let zombie = Entity::new(world, Vector3::new(0.0, 80.0, 0.0), &EntityType::ZOMBIE);
+        let zombie = LivingEntity::new(zombie);
+        let wear = |boots| {
+            let equipment = zombie.entity_equipment.lock();
+            let mut equipment = equipment.map_err(|_| "lock")?;
+            equipment.put(&EquipmentSlot::FEET, ItemStack::new(1, boots));
+            drop(equipment);
+            Ok::<_, &str>(can_entity_walk_on_powder_snow(&zombie))
+        };
+        assert!(wear(&Item::GOLDEN_BOOTS)? && !wear(&Item::IRON_BOOTS)?);
+        server.shutdown().await;
+        Ok(())
     }
 }
