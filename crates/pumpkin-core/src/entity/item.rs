@@ -253,6 +253,24 @@ impl ItemEntity {
         from.item_count = (i16::from(from.item_count) - delta).clamp(0, i16::from(u8::MAX)) as u8;
     }
 
+    /// Writes the item for the last time and takes the stack out, so nobody can pick up what the
+    /// chunk now has. Returns whether there was anything left to save.
+    pub(crate) fn write_and_empty(&self, nbt: &mut NbtCompound) -> bool {
+        let mut stack = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = std::mem::replace(&mut *stack, ItemStack::EMPTY.clone());
+        drop(stack);
+        if last.is_empty() {
+            return false;
+        }
+        self.write_nbt(nbt);
+        if let Some(item) = last.to_nbt() {
+            nbt.put_compound("Item", item);
+        }
+        true
+    }
     /// Vanilla `ItemEntity.isMergable`.
     fn is_mergeable(&self) -> bool {
         let age = self.item_age.load(Ordering::Relaxed);

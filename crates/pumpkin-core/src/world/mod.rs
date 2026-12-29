@@ -1513,7 +1513,13 @@ impl World {
                 continue;
             }
             let mut nbt = NbtCompound::new();
-            entity.write_nbt(&mut nbt);
+            if let Some(item) = entity.get_item_entity().filter(|_| unloading) {
+                if !item.write_and_empty(&mut nbt) {
+                    continue;
+                }
+            } else {
+                entity.write_nbt(&mut nbt);
+            }
             let pos = base_entity.chunk_pos.load();
             base_entity.saved_chunk.store(Some(pos));
             groups.entry(pos).or_default().1.push(nbt);
