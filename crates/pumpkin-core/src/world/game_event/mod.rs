@@ -56,6 +56,11 @@ impl<'a> GameEventContext<'a> {
 }
 
 pub trait GameEventListener {
+    /// Whether the nearest of these listeners hears an event before the others do.
+    fn nearest_first(&self) -> bool {
+        false
+    }
+
     fn listener_position(&self) -> Vector3<f64>;
 
     fn listener_radius(&self) -> i32;
@@ -146,6 +151,7 @@ impl World {
         let center = BlockPos::floored_v(position);
         let (section_min, section_max) = notified_sections(center, radius);
         let area = notified_area(position, radius);
+        let mut sorted = Vec::new();
         for x in section_min.x..=section_max.x {
             for z in section_min.z..=section_max.z {
                 let chunk = Vector2::new(x, z);
@@ -172,6 +178,13 @@ impl World {
                         && section.y <= section_max.y
                         && block.squared_distance(&center) <= listener.listener_radius().pow(2)
                     {
+                        if listener.nearest_first() {
+                            let distance = listener
+                                .listener_position()
+                                .squared_distance_to_vec(&position);
+                            sorted.push((distance, entity.clone()));
+                            continue;
+                        }
                         listener.handle_game_event(self, event, context, position);
                     }
                 }
@@ -204,6 +217,12 @@ impl World {
                 entity_islands::check_reached(entity.get_entity().entity_id);
                 listener.handle_game_event(self, event, context, position);
             });
+        }
+        sorted.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        for (_, entity) in sorted {
+            if let Some(listener) = entity.game_event_listener() {
+                listener.handle_game_event(self, event, context, position);
+            }
         }
     }
 }

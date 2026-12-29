@@ -597,6 +597,7 @@ impl EntityBase for AbstractMinecart {
             return;
         }
         entity.tick_portal(caller);
+        let motion = entity.velocity.load();
         match &self.behavior {
             MinecartBehavior::Old => self.tick_old(caller, last_yaw),
             MinecartBehavior::New(behavior) => self.tick_new(caller, behavior),
@@ -608,6 +609,8 @@ impl EntityBase for AbstractMinecart {
         if entity.is_removed() {
             return;
         }
+        self.vehicle.report_block_collision(motion);
+        self.vehicle.report_move();
         self.tick_subclass();
     }
 
@@ -679,10 +682,17 @@ impl EntityBase for AbstractMinecart {
         if this.no_physics.load(Ordering::Relaxed)
             || other_entity.no_physics.load(Ordering::Relaxed)
             || this.has_passenger(other_entity.entity_id)
+            || other_entity
+                .entity_type
+                .is_tagged_with("#pumpkin:does_not_push_minecarts")
+                == Some(true)
         {
             return;
         }
 
+        if !self.vehicle.may_collide(other_entity) {
+            return;
+        }
         let this_motion = Motion::of(this);
         let other_motion = Motion::of(other_entity);
         let Some(push) = velocity_transfer::minecart_push(&this_motion, &other_motion) else {
@@ -739,9 +749,9 @@ impl EntityBase for AbstractMinecart {
             return true;
         }
         // Plugins cancel the hit before a TNT cart can prime or explode.
-        if !self.vehicle.damage_event_allows(amount, source) {
+        let Some(amount) = self.vehicle.damage_after_event(amount, source) else {
             return false;
-        }
+        };
         // Vanilla `MinecartTNT.hurtServer`: a burning arrow sets the cart off even before the
         // invulnerability check. Only arrows do (MC-119000), whatever `mobGriefing` says
         // (MC-312790), and the arrow's speed powers the blast (MC-312963).

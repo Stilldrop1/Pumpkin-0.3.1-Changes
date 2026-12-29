@@ -1,3 +1,4 @@
+use crate::entity::ai::own_goals;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel};
 use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::Arc;
@@ -143,11 +144,11 @@ use pumpkin_nbt::compound::NbtCompound;
 use tracing::{debug, warn};
 
 /// Reserve the parent and all client-assigned part IDs in one atomic operation.
-pub(super) const fn entity_id_count(entity_type: &EntityType) -> i32 {
+pub(super) fn entity_id_count(entity_type: &EntityType) -> i32 {
     if entity_type.id == EntityType::ENDER_DRAGON.id {
         1 + EnderDragonPart::COUNT
     } else {
-        1
+        1 + entity_type.parts().len() as i32
     }
 }
 
@@ -382,6 +383,9 @@ pub fn from_type(
         }
     };
 
+    if let Some(base) = mob.get_mob() {
+        own_goals::add(base.get_mob_entity(), entity_type.goals());
+    }
     mob
 }
 
@@ -397,7 +401,7 @@ fn create_entity(
     entity
 }
 
-fn entity_type_from_nbt(nbt: &NbtCompound) -> Option<&'static EntityType> {
+pub(crate) fn entity_type_from_nbt(nbt: &NbtCompound) -> Option<&'static EntityType> {
     let Some(id) = nbt.get_string("id") else {
         debug!("Entity has no ID");
         return None;
