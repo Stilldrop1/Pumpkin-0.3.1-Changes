@@ -546,6 +546,12 @@ impl LivingEntity {
                     }
                     m.insert(attr.id, AttributeInstance::new(*base));
                 }
+                for (attr, base) in super::attributes::own_attributes(entity.entity_type) {
+                    if attr.id == Attributes::MAX_HEALTH.id {
+                        max_health = base as f32;
+                    }
+                    m.insert(attr.id, AttributeInstance::new(base));
+                }
                 std::sync::RwLock::new(m)
             },
             health: AtomicCell::new(max_health), // Initial health value from attributes
