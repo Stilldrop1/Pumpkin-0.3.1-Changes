@@ -496,6 +496,34 @@ pub fn build_beacon_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packs_color_the_beam_of_a_beacon() {
+        let (tuff, red) = (
+            &Block::TUFF,
+            BeamScan::beam_color(&Block::RED_STAINED_GLASS),
+        );
+        assert_eq!(BeamScan::beam_color(tuff), None);
+        let own = data_maps::DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:beam_colors".to_owned(),
+            for_clients: false,
+            values: [(
+                Block::TUFF.id.as_u16(),
+                ("minecraft:tuff".to_owned(), 0x12_3456.into()),
+            )]
+            .into(),
+        };
+        data_maps::add(vec![own.clone()]);
+        assert_eq!(BeamScan::beam_color(tuff), Some(0xff12_3456));
+        assert_eq!(BeamScan::beam_color(&Block::RED_STAINED_GLASS), red);
+        // A reload without the entry.
+        data_maps::add(vec![data_maps::DataMap {
+            values: std::collections::BTreeMap::new(),
+            ..own
+        }]);
+        assert_eq!(BeamScan::beam_color(tuff), None);
+    }
     use crate::test_support::{TestServer, TestWorld};
 
     #[test]

@@ -97,6 +97,7 @@ pub(crate) mod test_support {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let packs = tempfile::tempdir()?;
         let pack = packs.path().join("datapacks/tags");
+        std::fs::create_dir_all(&pack)?;
         for (path, json) in files {
             let file = pack.join("data").join(path);
             std::fs::create_dir_all(file.parent().ok_or("file without a folder")?)?;

@@ -553,6 +553,23 @@ impl ScreenHandler for EnchantingTableScreenHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packs_add_what_pays_for_enchanting() {
+        let pays = |item| pays(&ItemStack::new(1, item));
+        assert!(pays(&Item::LAPIS_LAZULI) && !pays(&Item::EMERALD));
+        let own = pumpkin_data::pack_tags::ChangedTag {
+            registry: pumpkin_data::tag::RegistryKey::Item,
+            name: "pumpkin:pays_for_enchanting".to_owned(),
+            values: vec!["minecraft:emerald".to_owned()],
+            ids: vec![Item::EMERALD.id],
+        };
+        pumpkin_data::pack_tags::replace(vec![own]);
+        assert!(pays(&Item::LAPIS_LAZULI) && pays(&Item::EMERALD) && !pays(&Item::DIAMOND));
+        // A reload without the list.
+        pumpkin_data::pack_tags::replace(Vec::new());
+        assert!(pays(&Item::LAPIS_LAZULI) && !pays(&Item::EMERALD));
+    }
     use crate::anvil::anvil_screen_handler::tests::DummyPlayer;
     use crate::inventory::SimpleInventory;
 
