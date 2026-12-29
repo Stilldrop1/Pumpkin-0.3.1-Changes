@@ -357,9 +357,9 @@ macro_rules! sdk_exports {
         sdk_exports!(types java_packets);
     };
     (types player) => {
-        pub use $crate::host::player:: { PlayerWeather, ProjectileType, ClientGameEvent,
-        KnownServerLink, ServerLinkLabel, ServerLink, PlayerAbilities, PlayerSkin,
-        SkinParts, BedrockAbility, BedrockStatusFlag, JavaMinecraftVersion,
+        pub use $crate::host::player:: { PlayerWeather, ProjectileType, Station,
+        ClientGameEvent, KnownServerLink, ServerLinkLabel, ServerLink, PlayerAbilities,
+        PlayerSkin, SkinParts, BedrockAbility, BedrockStatusFlag, JavaMinecraftVersion,
         BedrockMinecraftVersion, ChatMode, JavaPlayerSettings, BedrockDeviceOs,
         BedrockInputMode, BedrockUiProfile, BedrockGraphicsMode, BedrockPlayerSettings,
         BedrockDisconnectReason, SocketTeardownPolicy, JavaKickOptions,
