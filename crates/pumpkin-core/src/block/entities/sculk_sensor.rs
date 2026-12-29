@@ -299,6 +299,91 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_sensor_hears_every_frequency_but_not_through_wool()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::own_game_events::{OwnGameEvent, publish};
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        load_chunks(&world);
+        let block = &Block::SCULK_SENSOR;
+        let pos = BlockPos::new(8, 64, 8);
+        // What the sensor heard of an event three blocks away.
+        let heard = |event: &str| -> Result<Option<u8>, Box<dyn std::error::Error>> {
+            let air = Block::AIR.default_state.id;
+            world.set_block_state(&pos, air, BlockFlags::NOTIFY_ALL);
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+            let place = pos.add(3, 0, 0).to_centered_f64();
+            let below = Some(Block::STONE.default_state);
+            world.emit_game_event_with_context(event, place, &GameEventContext::new(None, below));
+            let saved = world.get_block_entity_nbt(&pos).ok_or("missing sensor")?;
+            let selected = selected_event(&saved).is_some();
+            for _ in 0..5 {
+                world.tick(&server);
+            }
+            let state = world.get_block_state(&pos);
+            let props = SculkSensorLikeProperties::from_state_id(state.id);
+            let active = props.sculk_sensor_phase == SculkSensorPhase::Active;
+            assert_eq!(active, selected, "{event}");
+            Ok(SculkSensorBlock
+                .get_comparator_output(GetComparatorOutputArgs {
+                    world: &world,
+                    block,
+                    state,
+                    position: &pos,
+                    direction: BlockDirection::South,
+                })
+                .filter(|_| active))
+        };
+
+        let events = [
+            GameEvent::Flap,
+            GameEvent::HitGround,
+            GameEvent::ProjectileShoot,
+            GameEvent::ElytraGlide,
+            GameEvent::Equip,
+            GameEvent::EntityMount,
+            GameEvent::EntityDamage,
+            GameEvent::Eat,
+            GameEvent::ContainerClose,
+            GameEvent::BlockOpen,
+            GameEvent::BlockChange,
+            GameEvent::BlockDestroy,
+            GameEvent::BlockPlace,
+            GameEvent::EntityPlace,
+            GameEvent::Explode,
+        ];
+        let wall = pos.add(1, 0, 0);
+        for wool in [false, true] {
+            let between = if wool {
+                &Block::WHITE_WOOL
+            } else {
+                &Block::AIR
+            };
+            for near in BlockPos::iterate(wall.add(0, -1, -1), wall.add(0, 1, 1)) {
+                let state = between.default_state.id;
+                world.set_block_state(&near, state, BlockFlags::NOTIFY_ALL);
+            }
+            for (frequency, event) in (1..).zip(&events) {
+                let expected = (!wool).then_some(frequency);
+                assert_eq!(heard(event.name())?, expected, "{}", event.name());
+            }
+            // The same as in the test of its files.
+            publish(vec![OwnGameEvent {
+                name: "bells:gong",
+                like: GameEvent::Step,
+                radius: 16,
+                frequency: 7,
+            }]);
+            assert_eq!(heard("bells:gong")?, (!wool).then_some(7));
+        }
+        assert_eq!(heard("bells:unknown")?, None);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn sculk_sensor_relays_block_break_to_shrieker() -> Result<(), Box<dyn std::error::Error>>
     {
         let folder = tempfile::tempdir()?;

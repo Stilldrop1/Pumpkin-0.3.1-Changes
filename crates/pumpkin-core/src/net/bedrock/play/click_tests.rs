@@ -152,6 +152,65 @@ impl EventRwHandler<BlockPlaceEvent> for NoBlocks {
     }
 }
 
+/// Bedrock clients pick a slot with their own packet, and it ends what they use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_slot_ends_the_use_for_bedrock_players() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::plugin::api::events::player::item_held::PlayerItemHeldEvent;
+    use crate::plugin::event_change_tests::change;
+    use pumpkin_protocol::bedrock::client::CPlayerHotbar;
+    use pumpkin_util::Hand;
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let client = test_client(&server).await?;
+    let player = bedrock_player(&client, &world);
+    let living = &player.living_entity;
+    let uses = || living.active_hand.lock().is_ok_and(|hand| hand.is_some());
+    let slot = || player.inventory().get_selected_slot();
+
+    // A shield is only up while the player sneaks.
+    player.get_entity().sneaking.store(true, Relaxed);
+    // Equal stacks are still two stacks.
+    let bread = ItemStack::new(2, &Item::BREAD);
+    player.inventory().set_slot(1, bread.clone());
+    let shield = ItemStack::new(1, &Item::SHIELD);
+    for (hand, stack, ends) in [
+        (Hand::Right, &bread, true),
+        (Hand::Right, &shield, true),
+        (Hand::Left, &shield, false),
+    ] {
+        player.inventory().set_slot(0, bread.clone());
+        client.select_hotbar_slot(&server, &player, 0, 0);
+        player.inventory().set_stack_in_hand(hand, stack.clone());
+        living.set_active_hand(hand, stack.clone(), 1000);
+        // The same slot again changes nothing.
+        client.select_hotbar_slot(&server, &player, 0, 0);
+        assert!(uses());
+        client.select_hotbar_slot(&server, &player, 1, 0);
+        assert_eq!((slot(), uses()), (1, !ends));
+        living.clear_active_hand();
+    }
+
+    client.select_hotbar_slot(&server, &player, 0, 0);
+    change(&server, |event: &mut PlayerItemHeldEvent| {
+        event.cancelled = true;
+    });
+    living.set_active_hand(Hand::Right, bread, 1000);
+    test_packets(&client).await;
+    client.select_hotbar_slot(&server, &player, 1, 0);
+    assert_eq!((slot(), uses()), (0, true));
+    let back = CPlayerHotbar {
+        selected_slot: VarUInt(0),
+        container_id: 0,
+        should_select_slot: true,
+    };
+    let mut expected = Vec::new();
+    back.write_packet(&mut expected)?;
+    let packets = test_packets(&client).await;
+    assert!(packets.iter().any(|packet| packet.ends_with(&expected)));
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_block_goes_away_for_bedrock_players() -> Result<(), Box<dyn std::error::Error>> {
     let server = TestServer::new();

@@ -292,7 +292,9 @@ async fn clients_with_mods_know_the_features_of_mods() -> TestResult {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_player_needs_the_mods_and_their_consent() -> TestResult {
     use crate::mods::clients::{CHANNEL, tests::needs};
-    use pumpkin_protocol::java::client::config::{CConfigDisconnect, CPluginMessage};
+    use pumpkin_protocol::java::client::config::{
+        CConfigDisconnect, CFinishConfig, CPluginMessage,
+    };
     use pumpkin_protocol::java::server::config::SKnownPacks;
 
     let folder = tempfile::tempdir()?;
@@ -328,6 +330,23 @@ async fn a_player_needs_the_mods_and_their_consent() -> TestResult {
             let stopped = connection.handle_packet(&server, &key_message).await?;
             assert_eq!(stopped.is_none(), key == "key");
             assert_eq!(connection.finish_config_sent, key == "key");
+            if key == "key" {
+                // The settings are there before the player may enter the world.
+                let mut settings = 0;
+                loop {
+                    let packet = receive(&mut client).await?;
+                    if packet.id == CFinishConfig::to_id(CURRENT_MC_VERSION) {
+                        break;
+                    }
+                    let message = packet.id == CPluginMessage::to_id(CURRENT_MC_VERSION);
+                    let channel = b"\x14pumpkin:mod_settings";
+                    if message && packet.payload.starts_with(channel) {
+                        assert_eq!(packet.payload[channel.len()..], [1]);
+                        settings += 1;
+                    }
+                }
+                assert_eq!(settings, 1);
+            }
             continue;
         }
         let stopped = connection.handle_packet(&server, &packs).await?;

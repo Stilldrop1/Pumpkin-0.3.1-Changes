@@ -319,3 +319,49 @@ async fn only_creative_players_can_make_items() -> TestResult {
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mod_decides_which_neighbors_are_told() -> TestResult {
+    use super::questions::TELLING_NEIGHBORS;
+
+    // The east is the last of the sides.
+    const EAST: u8 = 1 << 5;
+    let usual: Listener = |_, data, _| (Answer::Usual, data);
+    let stops: Listener = |_, data, _| (Answer::No, data);
+    let changes: Listener = |_, mut data, valid| {
+        if let Some(sides) = data.last_mut() {
+            *sides &= !EAST;
+        }
+        assert!(valid(&data));
+        (Answer::Usual, data)
+    };
+    for (listener, [east, west]) in [
+        (usual, [true, true]),
+        (stops, [false, false]),
+        (changes, [false, true]),
+    ] {
+        let mods = Listening::new(TELLING_NEIGHBORS, listener);
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(PLACE.chunk_position(), ChunkData::empty_sync(0, 0));
+        // Lamps that do not know yet that there is power next to them.
+        let sides = [PLACE.east(), PLACE.west()];
+        for (place, block) in [
+            (sides[0], &Block::REDSTONE_LAMP),
+            (sides[1], &Block::REDSTONE_LAMP),
+            (PLACE, &Block::REDSTONE_BLOCK),
+        ] {
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+        }
+        let before = mods.heard();
+        world.update_neighbors_at(&PLACE, &Block::REDSTONE_BLOCK, None);
+        assert_eq!(mods.heard() - before, 1);
+        let dark = Block::REDSTONE_LAMP.default_state.id;
+        let lit = sides.map(|side| world.get_block_state_id(&side) != dark);
+        assert_eq!(lit, [east, west]);
+        server.shutdown().await;
+    }
+    Ok(())
+}
