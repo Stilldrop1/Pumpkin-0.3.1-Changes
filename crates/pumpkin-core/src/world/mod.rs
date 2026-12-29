@@ -5054,7 +5054,10 @@ impl World {
             .compare_exchange(None, Some(reason))
             .is_ok()
         {
+            // The entity is leaving anyway, so plugins can only watch.
+            base.removal_cancelled(reason);
             base.removed.store(true, Ordering::Release);
+            self.note_removed(entity, reason);
         }
         self.entity_tracker.remove_entity(entity, self);
         self.spawn_state.load().remove_entity(self, entity);
@@ -5890,7 +5893,7 @@ impl World {
         // Level.destroyBlock rolls against the live block. Player mining rolls after removal.
         let guarded_pot = broken_block == &Block::DECORATED_POT && expected.is_some();
         let rolled = ((infested || guarded_pot) && cause.is_none() && drops)
-            .then(|| crate::block::roll_loot(self, broken_block, &params));
+            .then(|| crate::block::roll_loot(self, broken_block, position, &params));
         let block_entity = player
             .filter(|_| broken_block != &Block::CREAKING_HEART && broken_block.has_block_entity())
             .and_then(|player| {
@@ -5925,12 +5928,9 @@ impl World {
             None
         };
         let pending = (removed.is_none() && committed.is_none()).then_some(state.id);
-        let outgoing = committed
-            .as_ref()
-            .and_then(|(change, _)| change.outgoing_entity.as_deref());
         if drops
             && creative_beehive_drop.is_none()
-            && !self.drop_break_loot(position, broken_block, &params, rolled, pending, outgoing)
+            && !self.drop_break_loot(position, broken_block, &params, rolled, pending)
         {
             return None;
         }
@@ -5972,6 +5972,12 @@ impl World {
             world: Some(self),
             tool: tool.filter(|item| !item.is_empty()),
             block_state: Some(broken_block_state),
+            block_entity: broken_block_state
+                .id
+                .to_block()
+                .has_block_entity()
+                .then(|| self.get_block_entity(position))
+                .flatten(),
             position: Some(if breaker.is_some() {
                 position.to_centered_f64()
             } else {
@@ -5994,24 +6000,10 @@ impl World {
         params: &loot::LootContextParameters,
         rolled: Option<Vec<ItemStack>>,
         pending: Option<BlockStateId>,
-        outgoing: Option<&dyn BlockEntity>,
     ) -> bool {
-        let items = rolled.unwrap_or_else(|| crate::block::roll_loot(self, broken_block, params));
-        if broken_block == &Block::DECORATED_POT && outgoing.is_some() {
-            // The committed write already detached the pot that owns the decorations.
-            for stack in crate::block::finish_loot_with_entity(
-                self,
-                broken_block,
-                position,
-                params.tool.as_ref(),
-                items,
-                outgoing,
-            ) {
-                self.drop_stack(position, stack);
-            }
-        } else {
-            crate::block::drop_rolled_loot(self, broken_block, position, true, params, items);
-        }
+        let items =
+            rolled.unwrap_or_else(|| crate::block::roll_loot(self, broken_block, position, params));
+        crate::block::drop_rolled_loot(self, broken_block, position, true, params, items);
         pending.is_none_or(|state| self.get_block_state_id(position) == state)
     }
 
@@ -6215,22 +6207,12 @@ impl World {
             world: Some(self),
             tool: Some(tool.unwrap_or_else(|| ItemStack::EMPTY.clone())),
             block_state: Some(state),
+            block_entity: self.get_block_entity(position),
             position: Some(position.to_f64()),
             this_entity: entity,
             ..Default::default()
         };
-        let mut items = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
-        let tool_for_components = params.tool.as_ref();
-        if !items.is_empty()
-            && let Some(block_entity) = self.get_block_entity(position)
-        {
-            for stack in &mut items {
-                if block_entity.is_loot_item(block, stack) {
-                    block_entity.collect_loot_components(stack, tool_for_components);
-                }
-            }
-        }
-        items
+        crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
     }
 
     pub fn break_block_naturally(
@@ -6262,7 +6244,8 @@ impl World {
             position: Some(position.to_f64()),
             ..Default::default()
         };
-        let items = claims_drops.then(|| crate::block::roll_loot(self, broken_block, &params));
+        let items =
+            claims_drops.then(|| crate::block::roll_loot(self, broken_block, position, &params));
         flags.insert(BlockFlags::SKIP_DROPS);
         let removed = if infested {
             let Some(change) =

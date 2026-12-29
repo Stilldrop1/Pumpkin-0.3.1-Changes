@@ -1204,3 +1204,114 @@ fn a_condition_asks_what_the_tool_can_do() {
     };
     assert_eq!((drops(&Item::IRON_AXE), drops(&Item::IRON_HOE)), (1, 0));
 }
+
+/// Pots, heads, banners and hives keep what their loot table lists, also when it changes.
+#[tokio::test]
+async fn a_changed_loot_table_changes_what_a_block_keeps() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::{
+        data::datapack::loot_table_loader::parse_loot_table,
+        entity::item::ItemEntity,
+        world::explosion::{BlockInteraction, Explosion},
+    };
+    use pumpkin_data::{
+        Block,
+        data_component::DataComponent,
+        data_component_impl::{
+            BannerPatternsImpl, BeesImpl, CustomNameImpl, NoteBlockSoundImpl, PotDecorationsImpl,
+        },
+        dimension::Dimension,
+    };
+    use pumpkin_util::{math::position::BlockPos, text::TextComponent};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    let server = crate::test_support::TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let pos = BlockPos::new(4, 64, 4);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+    let mut silk_touch = ItemStack::new(1, &Item::DIAMOND_AXE);
+    silk_touch.enchant(&pumpkin_data::Enchantment::SILK_TOUCH, 1);
+
+    let mut stack = ItemStack::new(1, &Item::STONE);
+    stack.set_data_component(CustomNameImpl {
+        name: TextComponent::text("Kept"),
+    });
+    stack.set_data_component(NoteBlockSoundImpl {
+        sound: "minecraft:block.bell.use".into(),
+    });
+    stack.set_data_component(BannerPatternsImpl::default());
+    stack.set_data_component(BeesImpl {
+        bees: vec![pumpkin_nbt::tag::NbtTag::Compound(
+            pumpkin_nbt::compound::NbtCompound::new(),
+        )],
+    });
+    stack.set_data_component(PotDecorationsImpl {
+        front: Some(ItemStack::new(1, &Item::BRICK)),
+        ..PotDecorationsImpl::EMPTY
+    });
+
+    for (block, kept) in [
+        (&Block::DECORATED_POT, DataComponent::PotDecorations),
+        (&Block::PLAYER_HEAD, DataComponent::NoteBlockSound),
+        (&Block::WHITE_BANNER, DataComponent::CustomName),
+        (&Block::BEEHIVE, DataComponent::Bees),
+    ] {
+        world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        let entity = world.get_block_entity(&pos).ok_or("no block entity")?;
+        entity.apply_item_components(&stack);
+        let keeps = || {
+            let drops = world.get_block_drops(&pos, Some(silk_touch.clone()), None);
+            assert_eq!(drops.len(), 1, "{}", block.name);
+            drops[0].patch.iter().any(|(id, _)| *id == kept)
+        };
+        assert!(keeps(), "{}", block.name);
+
+        for (list, expected) in [
+            ("", true),
+            (r#","include":["minecraft:lore"]"#, false),
+            (&*format!(r#","exclude":["{}"]"#, kept.to_name()), false),
+            (&*format!(r#","include":["{}"]"#, kept.to_name()), true),
+        ] {
+            let table = parse_loot_table(&format!(
+                r#"{{"pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{}","modifier":{{"type":"minecraft:copy_components","source":"block_entity"{list}}}}}]}}]}}"#,
+                block.name,
+            ))
+            .ok_or("bad table")?;
+            server
+                .datapack_manager
+                .insert_loot_table(format!("minecraft:blocks/{}", block.name), table.into());
+            assert_eq!(keeps(), expected, "{} {list}", block.name);
+        }
+
+        // The last table keeps it, so breaking and blowing up the block do too.
+        for blast in [false, true] {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+            let entity = world.get_block_entity(&pos).ok_or("no block entity")?;
+            entity.apply_item_components(&stack);
+            if blast {
+                Explosion::new(2.0, pos.to_centered_f64(), BlockInteraction::Destroy)
+                    .explode(&world);
+            } else {
+                world.break_block(&pos, None, BlockFlags::NOTIFY_ALL);
+            }
+            assert!(world.get_block_state(&pos).is_air());
+            let entities = world.entities.swap(std::sync::Arc::new(Vec::new()));
+            let kept_by = entities
+                .iter()
+                .filter_map(|entity| entity.cast_any().downcast_ref::<ItemEntity>())
+                .filter(|item| {
+                    let stack = item
+                        .get_item_stack()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    stack.patch.iter().any(|(id, _)| *id == kept)
+                })
+                .count();
+            assert_eq!(kept_by, 1, "{}, blast {blast}", block.name);
+        }
+    }
+    Ok(())
+}
