@@ -15,6 +15,7 @@ FluidLevelChangeEvent
 InventoryBlockStartEvent
 MapInitializeEvent
 PigZapEvent
+PlayerArmorStandManipulateEvent
 PlayerExpCooldownChangeEvent
 PlayerHideEntityEvent
 PlayerPortalEvent
