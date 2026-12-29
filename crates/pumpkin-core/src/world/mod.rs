@@ -698,7 +698,6 @@ impl World {
     }
 
     #[must_use]
-    #[expect(clippy::too_many_lines)]
     pub fn load(
         level: Arc<Level>,
         level_info: Arc<ArcSwap<LevelData>>,
@@ -749,14 +748,7 @@ impl World {
             island_schedule: std::sync::Mutex::default(),
             random: std::sync::Mutex::new(LegacyRand::from_seed(get_seed())),
             scoreboard,
-            worldborder: std::sync::Mutex::new(Worldborder::new(
-                0.0,
-                0.0,
-                5.999_996_8E7,
-                0,
-                5,
-                300,
-            )),
+            worldborder: std::sync::Mutex::new(Worldborder::new(0.0, 0.0, 5.999_996_8E7, 5, 300)),
             level_time: std::sync::Mutex::new(level_time),
             dimension,
             weather: std::sync::Mutex::new(Weather::new()),
@@ -2533,6 +2525,10 @@ impl World {
             level_time.time_of_day
         };
 
+        self.worldborder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .tick();
         let should_reset_weather = {
             let kept = self.weather_kept_by_plugins();
             let mut weather = self

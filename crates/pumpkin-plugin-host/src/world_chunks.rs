@@ -536,7 +536,7 @@ impl WorldBorderHandle {
             .worldborder
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .new_diameter
+            .diameter
     }
 
     /// Gets the current diameter of the border (alias for get-diameter).
@@ -572,7 +572,7 @@ impl WorldBorderHandle {
             .worldborder
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .new_diameter
+            .target_diameter()
     }
 
     /// Gets the target transition duration/speed in ticks.
@@ -582,7 +582,7 @@ impl WorldBorderHandle {
             .worldborder
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .speed
+            .ticks_left()
     }
 
     /// Gets the distance from the border where warning effects start (in blocks).

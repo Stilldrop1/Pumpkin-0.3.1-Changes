@@ -73,7 +73,7 @@ fn set_size(
             .worldborder
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let current = border.new_diameter;
+        let current = border.diameter;
 
         if (current - distance).abs() < f64::EPSILON {
             return Err(ERROR_SAME_SIZE.create_without_context());
@@ -177,7 +177,7 @@ fn get_size(source: &CommandSource) -> Result<i32, CommandSyntaxError> {
         .worldborder
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .new_diameter;
+        .diameter;
 
     source.send_feedback(
         TextComponent::translate_cross(
@@ -308,20 +308,18 @@ impl CommandExecutor for SetSizeExecutor {
             0
         };
 
-        let target_distance = if self.is_add {
-            let current = context
-                .source
-                .world()
+        if !self.is_add {
+            return set_size(&context.source, distance, time);
+        }
+        let (current, ticks_left) = {
+            let world = context.source.world();
+            let border = world
                 .worldborder
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .new_diameter;
-            current + distance
-        } else {
-            distance
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (border.diameter, border.ticks_left())
         };
-
-        set_size(&context.source, target_distance, time)
+        set_size(&context.source, current + distance, ticks_left + time)
     }
 }
 
