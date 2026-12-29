@@ -3,6 +3,8 @@ pub mod potion;
 pub mod registry;
 pub mod thrown;
 pub(crate) mod tools;
+#[cfg(test)]
+mod use_tests;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -30,6 +32,12 @@ pub(crate) fn record_item_use(player: &Player, item: &Item) {
             1,
         );
     }
+}
+
+/// Whether `item` is this vanilla item, or one of a mod that is like it.
+pub(crate) fn is_like(item: &Item, vanilla: &Item) -> bool {
+    let example = pumpkin_data::mod_items::example(item.id);
+    example.map_or(item.id, |example| example.id) == vanilla.id
 }
 
 pub trait ItemMetadata {

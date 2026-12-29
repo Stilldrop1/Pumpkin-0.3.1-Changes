@@ -7,7 +7,7 @@ use crate::entity::EntityBase;
 use crate::entity::mob::Mob;
 use crate::entity::player::Player;
 use crate::item::items::projectile_weapon::{ProjectileWeaponItem, shot_force};
-use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::item::{ItemBehaviour, ItemMetadata, is_like};
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EquipmentSlot};
 use pumpkin_data::enchantment::ChargingSounds;
@@ -248,17 +248,17 @@ impl CrossbowItem {
         };
         if let Some(player) = user.get_player() {
             let stack = player.inventory().get_stack_in_hand(hand);
-            return (!stack.is_empty() && stack.item.id == Item::CROSSBOW.id)
+            return (!stack.is_empty() && Self::is_crossbow(stack.item))
                 .then_some((hand, slot, stack));
         }
-        let used_id = living
+        let used = living
             .item_in_use
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .filter(|item| !item.is_empty())
-            .map(|item| item.item.id)?;
-        if used_id != Item::CROSSBOW.id {
+            .map(|item| item.item)?;
+        if !Self::is_crossbow(used) {
             return None;
         }
         let current = living
@@ -266,8 +266,12 @@ impl CrossbowItem {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&slot);
-        (!current.is_empty() && current.item.id == Item::CROSSBOW.id)
-            .then_some((hand, slot, current))
+        (!current.is_empty() && Self::is_crossbow(current.item)).then_some((hand, slot, current))
+    }
+
+    /// The vanilla crossbow, or one of a mod that is like it.
+    fn is_crossbow(item: &Item) -> bool {
+        is_like(item, &Item::CROSSBOW)
     }
 
     fn try_load_projectiles_for_living(
@@ -297,9 +301,7 @@ impl CrossbowItem {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut current = equipment.get(slot);
-            if current.is_empty()
-                || current.item.id != Item::CROSSBOW.id
-                || Self::is_charged(&current)
+            if current.is_empty() || !Self::is_crossbow(current.item) || Self::is_charged(&current)
             {
                 None
             } else {
@@ -749,13 +751,16 @@ impl CrossbowItem {
 
                 held.patch
                     .retain(|(id, _)| *id != DataComponent::ChargedProjectiles);
-                player.inventory().set_stack_in_hand(hand, held.clone());
-                let slot = if hand == Hand::Left {
-                    EquipmentSlot::OFF_HAND
-                } else {
-                    EquipmentSlot::MAIN_HAND
-                };
-                player.damage_item_in_slot(&slot, durability_use);
+                // Not what a plugin put there meanwhile.
+                if player.inventory().get_stack_in_hand(hand).item == held.item {
+                    player.inventory().set_stack_in_hand(hand, held.clone());
+                    let slot = if hand == Hand::Left {
+                        EquipmentSlot::OFF_HAND
+                    } else {
+                        EquipmentSlot::MAIN_HAND
+                    };
+                    player.damage_item_in_slot(&slot, durability_use);
+                }
                 player.increment_stat(StatisticCategory::Used, i32::from(held.item.id), 1);
             }
         }

@@ -6028,16 +6028,22 @@ impl LivingEntity {
 
     /// The time of an item is over. Only what one eats or drinks is used up.
     pub(crate) fn finish_using(&self, caller: &dyn EntityBase, item: &ItemStack) {
-        self.consume_food_and_effects(caller, item);
-        let Some(player) = caller.get_player() else {
-            return;
-        };
         let hand = *self
             .active_hand
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let hand = hand.unwrap_or(Hand::Right);
+        let before = self.get_stack_in_hand(caller, hand).item;
+        self.consume_food_and_effects(caller, item);
+        let Some(player) = caller.get_player() else {
+            return;
+        };
         let mut left = self.get_stack_in_hand(caller, hand);
+        if left.item != before {
+            // A plugin or mod put something else there meanwhile, and that is not used up.
+            player.apply_use_cooldown(item);
+            return;
+        }
         if item.get_data_component::<ConsumableImpl>().is_some() {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::ConsumeItem {
