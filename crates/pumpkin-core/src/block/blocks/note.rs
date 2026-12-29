@@ -4,7 +4,7 @@ use crate::block::{
     UseWithItemArgs,
 };
 use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{Axis, NoteblockInstrument};
+use pumpkin_data::block_properties::{Axis, EnumVariants, NoteblockInstrument};
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{Block, BlockDirection, block_properties::NoteBlockLikeProperties};
@@ -42,7 +42,14 @@ impl NoteBlock {
             if event.cancelled {
                 return;
             }
-            world.add_synced_block_event(*pos, &Block::NOTE_BLOCK, 0, 0);
+            // Zero plays what the block says, and more is what a plugin chose.
+            let chosen = instrument_by_name(&event.instrument).unwrap_or(props.instrument);
+            let (kind, note) = if chosen == props.instrument && event.note == props.note {
+                (0, 0)
+            } else {
+                (chosen.to_index() as u8 + 1, event.note.min(24))
+            };
+            world.add_synced_block_event(*pos, &Block::NOTE_BLOCK, kind, note);
             world.emit_game_event_with_context(
                 pumpkin_data::game_event::GameEvent::NoteBlockPlay.name(),
                 pos.to_centered_f64(),
@@ -152,7 +159,11 @@ impl BlockBehaviour for NoteBlock {
 
     fn on_synced_block_event(&self, args: OnSyncedBlockEventArgs<'_>) -> bool {
         let block_state = args.world.get_block_state(args.position);
-        let note_props = NoteBlockLikeProperties::from_state_id(block_state.id);
+        let mut note_props = NoteBlockLikeProperties::from_state_id(block_state.id);
+        if let Some(chosen) = args.r#type.checked_sub(1) {
+            note_props.instrument = NoteblockInstrument::from_index(chosen.into());
+            note_props.note = args.data;
+        }
         let instrument = note_props.instrument;
         let pitch = if is_base_block(instrument) {
             Self::get_note_pitch(u16::from(note_props.note))
@@ -219,6 +230,12 @@ impl BlockBehaviour for NoteBlock {
         }
         args.state_id
     }
+}
+
+fn instrument_by_name(name: &str) -> Option<NoteblockInstrument> {
+    (0..NoteblockInstrument::variant_count())
+        .map(NoteblockInstrument::from_index)
+        .find(|instrument| format!("{instrument:?}") == name)
 }
 
 const fn convert_instrument_to_sound(instrument: NoteblockInstrument) -> Sound {

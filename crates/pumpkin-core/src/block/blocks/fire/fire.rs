@@ -18,6 +18,7 @@ use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnEntityCollisionArgs,
     OnScheduledTickArgs, PlacedArgs,
 };
+use crate::plugin::api::events::world::portal_create::{PortalCreateEvent, PortalType};
 use crate::world::World;
 use crate::world::portal::nether::NetherPortal;
 
@@ -203,6 +204,9 @@ impl BlockBehaviour for FireBlock {
         if (dimension == &Dimension::OVERWORLD || dimension == &Dimension::THE_NETHER)
             && let Some(portal) =
                 NetherPortal::get_new_portal(args.world, args.position, HorizontalAxis::X)
+            && !args
+                .world
+                .cancelled_by_plugin(|| PortalCreateEvent::new(*args.position, PortalType::Nether))
         {
             portal.create(args.world);
             return;
