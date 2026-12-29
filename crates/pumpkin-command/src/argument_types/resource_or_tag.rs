@@ -86,11 +86,7 @@ impl ResourceOrTag {
 }
 
 fn find_mob_effect(id: &Identifier) -> Option<&'static StatusEffect> {
-    if id.is_vanilla() {
-        StatusEffect::from_name(id.path())
-    } else {
-        None
-    }
+    StatusEffect::from_minecraft_name(&id.to_string())
 }
 
 /// Registry-aware suggestions shared by both argument types: the known entry
@@ -119,9 +115,7 @@ fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> S
             .filter_and_suggest_iter(biomes)
             .build()
     } else if *registry == MOB_EFFECT_REGISTRY {
-        let effects = StatusEffect::ALL
-            .iter()
-            .map(|effect| effect.minecraft_name.to_string());
+        let effects = StatusEffect::all_with_mods().map(|effect| effect.minecraft_name.to_string());
         builder.filter_and_suggest_iter(effects).build()
     } else if *registry == POI_REGISTRY {
         // There is no generated POI type registry (yet), so offer the types

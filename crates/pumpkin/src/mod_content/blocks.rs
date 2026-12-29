@@ -123,7 +123,7 @@ impl Content {
                 let item = item(name, json).map_err(|error| format!("the item {name}: {error}"))?;
                 self.items.push(item);
             }
-            ContentKind::Mob => {}
+            ContentKind::Mob | ContentKind::Effect => {}
         }
         Ok(())
     }
@@ -207,7 +207,7 @@ fn read<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T, String> {
     serde_json::from_slice(json).map_err(|error| error.to_string())
 }
 
-fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Result<u32, String> {
+pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Result<u32, String> {
     names.iter().try_fold(0, |bits, name| {
         let bit = bit(name).ok_or_else(|| format!("there is no hook {name}"))?;
         Ok(bits | bit)

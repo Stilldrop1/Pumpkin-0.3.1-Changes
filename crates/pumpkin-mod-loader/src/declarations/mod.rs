@@ -21,6 +21,7 @@ const OPERATIONS: &[RangeInclusive<u32>] = &[FIRST_OPERATION..=FIRST_OPERATION +
 const BLOCK: u32 = FIRST_OPERATION;
 const ITEM: u32 = FIRST_OPERATION + 1;
 const MOB: u32 = FIRST_OPERATION + 2;
+const EFFECT: u32 = FIRST_OPERATION + 3;
 const STATISTIC: u32 = FIRST_OPERATION + 27;
 const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
@@ -120,6 +121,7 @@ pub enum ContentKind {
     Block,
     Item,
     Mob,
+    Effect,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,18 +282,13 @@ impl Declaration {
         let mut data = Reader::new(data);
         let name = data.text()?;
         let declaration = match operation {
-            BLOCK => Self::Content {
-                kind: ContentKind::Block,
-                name,
-                description: data.rest(),
-            },
-            ITEM => Self::Content {
-                kind: ContentKind::Item,
-                name,
-                description: data.rest(),
-            },
-            MOB => Self::Content {
-                kind: ContentKind::Mob,
+            BLOCK..=EFFECT => Self::Content {
+                kind: match operation {
+                    BLOCK => ContentKind::Block,
+                    ITEM => ContentKind::Item,
+                    MOB => ContentKind::Mob,
+                    _ => ContentKind::Effect,
+                },
                 name,
                 description: data.rest(),
             },
@@ -402,6 +399,7 @@ impl Declaration {
                 ContentKind::Block => "block",
                 ContentKind::Item => "item",
                 ContentKind::Mob => "mob",
+                ContentKind::Effect => "effect",
             },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",

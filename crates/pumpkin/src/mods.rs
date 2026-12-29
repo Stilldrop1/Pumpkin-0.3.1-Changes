@@ -9,6 +9,7 @@ use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
 use pumpkin_core::server::Server;
 use pumpkin_data::Block;
+use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_mod_loader::declarations::{
@@ -201,6 +202,10 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
                     ContentKind::Mob => {
                         let mob = EntityType::from_name(name).map_or(0, |mob| mob.id);
                         ("mob", mob, 0)
+                    }
+                    ContentKind::Effect => {
+                        let effect = StatusEffect::from_minecraft_name(name);
+                        ("effect", effect.map_or(0, |effect| effect.id.into()), 0)
                     }
                 };
                 needs.add_content(kind, name, number, state, description);

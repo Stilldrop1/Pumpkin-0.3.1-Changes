@@ -32,9 +32,11 @@ use crate::entity::attributes::ModifierOperation;
 use crate::entity::attributes::{AttributeInstance, apply_attributes, pack_attributes};
 use crate::entity::breath::DROWNING_INTERVAL;
 use crate::entity::combat::{CombatRules, CombatTracker, FallLocation, knockback_after_resistance};
+use crate::entity::effect::changes::{self, EffectEnd};
 use crate::entity::mob::neutral::find_by_uuid;
 use crate::entity::mob::{Mob, equipment::DEFAULT_EQUIPMENT_DROP_CHANCE};
 use crate::entity::player::statistics::{CustomStatistic, StatisticCategory};
+use crate::mods::hooks::EffectHook;
 use crate::mods::hooks::finish_item;
 use crate::server::Server;
 use crate::world::loot::LootContextParameters;
@@ -1791,7 +1793,10 @@ impl LivingEntity {
     }
 
     pub fn reset_effects_and_attributes(&self) {
-        // Clear active effects and reset modified attributes
+        self.end_all_effects(EffectEnd::Removed);
+    }
+
+    fn end_all_effects(&self, why: EffectEnd) {
         let effects_to_remove: Vec<_> = {
             let lock = self
                 .active_effects
@@ -1801,7 +1806,7 @@ impl LivingEntity {
         };
 
         for effect_type in effects_to_remove {
-            self.remove_effect(effect_type);
+            self.end_effect(effect_type, why);
         }
     }
 
@@ -1842,22 +1847,30 @@ impl LivingEntity {
                 &tag::EntityType::MINECRAFT_IMMUNE_TO_WEAKNESS,
             ),
         ];
-        !immunities
-            .iter()
-            .any(|(status, tag)| effect == *status && entity_type.has_tag(tag))
+        let immune = pumpkin_data::mod_effects::rules(effect)
+            .is_some_and(|rules| rules.is_immune(entity_type));
+        !immune
+            && !immunities
+                .iter()
+                .any(|(status, tag)| effect == *status && entity_type.has_tag(tag))
     }
 
     pub fn add_effect(&self, effect: Effect) -> bool {
         self.add_effect_with_source(effect, None)
     }
 
-    pub fn add_effect_with_source(&self, effect: Effect, source: Option<&dyn EntityBase>) -> bool {
+    pub fn add_effect_with_source(
+        &self,
+        mut effect: Effect,
+        source: Option<&dyn EntityBase>,
+    ) -> bool {
         if self
             .entity
             .behavior
             .as_ref()
             .is_some_and(|behavior| !behavior.accepts_effects())
             || !self.can_be_affected(effect.effect_type)
+            || !changes::may_start(self, &effect)
         {
             return false;
         }
@@ -1875,6 +1888,8 @@ impl LivingEntity {
         if effect_event.cancelled {
             return false;
         }
+        effect.duration = effect_event.duration;
+        effect.amplifier = effect_event.amplifier;
 
         let effect_type = effect.effect_type;
         let amplifier = effect.amplifier;
@@ -1923,6 +1938,9 @@ impl LivingEntity {
             && let Some(mob_effect) = crate::entity::effect::get_mob_effect(effect_type)
         {
             mob_effect.on_effect_added(self, amplifier);
+        }
+        if merged.added {
+            changes::run(self, &merged.active, EffectHook::Start, 0);
         }
         self.trigger_effects_changed(source);
         self.sync_effect_particles();
@@ -2130,6 +2148,25 @@ impl LivingEntity {
     }
 
     pub fn remove_effect(&self, effect_type: &'static StatusEffect) -> bool {
+        self.end_effect(effect_type, EffectEnd::Removed)
+    }
+
+    /// Ends an effect, unless a mod refuses that.
+    pub(crate) fn end_effect(&self, effect_type: &'static StatusEffect, why: EffectEnd) -> bool {
+        let effect = self.get_effect(effect_type);
+        if let Some(effect) = &effect
+            && !changes::may_end(self, effect, why)
+        {
+            return false;
+        }
+        let removed = self.take_effect(effect_type);
+        if let Some(effect) = effect.filter(|_| removed) {
+            changes::run(self, &effect, EffectHook::End, why as u8);
+        }
+        removed
+    }
+
+    fn take_effect(&self, effect_type: &'static StatusEffect) -> bool {
         // Remove the effect
         let succeeded = {
             let mut active = self
@@ -3423,7 +3460,7 @@ impl LivingEntity {
                 .get_mob()
                 .is_none_or(|mob| mob.as_cube_mob().is_none())
             {
-                self.reset_effects_and_attributes();
+                self.end_all_effects(EffectEnd::Died);
             }
         }
     }
@@ -3699,7 +3736,7 @@ impl LivingEntity {
         }
     }
 
-    fn tick_effects(&self) {
+    pub(crate) fn tick_effects(&self) {
         let effect_types: Vec<&'static StatusEffect> = {
             let Ok(effects) = self.active_effects.try_lock() else {
                 return;
@@ -3737,15 +3774,21 @@ impl LivingEntity {
             };
 
             if expired_before_tick {
-                self.remove_effect(effect_type);
+                self.end_effect(effect_type, EffectEnd::RanOut);
                 continue;
             }
 
             if let Some(mob_effect) = mob_effect
                 && !mob_effect.apply_effect_tick(self, amplifier)
             {
-                self.remove_effect(effect_type);
+                self.end_effect(effect_type, EffectEnd::RanOut);
                 continue;
+            }
+
+            if pumpkin_data::mod_effects::rules(effect_type).is_some()
+                && let Some(effect) = self.get_effect(effect_type)
+            {
+                changes::tick(self, &effect, entity_age);
             }
 
             let mut downgraded = None;
@@ -3792,7 +3835,7 @@ impl LivingEntity {
                 effects_changed = true;
             }
             if expired {
-                self.remove_effect(effect_type);
+                self.end_effect(effect_type, EffectEnd::RanOut);
             }
         }
 
@@ -4343,7 +4386,7 @@ impl LivingEntity {
         self.entity
             .set_synced_data(tracked_data::living_entity::DATA_HEALTH_ID, max_health);
 
-        self.reset_effects_and_attributes();
+        self.end_all_effects(EffectEnd::Died);
         crate::enchantment::EnchantmentHelper::stop_location_based_effects(self);
         self.last_block_pos.store(None);
 

@@ -103,8 +103,7 @@ pub static ENCHANTMENT_ARGUMENT: ResourceArgument =
 
 pub static MOB_EFFECT_ARGUMENT: ResourceArgument =
     ResourceArgument(MOB_EFFECT_REGISTRY, &|id: Identifier| {
-        pumpkin_data::effect::StatusEffect::from_name(id.path())
-            .or_else(|| pumpkin_data::effect::StatusEffect::from_minecraft_name(&id.to_string()))
+        pumpkin_data::effect::StatusEffect::from_minecraft_name(&id.to_string())
             .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 
@@ -188,8 +187,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
                 .filter_and_suggest_iter(enchantments)
                 .build()
         } else if self.0 == MOB_EFFECT_REGISTRY {
-            let effects = pumpkin_data::effect::StatusEffect::ALL
-                .iter()
+            let effects = pumpkin_data::effect::StatusEffect::all_with_mods()
                 .map(|e| e.minecraft_name.to_string());
             suggestions_builder.filter_and_suggest_iter(effects).build()
         } else if self.0 == DAMAGE_TYPE_REGISTRY {
