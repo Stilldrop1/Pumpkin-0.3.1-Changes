@@ -74,6 +74,22 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// Whether the value of a setting is this one.
+    pub(crate) fn is(&self, name: &str, value: &serde_json::Value) -> bool {
+        let wanted = match value {
+            serde_json::Value::Bool(flag) => vec![u8::from(*flag)],
+            serde_json::Value::Number(number) => match number.as_i64() {
+                Some(number) => number.to_be_bytes().to_vec(),
+                None => return false,
+            },
+            serde_json::Value::String(choice) => choice.clone().into_bytes(),
+            _ => return false,
+        };
+        self.get(name) == Some(&wanted)
+    }
+}
+
 impl SettingKind {
     fn default(&self) -> Value {
         match self {
