@@ -3299,7 +3299,7 @@ impl LivingEntity {
         }
         self.reset_current_impulse_context();
         caller.play_entity_sound(Self::get_fall_damage_sound(caller, damage), 1.0, 1.0);
-        self.play_block_fall_sound(caller);
+        self.play_block_fall_sound(caller, damage);
         self.damage(caller, damage as f32, damage_type);
         true
     }
@@ -3335,7 +3335,7 @@ impl LivingEntity {
     }
 
     /// Vanilla `playBlockFallSound`: the fall sound of the block landed on.
-    pub fn play_block_fall_sound(&self, caller: &dyn EntityBase) {
+    pub fn play_block_fall_sound(&self, caller: &dyn EntityBase, damage: i32) {
         if self.entity.is_silent() {
             return;
         }
@@ -3347,6 +3347,15 @@ impl LivingEntity {
         );
         let state = self.entity.world.load().get_block_state(&block_pos);
         if !state.is_air() {
+            // The same limit as for the big sound of `get_fall_damage_sound`.
+            let kinds: &[&str] = if damage > 4 {
+                &["hard_fall", "fall"]
+            } else {
+                &["fall"]
+            };
+            if super::block_sounds::play(caller, state, kinds, 0.5, 0.75) {
+                return;
+            }
             let sound_type = state.get_sound_type();
             if let Some(fall_sound) = sound_type.fall_sound {
                 caller.play_entity_sound(

@@ -209,7 +209,28 @@ impl World {
         seed: i64,
     ) {
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
+        self.send_sound(&packet, position, volume);
+    }
 
+    /// Plays a sound by its name, also one that only resource packs know, for the players near it.
+    pub(crate) fn play_named_sound(
+        &self,
+        name: &str,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let sound = IdOr::Value(pumpkin_protocol::SoundEvent {
+            sound_name: name.into(),
+            range: None,
+        });
+        let seed = rand::rng().random::<i64>();
+        let packet = CSoundEffect::new(sound, category, position, volume, pitch, seed);
+        self.send_sound(&packet, position, volume);
+    }
+
+    fn send_sound(&self, packet: &CSoundEffect, position: &Vector3<f64>, volume: f32) {
         // Calculate the number of chunks the sound can be heard from based on its volume.
         let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
@@ -221,7 +242,7 @@ impl World {
             is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
         });
 
-        Self::broadcast_java_players(&packet, recipients);
+        Self::broadcast_java_players(packet, recipients);
     }
 
     pub fn play_sound_raw_expect(
