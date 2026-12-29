@@ -29,7 +29,7 @@ impl JavaClient {
             .as_any_mut()
             .downcast_mut::<MerchantScreenHandler>()
         {
-            merchant.set_selected_offer(packet.selected_slot.0 as usize);
+            merchant.set_selected_offer(event.slot_index.into());
         }
     }
 }

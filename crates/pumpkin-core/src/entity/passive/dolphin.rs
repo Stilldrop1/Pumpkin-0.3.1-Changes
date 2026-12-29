@@ -9,7 +9,7 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::tag;
 use pumpkin_data::tracked_data;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -340,6 +340,10 @@ impl Mob for DolphinEntity {
         TOTAL_AIR_SUPPLY
     }
 
+    fn handles_own_air_supply(&self) -> bool {
+        true
+    }
+
     fn base_tick(&self) {
         self.mob_entity.living_entity.tick_air_supply(self);
     }
@@ -348,7 +352,7 @@ impl Mob for DolphinEntity {
         let entity = self.get_entity();
         if self.mob_entity.is_no_ai() {
             entity.set_air_supply(TOTAL_AIR_SUPPLY);
-        } else if entity.is_in_water_or_rain() {
+        } else if entity.is_kept_wet() {
             self.set_moistness_level(TOTAL_MOISTNESS_LEVEL);
         } else {
             let moistness = self.moistness_level.load(Ordering::Relaxed).wrapping_sub(1);
@@ -404,7 +408,13 @@ impl Mob for DolphinEntity {
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
-        if !item_stack.is_empty() && item.has_tag(&tag::Item::MINECRAFT_FISHES) {
+        if !item_stack.is_empty()
+            && self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(item, "minecraft:fishes")
+        {
             self.play_entity_sound(Sound::EntityDolphinEat, 1.0, 1.0);
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
             if self.can_age_up() {

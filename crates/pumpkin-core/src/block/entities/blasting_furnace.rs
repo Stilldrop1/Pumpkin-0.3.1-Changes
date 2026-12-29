@@ -36,6 +36,7 @@ pub struct BlastingFurnaceBlockEntity {
     /// Maps result item ID -> craft count
     pub recipes_used: StdMutex<HashMap<String, u32>>,
     pub metadata: super::ContainerMetadata,
+    pub world: std::sync::OnceLock<std::sync::Weak<crate::world::World>>,
 }
 
 impl BlastingFurnaceBlockEntity {
@@ -55,6 +56,7 @@ impl BlastingFurnaceBlockEntity {
             lit_time_remaining: AtomicU16::new(0),
             recipes_used: StdMutex::new(HashMap::new()),
             metadata: super::ContainerMetadata::default(),
+            world: std::sync::OnceLock::new(),
         }
     }
 }
