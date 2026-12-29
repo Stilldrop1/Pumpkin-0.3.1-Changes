@@ -198,10 +198,7 @@ impl CommandBlockMinecart {
                     count: counter.clone(),
                 })]));
 
-                server
-                    .command_dispatcher
-                    .load()
-                    .handle_command(&source, &command);
+                crate::command::run_command(&server, &source, &command);
                 source.output.close_command_block_output();
 
                 self.success_count
