@@ -104,6 +104,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     publish_sounds(content);
     jobs::publish(content, world)?;
     mobs::publish(&mobs, world)?;
+    blocks::check_places()?;
     publish_potions(potions, world)
 }
 

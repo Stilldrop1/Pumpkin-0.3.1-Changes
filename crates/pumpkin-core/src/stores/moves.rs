@@ -884,6 +884,16 @@ pub mod tests {
             });
             let mut egg = item("test:egg", 0, Vec::new());
             egg.like = &Item::COW_SPAWN_EGG;
+            let placing = |name: &str, like, kind: &str| {
+                let mut item = item(name, 0, Vec::new());
+                item.like = like;
+                item.rules.places = Some(kind.to_owned());
+                item
+            };
+            let raft = placing("test:raft", &Item::OAK_BOAT, "caves:raft");
+            let cart = placing("test:cart", &Item::CHEST_MINECART, "caves:cart");
+            let brute = placing("test:brute_egg", &Item::PIG_SPAWN_EGG, "caves:brute");
+            let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
         });
         Item::COUNT + 2
     }
