@@ -639,8 +639,7 @@ pub fn spawn_mobs_for_chunk_generation(
     chunk_x: i32,
     chunk_z: i32,
 ) {
-    let mob_settings = &biome.spawners;
-    let creatures = &mob_settings.creature;
+    let creatures = pumpkin_data::mod_entities::spawners(biome, &MobCategory::CREATURE);
 
     if !creatures.iter().any(|s| s.weight > 0) || !world.level_info.load().game_rules.spawn_mobs {
         return;

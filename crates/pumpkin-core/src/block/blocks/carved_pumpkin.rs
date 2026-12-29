@@ -129,7 +129,7 @@ impl SummonPattern {
         let bounds = entity.get_entity().bounding_box.load().expand_all(range);
         let kind = entity.get_entity().entity_type;
         let trigger_summoned = || {
-            let entity_type = format!("minecraft:{}", kind.resource_name);
+            let entity_type = kind.key();
             for player in world.get_players_at_box(&bounds) {
                 player.trigger_advancement(AdvancementTrigger::SummonedEntity {
                     entity_type: entity_type.clone(),

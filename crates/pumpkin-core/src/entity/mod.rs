@@ -102,6 +102,7 @@ pub mod item_steerable;
 pub mod lightning;
 pub mod living;
 pub mod marker;
+pub mod missing;
 pub mod mob;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
@@ -1562,10 +1563,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     /// The name of an entity without a custom name.
     fn get_type_name(&self) -> TextComponent {
-        let key = format!(
-            "entity.minecraft.{}",
-            self.get_entity().entity_type.resource_name
-        );
+        let key = self.get_entity().entity_type.translation_key();
         TextComponent::translate_cross(key.clone(), key, [])
     }
 
@@ -7052,15 +7050,10 @@ impl Entity {
         passenger_entity.set_vehicle(Some(Arc::downgrade(&vehicle)));
 
         if let Some(player) = passenger.get_player() {
-            let other_passenger_type = passengers
-                .first()
-                .map(|p| format!("minecraft:{}", p.get_entity().entity_type.resource_name));
+            let other_passenger_type = passengers.first().map(|p| p.get_entity().entity_type.key());
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::StartedRiding {
-                    vehicle_type: Some(format!(
-                        "minecraft:{}",
-                        vehicle_entity.entity_type.resource_name
-                    )),
+                    vehicle_type: Some(vehicle_entity.entity_type.key()),
                     passenger_type: other_passenger_type,
                 },
             );
@@ -7069,14 +7062,8 @@ impl Entity {
                 if let Some(player) = p.get_player() {
                     player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::StartedRiding {
-                            vehicle_type: Some(format!(
-                                "minecraft:{}",
-                                vehicle_entity.entity_type.resource_name
-                            )),
-                            passenger_type: Some(format!(
-                                "minecraft:{}",
-                                passenger_entity.entity_type.resource_name
-                            )),
+                            vehicle_type: Some(vehicle_entity.entity_type.key()),
+                            passenger_type: Some(passenger_entity.entity_type.key()),
                         },
                     );
                 }
@@ -7583,10 +7570,7 @@ impl Entity {
 impl Entity {
     pub fn write_nbt(&self, nbt: &mut NbtCompound) {
         let position = self.pos.load();
-        nbt.put_string(
-            "id",
-            format!("minecraft:{}", self.entity_type.resource_name),
-        );
+        nbt.put_string("id", self.entity_type.key());
         nbt.put_uuid("UUID", self.entity_uuid);
         let (x, z) = self
             .get_vehicle()

@@ -107,10 +107,7 @@ impl JavaClient {
                 crate::entity::player::advancement::trigger::AdvancementTrigger::RideEntityInLava {
                     distance_horizontal,
                     dimension: world.dimension.minecraft_name.to_string(),
-                    vehicle_type: Some(format!(
-                        "minecraft:{}",
-                        vehicle_entity.entity_type.resource_name
-                    )),
+                    vehicle_type: Some(vehicle_entity.entity_type.key()),
                 },
             );
         } else {

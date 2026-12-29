@@ -369,10 +369,11 @@ impl MobEntity {
 
     #[must_use]
     pub fn new(entity: Entity) -> Self {
+        let without = entity.entity_type.without();
         Self {
             living_entity: LivingEntity::new(entity),
-            goals_selector: GoalSelector::default(),
-            target_selector: GoalSelector::default(),
+            goals_selector: GoalSelector::without(without),
+            target_selector: GoalSelector::without(without),
             navigator: std::sync::Mutex::new(Navigator::default()),
             pending_navigation_updates: crossbeam::queue::SegQueue::new(),
             target: std::sync::Mutex::new(None),
@@ -2407,7 +2408,7 @@ pub trait Mob: EntityBase + Send + Sync {
         if dropped {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerShearedEquipment {
-                    entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+                    entity_type: entity.entity_type.key(),
                     item_id,
                 },
             );
@@ -3224,7 +3225,7 @@ pub trait Mob: EntityBase + Send + Sync {
     ) -> Option<spawn::SpawnGroupData> {
         let entity = self.get_entity();
         if equipment::EQUIPMENT_REGISTRY
-            .get(entity.entity_type.resource_name)
+            .get(entity.entity_type.example().resource_name)
             .is_some_and(|def| def.can_pick_up_loot)
         {
             let difficulty = equipment::RegionalDifficulty::at(world, entity.pos.load());

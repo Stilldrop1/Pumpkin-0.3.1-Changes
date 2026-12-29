@@ -1,12 +1,13 @@
 //! Puts what mods add into the lists of the game, before the worlds are opened.
 mod blocks;
+mod mobs;
 
 use blocks::Content;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::{mod_attributes, mod_potions};
-use pumpkin_mod_loader::declarations::{Declaration, PotionEffect, StatisticFormat};
+use pumpkin_mod_loader::declarations::{ContentKind, Declaration, PotionEffect, StatisticFormat};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fs, io};
@@ -18,8 +19,14 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     let mut attributes = Vec::new();
     let mut potions = Vec::new();
     let mut blocks = Content::default();
+    let mut mobs = Vec::new();
     for declaration in content {
         match declaration {
+            Declaration::Content {
+                kind: ContentKind::Mob,
+                name,
+                description,
+            } => mobs.push((name.as_str(), description.as_slice())),
             Declaration::Content {
                 kind,
                 name,
@@ -80,6 +87,8 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     mod_attributes::publish(attributes)
         .map_err(|refusal| format!("the attributes of mods were refused: {refusal:?}"))?;
     mod_stats::publish(statistics);
+    // Mobs can have the attributes of mods.
+    mobs::publish(&mobs, world)?;
 
     potions.sort_by(|a, b| a.0.cmp(&b.0));
     let present = potions

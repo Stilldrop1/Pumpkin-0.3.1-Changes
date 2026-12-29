@@ -2429,7 +2429,7 @@ impl Player {
                 .living_entity
                 .entity
                 .get_vehicle()
-                .map(|v| format!("minecraft:{}", v.get_entity().entity_type.resource_name));
+                .map(|v| v.get_entity().entity_type.key());
             self.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::ItemDurabilityChanged {
                     item_id: original_item.registry_key.to_string(),

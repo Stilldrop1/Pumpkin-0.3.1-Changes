@@ -556,6 +556,7 @@ pub mod map_decoration;
 pub mod dye_color;
 pub mod mod_blocks;
 #[cfg(feature = "item")]
+pub mod mod_entities;
 pub mod mod_items;
 
 #[cfg(feature = "entity_variant")]

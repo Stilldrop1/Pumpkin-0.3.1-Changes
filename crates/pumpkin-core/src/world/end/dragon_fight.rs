@@ -997,7 +997,7 @@ impl DragonFight {
             .filter(|p| players.contains(&p.gameprofile.id))
         {
             player.trigger_advancement(AdvancementTrigger::SummonedEntity {
-                entity_type: format!("minecraft:{}", EntityType::ENDER_DRAGON.resource_name),
+                entity_type: EntityType::ENDER_DRAGON.key(),
             });
         }
         true

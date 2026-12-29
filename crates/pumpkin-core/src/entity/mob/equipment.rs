@@ -679,7 +679,7 @@ pub fn equip_mob_on_spawn(mob: &dyn EntityBase, world: &Arc<crate::world::World>
         return;
     };
 
-    let entity_name = entity_type.resource_name;
+    let entity_name = entity_type.example().resource_name;
 
     let Some(def) = EQUIPMENT_REGISTRY.get(entity_name) else {
         return;
