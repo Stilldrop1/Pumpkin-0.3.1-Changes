@@ -2,6 +2,7 @@ pub mod auth;
 pub mod dto;
 pub mod handlers;
 pub mod hub;
+mod own_methods;
 pub mod rpc;
 
 use std::{

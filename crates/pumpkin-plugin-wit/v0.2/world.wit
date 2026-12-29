@@ -624,6 +624,26 @@ interface %world {
         get-scoreboard-tags: func() -> list<string>;
         /// Returns whether this entity carries the specified scoreboard tag.
         has-scoreboard-tag: func(tag: string) -> bool;
+        /// Returns the saved data of this entity, as `/data get entity` shows it.
+        @since(version = 0.2.1)
+        get-nbt: func() -> nbt-tree;
+        /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+        @since(version = 0.2.1)
+        merge-nbt: async func(data: nbt-tree) -> result<_, string>;
+        /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+        @since(version = 0.2.1)
+        get-owner: func() -> option<uuid>;
+        /// Gives a pet to a player, which tames it, or sets it free.
+        /// Returns false for entities that can't be tamed this way.
+        @since(version = 0.2.1)
+        set-owner: async func(owner: option<uuid>) -> bool;
+        /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+        /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+        @since(version = 0.2.1)
+        get-variant: func() -> option<string>;
+        /// Changes the kind of an animal. Returns false if it has no such kind.
+        @since(version = 0.2.1)
+        set-variant: async func(%variant: string) -> bool;
         remove: func();
         /// Performs a raycast from the entity's eye position in its looking direction.
         raycast: func(max-distance: f64, fluid-handling: bool) -> option<raycast-result>;
@@ -801,6 +821,9 @@ interface %world {
         set-biome: func(pos: block-pos, biome: biome);
         /// Spawns an entity of the specified type at the given position.
         spawn-entity: async func(entity-type: entity-type, pos: position) -> entity;
+        /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+        @since(version = 0.2.1)
+        spawn-entity-with-data: async func(entity-type: entity-type, pos: position, data: nbt-tree) -> result<entity, string>;
         /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
         drop-item: async func(pos: position, item: item-stack) -> entity;
         /// Spawns a dropped item entity with natural random block-drop velocity and offset around the given position.
@@ -827,6 +850,12 @@ interface %world {
         ray-trace-entity: func(start: position, end: position) -> option<ray-trace-entity-result>;
         /// Performs a raycast from start position to end position to find all entities hit along the ray.
         ray-trace-entities: func(start: position, end: position) -> list<ray-trace-entity-result>;
+        /// Places a configured feature, such as `minecraft:oak` or `minecraft:ore_iron`.
+        ///
+        /// Returns false when it does not fit, and an error when the feature is unknown or the
+        /// chunks around the position are not loaded.
+        @since(version = 0.2.1)
+        place-feature: async func(pos: block-pos, feature: string) -> result<bool, string>;
         /// Returns the block entity at the specified position, if any.
         get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
         /// Returns the raw NBT bytes of the block entity at the given position, if any.
@@ -1111,6 +1140,12 @@ interface %world {
         as-entity: func() -> entity;
         /// Converts to the living-entity handle.
         as-living: func() -> living-entity;
+        /// Returns whether the mob stays when no player is near, such as one with a name tag.
+        @since(version = 0.2.1)
+        is-persistent: func() -> bool;
+        /// Sets whether the mob stays when no player is near.
+        @since(version = 0.2.1)
+        set-persistent: func(persistent: bool);
         add-ai-goal: func(priority: u8, goal: builtin-ai-goal);
         add-custom-ai-goal: func(priority: u8, goal-id: u32);
         clear-ai-goals: async func();

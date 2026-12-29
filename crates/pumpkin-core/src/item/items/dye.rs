@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_dye::ask_dye;
 use std::sync::Arc;
 
 use crate::block::entities::{BlockEntity, sign::Text};
@@ -43,6 +44,9 @@ impl ItemBehaviour for DyeItem {
                 return true;
             }
             let ent = entity.get_entity();
+            let Some(color) = ask_dye(ent, color, player) else {
+                return true;
+            };
             ent.world.load().play_sound_expect(
                 player,
                 pumpkin_data::sound::Sound::ItemDyeUse,

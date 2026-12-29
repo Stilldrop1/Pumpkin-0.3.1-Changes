@@ -63,6 +63,14 @@ pub trait SculkLevel {
     /// Recheck a spread face once neighboring chunks have finished decoration.
     fn sculk_mark_vein(&mut self, _pos: BlockPos) {}
 
+    /// Whether a cursor at the position may do anything now.
+    fn sculk_ticks(&self, _pos: BlockPos) -> bool {
+        true
+    }
+
+    /// Shows clients the charge at a position. The number is that of the vanilla world event 3006.
+    fn sculk_show_charge(&mut self, _pos: BlockPos, _data: i32) {}
+
     /// Whether the position is completely empty (air or void).
     fn sculk_is_air(&self, pos: BlockPos) -> bool;
 
