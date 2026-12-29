@@ -134,7 +134,9 @@ impl SpreadingSnowyBlock {
         default_block_state: &'static BlockState,
     ) {
         if !Self::can_stay_alive(state, world, pos) {
-            world.set_block_state(pos, base_block.default_state.id, BlockFlags::NOTIFY_ALL);
+            if world.may_block_fade(pos) {
+                world.set_block_state(pos, base_block.default_state.id, BlockFlags::NOTIFY_ALL);
+            }
         } else if world.get_max_local_raw_brightness(&pos.up()) >= 9 {
             let mut rng = rand::rng();
             for _ in 0..4 {

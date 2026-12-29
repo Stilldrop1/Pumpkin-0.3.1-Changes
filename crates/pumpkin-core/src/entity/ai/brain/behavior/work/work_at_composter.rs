@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use pumpkin_data::block_properties::ComposterLikeProperties;
+use pumpkin_data::data_maps;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockStateId};
 use pumpkin_util::math::position::BlockPos;
+use std::collections::HashMap;
 
 use super::super::super::BrainTick;
 use super::super::super::memory::types;
@@ -15,6 +18,16 @@ use crate::entity::EntityBase;
 use crate::entity::passive::villager::VillagerEntity;
 
 const COMPOSTABLE_ITEMS: [&Item; 2] = [&Item::WHEAT_SEEDS, &Item::BEETROOT_SEEDS];
+
+/// Packs can change it with `true` or `false` in the data map `pumpkin:villager_compostables` of
+/// items.
+fn goes_into_composter(item: &Item) -> bool {
+    let map = "pumpkin:villager_compostables";
+    data_maps::value(RegistryKey::Item, map, item.id).map_or_else(
+        || COMPOSTABLE_ITEMS.iter().any(|own| own.id == item.id),
+        |own| own == true,
+    )
+}
 
 const BREAD_CAP: i32 = 36;
 const MAX_AMOUNT_OF_BREAD_TO_MAKE: i32 = 3;
@@ -88,7 +101,7 @@ fn compost_items(
 
     let original_state_id = state_id;
     let mut total_items_to_use = TOTAL_ITEMS_TO_USE;
-    let mut items_seen_so_far = [0i32; COMPOSTABLE_ITEMS.len()];
+    let mut items_seen_so_far = HashMap::new();
     let mut inventory = villager
         .inventory
         .lock()
@@ -101,15 +114,13 @@ fn compost_items(
             break;
         }
         let item_stack = &mut inventory[i];
-        let Some(item_index) = COMPOSTABLE_ITEMS
-            .iter()
-            .position(|item| item.id == item_stack.item.id)
-        else {
+        if !goes_into_composter(item_stack.item) {
             continue;
-        };
+        }
         let stack_size = i32::from(item_stack.item_count);
-        let total_item_count = items_seen_so_far[item_index] + stack_size;
-        items_seen_so_far[item_index] = total_item_count;
+        let seen = items_seen_so_far.entry(item_stack.item.id).or_insert(0);
+        *seen += stack_size;
+        let total_item_count = *seen;
         let items_to_use = items_to_use(total_item_count, total_items_to_use, stack_size);
         if items_to_use > 0 {
             total_items_to_use -= items_to_use;
@@ -222,5 +233,23 @@ mod tests {
         assert_eq!(items_to_use(30, TOTAL_ITEMS_TO_USE, 10), 10);
         assert_eq!(items_to_use(30, 3, 10), 3);
         assert_eq!(items_to_use(30, TOTAL_ITEMS_TO_USE, 2), 2);
+    }
+
+    #[tokio::test]
+    async fn packs_change_what_farmers_compost() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let load = |sticks: bool| {
+            let map = "pumpkin/data_maps/item/villager_compostables.json";
+            let values = serde_json::json!({ "values": { "stick": sticks } });
+            crate::entity::ai::test_support::load_pack(&server, &[(map, values)])
+        };
+        load(true)?;
+        assert!(goes_into_composter(&Item::STICK));
+        assert!(goes_into_composter(&Item::WHEAT_SEEDS) && !goes_into_composter(&Item::BREAD));
+        load(false)?;
+        assert!(!goes_into_composter(&Item::STICK));
+        server.shutdown().await;
+        Ok(())
     }
 }

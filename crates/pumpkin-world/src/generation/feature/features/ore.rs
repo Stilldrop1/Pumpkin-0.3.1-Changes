@@ -15,6 +15,7 @@ pub struct OreFeature {
     pub targets: Vec<OreTarget>,
 }
 
+#[derive(Debug)]
 pub struct OreTarget {
     pub target: RuleTest,
     pub state: &'static BlockState,

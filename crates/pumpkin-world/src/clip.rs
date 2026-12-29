@@ -300,7 +300,10 @@ fn clip_fluid(
         ClipFluid::None => false,
         ClipFluid::SourceOnly => Fluid::fluid_state_of(state.id).1.is_source,
         ClipFluid::Any => !Fluid::fluid_state_of(state.id).1.is_empty,
-        ClipFluid::Water => Fluid::of_block_state(state.id).matches_type(&Fluid::WATER),
+        ClipFluid::Water => {
+            let fluid = Fluid::of_block_state(state.id);
+            fluid.example().matches_type(&Fluid::WATER)
+        }
     };
 
     if !should_clip {
