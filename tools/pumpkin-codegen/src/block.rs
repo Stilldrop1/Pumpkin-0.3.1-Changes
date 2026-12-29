@@ -1840,8 +1840,9 @@ pub fn build() -> TokenStream {
 
         #[inline(always)]
         #[must_use]
-        pub const fn is_air(id: BlockStateId) -> bool {
+        pub fn is_air(id: BlockStateId) -> bool {
             matches!(id.as_u16(), #air_state_ids)
+                || (id.as_u16() >= BlockStateId::COUNT && BlockState::from_id(id).is_air())
         }
 
         #[inline(always)]
