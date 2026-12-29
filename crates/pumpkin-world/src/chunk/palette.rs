@@ -1272,7 +1272,9 @@ impl BlockPalette {
                         "Unexpected EOF reading homogeneous block palette".into(),
                     ));
                 }
-                Ok(Self::Homogeneous(BlockStateId::new_or_air(buf.get_u16())))
+                Ok(Self::Homogeneous(
+                    BlockStateId::from_number(buf.get_u16()).unwrap_or_default(),
+                ))
             }
             1 => {
                 if buf.remaining() < 2 {
@@ -1290,7 +1292,7 @@ impl BlockPalette {
                 }
                 let mut palette = Vec::with_capacity(palette_len);
                 for _ in 0..palette_len {
-                    palette.push(BlockStateId::new_or_air(buf.get_u16()));
+                    palette.push(BlockStateId::from_number(buf.get_u16()).unwrap_or_default());
                     buf.advance(2);
                 }
                 if palette_len == 1 {
@@ -1324,7 +1326,7 @@ impl BlockPalette {
                 let mut cube =
                     Box::new([[[BlockStateId::AIR; Self::SIZE]; Self::SIZE]; Self::SIZE]);
                 for slot in cube.as_flattened_mut().as_flattened_mut() {
-                    *slot = BlockStateId::new_or_air(buf.get_u16());
+                    *slot = BlockStateId::from_number(buf.get_u16()).unwrap_or_default();
                 }
                 Ok(Self::from_cube(cube))
             }

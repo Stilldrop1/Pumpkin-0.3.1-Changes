@@ -284,7 +284,7 @@ impl ChunkHandle {
     /// X and Z must be in the range [0, 15].
     pub fn set_block_state(&self, pos: BlockPos, state: u16) -> HostResult<()> {
         let chunk_data = self.loaded_data()?;
-        let state = BlockStateId::new(state).ok_or("Invalid BlockStateId")?;
+        let state = BlockStateId::from_number(state).ok_or("Invalid BlockStateId")?;
         let replaced =
             chunk_data.set_block_absolute_y(pos.x as usize, pos.y, pos.z as usize, state);
         if replaced != state {
@@ -314,7 +314,7 @@ impl ChunkHandle {
         reason = "the WIT signature takes ownership"
     )]
     pub fn set_block(&self, pos: BlockPos, block: Block) -> HostResult<()> {
-        let block_id = BlockId::new_or_air(block.id);
+        let block_id = BlockId::from_number(block.id).unwrap_or(BlockId::AIR);
         let default_state_id = pumpkin_data::Block::from_id(block_id)
             .default_state
             .id
@@ -325,7 +325,7 @@ impl ChunkHandle {
     /// Sets the block by block ID at the specified position relative to the chunk using its default state.
     /// X and Z must be in the range [0, 15].
     pub fn set_block_by_id(&self, pos: BlockPos, block_id: u16) -> HostResult<()> {
-        let id = BlockId::new(block_id).ok_or("Invalid BlockId")?;
+        let id = BlockId::from_number(block_id).ok_or("Invalid BlockId")?;
         let default_state_id = pumpkin_data::Block::from_id(id).default_state.id.as_u16();
         self.set_block_state(pos, default_state_id)
     }
@@ -764,7 +764,7 @@ impl ChunkBufferHandle {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let block_state = pumpkin_data::BlockState::from_id(
-                BlockStateId::new(state_id).unwrap_or(BlockStateId::AIR),
+                BlockStateId::from_number(state_id).unwrap_or(BlockStateId::AIR),
             );
             proto.set_block_state(world_x, y, world_z, block_state);
         }
@@ -794,7 +794,7 @@ impl ChunkBufferHandle {
         let start_x = chunk_pos::start_block_x(self.0.x);
         let start_z = chunk_pos::start_block_z(self.0.z);
         let block_state = pumpkin_data::BlockState::from_id(
-            BlockStateId::new(state_id).unwrap_or(BlockStateId::AIR),
+            BlockStateId::from_number(state_id).unwrap_or(BlockStateId::AIR),
         );
         let mut proto = self
             .0
@@ -814,7 +814,7 @@ impl ChunkBufferHandle {
             let world_x = chunk_pos::start_block_x(self.0.x) + i32::from(x);
             let world_z = chunk_pos::start_block_z(self.0.z) + i32::from(z);
             let block_state = pumpkin_data::BlockState::from_id(
-                BlockStateId::new(state_id).unwrap_or(BlockStateId::AIR),
+                BlockStateId::from_number(state_id).unwrap_or(BlockStateId::AIR),
             );
             let mut proto = self
                 .0
@@ -842,7 +842,7 @@ impl ChunkBufferHandle {
         let start_x = chunk_pos::start_block_x(self.0.x);
         let start_z = chunk_pos::start_block_z(self.0.z);
         let block_state = pumpkin_data::BlockState::from_id(
-            BlockStateId::new(state_id).unwrap_or(BlockStateId::AIR),
+            BlockStateId::from_number(state_id).unwrap_or(BlockStateId::AIR),
         );
         let mut proto = self
             .0

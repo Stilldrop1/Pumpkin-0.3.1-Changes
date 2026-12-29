@@ -179,27 +179,27 @@ fn extract_u16_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[BlockStateId
     match tag {
         pumpkin_nbt::tag::NbtTag::IntArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::ByteArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::LongArray(arr) => Some(
             arr.iter()
-                .map(|&x| BlockStateId::new_or_air(x as u16))
+                .map(|&x| BlockStateId::from_number(x as u16).unwrap_or_default())
                 .collect(),
         ),
         pumpkin_nbt::tag::NbtTag::List(list) => {
             let ids: Box<[BlockStateId]> = list
                 .iter()
                 .map(|t| match t {
-                    pumpkin_nbt::tag::NbtTag::Int(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Short(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Byte(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Long(x) => BlockStateId::new_or_air(*x as u16),
+                    pumpkin_nbt::tag::NbtTag::Int(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Short(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Byte(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
+                    pumpkin_nbt::tag::NbtTag::Long(x) => BlockStateId::from_number(*x as u16).unwrap_or_default(),
                     pumpkin_nbt::tag::NbtTag::String(s) => {
                         let entry =
                             crate::generation::structure::template::PaletteEntry::new(s.to_string());
@@ -1028,12 +1028,7 @@ impl ChunkData {
                 .map(|&id| {
                     let block = Block::from_state_id(id);
                     let mut comp = NbtCompound::new();
-                    let name = if block.name.starts_with("minecraft:") {
-                        block.name.to_string()
-                    } else {
-                        format!("minecraft:{}", block.name)
-                    };
-                    comp.put_string("Name", name);
+                    comp.put_string("Name", block.key());
                     if !block.property_slots.is_empty() {
                         let mut props_comp = NbtCompound::new();
                         for p in block.property_values(id) {
@@ -1708,7 +1703,7 @@ impl ChunkData {
                     ))
                 })?
             } else {
-                BlockId::new(raw_id).map(Block::from_id)
+                BlockId::from_number(raw_id).map(Block::from_id)
             };
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(value) = block
@@ -2735,6 +2730,36 @@ mod tests {
             before,
             "sections above {top_lit_section} are omitted from disk and must reload as open sky"
         );
+    }
+
+    #[test]
+    fn a_mod_block_is_saved_by_name() {
+        use pumpkin_data::{Property, mod_blocks};
+        let lamp = |name: &str| mod_blocks::Declaration {
+            name: name.into(),
+            like: &Block::STONE,
+            properties: vec![vec![Property::Lit(false), Property::Lit(true)]],
+            hardness: None,
+            blast_resistance: None,
+            slipperiness: None,
+            random_ticks: false,
+            item_id: 0,
+            states: Vec::new(),
+        };
+        mod_blocks::publish(vec![lamp("lamps:lamp"), lamp("lamps:other")]).unwrap();
+        let block = Block::from_name("lamps:other").unwrap();
+        let state = block
+            .with_property(block.default_state.id, Property::Lit(true))
+            .unwrap();
+        let chunk = chunk_with_uniform_sky(5);
+        chunk.section.set_block_absolute_y(3, 70, 4, state);
+        for bytes in [chunk.to_bytes(), chunk.to_pump_bytes()] {
+            let bytes = bytes.expect("serializes");
+            let has_name = bytes.windows(11).any(|part| part == b"lamps:other");
+            assert!(has_name || bytes.windows(4).all(|part| part != b"lamp"));
+            let chunk = ChunkData::from_bytes(&bytes, Vector2::new(0, 0)).expect("deserializes");
+            assert_eq!(chunk.section.get_block_absolute_y(3, 70, 4), Some(state));
+        }
     }
 
     fn assert_sky_round_trip(chunk: &ChunkData) {

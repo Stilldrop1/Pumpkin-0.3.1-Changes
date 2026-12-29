@@ -66,7 +66,7 @@ impl BlockStateCodec {
     pub fn state_to_nbt(state_id: BlockStateId) -> NbtCompound {
         let block = Block::from_state_id(state_id);
         let mut nbt = NbtCompound::new();
-        nbt.put_string("Name", format!("minecraft:{}", block.name));
+        nbt.put_string("Name", block.key());
         if let Some(properties) = block.properties(state_id) {
             let properties = properties.to_props();
             if !properties.is_empty() {

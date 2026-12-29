@@ -282,7 +282,7 @@ pub trait ToFromWasmEvent {
 }
 
 pub(super) fn to_wasm_block_name(block: &'static Block) -> String {
-    format!("minecraft:{}", block.name)
+    block.key()
 }
 
 pub(super) fn from_wasm_block_name(block_name: &str) -> &'static Block {
