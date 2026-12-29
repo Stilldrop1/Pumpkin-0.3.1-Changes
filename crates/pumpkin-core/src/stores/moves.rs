@@ -906,6 +906,9 @@ pub mod tests {
             bound.rules.no_throwing = true;
             bound.rules.lifetime = Some(200);
             items.push(bound);
+            let mut clipper = item("test:clipper", 0, Vec::new());
+            clipper.rules.abilities = Some(Ability::ShearsHarvest.bit());
+            items.push(clipper);
             mod_items::publish(items).unwrap();
         });
         Item::COUNT + 2
@@ -994,6 +997,20 @@ pub mod tests {
         assert_eq!(chest.get_stack(4).item_count, 40);
         assert_eq!(holders.run(&steps, true), Some(vec![9, 1500]));
         assert_eq!(chest.get_stack(4).item_count, 31);
+        // What a mod wrote down about the chest stays with it, and stops nothing.
+        let read = || world.get_block_entity_custom_data(&place.up(), "kit", "note");
+        world.set_block_entity_custom_data(
+            &place.up(),
+            "kit",
+            "note",
+            pumpkin_nbt::tag::NbtTag::Int(7),
+        );
+        let one = [step(spot(0, None), spot(1, None), coal(), 1, true)];
+        assert_eq!(holders.run(&one, true), Some(vec![1]));
+        assert_eq!(chest.get_stack(4).item_count, 30);
+        assert_eq!(read(), Some(pumpkin_nbt::tag::NbtTag::Int(7)));
+        let one = [step(spot(2, Some("in")), None, coal(), 1, true)];
+        assert_eq!(holders.run(&one, true), Some(vec![1]));
 
         // Only `out` gives something here, and there is no lava with the water.
         let back = step(spot(1, None), spot(0, None), coal(), 64, false);

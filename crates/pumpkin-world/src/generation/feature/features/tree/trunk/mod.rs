@@ -261,3 +261,49 @@ pub(crate) fn soil_by_packs<T: GenerationCache>(
         }
     })?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generation::block_state_provider::SimpleStateProvider;
+    use crate::generation::generator::{GeneratorInit, VanillaGenerator, WorldGenerator};
+    use crate::generation::proto_chunk::ProtoChunk;
+    use crate::generation::proto_chunk_test::stage_parity::TestBlockRegistry;
+    use pumpkin_data::data_maps::DataMap;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::random::legacy_rand::LegacyRand;
+    use pumpkin_util::world_seed::Seed;
+    use std::sync::Arc;
+
+    #[test]
+    fn packs_choose_the_soil_below_trees() {
+        let generator = VanillaGenerator::new(Seed(42), Dimension::OVERWORLD);
+        let mut chunk = ProtoChunk::new(0, 0, &WorldGenerator::Noise(Arc::new(generator)));
+        let mut random = RandomGenerator::Legacy(LegacyRand::from_seed(1));
+        let dirt = BlockStateProvider::Simple(SimpleStateProvider {
+            state: Block::DIRT.default_state,
+        });
+        let pos = BlockPos::new(3, 70, 3);
+        let mut below = |ground: &Block| {
+            chunk.set_block_state(pos.0.x, pos.0.y, pos.0.z, ground.default_state);
+            TrunkPlacer::set_dirt(&TestBlockRegistry, &mut chunk, &mut random, &pos, &dirt);
+            GenerationCache::get_block_state(&chunk, &pos.0).to_block()
+        };
+        // No other test looks at these.
+        let grounds = [&Block::CALCITE, &Block::TUFF, &Block::MOSS_BLOCK];
+        assert_eq!(grounds.map(&mut below), [&Block::DIRT; 3]);
+        let value = |ground: &Block, soil: &str| {
+            let name = format!("minecraft:{}", ground.name);
+            (ground.id.as_u16(), (name, serde_json::json!(soil)))
+        };
+        let soils = [value(grounds[0], "mud"), value(grounds[1], "tuff")];
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:tree_soil".to_owned(),
+            for_clients: false,
+            values: soils.into_iter().collect(),
+        }]);
+        let now = grounds.map(&mut below);
+        assert_eq!(now, [&Block::MUD, &Block::TUFF, &Block::DIRT]);
+    }
+}

@@ -1995,4 +1995,46 @@ mod tests {
         assert_eq!(loaded.gateways, [2]);
         Ok(())
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn who_leaves_the_end_loses_the_bar() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{
+            java_sound_recipient, read_java_packets_through_marker, server_with_nether,
+        };
+        use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+        use pumpkin_protocol::java::client::play::{CBossEvent, CKeepAlive};
+        use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
+        use pumpkin_protocol::packet::MultiVersionJavaPacket;
+
+        let folder = tempfile::tempdir()?;
+        let server = server_with_nether(&folder, None).await?;
+        let arena = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let (player, peer) = java_sound_recipient(&server, &arena, "Leaver")?;
+        let place = Vector3::new(0.5, f64::from(DRAGON_SPAWN_Y), 0.5);
+        player.get_entity().set_pos(place);
+        let mut packets = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let fight = Mutex::new(DragonFight::new());
+        let id = CBossEvent::to_id(CURRENT_MC_VERSION);
+        for leaves in [false, true] {
+            if leaves {
+                let to = nether.clone();
+                player.teleport_world(to, place, None, None).await;
+                assert!(Arc::ptr_eq(&player.world(), &nether));
+            }
+            for _ in 0..TIME_BETWEEN_PLAYER_SCANS {
+                DragonFight::tick(&fight, &arena);
+            }
+            let java = player.client.java().ok_or("a Java client")?;
+            assert!(java.try_send_packet(&CKeepAlive::new(3)));
+            let sent =
+                read_java_packets_through_marker(&mut packets, CURRENT_MC_VERSION, 3).await?;
+            let bars: Vec<_> = sent.iter().filter(|packet| packet.id == id).collect();
+            assert_eq!(bars.len(), 1);
+            // After the number of the bar: 0 shows it and 1 takes it away.
+            assert_eq!(bars[0].payload[16], u8::from(leaves));
+        }
+        server.shutdown().await;
+        Ok(())
+    }
 }

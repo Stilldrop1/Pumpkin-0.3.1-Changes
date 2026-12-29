@@ -535,6 +535,9 @@ mod tests {
         assert_eq!(Item::from_id(item.id), Some(item));
         let stack = ItemStack::new(3, item);
         assert_eq!(stack.get_max_stack_size(), 7);
+        let mut with_name = stack.clone();
+        with_name.set_custom_name("Mine".to_owned());
+        assert_eq!(with_name.get_max_stack_size(), 2);
         let saved = stack.to_nbt().unwrap();
         assert_eq!(saved.get_string("id"), Some("tools:wrench"));
         let read = ItemStack::read_item_stack(&saved).unwrap();

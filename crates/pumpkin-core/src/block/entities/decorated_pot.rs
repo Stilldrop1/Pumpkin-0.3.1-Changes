@@ -832,6 +832,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hand_takes_a_pot_whole_and_a_tool_breaks_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = place_pot(&server);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Digger")?;
+        player
+            .permission_lvl
+            .store(pumpkin_util::permission::PermissionLvl::Four);
+        for (tool, whole) in [
+            (ItemStack::EMPTY.clone(), true),
+            (ItemStack::new(1, &Item::IRON_PICKAXE), false),
+        ] {
+            let block = Block::DECORATED_POT.default_state.id;
+            world.set_block_state(&POS, block, BlockFlags::NOTIFY_ALL);
+            decorate_pot(&world);
+            player.inventory().set_held_item(tool);
+            assert!(player.break_block(&world, &POS));
+            let dropped = world.entities.load();
+            let has = |item: &Item| {
+                dropped.iter().any(|entity| {
+                    entity.get_item_entity().is_some_and(|entity| {
+                        entity.get_item_stack().lock().unwrap().item.id == item.id
+                    })
+                })
+            };
+            assert!(has(&Item::DECORATED_POT));
+            assert_eq!(has(&Item::FLOW_POTTERY_SHERD), !whole);
+            // The whole one is still there after the second, which leaves only its parts.
+            let pots = dropped.iter().filter(|entity| {
+                entity.get_item_entity().is_some_and(|entity| {
+                    entity.get_item_stack().lock().unwrap().item.id == Item::DECORATED_POT.id
+                })
+            });
+            assert_eq!(pots.count(), 1);
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn projectile_drops_original_sherds_and_spares_replacement()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;

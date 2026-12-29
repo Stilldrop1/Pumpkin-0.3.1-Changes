@@ -361,6 +361,7 @@ mod tests {
 
     use super::*;
     use crate::entity::ai::test_support::server;
+    use crate::world::mod_things::ModAction;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_ore_is_placed_in_loaded_chunks() -> Result<(), Box<dyn std::error::Error>> {
@@ -381,9 +382,27 @@ mod tests {
             world.set_block_state(&at, Block::STONE.default_state.id, BlockFlags::empty());
         }
 
+        let saved = std::sync::atomic::Ordering::Relaxed;
+        let chunk = world.level.loaded_chunks.get(&chunk).ok_or("no chunk")?;
+        let chunk = chunk.value().clone();
+        chunk.dirty.store(false, saved);
         // An ore can miss by chance.
         assert!((0..50).any(|_| world.place_feature(FeatureKey::OreIron, pos)));
         assert!(near().any(|at| world.get_block(&at) == &Block::IRON_ORE));
+        assert!(chunk.dirty.swap(false, saved));
+
+        // The same for a mod.
+        for _ in 0..50 {
+            let name = "ore_gold".to_owned();
+            let action = ModAction::PlaceFeature {
+                name,
+                position: pos,
+            };
+            assert_eq!(world.check_mod_action("kit", &action), Ok(()));
+            world.run_mod_action("kit", action);
+        }
+        assert!(near().any(|at| world.get_block(&at) == &Block::GOLD_ORE));
+        assert!(chunk.dirty.load(saved));
         server.shutdown().await;
         Ok(())
     }
