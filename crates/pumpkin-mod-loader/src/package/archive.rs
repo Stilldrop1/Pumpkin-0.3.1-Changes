@@ -38,6 +38,30 @@ impl VerifiedPackage {
     pub fn module(&self, role: Role) -> Option<&[u8]> {
         self.file(&self.manifest.modules.get(&role)?.path)
     }
+
+    /// What the author of a mod signs.
+    #[must_use]
+    pub fn signature_payload(&self) -> Vec<u8> {
+        let mut message = b"pumpkin-package-signature-v1\0".to_vec();
+        message.extend(self.digest);
+        message
+    }
+
+    /// Checks who signed this package. The caller decides which keys it trusts.
+    pub fn verify_signature(
+        &self,
+        trusted_key: &[u8; 32],
+        signature: &[u8; 64],
+    ) -> Result<(), PackageError> {
+        ed25519_dalek::VerifyingKey::from_bytes(trusted_key)
+            .and_then(|key| {
+                key.verify_strict(
+                    &self.signature_payload(),
+                    &ed25519_dalek::Signature::from_bytes(signature),
+                )
+            })
+            .map_err(|_| PackageError::SignatureRejected)
+    }
 }
 
 /// Checks a package and reads its declared files.
@@ -330,6 +354,7 @@ fn read_entry(
 #[cfg(test)]
 mod tests {
     use super::{Manifest, PackageError, Role, verify_zip};
+    use ed25519_dalek::{Signer, SigningKey};
     use std::collections::BTreeMap;
     use std::io::{Cursor, Write};
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -359,9 +384,7 @@ digest = "{digest}""#
         zip.finish().unwrap()
     }
 
-    #[test]
-    fn a_good_package_opens_and_a_damaged_one_is_refused() {
-        let files: [(&str, &[u8]); 2] = [("server.wasm", b"code"), ("data/lamp.json", b"{}")];
+    fn manifest_of(files: &[(&str, &[u8])]) -> String {
         let inventory: BTreeMap<_, _> = files
             .iter()
             .map(|(name, bytes)| ((*name).to_owned(), bytes.to_vec()))
@@ -371,7 +394,35 @@ digest = "{digest}""#
             .unwrap()
             .package_digest(&inventory)
             .unwrap();
-        let good = manifest(&digest);
+        manifest(&digest)
+    }
+
+    #[test]
+    fn only_the_signed_package_is_accepted() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let trusted = key.verifying_key().to_bytes();
+        let open = |code: &[u8]| {
+            let files = [("server.wasm", code), ("data/lamp.json", b"{}")];
+            verify_zip(package(&manifest_of(&files), &files)).unwrap()
+        };
+        let lamps = open(b"code");
+        let signature = key.sign(&lamps.signature_payload()).to_bytes();
+        assert!(lamps.verify_signature(&trusted, &signature).is_ok());
+
+        let changed = open(b"other code");
+        let stranger = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
+        for refused in [
+            changed.verify_signature(&trusted, &signature),
+            lamps.verify_signature(&stranger, &signature),
+        ] {
+            assert!(matches!(refused, Err(PackageError::SignatureRejected)));
+        }
+    }
+
+    #[test]
+    fn a_good_package_opens_and_a_damaged_one_is_refused() {
+        let files: [(&str, &[u8]); 2] = [("server.wasm", b"code"), ("data/lamp.json", b"{}")];
+        let good = manifest_of(&files);
 
         let opened = verify_zip(package(&good, &files)).unwrap();
         assert_eq!(opened.manifest().id, "lamps");

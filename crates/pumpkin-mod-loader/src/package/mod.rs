@@ -90,6 +90,8 @@ pub enum PackageError {
     Limit(&'static str),
     #[error("package digest mismatch: declared {declared}, computed {computed}")]
     DigestMismatch { declared: String, computed: String },
+    #[error("the signature of the package is not valid")]
+    SignatureRejected,
     #[error("archive error: {0}")]
     Archive(#[from] zip::result::ZipError),
     #[error("package I/O: {0}")]
