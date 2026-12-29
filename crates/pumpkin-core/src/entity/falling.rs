@@ -26,7 +26,6 @@ use crate::{
         placement::can_replace_with_other_block,
     },
     entity::{Entity, EntityBase, living::LivingEntity, predicate::EntityPredicate},
-    plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent,
     server::Server,
     world::World,
 };
@@ -115,15 +114,7 @@ impl FallingEntity {
         let observed = world.get_block_state_id(&position);
         let spawn_pos = position.0.to_f64().add_raw(0.5, 0.0, 0.5);
         let entity = Entity::new(world.clone(), spawn_pos, &EntityType::FALLING_BLOCK);
-        if world.cancelled_by_plugin(|| {
-            EntityChangeBlockEvent::new(
-                entity.entity_id,
-                position,
-                Block::from_state_id(leftover).to_resource_location(),
-            )
-        }) {
-            return None;
-        }
+        let leftover = world.entity_changes_block(&entity, position, leftover)?;
 
         // An event handler may have run long enough for another task to change the source block.
         world.set_block_state_if(&position, leftover, BlockFlags::NOTIFY_ALL, |current| {
@@ -288,21 +279,18 @@ impl EntityBase for FallingEntity {
                     {
                         state_id = waterlogged;
                     }
-                    if world.cancelled_by_plugin(|| {
-                        EntityChangeBlockEvent::new(
-                            entity.entity_id,
-                            landing_pos,
-                            Block::from_state_id(state_id).to_resource_location(),
-                        )
-                    }) || world
-                        .set_block_state_if(&landing_pos, state_id, BlockFlags::NOTIFY_ALL, |now| {
-                            now == current_state.id
-                        })
-                        .is_none()
-                    {
-                        // Vanilla drops the block when `setBlock` refuses; here also when the cell changed under the event.
-                        self.drop_as_item(true);
-                    } else {
+                    let landed = world.entity_changes_block(entity, landing_pos, state_id);
+                    let landed = landed.filter(|state_id| {
+                        world
+                            .set_block_state_if(
+                                &landing_pos,
+                                *state_id,
+                                BlockFlags::NOTIFY_ALL,
+                                |now| now == current_state.id,
+                            )
+                            .is_some()
+                    });
+                    if let Some(state_id) = landed {
                         self.apply_block_data(&world, landing_pos);
                         self.on_land(&world, Block::from_state_id(state_id), landing_pos);
                         // block updates to watchers before the despawn, else a invisible block gap until the tick flush.
@@ -312,6 +300,9 @@ impl EntityBase for FallingEntity {
                             &CBlockUpdate::new(landing_pos, i32::from(placed.network_id()).into()),
                             &CUpdateBlock::new(landing_pos, BlockState::to_be_network_id(placed)),
                         );
+                    } else {
+                        // Vanilla drops the block when `setBlock` refuses; here also when the cell changed under the event.
+                        self.drop_as_item(true);
                     }
                 } else {
                     self.drop_as_item(true);

@@ -130,7 +130,7 @@ impl JavaClient {
     }
 
     /// Vanilla `ClientboundMoveVehiclePacket.fromEntity`.
-    fn send_vehicle_position(&self, vehicle: &crate::entity::Entity) {
+    pub(crate) fn send_vehicle_position(&self, vehicle: &crate::entity::Entity) {
         let pos = vehicle.pos.load();
         let packet = CMoveVehicle::new(
             pos.x,
