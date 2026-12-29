@@ -85,6 +85,9 @@ pub trait Mods: Send + Sync {
     /// Runs what mods planned for this tick. `time` is the age of the world in ticks.
     fn tick(&self, time: i64);
 
+    /// An entity died or was removed for good. Locks can be held, so no code of mods runs here.
+    fn entity_gone(&self, _id: uuid::Uuid) {}
+
     /// The commands of the mods.
     fn commands(&self) -> Vec<commands::ModCommand>;
 
@@ -107,12 +110,18 @@ pub trait Mods: Send + Sync {
 #[cfg(test)]
 pub mod tests {
     use super::{Answer, ModPack, Mods, clients};
+    use crate::entity::RemovalReason;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::r#type::from_type;
     use crate::plugin::PluginManager;
     use crate::plugin::api::events::Payload;
     use crate::plugin::api::events::block::block_break::BlockBreakEvent;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::entity::EntityType;
     use pumpkin_util::math::position::BlockPos;
+    use pumpkin_util::math::vector3::Vector3;
     use std::sync::{Arc, Mutex};
 
     /// Answers with the last byte of the data and changes the experience.
@@ -138,6 +147,9 @@ pub mod tests {
         }
         fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
         fn tick(&self, _time: i64) {}
+        fn entity_gone(&self, _id: uuid::Uuid) {
+            *self.answer.lock().unwrap() = Answer::No;
+        }
         fn commands(&self) -> Vec<super::commands::ModCommand> {
             Vec::new()
         }
@@ -193,6 +205,30 @@ pub mod tests {
         assert_eq!(fire(Answer::Usual, false, true), (true, 9));
         // The world can not be changed, so nothing is.
         assert_eq!(fire(Answer::Usual, true, false), (false, 5));
+    }
+
+    #[tokio::test]
+    async fn mods_learn_which_entities_do_not_come_back() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let mods = Arc::new(Test {
+            answer: Mutex::new(Answer::Usual),
+            experience: 0,
+            broken: false,
+        });
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let remove = |reason| {
+            let place = Vector3::new(1.0, 64.0, 1.0);
+            let cow = from_type(&EntityType::COW, place, &world, uuid::Uuid::new_v4());
+            assert!(world.add_entity_silent(cow.clone()));
+            assert!(world.remove_entity_with_reason(cow.as_ref(), reason));
+            *mods.answer.lock().unwrap()
+        };
+        assert_eq!(remove(RemovalReason::UnloadedToChunk), Answer::Usual);
+        assert_eq!(remove(RemovalReason::Killed), Answer::No);
+        server.shutdown().await;
+        Ok(())
     }
 
     /// The list is needed at the start, before any event is fired.
