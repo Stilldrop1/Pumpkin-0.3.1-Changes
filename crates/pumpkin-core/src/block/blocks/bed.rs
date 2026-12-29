@@ -231,7 +231,8 @@ impl BedBlock {
                 bed_head_pos.to_centered_f64(),
                 world.get_block_interaction(ExplosionInteraction::Block),
             )
-            .with_damage_type(DamageType::BAD_RESPAWN_POINT);
+            .with_damage_type(DamageType::BAD_RESPAWN_POINT)
+            .with_fire(true);
             world.run_explosion(&explosion);
 
             return BlockActionResult::SuccessServer;
@@ -377,6 +378,9 @@ impl BedBlock {
             }
         }
 
+        if !player.mods_let_sleep(bed_head_pos) {
+            return BlockActionResult::SuccessServer;
+        }
         player.sleep(bed_head_pos);
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
