@@ -62,6 +62,7 @@ A mod can always read the game, answer events and use its own blocks and data. I
 | `pumpkin:change_players` | The same for players, and their screens, experience and texts |
 | `pumpkin:hold_areas` | Keeping chunks loaded |
 | `pumpkin:explode` | Explosions |
+| `pumpkin:run_commands` | Commands, with the rights of a data pack function |
 
 The server asks its owner for each of them in the console, and asks again when the files of the mod changed. The owner can also allow them in the configuration, which is needed for a server without a console. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
 
@@ -69,6 +70,10 @@ The server asks its owner for each of them in the console, and asks again when t
 [mods.permissions]
 lamps = ["pumpkin:change_world"]
 ```
+
+## Mods and plugins together
+
+Both can run on one server. A plugin calls a mod with a command that the mod declared, and a mod calls a plugin with `Changes::command`. Both hear the events of plugins: plugins decide first, then mods.
 
 ## The code
 
