@@ -19,7 +19,6 @@ PigZapEvent
 PlayerArmorStandManipulateEvent
 PlayerHideEntityEvent
 PlayerPortalEvent
-PlayerPreLoginEvent
 PlayerShowEntityEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent
