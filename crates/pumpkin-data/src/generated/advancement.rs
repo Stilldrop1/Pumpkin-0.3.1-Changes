@@ -72965,7 +72965,7 @@ impl Advancement {
             trigger: "minecraft:target_hit",
             conditions: AdvancementCondition::TargetHit(TargetHitCondition {
                 signal_strength: Some(15i32),
-                distance_min: None,
+                distance_min: Some(30f64),
             }),
         }],
     };

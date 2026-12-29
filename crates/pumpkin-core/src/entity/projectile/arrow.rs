@@ -788,12 +788,6 @@ impl ArrowEntity {
     fn on_hit_block(&self, pos: &BlockPos, hit_pos: Vector3<f64>, world_border: bool) {
         let entity = self.get_entity();
         let world = entity.world.load();
-        if !world_border
-            && world.get_block(pos) == &pumpkin_data::Block::TARGET
-            && let Some(player) = self.owner.get_player(&world)
-        {
-            player.trigger_advancement(AdvancementTrigger::Bullseye);
-        }
         if !world_border && let Some(weapon) = self.get_weapon_item() {
             let owner_player = self.owner.get_player(&world);
             EnchantmentHelper::on_hit_block(
