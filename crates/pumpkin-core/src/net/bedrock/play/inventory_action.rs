@@ -380,14 +380,20 @@ impl BedrockClient {
                                         cursor_pos: data.click_position,
                                     };
 
-                                    if let Ok(Some(_)) = server.block_registry.place_block(
+                                    let placed = server.block_registry.place_block(
                                         player,
                                         placed_block,
                                         &server,
                                         &place_context,
                                         &stack,
-                                    ) && player.gamemode.load() != GameMode::Creative
-                                    {
+                                    );
+                                    if !matches!(placed, Ok(Some(_))) {
+                                        // The client already shows the block and one item less.
+                                        let next = data.block_position.offset(face.to_offset());
+                                        player.sync_block_state(&world, data.block_position);
+                                        player.sync_block_state(&world, next);
+                                        player.sync_inventory_to_client();
+                                    } else if player.gamemode.load() != GameMode::Creative {
                                         stack.decrement(1);
                                     }
                                 }
