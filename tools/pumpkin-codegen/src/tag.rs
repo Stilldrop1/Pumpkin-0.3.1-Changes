@@ -143,9 +143,10 @@ fn load_datapack_registry_ids(dir: &std::path::Path) -> BTreeMap<String, u16> {
     id_map
 }
 
-fn load_datapack_tags(
-    data_dir: &std::path::Path,
-) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+type TagValues = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
+/// The tags of each registry, first with every reference resolved, then as written in the files.
+fn load_datapack_tags(data_dir: &std::path::Path) -> (TagValues, TagValues) {
     let mut raw_categories: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
 
     fn walk_namespace_tags(
@@ -284,7 +285,7 @@ fn load_datapack_tags(
         resolved_categories.insert(cat.clone(), cat_resolved);
     }
 
-    resolved_categories
+    (resolved_categories, raw_categories)
 }
 
 /// Generates the `TokenStream` for the `Tag` type, `RegistryKey` enum, tag
@@ -365,6 +366,7 @@ pub(crate) fn build() -> TokenStream {
 
     let mut latest_tag_modules = Vec::new();
     let mut latest_match_arms = Vec::new();
+    let mut reference_match_arms = Vec::new();
     let mut all_version_code = Vec::new();
     let mut version_fn_match_arms = Vec::new();
 
@@ -372,7 +374,7 @@ pub(crate) fn build() -> TokenStream {
         let datapack_data_dir = std::path::Path::new("../../assets/datapack/data");
         let datapack_base = datapack_data_dir.join("minecraft");
 
-        let tags = load_datapack_tags(&datapack_data_dir);
+        let (tags, raw_tags) = load_datapack_tags(&datapack_data_dir);
         let is_latest = ver_folder == "26_4";
 
         let mut ver_cat_match_arms = Vec::new();
@@ -432,6 +434,18 @@ pub(crate) fn build() -> TokenStream {
             }
 
             if is_latest {
+                let references = raw_tags[&key]
+                    .iter()
+                    .filter(|(_, values)| values.iter().any(|value| value.starts_with('#')))
+                    .map(|(tag_name, values)| quote! { #tag_name => &[#(#values),*] });
+                let references_name =
+                    format_ident!("{}_TAG_REFERENCES", key.to_pascal_case().to_uppercase());
+                latest_tag_modules.push(quote! {
+                    static #references_name: phf::Map<&'static str, &'static [&'static str]> = phf::phf_map! {
+                        #(#references),*
+                    };
+                });
+                reference_match_arms.push(quote! { RegistryKey::#key_pascal => &#references_name });
                 latest_tag_modules.push(quote! {
                     #[allow(non_snake_case)]
                     pub mod #key_pascal {
@@ -508,6 +522,15 @@ pub(crate) fn build() -> TokenStream {
         #[must_use]
         pub fn get_tag_values(tag_category: RegistryKey, tag: &str) -> Option<&'static [&'static str]> {
             get_latest_map(tag_category).get(tag).map(|t| t.0)
+        }
+
+        /// The values of a tag before its `#` references are resolved. `None` when it has none.
+        #[must_use]
+        pub fn get_tag_references(tag_category: RegistryKey, tag: &str) -> Option<&'static [&'static str]> {
+            let references: &phf::Map<&'static str, &'static [&'static str]> = match tag_category {
+                #(#reference_match_arms,)*
+            };
+            references.get(tag).copied()
         }
 
         #[must_use]
