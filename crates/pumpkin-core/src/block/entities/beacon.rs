@@ -756,6 +756,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_beacon_takes_the_metal_and_the_gems_of_mods()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use pumpkin_data::{dimension::Dimension, item::Item};
+        use pumpkin_inventory::beacon_screen_handler::create_beacon_handler;
+        use pumpkin_inventory::screen_handler::ScreenHandler;
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        crate::mods::rule_tests::add_test_tags();
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Miner")?;
+        let pos = BlockPos::new(8, 64, 8);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let beacon = Arc::new(BeaconBlockEntity::new(pos));
+        let metal = Block::from_name("test:deaf").ok_or("no metal")?;
+        for (block, layers) in [(metal, 1), (&Block::STONE, 0), (&Block::IRON_BLOCK, 1)] {
+            for x in 7..=9 {
+                for z in 7..=9 {
+                    let place = BlockPos::new(x, 63, z);
+                    let state = block.default_state.id;
+                    world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+                }
+            }
+            assert_eq!(beacon.update_base(&world), Some(layers), "{}", block.name);
+        }
+        let menu = create_beacon_handler(1, player.inventory(), beacon);
+        for (gem, fits) in [
+            (&Item::ECHO_SHARD, true),
+            (&Item::EMERALD, true),
+            (&Item::STICK, false),
+        ] {
+            let payment = ItemStack::new(1, gem);
+            let slot = &menu.get_behaviour().slots[0];
+            assert_eq!(slot.can_insert(&payment), fits, "{}", gem.registry_key);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn beacon_activation_and_effects_have_distinct_ranges()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::entity::{EntityBase, ai::test_support};

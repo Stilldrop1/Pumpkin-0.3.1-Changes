@@ -263,7 +263,7 @@ fn trampled(world: &World, entity_id: i32, position: BlockPos) -> Option<BlockSt
     (!event.cancelled).then_some(block.default_state.id)
 }
 
-fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
+pub(crate) fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
     for dx in -4..=4 {
         for dy in 0..=1 {
             for dz in -4..=4 {

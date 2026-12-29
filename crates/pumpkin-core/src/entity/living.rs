@@ -6027,7 +6027,7 @@ impl LivingEntity {
     }
 
     /// The time of an item is over. Only what one eats or drinks is used up.
-    fn finish_using(&self, caller: &dyn EntityBase, item: &ItemStack) {
+    pub(crate) fn finish_using(&self, caller: &dyn EntityBase, item: &ItemStack) {
         self.consume_food_and_effects(caller, item);
         let Some(player) = caller.get_player() else {
             return;

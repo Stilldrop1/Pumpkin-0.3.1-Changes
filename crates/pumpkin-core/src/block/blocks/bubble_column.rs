@@ -36,7 +36,7 @@ impl BlockMetadata for BubbleColumnBlock {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BubbleColumnKind {
+pub(crate) enum BubbleColumnKind {
     Upward,
     Downward,
 }
@@ -63,7 +63,7 @@ fn bubble_column_state(kind: BubbleColumnKind) -> BlockStateId {
     .to_state_id(&Block::BUBBLE_COLUMN)
 }
 
-fn kind_from_support(block: &Block) -> Option<BubbleColumnKind> {
+pub(crate) fn kind_from_support(block: &Block) -> Option<BubbleColumnKind> {
     if block.has_tag(&tag::Block::MINECRAFT_ENABLES_BUBBLE_COLUMN_PUSH_UP) {
         Some(BubbleColumnKind::Upward)
     } else if block.has_tag(&tag::Block::MINECRAFT_ENABLES_BUBBLE_COLUMN_DRAG_DOWN) {

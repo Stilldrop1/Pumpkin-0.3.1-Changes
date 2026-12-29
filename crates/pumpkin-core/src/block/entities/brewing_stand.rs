@@ -937,8 +937,31 @@ pub fn build_brewing_stand_actor(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Adds `kit:rush`, for all tests. It makes fast.
+    pub fn add_test_potion() {
+        use pumpkin_data::{effect::StatusEffect, potion::Effect};
+        static DONE: std::sync::Once = std::sync::Once::new();
+        DONE.call_once(|| {
+            mod_potions::publish(vec![mod_potions::ModPotion {
+                id: mod_potions::FIRST_ID,
+                name: "kit:rush".into(),
+                effects: vec![Effect {
+                    effect_type: &StatusEffect::SPEED,
+                    duration: 200,
+                    amplifier: 2,
+                    ambient: false,
+                    show_particles: true,
+                    show_icon: true,
+                    blend: false,
+                }],
+                colour: 1,
+                retired: false,
+            }]);
+        });
+    }
 
     #[test]
     fn brewing_stand_actor_builder() {
@@ -955,24 +978,10 @@ mod tests {
     fn a_bottle_with_the_potion_of_a_mod_can_be_brewed_and_makes_its_arrows() {
         use crate::item::potion::PotionContents;
         use pumpkin_data::effect::StatusEffect;
-        use pumpkin_data::potion::{Effect, Potion};
+        use pumpkin_data::potion::Potion;
         use pumpkin_protocol::codec::recipe::OwnedBrewingRecipe;
 
-        mod_potions::publish(vec![mod_potions::ModPotion {
-            id: mod_potions::FIRST_ID,
-            name: "kit:rush".into(),
-            effects: vec![Effect {
-                effect_type: &StatusEffect::SPEED,
-                duration: 200,
-                amplifier: 2,
-                ambient: false,
-                show_particles: true,
-                show_icon: true,
-                blend: false,
-            }],
-            colour: 1,
-            retired: false,
-        }]);
+        add_test_potion();
         let recipe = |from: &str, with: &str, item: &str, to: &str| {
             DynamicRecipe::Brewing(OwnedBrewingRecipe {
                 recipe_id: "kit:brew".into(),
@@ -1027,5 +1036,24 @@ mod tests {
         let effects = PotionContents::read_potion_effects(&arrow);
         assert_eq!(effects.len(), 1);
         assert_eq!((effects[0].0, effects[0].1), (&StatusEffect::SPEED, 200));
+    }
+
+    #[tokio::test]
+    async fn items_of_mods_are_used_for_brewing() {
+        use crate::test_support::TestServer;
+        use pumpkin_data::dimension::Dimension;
+
+        crate::stores::moves::tests::add_test_items();
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let stand = BrewingStandBlockEntity::new(BlockPos::new(8, 80, 8));
+        assert!(stand.world.set(std::sync::Arc::downgrade(&world)).is_ok());
+        let bag = ItemStack::new(1, Item::from_registry_key("test:bag").unwrap());
+        assert!(!stand.is_dynamic_reagent(&bag));
+        let json = r#"{"type": "brewing", "input": {"item": "bucket"},
+            "reagent": {"item": "test:bag"}, "output": {"id": "water_bucket"}}"#;
+        let added = server.recipe_manager.add_from_json("kit:bag", json);
+        assert_eq!(added, Ok(()));
+        assert!(stand.is_dynamic_reagent(&bag));
     }
 }
