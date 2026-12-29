@@ -1,3 +1,4 @@
+use pumpkin_data::entity::EntityType;
 use std::sync::Arc;
 
 use crate::block::{
@@ -72,7 +73,7 @@ impl BlockBehaviour for FarmlandBlock {
                 && f64::from(rand::rng().random::<f32>()) < args.fall_distance - 0.5
             {
                 let can_trample = args.entity.get_player().map_or_else(
-                    || args.world.level_info.load().game_rules.mob_griefing,
+                    || mob_tramples(args.world, entity.entity_type),
                     |player| !args.world.is_in_spawn_protection(player, &pos),
                 );
                 let dim = entity.entity_dimension.load();
@@ -173,6 +174,12 @@ fn can_place_at(world: &dyn BlockAccessor, block_pos: &BlockPos) -> bool {
             .has_tag(&tag::Block::MINECRAFT_MAINTAINS_FARMLAND)
 }
 
+/// Whether mobs of this kind turn farmland into dirt.
+fn mob_tramples(world: &World, kind: &EntityType) -> bool {
+    world.level_info.load().game_rules.mob_griefing
+        && !world.has_live_tag(kind, "#pumpkin:spares_farmland")
+}
+
 fn is_water_nearby(world: &Arc<World>, block_pos: &BlockPos) -> bool {
     for dx in -4..=4 {
         for dy in 0..=1 {
@@ -253,5 +260,28 @@ mod tests {
         );
         assert_eq!(land(), &Block::FARMLAND);
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_mobs_that_spare_farmland() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["cow"] });
+        load_pack(
+            &server,
+            &[("pumpkin/tags/entity_type/spares_farmland.json", values)],
+        )?;
+        assert!(mob_tramples(&world, &EntityType::PIG));
+        assert!(!mob_tramples(&world, &EntityType::COW));
+        server.shutdown().await;
+        Ok(())
     }
 }
