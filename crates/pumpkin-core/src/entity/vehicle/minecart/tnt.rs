@@ -4,7 +4,6 @@ use crossbeam::atomic::AtomicCell;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::EntityStatus;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::bedrock::server::actor_event::ActorEventID;
 use rand::RngExt;
@@ -12,7 +11,7 @@ use rand::RngExt;
 use std::sync::Arc;
 
 use crate::entity::{Entity, EntityBase};
-use crate::world::{Explosion, ExplosionInteraction};
+use crate::world::{Explosion, ExplosionInteraction, World};
 
 /// Vanilla `0.01F`: squared horizontal speed that sets off a moving cart.
 pub(super) const IGNITE_SPEED_SQUARED: f64 = 0.01f32 as f64;
@@ -21,6 +20,7 @@ pub(super) const FALL_EXPLODE_DISTANCE: f64 = 3.0;
 
 /// Vanilla `MinecartTNT.damageSourceIgnitesTnt`: a burning projectile, fire or an explosion.
 pub(super) fn damage_source_ignites_tnt(
+    world: &World,
     damage_type: &DamageType,
     source: Option<&dyn EntityBase>,
 ) -> bool {
@@ -29,8 +29,8 @@ pub(super) fn damage_source_ignites_tnt(
         .filter(|source| source.get_projectile_owner().is_some())
         .map_or_else(
             || {
-                damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE)
-                    || damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION)
+                world.has_live_tag(damage_type, "minecraft:is_fire")
+                    || world.has_live_tag(damage_type, "minecraft:is_explosion")
             },
             EntityBase::is_on_fire,
         )

@@ -651,7 +651,11 @@ impl Mob for ShulkerEntity {
             && self.random().next_bounded_i32(4) == 0
         {
             self.teleport_somewhere();
-        } else if damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_PROJECTILE)
+        } else if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:is_projectile")
             && source.is_some_and(|source| {
                 source.get_entity().entity_type == &EntityType::SHULKER_BULLET
             })
@@ -916,16 +920,9 @@ impl Goal for ShulkerAttackGoal {
                 target.get_entity(),
                 shulker.get_attach_face().to_axis(),
             );
-            let mut launch_event =
-                crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                    bullet.entity.entity_id,
-                    Some(entity.entity_id),
-                );
-            if let Some(server) = world.server.upgrade() {
-                launch_event = server.plugin_manager.fire_blocking(&server, launch_event);
-            }
-            if !launch_event.cancelled {
-                world.spawn_entity_non_save(Arc::new(bullet));
+            let bullet: Arc<dyn EntityBase> = Arc::new(bullet);
+            if world.may_launch(bullet.as_ref()) {
+                world.spawn_entity_non_save(bullet);
             }
 
             let pitch = {

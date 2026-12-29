@@ -1,13 +1,15 @@
 use crate::block::entities::banner::{BannerBlockEntity, banner_base_color};
 use crate::entity::player::Player;
+use crate::plugin::api::events::server::map_initialize::MapInitializeEvent;
 use crate::world::{BlockEntityLookup, World};
 use dashmap::DashMap;
 use pumpkin_data::data_component_impl::{CustomNameImpl, DataComponentImpl, MapIdImpl};
 use pumpkin_data::map_decoration::MapDecorationType;
+use pumpkin_data::{Block, data_maps};
 use pumpkin_data::{
     dimension::Dimension,
     map_color::MapColor,
-    structures::{StructureKeys, StructurePlacementType, StructureSet},
+    structures::{StructureKeys, StructurePlacementType},
     tag::{self, RegistryKey, WorldgenBiome},
 };
 use pumpkin_data::{item::Item, item_stack::ItemStack};
@@ -24,7 +26,7 @@ use pumpkin_world::{
         WorldInfoError,
         data_files::{
             MAP_COLORS_LEN, MAX_MAP_SCALE, MapBannerSaveData, MapFrameSaveData, MapSavedData,
-            NO_MAP_ID, read_map_data, read_map_index, write_map_data, write_map_index,
+            highest_saved_map, read_map_data, read_map_index, write_map_data, write_map_index,
         },
     },
 };
@@ -56,10 +58,12 @@ impl MapManager {
         let (last_map_id, index_dirty) = match read_map_index(&world_path) {
             Ok(Some(id)) => (id, false),
             Ok(None) if legacy_next_map_id > 0 => (legacy_next_map_id - 1, true),
-            Ok(None) => (NO_MAP_ID, false),
+            Ok(None) => (highest_saved_map(&world_path), false),
             Err(err) => {
-                warn!("Failed to load maps/last_id.dat, starting from empty map index: {err}");
-                (NO_MAP_ID, false)
+                // A new map must not get the number of an old one, or it would replace it.
+                let highest = highest_saved_map(&world_path);
+                warn!("Failed to load maps/last_id.dat, the highest saved map is {highest}: {err}");
+                (highest, false)
             }
         };
         Self {
@@ -293,13 +297,10 @@ impl MapData {
 
         let mut biome_ids = vec![0u8; MAP_COLORS_LEN];
         world_gen.sample_biome_ids_grid(start_x, start_z, scale, sea_level, 128, &mut biome_ids);
+        let water = &WorldgenBiome::MINECRAFT_WATER_ON_MAP_OUTLINES;
         let watery: Vec<bool> = biome_ids
             .iter()
-            .map(|&id| {
-                WorldgenBiome::MINECRAFT_WATER_ON_MAP_OUTLINES
-                    .1
-                    .contains(&u16::from(id))
-            })
+            .map(|&id| pumpkin_data::pack_tags::contains(water, u16::from(id)))
             .collect();
 
         for x in 1..127 {
@@ -678,7 +679,7 @@ impl MapData {
                 let top_y = world.get_top_block(Vector2::new(world_x, world_z));
                 let block = world.get_block(&BlockPos::new(world_x, top_y, world_z));
 
-                let color_base = block.map_color;
+                let color_base = map_color(block);
 
                 let mut brightness = 2; // Normal
                 if prev_y != -1 {
@@ -708,6 +709,14 @@ pub struct MapDecoration {
     pub z: i8,
     pub direction: i8,
     pub display_name: Option<String>,
+}
+
+/// The number of the color of a block on maps. The data map `pumpkin:map_colors` of blocks can
+/// change it.
+fn map_color(block: &Block) -> u8 {
+    let own = data_maps::value(RegistryKey::Block, "pumpkin:map_colors", block.id.as_u16());
+    let own = own.and_then(|own| u8::try_from(own.as_u64()?).ok());
+    own.filter(|own| *own < 62).unwrap_or(block.map_color)
 }
 
 /// Finds the nearest structure matching a `#tag` or single structure ID for an exploration map.
@@ -757,7 +766,7 @@ pub fn find_nearest_structure_for_destination(
 
     let mut best: Option<(BlockPos, i64)> = None;
     for (set_index, keys) in scans {
-        let set = &StructureSet::ALL[set_index];
+        let set = pumpkin_data::pack_structures::sets()[set_index];
         let found = match &set.placement.placement_type {
             StructurePlacementType::ConcentricRings(_) => {
                 match find_nearest_structure(origin, &[&set.placement], search_radius, &world_gen) {
@@ -808,13 +817,14 @@ pub fn create_exploration_map(
     data.render_biome_preview(world);
     data.add_target_decoration(target, decoration_id);
     drop(data);
+    world.plugin_event(|| MapInitializeEvent::new(map_id));
     Some(map_id)
 }
 
 /// Resolves `minecraft:map_post_processing` (`MapItem.onCraftedPostProcess`) on a crafted map stack.
 pub fn resolve_map_post_processing(
     stack: &mut pumpkin_data::item_stack::ItemStack,
-    server: &crate::server::Server,
+    world: &World,
 ) -> bool {
     use pumpkin_data::data_component::DataComponent;
     use pumpkin_data::data_component_impl::{MapIdImpl, MapPostProcessing, MapPostProcessingImpl};
@@ -826,6 +836,9 @@ pub fn resolve_map_post_processing(
         return false;
     };
     let Some(orig_id) = stack.get_data_component::<MapIdImpl>().map(|m| m.id) else {
+        return false;
+    };
+    let Some(server) = world.server.upgrade() else {
         return false;
     };
     let Some(orig_arc) = server.map_manager.get_map(orig_id) else {
@@ -872,6 +885,8 @@ pub fn resolve_map_post_processing(
             }
         }
     }
+    drop(orig);
+    world.plugin_event(|| MapInitializeEvent::new(new_id));
     stack
         .patch
         .retain(|(id, _)| *id != DataComponent::MapPostProcessing);
@@ -882,11 +897,86 @@ pub fn resolve_map_post_processing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_map_never_replaces_a_saved_one() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = folder.path().to_path_buf();
+        let next = || MapManager::new(world.clone(), 0).next_map_id();
+        assert_eq!(next(), 0);
+        let manager = MapManager::new(world.clone(), 0);
+        for id in [0, 11] {
+            let _ = manager.create_map(id, Dimension::OVERWORLD, 0, 0, 0);
+        }
+        manager.save_all()?;
+        assert_eq!(next(), 12);
+        std::fs::write(world.join("data/minecraft/maps/last_id.dat"), "broken")?;
+        assert_eq!(next(), 12);
+        Ok(())
+    }
+
     use crate::test_support::TestServer;
     use crate::{block::registry::BlockActionResult, entity::ai::test_support};
-    use pumpkin_data::{Block, BlockDirection};
+    use pumpkin_data::BlockDirection;
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    /// The new maps with their scale, read while the event runs.
+    struct NewMaps(std::sync::Mutex<Vec<(i32, i8)>>);
+
+    impl crate::plugin::EventRwHandler<MapInitializeEvent> for NewMaps {
+        fn handle<'a>(
+            &'a self,
+            server: &'a std::sync::Arc<crate::server::Server>,
+            event: &'a mut MapInitializeEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let map = server.map_manager.get_map(event.map_id);
+                let scale = map.and_then(|map| map.try_lock().ok().map(|map| map.scale));
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((event.map_id, scale.unwrap_or(-1)));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_hears_about_every_new_map() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::item::{ItemBehaviour, items::map::MapItem};
+        use pumpkin_data::data_component_impl::{MapPostProcessing, MapPostProcessingImpl};
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Mapper")?;
+        let maps = std::sync::Arc::new(NewMaps(std::sync::Mutex::default()));
+        server.plugin_manager.register_blocking(
+            maps.clone(),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        let id_of = |stack: &ItemStack| stack.get_data_component::<MapIdImpl>().map(|map| map.id);
+
+        player
+            .inventory()
+            .set_stack_in_hand(pumpkin_util::Hand::Right, ItemStack::new(1, &Item::MAP));
+        MapItem.normal_use(&Item::MAP, &player);
+        let mut stack = player.inventory().held_item();
+        let drawn = id_of(&stack).ok_or("no drawn map")?;
+        stack.set_data_component(MapPostProcessingImpl {
+            processing: Some(MapPostProcessing::Scale),
+        });
+        assert!(resolve_map_post_processing(&mut stack, &world));
+        let scaled = id_of(&stack).ok_or("no scaled map")?;
+        let found = create_exploration_map(&world, BlockPos::new(0, 64, 0), 2, 0)
+            .ok_or("no exploration map")?;
+        let seen = maps
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(*seen, [(drawn, 0), (scaled, 1), (found, 2)]);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn banner_marker_tracks_the_named_block_across_reload()

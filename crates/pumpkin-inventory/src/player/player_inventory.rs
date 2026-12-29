@@ -14,6 +14,7 @@ use crate::inventory::{Clearable, Inventory};
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::Taggable;
 use pumpkin_protocol::java::client::play::CSetPlayerInventory;
 use pumpkin_util::Hand;
 use rustc_hash::FxHashMap;
@@ -390,7 +391,8 @@ impl PlayerInventory {
     /// Finds an empty hotbar slot to swap an item to.
     ///
     /// First looks for empty slots, then slots without enchantments.
-    fn get_swappable_hotbar_slot(&self) -> usize {
+    #[must_use]
+    pub fn get_swappable_hotbar_slot(&self) -> usize {
         let inv = self
             .main_inventory
             .read()
@@ -399,6 +401,15 @@ impl PlayerInventory {
         for i in 0..Self::HOTBAR_SIZE {
             let check_index = (i + selected_slot) % 9;
             if inv[check_index].is_empty() {
+                return check_index;
+            }
+        }
+        // Vanilla then gives up the first stack without enchantments.
+        for i in 0..Self::HOTBAR_SIZE {
+            let check_index = (i + selected_slot) % 9;
+            let stack = &inv[check_index];
+            let kept = stack.item.is_tagged_with("#pumpkin:kept_when_picking");
+            if !stack.has_enchantments() && kept != Some(true) {
                 return check_index;
             }
         }
@@ -664,6 +675,23 @@ impl Inventory for PlayerInventory {
         }
     }
 
+    fn update_stack(&self, slot: usize, update: &mut dyn FnMut(&mut ItemStack) -> bool) -> bool {
+        if slot < Self::MAIN_SIZE {
+            return crate::update_locked_stack(&self.main_inventory, slot, update);
+        }
+        let Some(slot) = self.equipment_slots.get(&slot) else {
+            return false;
+        };
+        let equipment = self.entity_equipment.lock();
+        let mut equipment = equipment.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stack = equipment.get(slot);
+        let changed = update(&mut stack);
+        if changed {
+            equipment.put(slot, stack);
+        }
+        changed
+    }
+
     fn mark_dirty(&self) {}
 
     fn as_any(&self) -> &dyn Any {
@@ -885,6 +913,19 @@ mod tests {
             "6 arrows should remain after filling off-hand to 64"
         );
         assert_eq!(inv.off_hand_item().item_count, 64);
+    }
+
+    #[test]
+    fn picking_a_block_spares_enchanted_items() {
+        let inventory = create_test_inventory();
+        let mut sword = ItemStack::new(1, &Item::DIAMOND_SWORD);
+        sword.add_enchantment(&pumpkin_data::Enchantment::SHARPNESS, 1);
+        for slot in 0..PlayerInventory::HOTBAR_SIZE {
+            inventory.set_slot(slot, sword.clone());
+        }
+        assert_eq!(inventory.get_swappable_hotbar_slot(), 0);
+        inventory.set_slot(4, ItemStack::new(1, &Item::STICK));
+        assert_eq!(inventory.get_swappable_hotbar_slot(), 4);
     }
 
     /// Commands, plugins and the tick can all give items to a player at once.
