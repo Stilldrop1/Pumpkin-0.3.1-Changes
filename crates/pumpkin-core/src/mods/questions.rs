@@ -42,6 +42,9 @@ names! {
     HIT_REDUCED = "pumpkin:hit_reduced";
     /// A hit landed. The data is like for `immune`, and then the lost health.
     HIT_LANDED = "pumpkin:hit_landed";
+    /// A teleport of a player ended, and the client of the player is there too. The data is the
+    /// player and the place. `player_teleport` comes before it, and can change or stop it.
+    TELEPORTED = "pumpkin:teleported";
     /// A hit also reaches others. The data is the player and the entity that was hit. The value is
     /// how far around it the others can be, to the sides and up.
     SWEEPING = "pumpkin:sweeping";

@@ -46,8 +46,8 @@ pub fn read<E: Event>(mut data: Input<'_>) -> Result<E> {
 }
 
 /// Answers in [`Mod::on_question`](crate::Mod::on_question), which hears of every event besides
-/// [`ServerStarted`], [`ServerStopping`], [`Jumped`], [`Attacked`], [`HitLanded`]
-/// and [`ResultTaken`].
+/// [`ServerStarted`], [`ServerStopping`], [`Jumped`], [`Attacked`], [`HitLanded`],
+/// [`Teleported`] and [`ResultTaken`].
 ///
 /// The code gets the event and the answer of the mods before, and changes them if it wants to.
 ///

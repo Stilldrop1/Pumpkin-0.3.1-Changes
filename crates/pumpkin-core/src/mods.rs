@@ -10,6 +10,7 @@ pub mod operations;
 pub mod permissions;
 pub mod questions;
 mod stores;
+pub(crate) mod teleports;
 
 use crate::server::Server;
 use std::path::PathBuf;

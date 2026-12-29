@@ -1,6 +1,6 @@
 //! Events that only mods hear of, besides the ones of plugins.
 use super::Event;
-use crate::types::{Id, Pos, Stack, State};
+use crate::types::{Id, Pos, Stack, State, Vec3};
 use crate::{Fixed, record};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -149,6 +149,13 @@ events! {
         damage_type: Fixed<String>,
         attacker: Fixed<Option<Id>>,
         lost_health: Fixed<f32>,
+    }
+
+    /// A teleport of a player ended, and the client of the player is there too.
+    Teleported = "teleported" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        position: Fixed<Vec3>,
     }
 
     /// A hit also reaches others that are this close to the entity that was hit.
