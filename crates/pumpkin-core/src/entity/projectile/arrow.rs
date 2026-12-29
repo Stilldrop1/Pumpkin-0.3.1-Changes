@@ -310,7 +310,7 @@ impl ArrowEntity {
             return Self::NO_EFFECT_COLOR;
         }
         if let Some(pc) = item_stack.get_data_component::<PotionContentsImpl>()
-            && let Some(color) = pc.custom_color
+            && let Some(color) = pc.own_colour()
         {
             return color;
         }
