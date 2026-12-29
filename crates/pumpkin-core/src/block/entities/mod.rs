@@ -2,7 +2,7 @@ use std::{any::Any, sync::Arc};
 
 use pumpkin_data::data_component_impl::{ContainerImpl, LockImpl};
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
+use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES, mod_blocks::STORES_BLOCK_ENTITY};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
 
@@ -34,6 +34,7 @@ pub mod jukebox;
 pub mod lectern;
 pub mod map;
 pub mod mob_spawner;
+pub mod mod_stores;
 pub mod piston;
 pub mod shulker_box;
 pub mod sign;
@@ -92,8 +93,6 @@ pub trait BlockEntity: Any + Send + Sync {
     /// Clears the pending loot-table key and runs `generate` with it and the seed.
     /// Implementations reserve the one-time unpack under the loot lock, release both chest locks
     /// before generation, then place into still-empty slots.
-    // TODO vanilla `RandomizableContainerBlockEntity`: barrels, shulker boxes, dispensers, droppers, hoppers,
-    // crafters and decorated pots hold loot tables too. Only chests implement this.
     fn unpack_loot_table_with(&self, _generate: &mut dyn FnMut(String, i64) -> Vec<ItemStack>) {}
 
     /// Returns `true` if this block entity has a pending deferred loot table that has
@@ -164,15 +163,6 @@ pub trait BlockEntity: Any + Send + Sync {
 
     /// Copies the block entity's state on the item stack dropped for it.
     fn collect_item_components(&self, _stack: &mut ItemStack) {}
-
-    fn is_loot_item(&self, block: &Block, stack: &ItemStack) -> bool {
-        Block::from_item_id(stack.item.id) == Some(block)
-    }
-
-    /// Copies components onto a loot-table block drop, with the mining tool when available.
-    fn collect_loot_components(&self, stack: &mut ItemStack, _tool: Option<&ItemStack>) {
-        self.collect_item_components(stack);
-    }
 
     /// Components included even when picking without block entity data.
     fn collect_clone_item_components(&self, _stack: &mut ItemStack) {}
@@ -269,6 +259,92 @@ fn block_entity_type_ids() -> &'static rustc_hash::FxHashMap<&'static str, u32> 
             .collect()
     })
 }
+
+/// The loot table that a container still has to be filled from.
+#[derive(Default)]
+pub struct PendingLoot {
+    table: std::sync::Mutex<Option<String>>,
+    seed: i64,
+}
+
+impl PendingLoot {
+    #[must_use]
+    pub fn from_nbt(nbt: &NbtCompound) -> Self {
+        Self {
+            table: std::sync::Mutex::new(nbt.get_string("LootTable").map(str::to_owned)),
+            seed: nbt.get_long("LootTableSeed").unwrap_or(0),
+        }
+    }
+
+    /// Writes nothing if the container was filled already. Returns whether it wrote something.
+    pub fn write_nbt(&self, nbt: &mut NbtCompound) -> bool {
+        let Some(table) = self.table() else {
+            return false;
+        };
+        nbt.put_string("LootTable", table);
+        if self.seed != 0 {
+            nbt.put_long("LootTableSeed", self.seed);
+        }
+        true
+    }
+
+    #[must_use]
+    pub fn table(&self) -> Option<String> {
+        let table = self.table.lock();
+        table
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn apply_item_components(&self, stack: &ItemStack) {
+        use pumpkin_data::data_component_impl::ContainerLootImpl;
+        if let Some(loot) = stack.get_data_component::<ContainerLootImpl>() {
+            let table = self.table.lock();
+            *table.unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(loot.loot_table.clone());
+        }
+    }
+
+    pub fn collect_item_components(&self, stack: &mut ItemStack) {
+        use pumpkin_data::data_component_impl::ContainerLootImpl;
+        if let Some(loot_table) = self.table() {
+            stack.set_data_component(ContainerLootImpl {
+                loot_table,
+                seed: self.seed,
+            });
+        }
+    }
+
+    /// Fills the free slots once. Returns whether there was something to do.
+    pub fn unpack<const N: usize>(
+        &self,
+        items: &std::sync::RwLock<[ItemStack; N]>,
+        generate: &mut dyn FnMut(String, i64) -> Vec<ItemStack>,
+    ) -> bool {
+        crate::world::loot::unpack_loot_into_slots(&self.table, self.seed, items, generate)
+            .is_some()
+    }
+}
+
+/// The part of a [`BlockEntity`] about loot, for containers with `items` and `loot`.
+macro_rules! container_loot {
+    () => {
+        fn unpack_loot_table_with(&self, generate: &mut dyn FnMut(String, i64) -> Vec<ItemStack>) {
+            if self.loot.unpack(&self.items, generate) {
+                pumpkin_inventory::Inventory::mark_dirty(self);
+            }
+        }
+
+        fn loot_table_key(&self) -> Option<String> {
+            self.loot.table()
+        }
+
+        fn has_loot_table(&self) -> bool {
+            self.loot.table().is_some()
+        }
+    };
+}
+pub(crate) use container_loot;
 
 /// Shared `BaseContainerBlockEntity` / `BeaconBlockEntity` `CustomName` + `lock` state (`26.3`).
 #[derive(Default)]
@@ -693,6 +769,13 @@ const BLOCK_ENTITY_FACTORIES: &[BlockEntityFactory] = &[
         create_for_state: None,
     },
     BlockEntityFactory {
+        id: mod_stores::StoresBlockEntity::ID,
+        name: "stores",
+        from_nbt: |nbt, pos| Arc::new(mod_stores::StoresBlockEntity::from_nbt(nbt, pos)),
+        create: None,
+        create_for_state: None,
+    },
+    BlockEntityFactory {
         id: map::MAP_BLOCK_ENTITY_ID,
         name: "map",
         from_nbt: |nbt, pos| Arc::new(map::MapBlockEntity::from_nbt(nbt, pos)),
@@ -745,6 +828,11 @@ pub fn create_block_entity_for_state(
     if !block.has_block_entity() {
         return None;
     }
+    if block.block_entity_type == STORES_BLOCK_ENTITY {
+        return Some(Arc::new(mod_stores::StoresBlockEntity::new(
+            block, position,
+        )));
+    }
     let name = BLOCK_ENTITY_TYPES.get(block.block_entity_type as usize)?;
     let factory = factories_by_name().get(name)?;
     factory.create_for_state.map_or_else(
@@ -765,6 +853,9 @@ pub fn create_block_entity(
     let factory = factories_by_name().get(name)?;
     factory.create.map(|create| create(position))
 }
+
+#[cfg(test)]
+mod start_event_tests;
 
 #[cfg(test)]
 mod test {
@@ -914,10 +1005,12 @@ mod test {
             "jukebox",
             "mob_spawner",
             "trial_spawner",
+            "vault",
             "potent_sulfur",
             "sculk_sensor",
             "calibrated_sculk_sensor",
             "sculk_shrieker",
+            "sculk_catalyst",
             "shulker_box",
             "sign",
             "hanging_sign",

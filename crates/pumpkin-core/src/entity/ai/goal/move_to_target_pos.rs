@@ -2,6 +2,7 @@ use super::{Controls, Goal, to_goal_ticks};
 
 use crate::entity::ai::pathfinder::NavigatorGoal;
 use crate::entity::{ai::goal::ParentHandle, mob::Mob};
+use crate::plugin::api::events::entity::entity_target_block::EntityTargetBlockEvent;
 use crate::world::World;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -84,6 +85,12 @@ impl<M: MoveToTargetPos> MoveToTargetPosGoal<M> {
                             .get_mob_entity()
                             .is_in_position_target_range_pos(&block_pos_mut)
                             && can_target
+                            && !world.cancelled_by_plugin(|| {
+                                EntityTargetBlockEvent::new(
+                                    mob.get_entity().entity_id,
+                                    block_pos_mut,
+                                )
+                            })
                         {
                             self.target_pos = block_pos_mut;
                             return true;
@@ -230,5 +237,87 @@ impl<M: MoveToTargetPos> Goal for MoveToTargetPosGoal<M> {
 
     fn controls(&self) -> Controls {
         self.goal_control
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use pumpkin_data::{Block, dimension::Dimension, entity::EntityType};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    use super::*;
+    use crate::{
+        entity::r#type::from_type,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+
+    struct Gold;
+
+    impl MoveToTargetPos for Gold {
+        fn is_target_pos(&self, world: &World, block_pos: BlockPos) -> bool {
+            world.get_block(&block_pos) == &Block::GOLD_BLOCK
+        }
+    }
+
+    /// Cancels the first block and remembers all of them.
+    struct Targets(Mutex<Vec<(i32, BlockPos)>>);
+
+    impl EventRwHandler<EntityTargetBlockEvent> for Targets {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityTargetBlockEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                event.cancelled = seen.is_empty();
+                seen.push((event.entity_id, event.block_pos));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_mob_from_targeting_a_block()
+    -> Result<(), Box<dyn std::error::Error>> {
+        static GOLD: Gold = Gold;
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (near, far) = (BlockPos::new(8, 63, 8), BlockPos::new(11, 63, 8));
+        world
+            .level
+            .loaded_chunks
+            .insert(near.chunk_position(), ChunkData::empty_sync(0, 0));
+        for pos in [near, far] {
+            world.set_block_state(
+                &pos,
+                Block::GOLD_BLOCK.default_state.id,
+                BlockFlags::empty(),
+            );
+        }
+        let cat = from_type(
+            &EntityType::CAT,
+            Vector3::new(8.5, 64.0, 8.5),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        let mob = cat.get_mob().ok_or("a cat is a mob")?;
+        let mut goal = MoveToTargetPosGoal::new(ParentHandle::from_static(&GOLD), 1.0, 8, 1);
+        assert!(goal.find_target_pos(mob));
+        assert_eq!(goal.target_pos, near);
+
+        let targets = Arc::new(Targets(Mutex::default()));
+        server
+            .plugin_manager
+            .register_blocking(targets.clone(), EventPriority::Normal, None);
+        assert!(goal.find_target_pos(mob));
+        assert_eq!(goal.target_pos, far);
+        let id = cat.get_entity().entity_id;
+        let seen = targets.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*seen, [(id, near), (id, far)]);
+        Ok(())
     }
 }

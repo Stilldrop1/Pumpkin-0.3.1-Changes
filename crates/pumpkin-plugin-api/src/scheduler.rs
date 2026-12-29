@@ -9,6 +9,7 @@
 //! * [`schedule_delayed_task`] runs a task once
 //! * [`schedule_repeating_task`] runs it on a period
 //! * [`cancel_task`] stops future runs
+//! * [`schedule_saved_task`] and [`on_saved_task`] are for tasks that go on after a restart
 
 use std::{
     collections::BTreeMap,
@@ -171,6 +172,29 @@ pub fn cancel_task(task_id: u32) {
     if let Some(handler_id) = handler_id {
         TASK_HANDLERS.take(handler_id);
     }
+}
+
+pub use scheduler::{cancel_saved_task, schedule_saved_task};
+
+/// Sets what the saved task `name` does, for every run
+///
+/// Closures can't be saved, so call this each time the plugin loads, before or after
+/// [`schedule_saved_task`]. A task that came due while the plugin was away runs on the next tick.
+///
+/// # Examples
+///
+/// ```rust,ignore
+/// scheduler::on_saved_task("harvest", |server| async move { /* one hour is over */ });
+/// scheduler::schedule_saved_task("harvest", 20 * 60 * 60, None);
+/// ```
+pub fn on_saved_task<F, Fut>(name: &str, handler: F)
+where
+    F: Fn(Server) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + 'static,
+{
+    let handler: RepeatingHandler = Box::new(move |server| Box::pin(handler(server)));
+    let id = TASK_HANDLERS.register(Arc::new(TaskHandler::Repeating(handler)));
+    scheduler::on_saved_task(name, id);
 }
 
 #[cfg(test)]
