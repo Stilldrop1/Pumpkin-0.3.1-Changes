@@ -479,14 +479,7 @@ impl Mob for AllayEntity {
         let sample = self.sample();
         !sample.is_empty()
             && !stack.is_empty()
-            && self
-                .get_entity()
-                .world
-                .load()
-                .level_info
-                .load()
-                .game_rules
-                .mob_griefing
+            && self.get_entity().world.load().may_grief(self.get_entity())
             && self.can_add_item(stack)
             && Self::considers_item_equal(&sample, stack)
     }

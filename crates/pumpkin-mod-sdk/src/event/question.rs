@@ -394,4 +394,13 @@ events! {
         /// Such as `hard`.
         difficulty: Fixed<String>,
     }
+
+    /// A mob, or something of a mob, is about to change blocks or pick up an item.
+    Griefing = "griefing" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        position: Fixed<Pos>,
+        /// The game rule `mob_griefing` at first.
+        may: bool,
+    }
 }

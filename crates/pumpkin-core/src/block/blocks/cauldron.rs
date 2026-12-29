@@ -889,7 +889,7 @@ impl BlockBehaviour for CauldronBlock {
             BlockId::WATER_CAULDRON | BlockId::POWDER_SNOW_CAULDRON => {
                 if args.entity.is_on_fire() {
                     let may_interact = args.entity.get_player().is_some()
-                        || args.world.level_info.load().game_rules.mob_griefing;
+                        || args.world.may_grief(args.entity.get_entity());
                     if may_interact {
                         let level = WaterCauldronLikeProperties::from_state_id(args.state.id).level;
                         let entity_arc = args

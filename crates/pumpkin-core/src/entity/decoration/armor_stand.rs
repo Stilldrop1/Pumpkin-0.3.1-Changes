@@ -536,13 +536,10 @@ impl EntityBase for ArmorStandEntity {
 
         let world = entity.world.load();
 
-        let mob_griefing_gamerule = {
-            let game_rules = &world.level_info.load().game_rules;
-            game_rules.mob_griefing
-        };
-
         // Vanilla: only mob attackers are stopped by `mobGriefing`.
-        if !mob_griefing_gamerule && cause.is_some_and(|cause| cause.get_mob().is_some()) {
+        if cause
+            .is_some_and(|cause| cause.get_mob().is_some() && !world.may_grief(cause.get_entity()))
+        {
             return false;
         }
 

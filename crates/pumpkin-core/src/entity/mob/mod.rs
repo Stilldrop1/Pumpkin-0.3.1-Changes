@@ -1738,7 +1738,7 @@ pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     if !mob.can_pick_up_loot(None)
         || !living.is_alive()
         || living.dead.load(Relaxed)
-        || !world.level_info.load().game_rules.mob_griefing
+        || !world.may_grief(entity)
     {
         return;
     }

@@ -261,7 +261,7 @@ impl BrittleIceBlock {
             return false;
         }
         args.entity.get_player().map_or_else(
-            || args.world.level_info.load().game_rules.mob_griefing,
+            || args.world.may_grief(args.entity.get_entity()),
             |player| !args.world.is_in_spawn_protection(player, args.position),
         )
     }
