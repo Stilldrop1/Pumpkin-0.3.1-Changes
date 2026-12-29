@@ -630,10 +630,44 @@ impl Holders {
             filled.push((space, position, state));
         }
         if self.commit_rest() {
+            self.write_down();
             return true;
         }
         empty_again(&filled);
         false
+    }
+
+    /// Tells the journal what was changed together.
+    fn write_down(&self) {
+        for space in &self.spaces {
+            let Some(server) = space.world.server.upgrade() else {
+                continue;
+            };
+            if space.slots.is_empty() && space.amounts.is_none() {
+                continue;
+            }
+            match space.key {
+                Key::Block(_, position) => {
+                    server.journal.block(&space.world, position);
+                    // It could be in the other half of a chest.
+                    let block = space.world.get_block(&position);
+                    for side in BlockDirection::horizontal() {
+                        let next = position.offset(side.to_offset());
+                        if matches!(space.kind, Kind::Plain(_))
+                            && space.world.get_block(&next) == block
+                        {
+                            server.journal.block(&space.world, next);
+                        }
+                    }
+                }
+                Key::Entity(id) => {
+                    if let Some(player) = space.world.get_player_by_uuid(id) {
+                        server.journal.player(&player);
+                    }
+                }
+                Key::Slot(..) | Key::Loose(_) => {}
+            }
+        }
     }
 
     fn commit_rest(&self) -> bool {

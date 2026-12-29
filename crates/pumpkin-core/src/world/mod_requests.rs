@@ -244,7 +244,17 @@ impl World {
                 .collect::<Result<Vec<_>, _>>();
             match checked {
                 Ok(checked) => {
+                    let server = self.server.upgrade();
                     for request in checked {
+                        if let Some(server) = &server {
+                            match &request {
+                                Checked::SetBlock { position, .. } => {
+                                    server.journal.block(self, *position);
+                                }
+                                Checked::Player(player, _) => server.journal.player(player),
+                                _ => {}
+                            }
+                        }
                         self.run_mod_request(&group.owner, request);
                     }
                     (group.answer)(Ok(()));

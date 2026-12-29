@@ -71,6 +71,7 @@ pub mod builtin_test_functions;
 mod connection_cache;
 pub(crate) mod debug_profiler;
 pub mod enchantment;
+pub mod journal;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
@@ -201,6 +202,8 @@ pub struct Server {
     pub perf_profiler: perf_profiler::PerfProfiler,
     /// What `/pumpkin timings` records.
     pub timings: timings::Timings,
+    /// What mods moved between chunks and players since they were saved.
+    pub journal: journal::Journal,
     /// Random unique Server ID used by Bedrock Edition
     pub server_guid: u64,
     /// Player idle timeout in minutes (0 = disabled)
@@ -492,6 +495,7 @@ impl Server {
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
             timings: timings::Timings::default(),
+            journal: journal::Journal::default(),
             tasks: TaskTracker::new(),
             stop_token: crate::STOP_INTERRUPT.child_token(),
             admission_closed: std::sync::RwLock::new(false),
@@ -1250,6 +1254,8 @@ impl Server {
             }
         }
 
+        self.journal.settle(self).await;
+
         if result.is_ok() {
             self.management_hub.broadcast_server_saved();
         }
@@ -1658,6 +1664,9 @@ impl Server {
         debug!("Awaiting tasks for server");
         self.tasks.wait().await;
         debug!("Done awaiting tasks for server");
+
+        self.journal.write(self);
+        self.journal.settle(self).await;
 
         info!("Starting worlds");
         for world in self.worlds.load().iter() {
@@ -2181,6 +2190,8 @@ impl Server {
         worlds.par_iter().for_each(|world| {
             world.tick(self);
         });
+
+        self.journal.write(self);
 
         // Global tasks
         self.player_data_storage.tick(self);
