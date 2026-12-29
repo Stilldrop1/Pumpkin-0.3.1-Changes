@@ -1582,9 +1582,7 @@ mod settings_tests {
             BlockPos::new(info.spawn_x, info.spawn_y, info.spawn_z)
         };
         player.permission_lvl.store(PermissionLvl::Zero);
-        // The usual radius is 16.
         let edge = spawn.add(10, 0, 0);
-        assert!(world.is_in_spawn_protection(&player, &edge));
         for (name, value) in [
             ("motd", json!("Hello")),
             ("max_players", json!(3)),
@@ -1609,6 +1607,9 @@ mod settings_tests {
         assert_eq!(server.max_players(), 3);
         assert!(world.is_in_spawn_protection(&player, &spawn));
         assert!(!world.is_in_spawn_protection(&player, &edge));
+        let set = "minecraft:serversettings/spawn_protection_radius/set";
+        let wider = execute_method(set, Some(&json!([12])), &server).await;
+        assert!(wider.is_ok() && world.is_in_spawn_protection(&player, &edge));
         assert_eq!(server.view_distance().get(), 7);
         assert_eq!(server.simulation_distance().get(), 4);
         assert!(server.accepts_transfers() && server.enforces_whitelist());
