@@ -902,6 +902,10 @@ pub mod tests {
             let pail = placing("test:pail", &Item::COD_BUCKET, "salmon");
             let mut items = vec![ice, bag, bucket, compass, slingshot];
             items.extend([egg, raft, cart, brute, pail, hidden]);
+            let mut bound = item("test:bound", 0, Vec::new());
+            bound.rules.no_throwing = true;
+            bound.rules.lifetime = Some(200);
+            items.push(bound);
             mod_items::publish(items).unwrap();
         });
         Item::COUNT + 2

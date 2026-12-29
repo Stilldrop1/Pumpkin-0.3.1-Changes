@@ -238,6 +238,11 @@ struct ItemForm {
     /// How many fit in a stack that has a component, such as `{"custom_data": 1}`.
     #[serde(default)]
     stack_limits: BTreeMap<String, u8>,
+    /// Whether players can throw it away.
+    #[serde(default = "yes")]
+    throwing: bool,
+    /// How many ticks it lies on the ground before it is gone.
+    lifetime: Option<i16>,
     /// Levels that every stack has, without showing them.
     #[serde(default)]
     enchantments: BTreeMap<String, i32>,
@@ -646,6 +651,8 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         flag: flag(form.flag)?,
         no_grindstone: !form.grindstone,
         stack_limits: limits.collect::<Result<_, _>>()?,
+        no_throwing: !form.throwing,
+        lifetime: form.lifetime.map(i32::from),
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
     };
@@ -1114,7 +1121,7 @@ mod tests {
         let slime = r#"{"like": "lava", "fluid": {"drop_off": 3},
             "states": [{"when": {"level": "0"}, "light": 4}]}"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
-        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false, "throwing": false, "lifetime": 200,
             "stack_limits": {"minecraft:custom_data": 1},
             "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
@@ -1150,6 +1157,7 @@ mod tests {
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
         assert_eq!(rules.stack_limits, [(DataComponent::CustomData, 1)]);
+        assert_eq!((rules.no_throwing, rules.lifetime), (true, Some(200)));
         assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 

@@ -7819,8 +7819,11 @@ impl Player {
 
         let mut drop_amount = if drop_stack { item_stack.item_count } else { 1 };
         let mut dropped_stack = item_stack.copy_with_count(drop_amount);
+        let rules = pumpkin_data::mod_items::rules(item_stack.item);
+        let mut refused = rules.is_some_and(|rules| rules.no_throwing);
 
-        if let Some(server) = self.world().server.upgrade()
+        if !refused
+            && let Some(server) = self.world().server.upgrade()
             && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
         {
             let mut event =
@@ -7830,18 +7833,20 @@ impl Player {
                     dropped_stack.item_count,
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled || event.count == 0 {
-                return;
+            refused = event.cancelled || event.count == 0;
+            if !refused {
+                drop_amount = event.count.min(item_stack.item_count);
+                dropped_stack.set_count(drop_amount);
             }
-            drop_amount = event.count.min(item_stack.item_count);
-            dropped_stack.set_count(drop_amount);
         }
 
+        // The client already took it out of the hand, also if it stays there.
         item_stack.decrement(drop_amount);
         let updated_stack = item_stack.clone();
-        self.inventory().set_held_item(updated_stack.clone());
-
-        self.drop_item(dropped_stack);
+        if !refused {
+            self.inventory().set_held_item(updated_stack.clone());
+            self.drop_item(dropped_stack);
+        }
 
         let inv: Arc<dyn Inventory> = self.inventory.clone();
         let screen_binding = self
