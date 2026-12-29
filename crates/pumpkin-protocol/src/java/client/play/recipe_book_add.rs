@@ -8,7 +8,10 @@ use pumpkin_data::recipes::{
 use pumpkin_macros::java_packet;
 use pumpkin_util::version::JavaMinecraftVersion;
 use std::borrow::Cow;
-use std::{collections::HashMap, io::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+};
 
 use crate::codec::item_stack_seralizer::ItemStackTemplateSerializer;
 use crate::packet::MultiVersionJavaPacket;
@@ -102,6 +105,32 @@ impl<'a> CRecipeBookAdd<'a> {
     }
 }
 
+/// [`CRecipeBookAdd`] without the vanilla recipes with these ids, which were removed or replaced.
+///
+/// The display ids stay those of the whole list, which is where the server looks them up.
+pub struct RecipeBookContents<'a>(pub CRecipeBookAdd<'a>, pub &'a HashSet<String>);
+
+impl MultiVersionJavaPacket for RecipeBookContents<'_> {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        CRecipeBookAdd::to_id(version)
+    }
+}
+
+impl ClientPacket for RecipeBookContents<'_> {
+    fn write_packet_data(
+        &self,
+        write: impl Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        ChosenRecipes {
+            replace: self.0.replace,
+            dynamic_recipes: self.0.dynamic_recipes,
+            shown: &|name| !self.1.contains(name),
+        }
+        .write_packet_data(write, version)
+    }
+}
+
 impl ClientPacket for CRecipeBookAdd<'_> {
     fn write_packet_data(
         &self,
@@ -182,7 +211,7 @@ fn write_any_fuel_slot_display(
     Ok(())
 }
 
-fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
+fn resolve_item_tag(tag: &str, _version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
     let tag = tag.strip_prefix('#').unwrap_or(tag);
     let full_tag = if tag.contains(':') {
         Cow::Borrowed(tag)
@@ -191,15 +220,7 @@ fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'st
     };
 
     let item_names =
-        pumpkin_data::tag::get_registry_key_tags(version, pumpkin_data::tag::RegistryKey::Item)
-            .and_then(|map| map.get(full_tag.as_ref()))
-            .map(|t| t.0)
-            .or_else(|| {
-                pumpkin_data::tag::get_tag_values(
-                    pumpkin_data::tag::RegistryKey::Item,
-                    full_tag.as_ref(),
-                )
-            })?;
+        pumpkin_data::tag::get_tag_values(pumpkin_data::tag::RegistryKey::Item, full_tag.as_ref())?;
 
     let mut items = Vec::new();
     for name in item_names {
@@ -562,6 +583,7 @@ impl ClientPacket for ChosenRecipes<'_> {
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         let mut write = write;
+        let book = self;
 
         // Station items (these IDs are stable across all versions we support)
         let crafting_table = Item::from_registry_key("crafting_table")
@@ -585,7 +607,7 @@ impl ClientPacket for ChosenRecipes<'_> {
         let mut display_id: i32 = 0;
         let mut group_ids: HashMap<Cow<'_, str>, i32> = HashMap::new();
         let mut next_group_id: i32 = 0;
-        let highlight = !self.replace;
+        let highlight = !book.replace;
 
         // Write crafting recipes
         for (recipe, name) in RECIPES_CRAFTING.iter().zip(RECIPES_CRAFTING_IDS) {
@@ -688,11 +710,11 @@ impl ClientPacket for ChosenRecipes<'_> {
                             ..
                         } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(self.replace, *show_notification, highlight),
+                            entry_flags(book.replace, *show_notification, highlight),
                         ),
                         crate::codec::recipe::OwnedCraftingRecipe::Shapeless { group, .. } => (
                             group.as_deref().map(Cow::Borrowed),
-                            entry_flags(self.replace, true, highlight),
+                            entry_flags(book.replace, true, highlight),
                         ),
                     };
                     let group_id =
@@ -770,7 +792,8 @@ impl ClientPacket for ChosenRecipes<'_> {
                 | DynamicRecipe::Stonecutting(_)
                 | DynamicRecipe::SmithingTransform(_)
                 | DynamicRecipe::SmithingTrim(_)
-                | DynamicRecipe::SpecialCrafting(_) => {
+                | DynamicRecipe::SpecialCrafting(_)
+                | DynamicRecipe::Own(_) => {
                     // Non-crafting/cooking recipes are not displayed in the recipe book
                     continue;
                 }
@@ -779,7 +802,7 @@ impl ClientPacket for ChosenRecipes<'_> {
         }
 
         // replace flag
-        write.write_bool(self.replace)?;
+        write.write_bool(book.replace)?;
         Ok(())
     }
 }

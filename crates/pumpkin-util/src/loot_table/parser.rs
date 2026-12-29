@@ -30,6 +30,15 @@ pub fn parse_condition(value: &Value) -> Option<Condition> {
     parse_condition_with_predicates(value, &|_| None)
 }
 
+/// Parses the functions of an item modifier, which is one function or a list of them.
+pub fn parse_item_modifier(
+    value: &Value,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> Vec<Function> {
+    let value = serde_json::json!({ "functions": value });
+    Parser { predicates }.functions(&value)
+}
+
 /// Parses a loot table with a resolver for named predicate definitions.
 pub fn parse_loot_table_with_predicates(
     json: &str,
@@ -245,6 +254,9 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         Some(match kind(value) {
             "survives_explosion" => Condition::SurvivesExplosion,
             "killed_by_player" => Condition::KilledByPlayer,
+            "pumpkin:can_item_perform_ability" => {
+                Condition::ToolCan(value.get("ability")?.as_str()?.to_owned())
+            }
             "random_chance" => match value.get("chance") {
                 Some(chance) if kind(chance) == "enchantment_level" => {
                     let (base, per_level_above_first) =
@@ -370,6 +382,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     .and_then(|value| self.condition(&value, depth + 1))
                     .unwrap_or_else(|| Condition::Reference(name.to_owned()))
             }
+            name if name.contains(':') => Condition::Code {
+                name: name.to_owned(),
+                json: value.to_string(),
+            },
             _ => return None,
         })
     }
@@ -703,6 +719,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             add,
                         }
                     }
+                    name if name.contains(':') => LootFunctionKind::Code {
+                        name: name.to_owned().into(),
+                        json: function.to_string().into(),
+                    },
                     _ => return None,
                 };
                 let enchantment = function

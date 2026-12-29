@@ -348,7 +348,7 @@ impl Mob for DolphinEntity {
         let entity = self.get_entity();
         if self.mob_entity.is_no_ai() {
             entity.set_air_supply(TOTAL_AIR_SUPPLY);
-        } else if entity.is_in_water_or_rain() {
+        } else if entity.is_kept_wet() {
             self.set_moistness_level(TOTAL_MOISTNESS_LEVEL);
         } else {
             let moistness = self.moistness_level.load(Ordering::Relaxed).wrapping_sub(1);
