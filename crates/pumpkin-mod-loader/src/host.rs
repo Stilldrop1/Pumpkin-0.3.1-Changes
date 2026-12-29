@@ -55,6 +55,7 @@ struct Entry {
 
 /// The mods of a server. One mod handles one event at a time.
 pub struct ModHost {
+    ids: Vec<String>,
     mods: Vec<Mutex<RunningMod>>,
     /// By event, in the order that they run in.
     listeners: BTreeMap<String, Vec<Entry>>,
@@ -65,6 +66,8 @@ impl ModHost {
     /// server tells mods about.
     pub fn new(mods: Vec<DeclaredMod>, events: &[&str]) -> Result<Self, ListenError> {
         let mut by_event: BTreeMap<String, Vec<(usize, Listener)>> = BTreeMap::new();
+        let ids = mods.iter().map(|declared| declared.running.id().to_owned());
+        let ids = ids.collect();
         let mut running = Vec::with_capacity(mods.len());
         for (slot, declared) in mods.into_iter().enumerate() {
             for declaration in declared.declarations {
@@ -86,9 +89,15 @@ impl ModHost {
             listeners.insert(event, order(same)?);
         }
         Ok(Self {
+            ids,
             mods: running,
             listeners,
         })
+    }
+
+    /// The mods in the order that they were loaded in.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.ids.iter().map(String::as_str)
     }
 
     /// Whether a mod listens to `event`, so that its data is needed.

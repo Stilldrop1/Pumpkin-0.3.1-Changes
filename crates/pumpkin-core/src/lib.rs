@@ -12,6 +12,7 @@ use crate::data::VanillaData;
 use crate::logging::{
     ConsoleWriter, GzipRollingLogger, PumpkinCommandCompleter, ReadlineLogWrapper,
 };
+use crate::mods::Mods;
 use crate::net::bedrock::{
     BedrockClient,
     nethernet::{IceSocket, NetherNetListener, load_or_create_identity_key},
@@ -60,6 +61,7 @@ pub mod entity;
 pub mod error;
 pub mod item;
 pub mod logging;
+pub mod mods;
 pub mod net;
 pub mod plugin;
 pub mod server;
@@ -329,6 +331,7 @@ impl PumpkinServer {
         telemetry_config: TelemetryConfig,
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        mods: Option<Arc<dyn Mods>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
         let server = Server::new(
@@ -339,6 +342,9 @@ impl PumpkinServer {
             plugin_loaders,
         )
         .await?;
+        if let Some(mods) = mods {
+            let _ = server.mods.set(mods);
+        }
 
         let result = Self::setup(server.clone(), standalone).await;
         if result.is_err() {
@@ -540,6 +546,10 @@ impl PumpkinServer {
             .fire(&self.server, ServerLoadEvent::new(LoadType::Startup))
             .await;
 
+        if let Some(mods) = self.server.mods.get() {
+            mods.notify(mods::SERVER_STARTED, &[]);
+        }
+
         self.server.start_telemetry();
         self.server.start_update_checker();
         self.server.management_hub.broadcast_server_started();
@@ -621,6 +631,9 @@ impl PumpkinServer {
         tasks.close();
         tasks.wait().await;
 
+        if let Some(mods) = self.server.mods.get() {
+            mods.notify(mods::SERVER_STOPPING, &[]);
+        }
         self.unload_plugins().await;
 
         info!("Starting save.");

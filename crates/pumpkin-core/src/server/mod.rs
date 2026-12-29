@@ -119,6 +119,9 @@ pub struct Server {
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
 
+    /// The mods, if this server has any.
+    pub mods: std::sync::OnceLock<Arc<dyn crate::mods::Mods>>,
+
     /// Permission manager for the server.
     pub permission_manager: Arc<PermissionManager>,
 
@@ -414,6 +417,7 @@ impl Server {
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
+            mods: std::sync::OnceLock::new(),
             permission_manager,
             container_id: 0.into(),
             recipe_manager: Arc::new(recipe::RecipeManager::new()),

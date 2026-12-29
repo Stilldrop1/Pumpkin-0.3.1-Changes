@@ -1,0 +1,111 @@
+//! Loads the mods and connects them to the game.
+use pumpkin_config::ModsConfig;
+use pumpkin_core::mods::{Answer, EVENTS, Mods};
+use pumpkin_mod_loader::host::{self, ModHost};
+use pumpkin_mod_loader::runtime::{HostOperations, RunError};
+use pumpkin_mod_loader::server_plan::HostProfile;
+use pumpkin_mod_loader::startup::load_folder;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+use tracing::{error, info};
+
+/// The version of the interface between this server and mods.
+const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
+
+struct LoadedMods {
+    host: ModHost,
+    operations: Arc<dyn HostOperations>,
+}
+
+/// The mods in the `mods` folder, or nothing if there are none.
+pub fn load(directory: &Path, config: &ModsConfig) -> Result<Option<Arc<dyn Mods>>, String> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    let keys = config.trusted_keys.iter().map(|key| {
+        read_key(key).ok_or_else(|| format!("{key:?} in trusted_keys is not 64 hexadecimal digits"))
+    });
+    let grants = config
+        .permissions
+        .iter()
+        .map(|(id, permissions)| (id.clone(), permissions.iter().cloned().collect()));
+    let profile = HostProfile {
+        abi_versions: BTreeSet::from([INTERFACE]),
+        grants: grants.collect(),
+        trusted_keys: keys.collect::<Result<_, _>>()?,
+        require_signatures: config.require_signatures,
+        ..HostProfile::default()
+    };
+    let host = load_folder(&directory.join("mods"), &profile, EVENTS)
+        .map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    let ids: Vec<_> = host.ids().collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    info!("Loaded {} mod(s): {}", ids.len(), ids.join(", "));
+    Ok(Some(Arc::new(LoadedMods {
+        host,
+        operations: Arc::new(()),
+    })))
+}
+
+fn read_key(digits: &str) -> Option<[u8; 32]> {
+    if digits.len() != 64 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(digits.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    }
+    Some(key)
+}
+
+fn report(failed: &[RunError]) {
+    for error in failed {
+        error!("{error}. It does not run until the server starts again.");
+    }
+}
+
+impl Mods for LoadedMods {
+    fn listens(&self, event: &str) -> bool {
+        self.host.listens(event)
+    }
+
+    fn notify(&self, event: &str, data: &[u8]) {
+        report(&self.host.notify(event, data, &self.operations));
+    }
+
+    fn ask(&self, event: &str, data: Vec<u8>, valid: &dyn Fn(&[u8]) -> bool) -> (Answer, Vec<u8>) {
+        let asked = self.host.ask(event, data, valid, &self.operations);
+        report(&asked.failed);
+        let answer = match asked.answer {
+            host::Answer::Usual => Answer::Usual,
+            host::Answer::Yes => Answer::Yes,
+            host::Answer::No => Answer::No,
+        };
+        (answer, asked.data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{load, read_key};
+    use pumpkin_config::ModsConfig;
+
+    #[test]
+    fn keys_are_hexadecimal() {
+        assert_eq!(read_key(&"0a".repeat(32)), Some([10; 32]));
+        assert_eq!(read_key(&"0a".repeat(31)), None);
+        assert_eq!(read_key(&"+a".repeat(32)), None);
+    }
+
+    #[test]
+    fn a_server_without_mods_has_none() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            load(directory.path(), &ModsConfig::default()),
+            Ok(None)
+        ));
+    }
+}
