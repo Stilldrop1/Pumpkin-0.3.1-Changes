@@ -11,13 +11,15 @@ use super::api::events::block::block_piston::{BlockPistonExtendEvent, BlockPisto
 use super::api::events::block::note_play::NotePlayEvent;
 use super::api::events::block::tnt_prime::TNTPrimeEvent;
 use super::api::events::entity::explosion_prime::ExplosionPrimeEvent;
-use super::api::events::world::portal_create::PortalCreateEvent;
+use super::api::events::world::portal_create::{PortalCreateEvent, PortalType};
 use super::api::events::{Cancellable, Payload};
 use super::event_change_tests::change;
 use crate::block::blocks::tnt::TNTBlock;
 use crate::entity::{EntityBase, ai::test_support};
 use crate::server::Server;
 use crate::world::{World, explosion::ExplosionInteraction};
+
+use crate::mods::fields::Input;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -141,8 +143,14 @@ async fn plugins_decide_about_pistons() -> TestResult {
         props.to_state_id(sticky)
     };
     let sticky = &Block::STICKY_PISTON;
-    for say in [Say::Yes, Say::No] {
-        let stage = Stage::new(say, |_: &mut BlockPistonExtendEvent| {}).await?;
+    // The game works out what moves, so an answer with other blocks changes nothing.
+    for say in [Say::Yes, Say::No, Say::Else] {
+        let stage = Stage::new(say, |event: &mut BlockPistonExtendEvent| {
+            assert_eq!(event.blocks, [PLACE.east()]);
+            event.blocks.clear();
+            event.direction = "Up".to_owned();
+        })
+        .await?;
         let world = &stage.world;
         world.set_block_state(&PLACE, facing_east(sticky), BlockFlags::NOTIFY_ALL);
         stage.set(PLACE.east(), &Block::STONE);
@@ -154,8 +162,11 @@ async fn plugins_decide_about_pistons() -> TestResult {
         stage.server.shutdown().await;
     }
 
-    for say in [Say::Yes, Say::No] {
-        let stage = Stage::new(say, |_: &mut BlockPistonRetractEvent| {}).await?;
+    for say in [Say::Yes, Say::No, Say::Else] {
+        let stage = Stage::new(say, |event: &mut BlockPistonRetractEvent| {
+            event.direction = "Up".to_owned();
+        })
+        .await?;
         let world = &stage.world;
         stage.set(PLACE.down(), &Block::REDSTONE_BLOCK);
         let mut out = StickyPistonLikeProperties::from_state_id(facing_east(sticky));
@@ -234,8 +245,16 @@ async fn plugins_decide_about_tnt_and_explosions() -> TestResult {
 /// The fire can come from anything, so no item is needed here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plugins_decide_about_a_portal_when_it_is_lit() -> TestResult {
-    for (say, block) in [(Say::Yes, &Block::NETHER_PORTAL), (Say::No, &Block::FIRE)] {
-        let stage = Stage::new(say, |_: &mut PortalCreateEvent| {}).await?;
+    for (say, block) in [
+        (Say::Yes, &Block::NETHER_PORTAL),
+        (Say::No, &Block::FIRE),
+        // The frame decides where the portal is.
+        (Say::Else, &Block::NETHER_PORTAL),
+    ] {
+        let stage = Stage::new(say, |event: &mut PortalCreateEvent| {
+            event.block_pos = PLACE.up_height(20);
+        })
+        .await?;
         for x in 0..4 {
             for y in 0..5 {
                 if x == 0 || x == 3 || y == 0 || y == 4 {
@@ -253,5 +272,38 @@ async fn plugins_decide_about_a_portal_when_it_is_lit() -> TestResult {
         assert_eq!(stage.world.get_block(&inside), block);
         stage.server.shutdown().await;
     }
+    Ok(())
+}
+
+/// A mod is told that it can only stop these, and the event stays as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_can_not_change_what_a_piston_or_portal_does() -> TestResult {
+    fn refuses<E: Payload + Cancellable>(mut event: E, other: &E) -> bool {
+        let (mut before, mut wanted, mut after) = (Vec::new(), Vec::new(), Vec::new());
+        event.write_fields(&mut before);
+        other.write_fields(&mut wanted);
+        assert!(event.accepts_fields(&mut Input(&before)).is_some());
+        let refused = event.accepts_fields(&mut Input(&wanted)).is_none()
+            && event.change_fields(&mut Input(&wanted)).is_none();
+        event.write_fields(&mut after);
+        event.set_answer(false);
+        refused && before == after && event.cancelled()
+    }
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let blocks = [vec![PLACE.east()], Vec::new()];
+    let [usual, other] = blocks
+        .clone()
+        .map(|blocks| BlockPistonExtendEvent::new(world.clone(), PLACE, "East".to_owned(), blocks));
+    assert!(refuses(usual, &other));
+    let [usual, other] = blocks.map(|blocks| {
+        BlockPistonRetractEvent::new(world.clone(), PLACE, "East".to_owned(), blocks)
+    });
+    assert!(refuses(usual, &other));
+    let [usual, other] =
+        [PLACE, PLACE.up()].map(|place| PortalCreateEvent::new(place, PortalType::Nether));
+    assert!(refuses(usual, &other));
+    server.shutdown().await;
     Ok(())
 }

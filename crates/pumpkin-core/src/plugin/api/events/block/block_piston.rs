@@ -8,6 +8,7 @@ use crate::world::World;
 /// An event that occurs when a piston extends.
 #[cancellable]
 #[derive(Event, Clone)]
+#[event(cancel_only)]
 pub struct BlockPistonExtendEvent {
     pub world: Arc<World>,
     pub block_pos: BlockPos,
@@ -36,6 +37,7 @@ impl BlockPistonExtendEvent {
 /// An event that occurs when a piston retracts.
 #[cancellable]
 #[derive(Event, Clone)]
+#[event(cancel_only)]
 pub struct BlockPistonRetractEvent {
     pub world: Arc<World>,
     pub block_pos: BlockPos,
