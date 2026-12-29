@@ -83,12 +83,12 @@ impl World {
         (!event.cancelled).then(|| other.unwrap_or(new))
     }
 
-    pub fn skip_time(&self, skip_amount: i64) {
-        let time_event =
-            crate::plugin::api::events::world::time_skip::TimeSkipEvent::new(skip_amount);
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, time_event);
-        }
+    /// Asks plugins whether the time of day may jump by this many ticks.
+    #[must_use]
+    pub fn may_skip_time(&self, ticks: i64) -> bool {
+        !self.cancelled_by_plugin(|| {
+            crate::plugin::api::events::world::time_skip::TimeSkipEvent::new(ticks)
+        })
     }
 
     pub fn async_structure_generate(

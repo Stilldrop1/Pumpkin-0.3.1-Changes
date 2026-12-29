@@ -2359,10 +2359,12 @@ impl World {
         };
 
         let should_reset_weather = {
+            let kept = self.weather_kept_by_plugins();
             let mut weather = self
                 .weather
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            weather.keep(kept);
             weather.tick_weather(self);
             self.can_have_weather()
                 && weather.should_advance_cycle(self)
@@ -2370,20 +2372,22 @@ impl World {
         };
 
         if self.should_skip_night() {
-            let level_time = {
+            let skips = self.may_skip_time(24000 - time_of_day % 24000);
+            if skips {
                 let mut guard = self
                     .level_time
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let time = time_of_day + 24000;
                 guard.set_time(time - time % 24000);
-                guard.clone()
-            };
-            level_time.send_time(self);
+                let level_time = guard.clone();
+                drop(guard);
+                level_time.send_time(self);
+            }
 
             self.wake_up_all_players();
 
-            if should_reset_weather {
+            if skips && should_reset_weather && self.may_change_weather(false, false) {
                 let mut weather = self
                     .weather
                     .lock()
