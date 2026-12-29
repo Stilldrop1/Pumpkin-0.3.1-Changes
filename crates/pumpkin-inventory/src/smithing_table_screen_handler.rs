@@ -487,6 +487,7 @@ impl Slot for SmithingOutputSlot {
             stack.item_count as i32,
         );
         player.on_recipe_crafted(stack);
+        player.on_result_taken("smithing", stack);
         self.input_inventory.remove_stack_specific(0, 1);
         self.input_inventory.remove_stack_specific(1, 1);
         self.input_inventory.remove_stack_specific(2, 1);

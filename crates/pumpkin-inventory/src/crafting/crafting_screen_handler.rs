@@ -1121,6 +1121,7 @@ impl Slot for ResultSlot {
             stack.item_count as i32,
         );
         player.on_recipe_crafted(stack);
+        player.on_result_taken("crafting", stack);
         let matched_recipe = self.match_recipe();
         for i in 0..self.inventory.size() {
             let ingredient = self.inventory.get_stack(i);
