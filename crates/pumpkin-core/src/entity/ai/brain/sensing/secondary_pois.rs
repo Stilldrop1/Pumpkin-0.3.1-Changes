@@ -1,8 +1,10 @@
+use pumpkin_data::Block;
 use pumpkin_data::dimension::Dimension;
 
 use crate::entity::passive::villager::VillagerEntity;
 
 use super::super::BrainTick;
+use super::super::behavior::work::harvest_farmland::is_farmland;
 use super::super::memory::{GlobalPos, MemoryModuleId, types};
 use super::Sensor;
 
@@ -29,13 +31,16 @@ impl Sensor for SecondaryPoiSensor {
             return;
         };
         let center = tick.mob.get_entity().block_pos.load();
+        let farms = secondary_poi.contains(&&Block::FARMLAND);
         let mut job_sites = Vec::new();
         for x in -4..=4 {
             for y in -2..=2 {
                 for z in -4..=4 {
                     let pos = center.add(x, y, z);
                     let block = tick.world.get_block(&pos);
-                    if secondary_poi.contains(&block) {
+                    if secondary_poi.contains(&block)
+                        || (farms && !block.is_air() && is_farmland(tick.world, block))
+                    {
                         job_sites.push(GlobalPos::new(dimension, pos));
                     }
                 }

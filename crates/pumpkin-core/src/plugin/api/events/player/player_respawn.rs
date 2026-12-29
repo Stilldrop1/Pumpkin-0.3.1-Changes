@@ -6,6 +6,20 @@ use crate::{entity::player::Player, world::World};
 
 use super::PlayerEvent;
 
+/// What decided where a player respawns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RespawnPlace {
+    Bed,
+    /// A charged respawn anchor.
+    Anchor,
+    /// A spawn point set by a command or a plugin, without a bed or anchor.
+    Forced,
+    /// The spawn point of the world.
+    WorldSpawn,
+    /// The spawn point of the world, because the bed or anchor is gone or blocked.
+    MissingBlock,
+}
+
 /// An event that occurs when a player respawns.
 ///
 /// This is a notification fired once a respawn destination (world, position and
@@ -42,6 +56,10 @@ pub struct PlayerRespawnEvent {
     /// Whether the player kept their data (`true` when respawning while still
     /// alive, e.g. when leaving the End).
     pub alive: bool,
+
+    /// What decided the position.
+    #[event(extension = "respawn-details")]
+    pub place: RespawnPlace,
 }
 
 impl PlayerRespawnEvent {
@@ -55,9 +73,11 @@ impl PlayerRespawnEvent {
     /// - `yaw`: The yaw the player respawned with.
     /// - `pitch`: The pitch the player respawned with.
     /// - `alive`: Whether the player kept their data.
+    /// - `place`: What decided the position.
     ///
     /// # Returns
     /// A new instance of `PlayerRespawnEvent`.
+    #[expect(clippy::too_many_arguments, reason = "one for each field")]
     pub const fn new(
         player: Arc<Player>,
         previous_world: Arc<World>,
@@ -66,6 +86,7 @@ impl PlayerRespawnEvent {
         yaw: f32,
         pitch: f32,
         alive: bool,
+        place: RespawnPlace,
     ) -> Self {
         Self {
             player,
@@ -75,6 +96,7 @@ impl PlayerRespawnEvent {
             yaw,
             pitch,
             alive,
+            place,
         }
     }
 }
