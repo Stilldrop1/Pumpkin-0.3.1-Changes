@@ -132,7 +132,6 @@ fn can_bundle_motion_extras(version: JavaMinecraftVersion, extras: &[Bytes]) -> 
 struct OutgoingEvent {
     player: Arc<Player>,
     server: Arc<Server>,
-    current_version: bool,
 }
 
 fn packet_sent_event(player: Arc<Player>, data: &Bytes) -> Option<PacketSentEvent> {
@@ -142,11 +141,7 @@ fn packet_sent_event(player: Arc<Player>, data: &Bytes) -> Option<PacketSentEven
     Some(PacketSentEvent::new_raw(player, packet_id, payload))
 }
 
-fn finish_outgoing_event(
-    data: Bytes,
-    event: PacketSentEvent,
-    current_version: bool,
-) -> Transformed {
+fn finish_outgoing_event(event: PacketSentEvent) -> Transformed {
     let extras = event
         .extra_packets
         .into_iter()
@@ -154,8 +149,6 @@ fn finish_outgoing_event(
         .collect();
     let packet = if event.cancelled {
         None
-    } else if current_version {
-        Some(data)
     } else {
         frame_packet(event.packet_id, &event.payload)
     };
@@ -701,9 +694,9 @@ impl JavaClient {
     /// `CURRENT_MC_VERSION`: it gets the 26.3 id + payload and rewrites both.
     /// A cancelled packet is dropped; the extra packets a handler added are sent either way.
     ///
-    /// For clients on `CURRENT_MC_VERSION` the event is fired as a read-only observation
-    /// (cancellable) for packets in the play state when `observe` is set, so packet-level
-    /// plugins (anti-cheats, protocol libraries) see every outbound packet. `observe` is
+    /// For clients on `CURRENT_MC_VERSION` the event is only fired for packets in the play
+    /// state when `observe` is set, so packet-level plugins (anti-cheats, protocol libraries)
+    /// see every outbound packet and may change it. `observe` is
     /// `false` for packets a plugin injected itself, to avoid echoing them back.
     fn outgoing_event(&self, observe: bool) -> Option<OutgoingEvent> {
         let current_version = self.version.load() == CURRENT_MC_VERSION;
@@ -719,11 +712,7 @@ impl JavaClient {
             return None;
         }
 
-        Some(OutgoingEvent {
-            player,
-            server,
-            current_version,
-        })
+        Some(OutgoingEvent { player, server })
     }
 
     /// Defers packet events to the writer so tick-time enqueues never wait on plugins.
@@ -742,7 +731,7 @@ impl JavaClient {
                     .plugin_manager
                     .fire(&outgoing.server, event)
                     .await;
-                finish_outgoing_event(data, event, outgoing.current_version)
+                finish_outgoing_event(event)
             })
         }))
     }

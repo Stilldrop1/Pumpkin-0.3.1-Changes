@@ -295,6 +295,17 @@ impl SmithingTableScreenHandler {
                 && self.input_inventory.get_stack(2).is_empty())
     }
 
+    /// Like [`Self::update_output`], with what is special about a player.
+    pub fn update_output_for(&self, player: &dyn InventoryPlayer) {
+        self.update_output();
+        if (0..3).all(|slot| !self.input_inventory.get_stack(slot).is_empty()) {
+            let result = player.change_smithing_result(self.output_inventory.get_stack(0));
+            let error = i32::from(result.is_empty());
+            self.output_inventory.set_stack(0, result);
+            self.has_recipe_error.store(error, Ordering::Relaxed);
+        }
+    }
+
     pub fn update_output(&self) {
         let template_stack = self.input_inventory.get_stack(0);
         let base_stack = self.input_inventory.get_stack(1);
@@ -384,7 +395,7 @@ impl ScreenHandler for SmithingTableScreenHandler {
         player: &dyn InventoryPlayer,
     ) {
         self.internal_on_slot_click(slot_index, button, action_type, player);
-        self.update_output();
+        self.update_output_for(player);
     }
 
     fn quick_move(&mut self, player: &dyn InventoryPlayer, slot_index: i32) -> ItemStack {
@@ -432,14 +443,14 @@ impl ScreenHandler for SmithingTableScreenHandler {
             stack.clone()
         });
         slot.mark_dirty();
-        self.update_output();
+        self.update_output_for(player);
 
         if stack.item_count == clicked.item_count {
             return ItemStack::EMPTY.clone();
         }
 
         slot.on_take_item(player, &stack);
-        self.update_output();
+        self.update_output_for(player);
 
         clicked
     }

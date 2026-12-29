@@ -304,6 +304,11 @@ pub trait InventoryPlayer: Send + Sync {
         result
     }
 
+    /// Changes what a smithing table makes of the items in it.
+    fn change_smithing_result(&self, result: ItemStack) -> ItemStack {
+        result
+    }
+
     /// How much experience a grindstone gives for the items in its two slots.
     fn grindstone_experience(&self, _inputs: [&ItemStack; 2], usual: i32) -> i32 {
         usual
