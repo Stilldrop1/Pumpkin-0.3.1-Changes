@@ -505,14 +505,14 @@ fn try_place_powder_snow(
         pos.offset(direction.to_offset())
     };
     let target_state = world.get_block_state(&target_pos);
-    if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
+    if !target_state.is_air() && !target_state.replaceable() {
         return None;
     }
     if !allow_player_bucket_empty(world, player, pos, item) {
         return None;
     }
     let target_state = world.get_block_state(&target_pos);
-    if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
+    if !target_state.is_air() && !target_state.replaceable() {
         return None;
     }
     if !target_state.is_air() && !target_state.is_liquid() {
@@ -565,9 +565,8 @@ fn try_place_liquid(
     let can_waterlog_target = is_water
         && target_block.is_waterloggable()
         && !target_block.is_waterlogged(target_state.id);
-    let can_replace_target = target_state.is_air()
-        || target_state.is_liquid()
-        || can_be_replaced_by_fluid(target_block, target_state);
+    let can_replace_target =
+        target_state.is_air() || can_be_replaced_by_fluid(target_block, target_state);
 
     if !can_waterlog_target && !can_replace_target {
         return None;
@@ -581,9 +580,8 @@ fn try_place_liquid(
     let can_waterlog_target = is_water
         && target_block.is_waterloggable()
         && !target_block.is_waterlogged(target_state.id);
-    let can_replace_target = target_state.is_air()
-        || target_state.is_liquid()
-        || can_be_replaced_by_fluid(target_block, target_state);
+    let can_replace_target =
+        target_state.is_air() || can_be_replaced_by_fluid(target_block, target_state);
     if !can_waterlog_target && !can_replace_target {
         return None;
     }
@@ -989,5 +987,45 @@ mod tests {
         assert_eq!(try_pickup_fluid_at(&world, edge), Some(&Item::WATER_BUCKET));
         assert_eq!(world.get_block_state_id(&edge), wall.default_state.id);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn buckets_leave_solid_blocks_with_water_in_place() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(5, 64, 5);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let slab = &Block::OAK_SLAB;
+        let wet = slab.set_waterlogged(slab.default_state.id, true).unwrap();
+        world.set_block_state(&pos, wet, BlockFlags::empty());
+        let dispenser = Block::DISPENSER.default_state.id;
+        world.set_block_state(&pos.up(), dispenser, BlockFlags::empty());
+        for item in [
+            &Item::WATER_BUCKET,
+            &Item::LAVA_BUCKET,
+            &Item::POWDER_SNOW_BUCKET,
+        ] {
+            let bucket = ItemStack::new(1, item);
+            assert!(!dispense_filled_bucket_at(
+                &world,
+                pos.up(),
+                BlockDirection::Down,
+                &bucket
+            ));
+            assert_eq!(world.get_block_state_id(&pos), wet);
+        }
+        // Water is replaced as before.
+        world.set_block_state(&pos, Block::WATER.default_state.id, BlockFlags::empty());
+        let lava = ItemStack::new(1, &Item::LAVA_BUCKET);
+        assert!(dispense_filled_bucket_at(
+            &world,
+            pos.up(),
+            BlockDirection::Down,
+            &lava
+        ));
+        assert_eq!(world.get_block(&pos), &Block::LAVA);
     }
 }
