@@ -125,6 +125,44 @@ pub enum CommandSender {
     /// Nothingness. Anything sent to this sender is void.
     /// Has the same permissions as that of `CommandBlock`.
     Dummy,
+    /// Another sender whose output is written down.
+    Captured(Arc<CapturedOutput>),
+}
+
+/// What a command said to [`CommandSender::Captured`].
+pub struct CapturedOutput {
+    sender: CommandSender,
+    /// Whether `sender` and the operators hear nothing.
+    silent: bool,
+    messages: std::sync::Mutex<Vec<TextComponent>>,
+}
+
+impl CapturedOutput {
+    #[must_use]
+    pub fn new(sender: CommandSender, silent: bool) -> Arc<Self> {
+        Arc::new(Self {
+            sender,
+            silent,
+            messages: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn push(&self, message: TextComponent) {
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(message);
+    }
+
+    #[must_use]
+    pub fn take_messages(&self) -> Vec<TextComponent> {
+        std::mem::take(
+            &mut *self
+                .messages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
 }
 
 impl fmt::Display for CommandSender {
@@ -134,6 +172,7 @@ impl fmt::Display for CommandSender {
             Self::Player(p) => f.write_str(&p.gameprofile.name),
             Self::CommandBlock(entity, ..) => f.write_str(&entity.name().get_text()),
             Self::Dummy => Ok(()),
+            Self::Captured(captured) => captured.sender.fmt(f),
         }
     }
 }
@@ -174,11 +213,38 @@ impl CommandSender {
                 block_entity.on_updated(world);
             }
             Self::Dummy => {}
+            Self::Captured(captured) => {
+                if !captured.silent {
+                    captured.sender.send_message(text.clone());
+                }
+                captured.push(text);
+            }
+        }
+    }
+
+    /// Sends the feedback of a successful command, unless the game rules hide it.
+    pub fn send_feedback(&self, text: TextComponent) {
+        if let Self::Captured(captured) = self {
+            if !captured.silent {
+                captured.sender.send_feedback(text.clone());
+            }
+            captured.push(text);
+        } else if self.should_receive_feedback() {
+            self.send_message(text);
+        }
+    }
+
+    /// Who really runs the command, without a [`Self::Captured`] around it.
+    #[must_use]
+    pub fn original(&self) -> &Self {
+        match self {
+            Self::Captured(captured) => captured.sender.original(),
+            sender => sender,
         }
     }
 
     pub fn set_success_count(&self, count: u32) {
-        if let Self::CommandBlock(c, ..) = self {
+        if let Self::CommandBlock(c, ..) = self.original() {
             c.success_count
                 .store(count, std::sync::atomic::Ordering::SeqCst);
         }
@@ -197,6 +263,7 @@ impl CommandSender {
     pub fn as_player(&self) -> Option<Arc<Player>> {
         match self {
             Self::Player(player) => Some(player.clone()),
+            Self::Captured(captured) => captured.sender.as_player(),
             _ => None,
         }
     }
@@ -208,6 +275,7 @@ impl CommandSender {
             Self::Console => PermissionLvl::Four,
             Self::Player(p) => p.permission_lvl.load(),
             Self::CommandBlock(..) | Self::Dummy => PermissionLvl::Two,
+            Self::Captured(captured) => captured.sender.permission_lvl(),
         }
     }
 
@@ -217,6 +285,7 @@ impl CommandSender {
             Self::Console => true,
             Self::Player(p) => p.permission_lvl.load().ge(&lvl),
             Self::CommandBlock(..) | Self::Dummy => PermissionLvl::Two >= lvl,
+            Self::Captured(captured) => captured.sender.has_permission_lvl(lvl),
         }
     }
 
@@ -225,6 +294,7 @@ impl CommandSender {
         match self {
             Self::Console => true, // Console always has all permissions
             Self::Player(p) => p.has_permission(server, node),
+            Self::Captured(captured) => captured.sender.has_permission(server, node),
             Self::CommandBlock(..) | Self::Dummy => {
                 let Some(p) = server.permission_manager.get_permission(node) else {
                     return false;
@@ -243,6 +313,7 @@ impl CommandSender {
         match self {
             Self::Console | Self::Dummy => None,
             Self::Player(p) => Some(p.living_entity.entity.pos.load()),
+            Self::Captured(captured) => captured.sender.position(),
             Self::CommandBlock(c, ..) => Some(c.get_position().to_centered_f64()),
         }
     }
@@ -252,6 +323,7 @@ impl CommandSender {
         match self {
             Self::Console | Self::Dummy => None,
             Self::Player(player) => Some(player.rotation()),
+            Self::Captured(captured) => captured.sender.rotation(),
             Self::CommandBlock(command_block, world, _) => {
                 let pos = command_block.get_position();
                 let (chunk_coordinate, relative) = pos.chunk_and_chunk_relative_position();
@@ -281,6 +353,7 @@ impl CommandSender {
             Self::Console | Self::Dummy => None,
             Self::Player(p) => Some(p.living_entity.entity.world.load_full()),
             Self::CommandBlock(_, w, _) => Some(w.clone()),
+            Self::Captured(captured) => captured.sender.world(),
         }
     }
 
@@ -300,6 +373,7 @@ impl CommandSender {
     pub fn get_locale(&self) -> Locale {
         match self {
             Self::CommandBlock(..) | Self::Console | Self::Dummy => Locale::EnUs, // Default locale for console
+            Self::Captured(captured) => captured.sender.get_locale(),
             Self::Player(player) => {
                 Locale::from_str(&player.config.load().locale).unwrap_or(Locale::EnUs)
             }
@@ -321,7 +395,7 @@ impl CommandSender {
                     .game_rules
                     .send_command_feedback
             }
-            Self::Console => true,
+            Self::Console | Self::Captured(_) => true,
             Self::Dummy => false,
         }
     }
@@ -336,6 +410,9 @@ impl CommandSender {
             Self::Player(..) => true,
             Self::Console => BROADCAST_CONSOLE_TO_OPS.load(std::sync::atomic::Ordering::Relaxed),
             Self::Dummy => false,
+            Self::Captured(captured) => {
+                !captured.silent && captured.sender.should_broadcast_console_to_ops()
+            }
         }
     }
 
@@ -343,7 +420,7 @@ impl CommandSender {
     pub fn should_track_output(&self) -> bool {
         match self {
             Self::Dummy => false,
-            Self::Player(..) | Self::Console => true,
+            Self::Player(..) | Self::Console | Self::Captured(_) => true,
             Self::CommandBlock(_, _, open) => open.load(Ordering::Acquire),
         }
     }
@@ -407,6 +484,11 @@ impl CommandSender {
                     server.clone(),
                 )
             }
+            Self::Captured(captured) => captured
+                .sender
+                .clone()
+                .into_source(server)
+                .with_output(Self::Captured(captured)),
         }
     }
 
@@ -434,3 +516,24 @@ const fn command_block_y_rot(facing: Facing) -> f32 {
 pub use context::command_context::CommandContext;
 pub use node::dispatcher::CommandDispatcher;
 pub use node::{Command, CommandExecutor, CommandExecutorResult};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestServer;
+
+    #[tokio::test]
+    async fn a_command_gives_back_its_result_and_output() {
+        let server = TestServer::new();
+        let dispatcher = server.command_dispatcher.load();
+
+        let output = CapturedOutput::new(CommandSender::Console, true);
+        let source = CommandSender::Captured(output.clone()).into_source(&server);
+
+        assert!(dispatcher.run_command(&source, "difficulty").is_some());
+        assert_eq!(output.take_messages().len(), 1);
+
+        assert_eq!(dispatcher.run_command(&source, "no such command"), None);
+        assert!(!output.take_messages().is_empty());
+    }
+}

@@ -343,13 +343,13 @@ impl<'a> From<&'a Sender> for &'a CommandSender {
 impl CommandSender {
     #[must_use]
     pub fn get_command_sender_type(&self) -> CommandSenderType {
-        match self.0.clone() {
+        match self.0.original().clone() {
             Sender::Console => CommandSenderType::Console,
             Sender::Player(player) => CommandSenderType::Player(player),
             Sender::CommandBlock(block_entity, world, _) => {
                 CommandSenderType::CommandBlock((block_entity, world))
             }
-            Sender::Dummy => CommandSenderType::Dummy,
+            Sender::Dummy | Sender::Captured(_) => CommandSenderType::Dummy,
         }
     }
 
@@ -376,21 +376,18 @@ impl CommandSender {
     }
 
     #[must_use]
-    pub const fn is_player(&self) -> bool {
-        matches!(self.0, Sender::Player(_))
+    pub fn is_player(&self) -> bool {
+        matches!(self.0.original(), Sender::Player(_))
     }
 
     #[must_use]
-    pub const fn is_console(&self) -> bool {
-        matches!(self.0, Sender::Console)
+    pub fn is_console(&self) -> bool {
+        matches!(self.0.original(), Sender::Console)
     }
 
     #[must_use]
     pub fn as_player(&self) -> Option<Player> {
-        match &self.0 {
-            Sender::Player(player) => Some(player.clone()),
-            _ => None,
-        }
+        self.0.as_player()
     }
 
     #[must_use]
