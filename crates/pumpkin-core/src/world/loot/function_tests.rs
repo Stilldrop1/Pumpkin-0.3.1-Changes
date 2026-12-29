@@ -252,3 +252,35 @@ async fn named_item_modifiers_run_and_loops_stop() -> TestResult {
     server.shutdown().await;
     Ok(())
 }
+
+#[test]
+fn contents_are_filled_and_changed() -> TestResult {
+    let params = LootContextParameters::default();
+    let fill = |component: &str| {
+        json!({"type": "set_contents", "component": component, "entries": [
+            {"type": "item", "name": "stone"},
+            {"type": "item", "name": "dirt", "modifier": {"type": "set_count", "count": 65}}
+        ]})
+    };
+    let held = |stack: &ItemStack, component: &str| -> Vec<(&str, u8)> {
+        let items = components::contents(stack, component).unwrap_or_default();
+        let items = items.iter();
+        items
+            .map(|item| (item.item.registry_key, item.item_count))
+            .collect()
+    };
+    let chest = one("chest", &fill("minecraft:container"), &params)?;
+    let expected = [("stone", 1), ("dirt", 64), ("dirt", 1)];
+    assert_eq!(held(&chest, "container"), expected);
+
+    let one_each = json!({"type": "set_contents", "component": "bundle_contents",
+        "entries": [{"type": "item", "name": "stone"}]});
+    let more = json!({"type": "modify_contents", "component": "bundle_contents",
+        "modifier": {"type": "set_count", "count": 9}});
+    let bundle = one("bundle", &json!([one_each, more]), &params)?;
+    assert_eq!(held(&bundle, "bundle_contents"), [("stone", 9)]);
+
+    let crossbow = one("crossbow", &fill("charged_projectiles"), &params)?;
+    assert_eq!(held(&crossbow, "charged_projectiles"), expected);
+    Ok(())
+}

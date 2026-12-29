@@ -1189,6 +1189,22 @@ fn loot_modifiers_apply_potion_damage_name_bottle_instrument_and_enchantments() 
     );
 }
 
+#[test]
+fn a_condition_asks_what_the_tool_can_do() {
+    let table = r#"{"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick",
+        "conditions": [{"condition": "pumpkin:can_item_perform_ability", "ability": "axe_strip"}]
+    }]}]}"#;
+    let table = parse_loot_table(table).unwrap();
+    let drops = |tool| {
+        let params = LootContextParameters {
+            tool: Some(ItemStack::new(1, tool)),
+            ..Default::default()
+        };
+        generate_dynamic_loot_with_context(&table, 1, &params).len()
+    };
+    assert_eq!((drops(&Item::IRON_AXE), drops(&Item::IRON_HOE)), (1, 0));
+}
+
 /// Pots, heads, banners and hives keep what their loot table lists, also when it changes.
 #[tokio::test]
 async fn a_changed_loot_table_changes_what_a_block_keeps() -> Result<(), Box<dyn std::error::Error>>
