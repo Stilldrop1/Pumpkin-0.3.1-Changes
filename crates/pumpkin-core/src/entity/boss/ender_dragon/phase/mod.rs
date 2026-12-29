@@ -60,6 +60,14 @@ impl EnderDragonPhase {
         Self::ALL.get(id as usize).copied().unwrap_or_default()
     }
 
+    /// The phase with this variant name, such as `LandingApproach`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|phase| format!("{phase:?}") == name)
+    }
+
     #[must_use]
     pub const fn network_id(self) -> i32 {
         self as i32

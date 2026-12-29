@@ -195,23 +195,32 @@ impl PendingConnection {
         self.finish_login(server, &profile).await
     }
 
-    /// Fires the pre login event and sends the login success packet.
+    /// Fires the pre login events and sends the login success packet.
     pub(super) async fn finish_login(
         &mut self,
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
-        let mut pre_login_event =
-            crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
+        let max_players = server.advanced_config.networking.java.max_players;
+        match crate::net::verify_login(profile, &self.address, server, max_players).await {
+            Ok(overruled) => self.overruled_refusal = overruled,
+            Err((_, message)) => {
+                self.kick(message).await;
+                return Some(PacketHandlerResult::Stop);
+            }
+        }
+
+        let mut login_event =
+            crate::plugin::api::events::player::player_pre_login::PlayerPreLoginEvent {
                 player_name: profile.name.clone(),
                 player_uuid: profile.id,
                 ip_address: self.address,
                 kick_message: TextComponent::text("Disconnected"),
                 cancelled: false,
             };
-        pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;
-        if pre_login_event.cancelled {
-            self.kick(pre_login_event.kick_message).await;
+        login_event = server.plugin_manager.fire(server, login_event).await;
+        if login_event.cancelled {
+            self.kick(login_event.kick_message).await;
             return Some(PacketHandlerResult::Stop);
         }
 
@@ -246,7 +255,7 @@ impl PendingConnection {
         // Clients before 1.20.2 have no configuration state and enter play right away.
         if self.version.load() < JavaMinecraftVersion::V_1_20_2 {
             self.connection_state.store(ConnectionState::Play);
-            if let Some(reason) = crate::net::can_not_join(profile, &self.address, server).await {
+            if let Some(reason) = self.refusal(profile, server) {
                 self.kick(reason).await;
                 return Some(PacketHandlerResult::Stop);
             }

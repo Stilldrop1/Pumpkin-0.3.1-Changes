@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use std::sync::{
@@ -6,6 +7,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+use pumpkin_data::BlockStateId;
 use pumpkin_data::{
     Block,
     damage::DamageType,
@@ -373,7 +375,7 @@ impl WitherEntity {
         }
     }
 
-    fn destroy_blocks(&self) {
+    pub(super) fn destroy_blocks(&self) {
         let entity = self.get_entity();
         let world = entity.world.load();
         let width = (entity.width() / 2.0 + 1.0).floor() as i32;
@@ -390,6 +392,8 @@ impl WitherEntity {
         ) {
             let (block, state) = world.get_block_and_state(&bpos);
             if Self::can_destroy(block)
+                && !is_safe_from(block, entity.entity_type)
+                && !world.refuses_block_change(entity, bpos, BlockStateId::AIR)
                 && world
                     .break_block_if_state(&bpos, state.id, BlockFlags::NOTIFY_ALL, Some(self))
                     .is_some()
@@ -537,7 +541,7 @@ impl WitherEntity {
                 self.destroy_blocks_tick
                     .store(next_destroy, Ordering::Relaxed);
 
-                if next_destroy == 0 && world.level_info.load().game_rules.mob_griefing {
+                if next_destroy == 0 && world.may_grief(self.get_entity()) {
                     self.destroy_blocks();
                 }
             }
@@ -619,9 +623,17 @@ impl Mob for WitherEntity {
         cause: Option<&dyn EntityBase>,
     ) -> bool {
         if self.is_invulnerable_to(&damage_type, source, cause)
-            || damage_type.has_tag(&tag::DamageType::MINECRAFT_WITHER_IMMUNE_TO)
+            || self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:wither_immune_to")
             || (self.get_invulnerable_ticks() > 0
-                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY))
+                && !self
+                    .get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability"))
             || cause.or(source).is_some_and(|attacker| {
                 let kind = attacker.get_entity().entity_type;
                 kind == &EntityType::WITHER

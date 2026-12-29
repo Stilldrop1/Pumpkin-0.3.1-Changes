@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -137,7 +138,7 @@ impl ItemBehaviour for BrushItem {
         if remaining <= 0
             || player.is_spectator()
             || stack.is_empty()
-            || stack.item.id != Item::BRUSH.id
+            || !stack.item.can(Ability::BrushBrush)
         {
             living.clear_active_hand();
             return;

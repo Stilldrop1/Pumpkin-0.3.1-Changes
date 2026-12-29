@@ -70,6 +70,7 @@ async fn late_peaceful_despawns_wither_before_explosion() -> Result<(), Box<dyn 
         .level
         .loaded_chunks
         .insert(chunk_pos, pumpkin_world::chunk::ChunkData::empty_sync(0, 0));
+    crate::test_support::load_around(&world, chunk_pos);
     world
         .forced_chunks
         .lock()

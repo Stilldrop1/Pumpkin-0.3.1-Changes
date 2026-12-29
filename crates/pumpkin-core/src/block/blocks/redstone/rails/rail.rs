@@ -19,7 +19,7 @@ use crate::world::World;
 use super::super::block_receives_redstone_power;
 use super::StraightRailShapeExt;
 use super::common::{can_place_rail_at, rail_placement_is_valid, update_flanking_rails_shape};
-use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties};
+use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties, fitting_shape};
 
 #[pumpkin_block("minecraft:rail")]
 pub struct RailBlock;
@@ -153,6 +153,7 @@ impl BlockBehaviour for RailBlock {
             .as_shape();
         let has_signal = block_receives_redstone_power(args.world, args.position);
         let shape = compute_curved_rail_shape(args.world, args.position, default_flat, has_signal);
+        let shape = fitting_shape(args.block, shape, default_flat);
 
         rail_props.set_shape(shape);
         rail_props.to_state_id(args.block)
@@ -194,6 +195,7 @@ impl BlockBehaviour for RailBlock {
                 rail_props.shape(),
                 has_signal,
             );
+            let new_shape = fitting_shape(args.block, new_shape, rail_props.shape());
             if new_shape != rail_props.shape() {
                 rail_props.set_shape(new_shape);
                 let new_state_id = rail_props.to_state_id(args.block);

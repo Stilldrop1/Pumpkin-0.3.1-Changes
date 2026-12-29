@@ -146,11 +146,9 @@ impl ReplaceDisk {
     ) {
         let mut changed = false;
         let source = entity.and_then(|entity| world.get_entity_by_id(entity.entity_id));
-        if source
-            .as_ref()
-            .is_some_and(|source| source.get_mob().is_some())
-            && !world.level_info.load().game_rules.mob_griefing
-        {
+        if source.as_ref().is_some_and(|source| {
+            source.get_mob().is_some() && !world.may_grief(source.get_entity())
+        }) {
             return;
         }
         for pos in self.iterate_blocks(enchantment_level, position) {

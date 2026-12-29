@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -10,6 +11,7 @@ use crate::entity::EntityBase;
 use crate::entity::ai::brain::memory::types;
 use crate::entity::ai::brain::{BrainState, VisibilityContext};
 use crate::entity::mob::Mob;
+use crate::plugin::api::events::entity::villager_reputation_change::VillagerReputationChangeEvent;
 use crate::world::World;
 
 use crate::entity::ai::brain::behavior::poi_walk::release_poi::release_poi;
@@ -28,26 +30,75 @@ pub enum ReputationEventType {
 
 impl VillagerEntity {
     pub fn on_reputation_event_from(&self, event: ReputationEventType, source: Uuid) {
+        let gossips: &[(GossipType, i32)] = match event {
+            ReputationEventType::ZombieVillagerCured => &[
+                (GossipType::MajorPositive, 20),
+                (GossipType::MinorPositive, 25),
+            ],
+            ReputationEventType::Trade => &[(GossipType::Trading, 2)],
+            ReputationEventType::VillagerHurt => &[(GossipType::MinorNegative, 25)],
+            ReputationEventType::VillagerKilled => &[(GossipType::MajorNegative, 25)],
+        };
+        let Some(gossips) = self.approve_reputation_change(source, gossips) else {
+            return;
+        };
         {
-            let mut gossips = self
+            let mut known = self
                 .gossips
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match event {
-                ReputationEventType::ZombieVillagerCured => {
-                    gossips.add(source, GossipType::MajorPositive, 20);
-                    gossips.add(source, GossipType::MinorPositive, 25);
-                }
-                ReputationEventType::Trade => gossips.add(source, GossipType::Trading, 2),
-                ReputationEventType::VillagerHurt => {
-                    gossips.add(source, GossipType::MinorNegative, 25);
-                }
-                ReputationEventType::VillagerKilled => {
-                    gossips.add(source, GossipType::MajorNegative, 25);
-                }
+            for &(kind, amount) in gossips.iter() {
+                known.add(source, kind, amount);
             }
         }
         self.refresh_trading_player_prices(Some(source));
+    }
+
+    /// Asks plugins about new gossip, `None` when one cancelled it. A changed reputation
+    /// scales the gossip amounts to match.
+    fn approve_reputation_change<'a>(
+        &self,
+        source: Uuid,
+        gossips: &'a [(GossipType, i32)],
+    ) -> Option<Cow<'a, [(GossipType, i32)]>> {
+        let mut known = self
+            .gossips
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let before = known.get_reputation(source, |_| true);
+        for &(kind, amount) in gossips {
+            known.add(source, kind, amount);
+        }
+        let change = known.get_reputation(source, |_| true) - before;
+        if change == 0 {
+            return Some(gossips.into());
+        }
+        let world = self.get_entity().world.load();
+        let Some(event) = world.plugin_event(|| {
+            let target_id = world
+                .get_entity_by_uuid(source)
+                .map_or(-1, |target| target.get_entity().entity_id);
+            VillagerReputationChangeEvent::new(self.get_entity().entity_id, target_id, change)
+        }) else {
+            return Some(gossips.into());
+        };
+        if event.cancelled {
+            return None;
+        }
+        if event.reputation_change == change {
+            return Some(gossips.into());
+        }
+        let full: i64 = gossips
+            .iter()
+            .map(|(kind, amount)| i64::from(amount * kind.weight()))
+            .sum();
+        let scaled = gossips.iter().map(|&(kind, amount)| {
+            let limit = i64::from(kind.max_value());
+            let amount = i64::from(amount) * i64::from(event.reputation_change) / full;
+            (kind, amount.clamp(-limit, limit) as i32)
+        });
+        Some(scaled.collect())
     }
 
     pub fn gossip(
