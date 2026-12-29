@@ -3036,15 +3036,21 @@ dependencies = [
  "colored",
  "console-subscriber",
  "libc",
+ "pumpkin-command",
  "pumpkin-config",
  "pumpkin-core",
  "pumpkin-data",
  "pumpkin-gametest",
+ "pumpkin-mod-loader",
+ "pumpkin-nbt",
  "pumpkin-util",
  "pumpkin-wasm-host",
  "pumpkin-world",
  "rayon",
  "rustls",
+ "semver",
+ "serde",
+ "serde_json",
  "tempfile",
  "terminal_size",
  "tokio",
@@ -3234,6 +3240,7 @@ dependencies = [
 name = "pumpkin-data"
 version = "0.3.1+26.4.1-26.70"
 dependencies = [
+ "arc-swap",
  "crc32c",
  "criterion",
  "flate2",
@@ -3325,6 +3332,65 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "pumpkin-mod-data"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pumpkin-mod-loader"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "ed25519-dalek",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "wasmparser 0.264.0",
+ "wasmtime",
+ "wat",
+ "zip",
+]
+
+[[package]]
+name = "pumpkin-mod-sdk"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "wit-component 0.264.0",
+ "wit-parser 0.264.0",
+]
+
+[[package]]
+name = "pumpkin-mod-tools"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "ed25519-dalek",
+ "pumpkin-mod-loader",
+ "rand 0.10.5",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "pumpkin-mod-wire"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

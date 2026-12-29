@@ -17,7 +17,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
 use pumpkin_nbt::compound::NbtCompound;
@@ -192,10 +191,10 @@ impl BoatEntity {
 
     /// Vanilla `getFluidState(pos).is(FluidTags.WATER)`, then its height and `isSource`.
     fn water_at(world: &World, pos: &BlockPos) -> Option<(f32, bool)> {
-        if !world.fluid_state_has_tag(pos, &tag::Fluid::MINECRAFT_WATER) {
+        let (fluid, state) = world.get_fluid_and_fluid_state(pos);
+        if !fluid.carries_boats() {
             return None;
         }
-        let (fluid, state) = world.get_fluid_and_fluid_state(pos);
         Some((world.get_fluid_height(pos, fluid, &state), state.is_source))
     }
 
@@ -506,10 +505,8 @@ impl EntityBase for BoatEntity {
             entity.fall_distance.store(0.0);
             return;
         }
-        let water_below = entity.world.load().fluid_state_has_tag(
-            &entity.block_pos.load().down(),
-            &pumpkin_data::tag::Fluid::MINECRAFT_WATER,
-        );
+        let below = entity.block_pos.load().down();
+        let water_below = entity.world.load().get_fluid(&below).carries_boats();
         if !water_below && y_motion < 0.0 {
             entity
                 .fall_distance
@@ -578,6 +575,7 @@ impl EntityBase for BoatEntity {
             return;
         }
 
+        let motion = entity.velocity.load();
         if caller.is_client_authoritative() {
             entity.velocity.store(Vector3::default());
             // TODO: vanilla also resets `deltaRotation`, which the server doesn't track yet.
@@ -595,6 +593,8 @@ impl EntityBase for BoatEntity {
         } else if underwater > 0.0 {
             self.ticks_underwater.store((underwater - 1.0).max(0.0));
         }
+        self.vehicle.report_block_collision(motion);
+        self.vehicle.report_move();
     }
 
     fn can_hit(&self) -> bool {
@@ -733,6 +733,12 @@ impl EntityBase for BoatEntity {
 
     // TODO: vanilla `AbstractBoat.push` only lets an entity at or below the boat's bottom
     // (another boat: below its top) push it.
+    fn push(&self, other: &dyn EntityBase) {
+        if self.vehicle.may_collide(other.get_entity()) {
+            crate::entity::push_entity(self, other);
+        }
+    }
+
     fn is_pushable(&self) -> bool {
         true
     }

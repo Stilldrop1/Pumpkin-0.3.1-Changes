@@ -1,5 +1,11 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::mods::Mods;
+use crate::mods::clients::{DATA_MAPS, JOIN_TIME, JoinStep, data_map_messages};
+use crate::mods::hooks::Call;
+use bytes::Bytes;
+use pumpkin_protocol::java::client::config::CPluginMessage;
+use pumpkin_protocol::java::server::config::SPluginMessage;
 use pumpkin_util::version::JavaMinecraftVersion;
 
 impl PendingConnection {
@@ -112,12 +118,111 @@ impl PendingConnection {
         if std::mem::replace(&mut self.known_packs_started, true) {
             return;
         }
+        if let Some(mods) = &server.mods
+            && mods.client_needs().any()
+        {
+            let question = mods.client_needs().question();
+            let channel = crate::mods::clients::CHANNEL;
+            self.send_packet_now(&CPluginMessage::new(channel, &question))
+                .await;
+        }
         if self.version.load() >= JavaMinecraftVersion::V_1_20_5 {
             self.send_known_packs(server).await;
         } else {
             let features = server.get_enabled_features();
             self.send_packet_now(&CFeatureFlags::new(&features)).await;
             self.handle_known_packs(server).await;
+        }
+    }
+
+    /// Disconnects the client if it does not have the mods that it needs.
+    pub async fn check_mods(&mut self, server: &Server, answer: Option<&[u8]>) -> bool {
+        let needs = server.mods.as_ref().map(|mods| mods.client_needs());
+        if let Some(Err(reason)) = needs.map(|needs| needs.check(answer)) {
+            self.kick(reason).await;
+            return false;
+        }
+        if !std::mem::replace(&mut self.mods_checked, true) && answer.is_some() {
+            return self.start_mods(server).await;
+        }
+        true
+    }
+
+    /// Sends what the mods of the client need, and starts what they do before the player joins.
+    async fn start_mods(&mut self, server: &Server) -> bool {
+        let Some(mods) = server.mods.clone() else {
+            return true;
+        };
+        let needs = mods.client_needs();
+        for (channel, message) in &needs.messages {
+            self.send_packet_now(&CPluginMessage::new(channel, message))
+                .await;
+        }
+        for message in data_map_messages(&pumpkin_data::data_maps::all(), false) {
+            self.send_packet_now(&CPluginMessage::new(DATA_MAPS, &message))
+                .await;
+        }
+        self.mod_deadline = Some(tokio::time::Instant::now() + JOIN_TIME);
+        let joining = needs.channels.iter().filter(|(_, joining)| **joining);
+        for (channel, _) in joining {
+            let step = self.ask_mod_to_join(&mods, channel, None).await;
+            if matches!(step, JoinStep::More(_)) {
+                self.mod_tasks.push(channel.clone());
+            }
+            if !self.do_join_step(channel, step).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Gives the answer of the client to the mod that waits for it.
+    pub async fn go_on_with_mod(&mut self, server: &Server, message: &SPluginMessage<'_>) -> bool {
+        let Some(mods) = server.mods.clone() else {
+            return true;
+        };
+        let data = Bytes::copy_from_slice(message.data);
+        let step = self
+            .ask_mod_to_join(&mods, message.channel, Some(data))
+            .await;
+        if step == JoinStep::Done {
+            self.mod_tasks.retain(|name| name != message.channel);
+        }
+        let goes_on = self.do_join_step(message.channel, step).await;
+        if goes_on {
+            self.finish_config().await;
+        }
+        goes_on
+    }
+
+    async fn ask_mod_to_join(
+        &self,
+        mods: &Arc<dyn Mods>,
+        channel: &str,
+        answer: Option<Bytes>,
+    ) -> JoinStep {
+        let id = self.gameprofile.as_ref().map(|profile| profile.id);
+        let call = Call::new("join")
+            .with(&id.unwrap_or_default())
+            .with(&answer);
+        let (mods, channel) = (mods.clone(), channel.to_owned());
+        // The code of a mod can take a while.
+        let reply = tokio::task::spawn_blocking(move || mods.run_hook(&channel, call.data()));
+        JoinStep::read(reply.await.unwrap_or_default())
+    }
+
+    async fn do_join_step(&mut self, channel: &str, step: JoinStep) -> bool {
+        match step {
+            JoinStep::Done => true,
+            JoinStep::More(message) => {
+                self.send_packet_now(&CPluginMessage::new(channel, &message))
+                    .await;
+                true
+            }
+            JoinStep::Refused(reason) => {
+                self.kick(TextComponent::text(reason)).await;
+                false
+            }
         }
     }
 

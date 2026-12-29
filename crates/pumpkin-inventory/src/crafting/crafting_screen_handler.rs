@@ -20,7 +20,8 @@ use std::any::Any;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::recipe_provider::{GenericRecipe, RecipeProvider};
+use super::own_recipes::{CRAFTING, Grid, match_own};
+use super::recipe_provider::{GenericRecipe, RecipeProvider, VanillaRecipes, first_of};
 use super::recipes::{RecipeFinderScreenHandler, RecipeInputInventory};
 use crate::crafting::crafting_inventory::CraftingInventory;
 use crate::player::player_inventory::PlayerInventory;
@@ -40,7 +41,8 @@ use pumpkin_data::dye_color::DyeColor;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::recipes::{
-    CraftingRecipeTypes, RECIPES_CRAFTING, RecipeResultStruct, SpecialCraftingRecipe,
+    CraftingRecipeTypes, RECIPES_CRAFTING, RECIPES_CRAFTING_IDS, RecipeResultStruct,
+    SpecialCraftingRecipe,
 };
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::statistic::StatisticCategory;
@@ -89,7 +91,7 @@ impl RecipeResult {
     #[must_use]
     pub fn from_stack(stack: ItemStack, remaining_items: Option<Vec<Option<ItemStack>>>) -> Self {
         Self {
-            item_id: format!("minecraft:{}", stack.item.registry_key),
+            item_id: stack.item.key(),
             count: stack.item_count,
             pot_decorations: None,
             components: &[],
@@ -129,12 +131,11 @@ impl RecipeResult {
         slot: usize,
         ingredient: &ItemStack,
     ) -> Option<ItemStack> {
-        ingredient.crafting_remainder().or_else(|| {
-            self.remaining_items
-                .as_ref()
-                .and_then(|rems| rems.get(slot))
-                .and_then(Clone::clone)
-        })
+        let own = self.remaining_items.as_ref();
+        own.and_then(|own| own.get(slot)?.as_ref()).map_or_else(
+            || ingredient.crafting_remainder(),
+            |own| (!own.is_empty()).then(|| own.clone()),
+        )
     }
 }
 
@@ -641,6 +642,8 @@ fn match_special_recipe(
             }
             let (first, second) = (first?, second?);
             if first.item.id != second.item.id
+                || pumpkin_data::mod_items::rules(first.item)
+                    .is_some_and(|rules| rules.no_combining)
                 || first.item_count != 1
                 || second.item_count != 1
                 || !first.has_data_component(DataComponent::MaxDamage)
@@ -1031,40 +1034,66 @@ pub fn match_crafting_recipe(
     let input_width = bottom_x + 1 - top_x;
     let input_height = bottom_y + 1 - top_y;
 
-    for recipe in RECIPES_CRAFTING {
-        if let Some(result) = recipe_matches(
-            GenericRecipe::Vanilla(recipe),
+    let matches = |recipe| {
+        recipe_matches(
+            recipe,
             input_height,
             input_width,
             top_x,
             top_y,
             count,
             inventory,
-        ) {
-            return Some(result);
-        }
+        )
+    };
+    let priorities = provider.map(RecipeProvider::priorities).unwrap_or_default();
+    let vanilla = VanillaRecipes::of(provider);
+    let found = vanilla
+        .with_ids(RECIPES_CRAFTING, RECIPES_CRAFTING_IDS)
+        .filter_map(|(id, recipe)| Some((id, matches(GenericRecipe::Vanilla(recipe))?)));
+    let best = first_of(&priorities, found);
+    if priorities.is_empty() && best.is_some() {
+        return best.map(|(_, found)| found);
     }
 
-    if let Some(provider) = provider {
-        let dynamic = provider.get_dynamic_recipes();
-        for recipe in &dynamic {
-            if let DynamicRecipe::Crafting(crafting) = recipe
-                && let Some(result) = recipe_matches(
-                    GenericRecipe::Dynamic(crafting),
-                    input_height,
-                    input_width,
-                    top_x,
-                    top_y,
-                    count,
-                    inventory,
-                )
-            {
-                return Some(result);
+    let dynamic = provider
+        .map(RecipeProvider::get_dynamic_recipes)
+        .unwrap_or_default();
+    let found = dynamic.iter().filter_map(|recipe| {
+        let found = match recipe {
+            DynamicRecipe::Crafting(crafting) => matches(GenericRecipe::Dynamic(crafting)),
+            DynamicRecipe::Own(own) if own.kind == CRAFTING => {
+                let items: Vec<_> = (0..inventory.size())
+                    .map(|place| inventory.get_stack(place))
+                    .collect();
+                let found = match_own(own, Grid::new(&items, inventory_width)?, provider)?;
+                let leftovers = Some(found.leftovers);
+                (!found.result.is_empty())
+                    .then(|| RecipeResult::from_stack(found.result, leftovers))
             }
-        }
+            _ => None,
+        };
+        Some((recipe.recipe_id().unwrap_or_default(), found?))
+    });
+    let own = first_of(&priorities, found);
+    match (best, own) {
+        (Some((priority, vanilla)), Some((other, _))) if priority >= other => Some(vanilla),
+        (best, own) => own.or(best).map(|(_, found)| found),
     }
+}
 
-    None
+/// What stays in each place of a grid if one of each item is used, such as an empty bucket.
+/// Nothing comes back if the grid makes nothing.
+#[must_use]
+pub fn crafting_leftovers(
+    grid: &dyn RecipeInputInventory,
+    provider: Option<&dyn RecipeProvider>,
+) -> Option<Vec<ItemStack>> {
+    let recipe = match_crafting_recipe(grid, provider)?;
+    let left = (0..grid.size()).map(|slot| {
+        let left = recipe.remaining_item_for_slot(slot, &grid.get_stack(slot));
+        left.unwrap_or_else(|| ItemStack::EMPTY.clone())
+    });
+    Some(left.collect())
 }
 
 impl ResultSlot {
@@ -1117,16 +1146,17 @@ impl Slot for ResultSlot {
             stack.item_count as i32,
         );
         player.on_recipe_crafted(stack);
+        player.on_result_taken("crafting", stack);
         let matched_recipe = self.match_recipe();
         for i in 0..self.inventory.size() {
             let ingredient = self.inventory.get_stack(i);
             if ingredient.is_empty() {
                 continue;
             }
-            let remainder = matched_recipe
-                .as_ref()
-                .and_then(|m| m.remaining_item_for_slot(i, &ingredient))
-                .or_else(|| ingredient.crafting_remainder());
+            let remainder = matched_recipe.as_ref().map_or_else(
+                || ingredient.crafting_remainder(),
+                |m| m.remaining_item_for_slot(i, &ingredient),
+            );
             self.inventory.remove_stack_specific(i, 1);
             let Some(remainder) = remainder else {
                 continue;
@@ -1491,6 +1521,24 @@ mod tests {
                 "grid {grid_size}x{grid_size}, top slot {top_slot}"
             );
         }
+    }
+
+    #[test]
+    fn a_cake_leaves_its_buckets() {
+        let grid = CraftingInventory::new(3, 3);
+        assert!(crafting_leftovers(&grid, None).is_none());
+        let rows = [
+            [&Item::MILK_BUCKET; 3],
+            [&Item::SUGAR, &Item::EGG, &Item::SUGAR],
+            [&Item::WHEAT; 3],
+        ];
+        for (slot, item) in rows.into_iter().flatten().enumerate() {
+            grid.set_stack(slot, ItemStack::new(1, item));
+        }
+        let left = crafting_leftovers(&grid, None).unwrap();
+        let left: Vec<_> = left.iter().map(|stack| stack.item).collect();
+        assert_eq!(left[..3], [&Item::BUCKET; 3]);
+        assert_eq!(left[3..], [&Item::AIR; 6]);
     }
 
     #[test]

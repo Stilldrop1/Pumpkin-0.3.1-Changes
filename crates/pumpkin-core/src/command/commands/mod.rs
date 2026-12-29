@@ -91,6 +91,7 @@ mod tellraw;
 mod test;
 mod tick;
 mod time;
+mod timings;
 mod title;
 mod tps;
 mod transfer;

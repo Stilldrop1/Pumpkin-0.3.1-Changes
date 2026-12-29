@@ -1,5 +1,6 @@
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::player::statistics::StatisticCategory;
+use crate::mods::hooks::{ItemHook, change_item};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -479,16 +480,17 @@ impl ItemEntity {
 
     fn apply_fluid_drag_or_gravity(&self, mut velo: Vector3<f64>) -> Vector3<f64> {
         let entity = &self.entity;
+        let own = entity.fluid_rules().item_friction;
 
         if entity.touching_water.load(Ordering::SeqCst) && entity.water_height.load() > 0.1 {
-            velo.x *= 0.99;
-            velo.z *= 0.99;
+            velo.x *= own.unwrap_or(0.99);
+            velo.z *= own.unwrap_or(0.99);
             if velo.y < 0.06 {
                 velo.y += 5.0e-4;
             }
         } else if entity.touching_lava.load(Ordering::SeqCst) && entity.lava_height.load() > 0.1 {
-            velo.x *= 0.95;
-            velo.z *= 0.95;
+            velo.x *= own.unwrap_or(0.95);
+            velo.z *= own.unwrap_or(0.95);
             if velo.y < 0.06 {
                 velo.y += 5.0e-4;
             }
@@ -559,6 +561,26 @@ impl ItemEntity {
         }
 
         entity.velocity.store(velo);
+    }
+
+    /// Lets the mod of the item change it while it lies there.
+    fn ask_mod(&self) {
+        let stack = || {
+            let stack = self.item_stack.lock();
+            stack.unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let before = stack().clone();
+        let mut now = before.clone();
+        change_item(ItemHook::Ground, self, &mut now);
+        if now.are_equal(&before) || !stack().are_equal(&before) {
+            return;
+        }
+        if now.is_empty() {
+            self.entity.remove();
+        } else {
+            *stack() = now;
+            self.on_count_changed();
+        }
     }
 
     fn process_age_and_merge(&self) -> bool {
@@ -687,6 +709,12 @@ impl EntityBase for ItemEntity {
         }
 
         self.decrement_pickup_delay();
+        if entity.tick_count.load(Ordering::Relaxed) % 20 == 0 {
+            self.ask_mod();
+            if entity.removed.load(Ordering::SeqCst) {
+                return;
+            }
+        }
 
         let original_velo = entity.velocity.load();
         entity
@@ -877,6 +905,15 @@ impl EntityBase for ItemEntity {
             let amount_picked_up = count_before - count_after;
 
             if amount_picked_up > 0 {
+                let world = self.entity.world.load_full();
+                if let Some(server) = world
+                    .server
+                    .upgrade()
+                    .filter(|server| server.mods.is_some())
+                    && let Some(entity) = world.get_entity_by_id(self.entity.entity_id)
+                {
+                    server.journal.picked(player, &world, entity);
+                }
                 if inserted
                     && let Some(thrower) = self
                         .thrower
@@ -884,10 +921,7 @@ impl EntityBase for ItemEntity {
                         .and_then(|uuid| self.entity.world.load().get_entity_by_uuid(uuid))
                 {
                     player.trigger_advancement(AdvancementTrigger::ThrownItemPickedUpByPlayer {
-                        thrower_type: format!(
-                            "minecraft:{}",
-                            thrower.get_entity().entity_type.resource_name
-                        ),
+                        thrower_type: thrower.get_entity().entity_type.key(),
                     });
                 }
                 player.increment_stat(
@@ -1062,6 +1096,39 @@ mod tests {
     use pumpkin_data::{Enchantment, damage::DamageType};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::text::TextComponent;
+
+    /// A mod makes its item smaller while it lies on the ground.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_changes_its_item_on_the_ground() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Arc, Entity, EntityType, Ordering, Vector3};
+        use crate::entity::ai::test_support::server_with_mods;
+        use crate::mods::{fields::EventField, hooks::tests::HookMods};
+
+        crate::stores::moves::tests::add_test_items();
+        let ice = Item::from_registry_key("test:ice").ok_or("no ice")?;
+        let mods = HookMods(Box::new(move |_, data| {
+            let mut left = ItemStack::new(1, ice);
+            let two = b"count\0\0\0\x02";
+            if !data.windows(two.len()).any(|part| part == two) {
+                left = ItemStack::EMPTY.clone();
+            }
+            let mut reply = Vec::new();
+            EventField::write(&left, &mut reply);
+            reply
+        }));
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let entity = Entity::new(world, Vector3::new(0.0, 80.0, 0.0), &EntityType::ITEM);
+        let item = ItemEntity::new(entity, ItemStack::new(2, ice));
+        item.ask_mod();
+        assert_eq!(item.item_stack.lock().map_err(|_| "lock")?.item_count, 1);
+        assert!(!item.entity.removed.load(Ordering::SeqCst));
+        item.ask_mod();
+        assert!(item.entity.removed.load(Ordering::SeqCst));
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn different_counts_merge_up_to_max_stack() {

@@ -37,6 +37,22 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         configure: impl FnOnce(&mut AdvancedConfiguration),
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, configure, None).await
+    }
+
+    /// [`server`] with mods.
+    pub async fn server_with_mods(
+        folder: &tempfile::TempDir,
+        mods: Arc<dyn crate::mods::Mods>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, |_| {}, Some(mods)).await
+    }
+
+    async fn configured_server(
+        folder: &tempfile::TempDir,
+        configure: impl FnOnce(&mut AdvancedConfiguration),
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
         let basic_config = BasicConfiguration {
             default_level_name: folder.path().to_string_lossy().into_owned(),
             allow_nether: false,
@@ -50,14 +66,49 @@ pub(crate) mod test_support {
         advanced_config.networking.bedrock.enabled = false;
         advanced_config.networking.bedrock.authentication.enabled = false;
         configure(&mut advanced_config);
-        Server::new(
+        Server::with_mods(
             basic_config,
             advanced_config,
             TelemetryConfig::default(),
             VanillaData::default(),
             Vec::new(),
+            mods,
         )
         .await
+    }
+
+    /// Loads a pack that adds `values` to the vanilla tag `tag`, like `block/mineable/axe`.
+    pub fn load_tag_pack(
+        server: &Server,
+        tag: &str,
+        values: &[&str],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let values = serde_json::json!({ "values": values });
+        load_pack(server, &[(&format!("minecraft/tags/{tag}.json"), values)])
+    }
+
+    /// Loads a data pack with these files, by their paths in its `data` folder.
+    pub fn load_pack(
+        server: &Server,
+        files: &[(&str, serde_json::Value)],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let packs = tempfile::tempdir()?;
+        let pack = packs.path().join("datapacks/tags");
+        for (path, json) in files {
+            let file = pack.join("data").join(path);
+            std::fs::create_dir_all(file.parent().ok_or("file without a folder")?)?;
+            std::fs::write(file, json.to_string())?;
+        }
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack": {"description": "", "pack_format": 100}}"#,
+        )?;
+        server.datapack_manager.load_all(
+            packs.path(),
+            &["file/tags".to_owned()],
+            &server.recipe_manager,
+        );
+        Ok(())
     }
 
     pub fn java_sound_recipient(

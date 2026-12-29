@@ -349,6 +349,7 @@ impl PiglinAi {
 
     #[must_use]
     pub fn is_wearing_safe_armor(entity: &LivingEntity) -> bool {
+        let world = entity.entity.world.load();
         let guard = entity
             .entity_equipment
             .lock()
@@ -356,7 +357,7 @@ impl PiglinAi {
         for slot in &SAFE_ARMOR_SLOTS {
             if let Some(stack) = guard.equipment.get(slot)
                 && !stack.is_empty()
-                && stack.item.has_tag(&tag::Item::MINECRAFT_PIGLIN_SAFE_ARMOR)
+                && world.has_live_tag(stack.item, "minecraft:piglin_safe_armor")
             {
                 return true;
             }
@@ -1979,6 +1980,45 @@ mod tests {
         ));
 
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_armor_calms_piglins() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let srv = server(&folder).await?;
+        let world = srv.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _stream) = java_sound_recipient(&srv, &world, "GearTester")?;
+        let calms = |item| {
+            player
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(&EquipmentSlot::HEAD, ItemStack::new(1, item));
+            PiglinAi::is_wearing_safe_armor(&player.living_entity)
+        };
+        assert!(!calms(&Item::IRON_HELMET));
+
+        let packs = tempfile::tempdir()?;
+        let pack = packs.path().join("datapacks/gear");
+        let tags = pack.join("data/minecraft/tags/item");
+        std::fs::create_dir_all(&tags)?;
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack": {"description": "", "pack_format": 100}}"#,
+        )?;
+        std::fs::write(
+            tags.join("piglin_safe_armor.json"),
+            r#"{"values": ["minecraft:iron_helmet"]}"#,
+        )?;
+        srv.datapack_manager
+            .load_all(packs.path(), &["file/gear".to_owned()], &srv.recipe_manager);
+        assert!(calms(&Item::IRON_HELMET));
+        assert!(calms(&Item::GOLDEN_HELMET));
+        assert!(!calms(&Item::DIAMOND_HELMET));
+
+        srv.shutdown().await;
         Ok(())
     }
 

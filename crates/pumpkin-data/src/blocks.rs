@@ -164,7 +164,7 @@ impl Taggable for Block {
 
 impl ToResourceLocation for &'static Block {
     fn to_resource_location(&self) -> ResourceLocation {
-        format!("minecraft:{}", self.name)
+        self.key()
     }
 }
 
@@ -182,6 +182,16 @@ impl Block {
     #[must_use]
     pub const fn has_block_entity(&self) -> bool {
         self.block_entity_type != u16::MAX
+    }
+
+    /// The full name, such as `minecraft:stone` or `mod:path`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        if self.name.contains(':') {
+            self.name.to_owned()
+        } else {
+            format!("minecraft:{}", self.name)
+        }
     }
 
     #[must_use]
@@ -224,7 +234,7 @@ impl Block {
     }
 
     #[must_use]
-    pub const fn is_waterlogged(&self, id: BlockStateId) -> bool {
+    pub fn is_waterlogged(&self, id: BlockStateId) -> bool {
         id.is_waterlogged()
     }
 
@@ -457,10 +467,10 @@ impl BlockId {
     // depends on generated impl:
     // pub(crate) const BLOCK_COUNT: u16;
 
-    /// The total count of all registered blocks.
+    /// The number of vanilla blocks.
     pub const COUNT: u16 = Self::BLOCK_COUNT;
 
-    // SAFETY: There must never be a BlockId where self.0 >= BlockId::BLOCK_COUNT
+    // There must never be a BlockId where self.0 >= BlockId::total()
 
     #[inline]
     #[must_use]
@@ -482,8 +492,27 @@ impl BlockId {
 
     #[inline]
     #[must_use]
-    pub const fn to_block(self) -> &'static Block {
+    pub fn to_block(self) -> &'static Block {
         Block::from_id(self)
+    }
+
+    /// The vanilla or mod block with this number.
+    #[must_use]
+    pub fn from_number(number: u16) -> Option<Self> {
+        (number < Self::total()).then_some(Self(number))
+    }
+
+    /// The number of blocks, with those of mods.
+    #[must_use]
+    pub fn total() -> u16 {
+        Self::BLOCK_COUNT + crate::mod_blocks::all().len() as u16
+    }
+
+    /// # Safety
+    /// `inner < total()`.
+    #[must_use]
+    pub(crate) const unsafe fn new_unchecked(inner: u16) -> Self {
+        Self(inner)
     }
 
     #[inline(always)]
@@ -492,10 +521,21 @@ impl BlockId {
         self.0
     }
 
+    /// The vanilla block that this one behaves like, which is itself for vanilla blocks.
+    #[inline]
+    #[must_use]
+    pub fn kind(self) -> Self {
+        if self.0 < Self::COUNT {
+            self
+        } else {
+            crate::mod_blocks::kind(self)
+        }
+    }
+
     #[inline]
     #[must_use]
     pub fn has_tag(self, tag: Tag) -> bool {
-        tag.1.contains(&self.0)
+        crate::pack_tags::contains(&tag, self.0)
     }
 }
 
@@ -542,6 +582,40 @@ impl std::fmt::Display for BlockId {
 pub struct Flammable {
     pub spread_chance: u8,
     pub burn_chance: u8,
+}
+
+/// What a value of the data map `pumpkin:flammable` of blocks can say. `null` is a block that
+/// does not burn.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct OwnFlammable {
+    ignite: u8,
+    burn: u8,
+}
+
+impl Block {
+    fn own_flammable(&self) -> Option<Flammable> {
+        let id = self.id.as_u16();
+        let own = crate::data_maps::value(RegistryKey::Block, "pumpkin:flammable", id)?;
+        let own = serde_json::from_value::<OwnFlammable>(own).unwrap_or_default();
+        Some(Flammable {
+            spread_chance: own.ignite,
+            burn_chance: own.burn,
+        })
+    }
+
+    /// How easily this block burns, which packs can change.
+    #[must_use]
+    pub fn burning(&self) -> Option<Flammable> {
+        self.own_flammable().or_else(|| self.flammable.clone())
+    }
+
+    /// Whether lava sets this state on fire.
+    #[must_use]
+    pub fn burns_from_lava(&self, state: &BlockState) -> bool {
+        self.own_flammable()
+            .map_or_else(|| state.burnable(), |own| own.spread_chance > 0)
+    }
 }
 
 #[cfg(test)]

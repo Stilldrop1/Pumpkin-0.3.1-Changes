@@ -16,7 +16,7 @@ use pumpkin_protocol::java::server::play::{
     SClientCommand, SClientInformationPlay, SClientTickEnd, SCloseContainer, SCommandSuggestion,
     SConfigurationAcknowledged, SConfirmTeleport, SContainerButtonClick,
     SContainerSlotStateChanged, SCookieResponse as SPCookieResponse, SCustomPayload,
-    SDebugSampleSubscription, SDebugSubscriptionRequest, SEditBook, SEntityTagQuery, SInteract,
+    SDebugSampleSubscription, SDebugSubscriptions, SEditBook, SEntityTagQuery, SInteract,
     SJigsawGenerate, SLockDifficulty, SMoveVehicle, SPaddleBoat, SPickItemFromBlock, SPlaceRecipe,
     SPlayPingRequest, SPlayPong, SPlayResourcePack, SPlayerAbilities, SPlayerAction,
     SPlayerCommand, SPlayerInput, SPlayerLoaded, SPlayerPosition, SPlayerPositionRotation,
@@ -89,6 +89,8 @@ use arc_swap::ArcSwap;
 use pending::PendingConnection;
 
 use crate::entity::player::Player;
+use crate::mods::clients::MessageLimit;
+use crate::mods::hooks::Call;
 use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
 use crate::net::{
     ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig, decrement_pending_bytes,
@@ -222,6 +224,7 @@ pub struct JavaClient {
     pub pending_block_entity_resync: std::sync::Mutex<Vec<pumpkin_util::math::position::BlockPos>>,
     /// Packet rate limiter for incoming client packets.
     pub packet_limiter: PacketRateLimiter,
+    mod_messages: std::sync::Mutex<MessageLimit>,
     /// ID of the last vehicle ridden by this player.
     pub last_vehicle_id: AtomicCell<Option<i32>>,
     /// Vanilla `dropSpamThrottler`: creative item drops, raised per drop and lowered each tick.
@@ -250,6 +253,27 @@ pub(crate) enum JoinEventState {
 }
 
 impl JavaClient {
+    /// Whether the message was for a mod.
+    fn pass_to_mod(&self, player: &Player, server: &Server, message: &SCustomPayload<'_>) -> bool {
+        let Some(mods) = &server.mods else {
+            return false;
+        };
+        let (channel, data) = (message.channel, message.data);
+        if !mods.client_needs().channels.contains_key(channel) {
+            return false;
+        }
+        let limit = self.mod_messages.lock();
+        let mut limit = limit.unwrap_or_else(std::sync::PoisonError::into_inner);
+        if limit.allows(&self.gameprofile.name, channel, data.len()) {
+            drop(limit);
+            let world = player.world();
+            let call = Call::new("message").with(world.as_ref()).with(player);
+            let call = call.with(&Bytes::copy_from_slice(data));
+            let _ = call.run(&world, channel);
+        }
+        true
+    }
+
     #[must_use]
     pub fn from_pending(
         pending: PendingConnection,
@@ -288,6 +312,7 @@ impl JavaClient {
             packet_sequence: AtomicI32::new(-1),
             pending_block_entity_resync: std::sync::Mutex::new(Vec::new()),
             packet_limiter: pending.packet_limiter,
+            mod_messages: std::sync::Mutex::default(),
             last_vehicle_id: AtomicCell::new(None),
             drop_spam_count: AtomicI32::new(0),
             vehicle_first_good_pos: AtomicCell::new(pumpkin_util::math::vector3::Vector3::default()),
@@ -1380,10 +1405,10 @@ impl JavaClient {
             id if id == SSetTestBlock::to_id(version) => {
                 self.handle_set_test_block(player, &SSetTestBlock::read(&mut payload, &version)?);
             }
-            id if id == SDebugSubscriptionRequest::to_id(version) => {
+            id if id == SDebugSubscriptions::to_id(version) => {
                 self.handle_debug_subscription_request(
                     player,
-                    &SDebugSubscriptionRequest::read(&mut payload, &version)?,
+                    &SDebugSubscriptions::read(&mut payload, &version)?,
                 );
             }
             id if id == SDebugSampleSubscription::to_id(version) => {
@@ -1555,6 +1580,9 @@ impl JavaClient {
             }
             id if id == SCustomPayload::to_id(version) => {
                 let payload = SCustomPayload::read(&mut payload, &version)?;
+                if self.pass_to_mod(player, server, &payload) {
+                    return Ok(());
+                }
                 let channel_str = payload.channel.to_string();
                 let event = PlayerCustomPayloadEvent::new(
                     player.clone(),

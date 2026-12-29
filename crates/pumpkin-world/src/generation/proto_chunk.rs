@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     GlobalRandomConfig, biome_coords,
     blender::{Blender, BlenderImpl},
-    feature::placed_features::PLACED_FEATURES,
+    feature::pack_features,
     feature_order::select_features,
     noise::router::{
         multi_noise_sampler::MultiNoiseSampler, proto_noise_router::DoublePerlinNoiseBuilder,
@@ -1605,7 +1605,7 @@ impl ProtoChunk {
         let start_biome_x = biome_coords::from_block(start_block_x);
         let start_biome_z = biome_coords::from_block(start_block_z);
 
-        match generator.biome_supplier {
+        match generator.biome_supplier.vanilla {
             crate::biome::ActiveBiomeSupplier::Fixed(fixed) => {
                 self.flat_biome_map.fill(fixed.biome.id);
             }
@@ -1654,6 +1654,29 @@ impl ProtoChunk {
                                 self.flat_biome_map[index] = biome.id;
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if generator.biome_supplier.has_placements() {
+            self.place_pack_biomes(&generator.biome_supplier);
+        }
+    }
+
+    /// Puts the biomes of data packs and mods where they take the place of others.
+    fn place_pack_biomes(&mut self, supplier: &crate::biome::placed::PlacedBiomeSupplier) {
+        let start_x = biome_coords::from_block(start_block_x(self.x));
+        let start_z = biome_coords::from_block(start_block_z(self.z));
+        let width = biome_coords::from_block(CHUNK_DIM as i32);
+        let height = biome_coords::from_block(i32::from(self.height()));
+        for x in 0..width {
+            for z in 0..width {
+                for y in 0..height {
+                    let index = self.local_biome_pos_to_biome_index(x, y, z);
+                    if let Some(vanilla) = Biome::from_id(self.flat_biome_map[index]) {
+                        let biome = supplier.replace(vanilla, start_x + x, start_z + z);
+                        self.flat_biome_map[index] = biome.id;
                     }
                 }
             }
@@ -2025,7 +2048,7 @@ impl ProtoChunk {
             let selected = select_features(&possible_biomes, step);
 
             for (global_index, feature_enum) in selected {
-                if let Some(feature) = PLACED_FEATURES.get(&feature_enum) {
+                if let Some(feature) = pack_features::placed(&feature_enum) {
                     let decorator_seed =
                         get_decorator_seed(population_seed, global_index as u64, step as u64);
                     let mut random =

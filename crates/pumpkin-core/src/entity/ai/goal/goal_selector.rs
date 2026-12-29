@@ -134,10 +134,46 @@ impl GoalRegistry {
 pub struct GoalSelector {
     registry: Mutex<GoalRegistry>,
     execution: Mutex<()>,
+    /// Goals that are never added, by the name from [`goal_name`].
+    without: &'static [String],
+}
+
+/// The name of a goal for mods: `ZombieAttackGoal` is `zombie_attack`.
+fn goal_name<G>() -> String {
+    let full = std::any::type_name::<G>();
+    let full = full.split('<').next().unwrap_or(full);
+    let name = full.rsplit("::").next().unwrap_or(full);
+    let mut snake = String::new();
+    for letter in name.strip_suffix("Goal").unwrap_or(name).chars() {
+        if letter.is_ascii_uppercase() && !snake.is_empty() {
+            snake.push('_');
+        }
+        snake.push(letter.to_ascii_lowercase());
+    }
+    snake
 }
 
 impl GoalSelector {
+    #[cfg(test)]
+    pub fn has<G: Goal + 'static>(&self) -> bool {
+        let registry = Self::lock(self);
+        let mut goals = registry.goals.iter();
+        goals.any(|goal| goal.type_id == TypeId::of::<G>())
+    }
+
+    /// A selector that never has the goals with these names.
+    #[must_use]
+    pub fn without(names: &'static [String]) -> Self {
+        Self {
+            without: names,
+            ..Self::default()
+        }
+    }
+
     pub fn add_goal<G: Goal + 'static>(&self, priority: u8, goal: Box<G>) {
+        if !self.without.is_empty() && self.without.contains(&goal_name::<G>()) {
+            return;
+        }
         let goal = PrioritizedGoal::new(TypeId::of::<G>(), priority, goal);
         Arc::make_mut(&mut Self::lock(self).goals).push(Arc::new(RegisteredGoal {
             type_id: goal.type_id,

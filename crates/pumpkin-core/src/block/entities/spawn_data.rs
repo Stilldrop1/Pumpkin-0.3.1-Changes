@@ -44,8 +44,7 @@ impl SpawnData {
         if let Some(tag) = data {
             self.entity.merge(tag);
         }
-        self.entity
-            .put_string("id", format!("minecraft:{}", ty.resource_name));
+        self.entity.put_string("id", ty.key());
     }
 
     pub fn entity_type(&self) -> Option<&'static EntityType> {

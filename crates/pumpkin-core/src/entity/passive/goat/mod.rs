@@ -11,6 +11,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::instrument::Instrument;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::pack_tags;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
@@ -123,9 +124,9 @@ impl GoatEntity {
     pub fn create_horn(&self) -> ItemStack {
         let mut stack = ItemStack::new(1, &Item::GOAT_HORN);
         let instrument_ids = if self.is_screaming() {
-            tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS.1
+            pack_tags::current(&tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS).1
         } else {
-            tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS.1
+            pack_tags::current(&tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS).1
         };
         if instrument_ids.is_empty() {
             return stack;

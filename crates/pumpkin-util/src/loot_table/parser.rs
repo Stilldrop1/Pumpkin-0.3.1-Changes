@@ -245,6 +245,9 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         Some(match kind(value) {
             "survives_explosion" => Condition::SurvivesExplosion,
             "killed_by_player" => Condition::KilledByPlayer,
+            "pumpkin:can_item_perform_ability" => {
+                Condition::ToolCan(value.get("ability")?.as_str()?.to_owned())
+            }
             "random_chance" => match value.get("chance") {
                 Some(chance) if kind(chance) == "enchantment_level" => {
                     let (base, per_level_above_first) =
@@ -370,6 +373,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                     .and_then(|value| self.condition(&value, depth + 1))
                     .unwrap_or_else(|| Condition::Reference(name.to_owned()))
             }
+            name if name.contains(':') => Condition::Code {
+                name: name.to_owned(),
+                json: value.to_string(),
+            },
             _ => return None,
         })
     }
@@ -703,6 +710,10 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
                             add,
                         }
                     }
+                    name if name.contains(':') => LootFunctionKind::Code {
+                        name: name.to_owned().into(),
+                        json: function.to_string().into(),
+                    },
                     _ => return None,
                 };
                 let enchantment = function

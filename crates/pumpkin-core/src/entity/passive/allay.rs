@@ -239,7 +239,7 @@ impl AllayEntity {
                     "minecraft:{}",
                     world.get_block(&BlockPos::floored_v(target).down()).name
                 ),
-                item_id: format!("minecraft:{}", stack.item.registry_key),
+                item_id: stack.item.key(),
             });
         }
         let mut rng = self.get_random();
@@ -270,7 +270,9 @@ impl AllayEntity {
         if self.mob_entity.living_entity.is_dead_or_dying() || self.get_entity().is_removed() {
             return true;
         }
-        if stack.item == &pumpkin_data::item::Item::NAME_TAG
+        if stack
+            .item
+            .can(pumpkin_data::abilities::Ability::NameTagName)
             && stack.get_data_component::<CustomNameImpl>().is_some()
         {
             return false;

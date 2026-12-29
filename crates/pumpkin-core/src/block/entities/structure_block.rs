@@ -243,7 +243,7 @@ pub fn capture_structure_template_from_world(
                     continue;
                 }
 
-                let block_name = format!("minecraft:{}", block.name);
+                let block_name = block.key();
                 let props = block
                     .properties(state.id)
                     .map(|p| p.to_props())
@@ -433,7 +433,7 @@ pub fn place_structure_template_in_world(
             let mut placed_nbt = NbtCompound::new();
             let id = template_nbt
                 .get_string("id")
-                .map_or_else(|| format!("minecraft:{}", final_block.name), str::to_string);
+                .map_or_else(|| final_block.key(), str::to_string);
             placed_nbt.put_string("id", id);
             placed_nbt.put_int("x", world_vec.x);
             placed_nbt.put_int("y", world_vec.y);

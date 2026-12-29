@@ -118,6 +118,9 @@ impl Generator {
                 quote! { LootCondition::NoSilkTouchOrShears }
             }
             DynamicLootCondition::SurvivesExplosion => quote! { LootCondition::SurvivesExplosion },
+            DynamicLootCondition::ToolCan(ability) => {
+                panic!("Vanilla tables do not ask for the ability {ability}")
+            }
             DynamicLootCondition::KilledByPlayer => quote! { LootCondition::KilledByPlayer },
             DynamicLootCondition::RandomChance { chance } => {
                 quote! { LootCondition::RandomChance { chance: #chance } }
@@ -225,6 +228,7 @@ impl Generator {
             DynamicLootCondition::Reference(name) => {
                 quote! { LootCondition::Reference(#name) }
             }
+            DynamicLootCondition::Code { name, .. } => panic!("vanilla has no condition {name}"),
         }
     }
 
@@ -280,6 +284,9 @@ impl Generator {
                     }
                     LootFunctionKind::DiscardWithoutMapId => {
                         quote! { LootFunctionKind::DiscardWithoutMapId }
+                    }
+                    LootFunctionKind::Code { ref name, .. } => {
+                        panic!("vanilla has no function {name}")
                     }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();

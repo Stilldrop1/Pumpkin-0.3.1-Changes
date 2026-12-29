@@ -37,6 +37,11 @@ use tracing::warn;
 mod banner;
 mod dedicated_server;
 mod game_test_server;
+mod mod_content;
+mod mod_item_changes;
+mod mod_tasks;
+mod mod_workers;
+mod mods;
 
 static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 

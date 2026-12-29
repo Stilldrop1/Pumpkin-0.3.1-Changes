@@ -1,6 +1,7 @@
 pub mod items;
 pub mod potion;
 pub mod registry;
+pub(crate) mod tools;
 
 use std::any::Any;
 use std::sync::Arc;

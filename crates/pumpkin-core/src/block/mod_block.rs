@@ -1,0 +1,670 @@
+//! What blocks of mods do. Everything that a mod does not say is left to the vanilla block that
+//! its block inherits from.
+use super::{
+    AttackArgs, BlockActionResult, BlockBehaviour, BonemealArgs, BounceOnArgs, BrokenArgs,
+    CanPlaceAtArgs, CanUpdateAtArgs, EmitsRedstonePowerArgs, ExplodeArgs, ExplosionRemoval,
+    GetComparatorOutputArgs, GetInsideCollisionShapeArgs, GetRedstonePowerArgs,
+    GetScreenHandlerFactoryArgs, GetStateForNeighborUpdateArgs, NormalUseArgs,
+    OnEntityCollisionArgs, OnEntityStepArgs, OnLandedUponArgs, OnNeighborUpdateArgs, OnPlaceArgs,
+    OnProjectileHitArgs, OnScheduledTickArgs, OnStateReplacedArgs, OnSyncedBlockEventArgs,
+    PathComputationType, PlacedArgs, PlayerPlacedArgs, PrepareArgs, RandomTickArgs,
+    UseWithItemArgs, can_support_center,
+};
+use crate::block::blocks::weathering_copper;
+use crate::block::entities::mod_stores::StoresBlockEntity;
+use crate::mods::hooks::{BlockHook, Call, Use};
+use crate::stores::hand;
+use crate::world::World;
+use pumpkin_data::block_rotation::{Mirror, Rotation};
+use pumpkin_data::fluid::Fluid;
+use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_blocks::{Rules, content, rules, signal, stores, with_content};
+use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
+use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
+use pumpkin_util::math::boundingbox::BoundingBox;
+use pumpkin_util::math::position::BlockPos;
+use pumpkin_world::tick::TickPriority;
+use pumpkin_world::world::BlockAccessor;
+use std::sync::Arc;
+
+pub struct ModBlock {
+    like: Arc<dyn BlockBehaviour>,
+    rules: Rules,
+    gives_power: bool,
+}
+
+/// Does nothing.
+struct Plain;
+
+impl BlockBehaviour for Plain {}
+
+impl ModBlock {
+    #[must_use]
+    pub fn new(block: &'static Block, like: Option<Arc<dyn BlockBehaviour>>) -> Self {
+        let power = |state: &BlockState| signal(state.id).power > 0;
+        Self {
+            like: like.unwrap_or_else(|| Arc::new(Plain)),
+            rules: rules(block.id).unwrap_or_default(),
+            gives_power: block.states.iter().any(power),
+        }
+    }
+
+    /// Runs the code of the mod for this. Nothing comes back if it has none.
+    fn hook(
+        &self,
+        hook: BlockHook,
+        world: &World,
+        state: BlockStateId,
+        position: &BlockPos,
+        more: impl FnOnce(Call) -> Call,
+    ) -> Option<Vec<u8>> {
+        if self.rules.hooks & hook.bit() == 0 {
+            return None;
+        }
+        let call = Call::new(hook.name());
+        let call = more(call.with(world).with(position).with(&state));
+        call.run(world, state.to_block().name)
+    }
+
+    fn is_supported(&self, world: &dyn BlockAccessor, position: &BlockPos) -> bool {
+        !self.rules.needs_support || can_support_center(world, &position.down(), BlockDirection::Up)
+    }
+}
+
+macro_rules! same_as_like {
+    ($($name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {$(
+        fn $name(&self, $($arg: $kind),*) $(-> $out)? {
+            self.like.$name($($arg),*)
+        }
+    )*};
+}
+
+impl BlockBehaviour for ModBlock {
+    fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
+        let (block, in_water) = (args.block, args.replacing.water_source());
+        let hook = BlockHook::Place;
+        let (first, position) = (block.default_state.id, args.position);
+        let own = self.hook(hook, args.world, first, position, |call| {
+            call.with(args.player).with(&args.direction)
+        });
+        let own = own.and_then(|reply| {
+            let number = u16::from_be_bytes(reply.try_into().ok()?);
+            BlockStateId::from_number(number).filter(|state| state.to_block() == block)
+        });
+        let state = own.unwrap_or_else(|| self.like.on_place(args));
+        let filled = in_water.then(|| {
+            let filled = block.set_waterlogged(state, true);
+            filled.or_else(|| with_content(state, Some(&Fluid::WATER)))
+        });
+        filled.flatten().unwrap_or(state)
+    }
+
+    fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {
+        self.is_supported(args.block_accessor, args.position) && self.like.can_place_at(args)
+    }
+
+    fn get_state_for_neighbor_update(
+        &self,
+        args: GetStateForNeighborUpdateArgs<'_>,
+    ) -> BlockStateId {
+        if args.state_id.is_waterlogged() {
+            args.world.schedule_fluid_tick(
+                &Fluid::WATER,
+                *args.position,
+                Fluid::WATER.flow.tick_delay,
+                TickPriority::Normal,
+            );
+        }
+        if let Some(fluid) = content(args.state_id) {
+            let delay = fluid.flow.tick_delay;
+            args.world
+                .schedule_fluid_tick(fluid, *args.position, delay, TickPriority::Normal);
+        }
+        if args.direction == BlockDirection::Down
+            && !self.is_supported(args.world.as_ref(), args.position)
+        {
+            return Block::AIR.default_state.id;
+        }
+        self.like.get_state_for_neighbor_update(args)
+    }
+
+    fn emits_redstone_power(&self, args: EmitsRedstonePowerArgs<'_>) -> bool {
+        self.gives_power || self.like.emits_redstone_power(args)
+    }
+
+    fn get_weak_redstone_power(&self, args: GetRedstonePowerArgs<'_>) -> u8 {
+        let own = signal(args.state.id).power;
+        own.max(self.like.get_weak_redstone_power(args))
+    }
+
+    fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
+        let own = signal(args.state.id).comparator;
+        own.or_else(|| {
+            if stores(args.block.id).is_none() {
+                return self.like.get_comparator_output(args);
+            }
+            let entity = args.world.get_block_entity(args.position)?;
+            let entity = entity.as_any().downcast_ref::<StoresBlockEntity>()?;
+            Some(entity.comparator_output())
+        })
+    }
+
+    fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::Use;
+        let reply = self.hook(hook, args.world, state, args.position, |call| {
+            let call = call.with(args.player).with(args.hit.face);
+            call.with(args.hit.cursor_pos)
+        });
+        match Use::read(&reply.unwrap_or_default()) {
+            Use::Pass => self.like.normal_use(args),
+            Use::Done => BlockActionResult::Success,
+            Use::Refused => BlockActionResult::Consume,
+        }
+    }
+
+    fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::UseItem;
+        let reply = self.hook(hook, args.world, state, args.position, |call| {
+            let call = call.with(args.player).with(args.hit.face);
+            call.with(args.hit.cursor_pos).with(&*args.item_stack)
+        });
+        match Use::read_with_stack(&reply.unwrap_or_default(), args.item_stack) {
+            Use::Pass
+                if hand::use_item(args.world, args.position, args.player, args.item_stack) =>
+            {
+                BlockActionResult::Success
+            }
+            Use::Pass => self.like.use_with_item(args),
+            Use::Done => BlockActionResult::Success,
+            Use::Refused => BlockActionResult::Consume,
+        }
+    }
+
+    fn placed(&self, args: PlacedArgs<'_>) {
+        let hook = BlockHook::Placed;
+        self.hook(hook, args.world, args.state_id, args.position, |call| {
+            call.with(&args.old_state_id)
+        });
+        self.like.placed(args);
+    }
+
+    fn on_state_placed(&self, args: PlacedArgs<'_>) {
+        if args.old_state_id.to_block() == args.block {
+            self.like.on_state_placed(args);
+        } else {
+            self.placed(args);
+        }
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        // What it held can lie on the ground now.
+        if stores(args.block.id).is_some()
+            && let Some(server) = args.world.server.upgrade()
+        {
+            server.journal.block(args.world, *args.position);
+            server.journal.keep_spawned(args.world);
+        }
+        if args.world.get_block(args.position) != args.block {
+            let (hook, state) = (BlockHook::Removed, args.old_state_id);
+            self.hook(hook, args.world, state, args.position, |call| call);
+        }
+        self.like.on_state_replaced(args);
+    }
+
+    fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::Neighbor;
+        self.hook(hook, args.world, state, args.position, |call| {
+            call.with(&Block::from_id(args.source_block.id))
+        });
+        self.like.on_neighbor_update(args);
+    }
+
+    fn random_tick(&self, args: RandomTickArgs<'_>) {
+        let hook = BlockHook::RandomTick;
+        self.hook(hook, args.world, args.state_id, args.position, |call| call);
+        if weathering_copper::is_weathering(args.block) {
+            weathering_copper::change_over_time(args.world, args.position, args.block);
+        } else {
+            self.like.random_tick(args);
+        }
+    }
+
+    fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
+        let hook = BlockHook::ScheduledTick;
+        self.hook(hook, args.world, args.state_id, args.position, |call| call);
+        self.like.on_scheduled_tick(args);
+    }
+
+    fn attack(&self, args: AttackArgs<'_>) {
+        let hook = BlockHook::Attack;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.player)
+        });
+        self.like.attack(args);
+    }
+
+    fn on_entity_step(&self, args: OnEntityStepArgs<'_>) {
+        let hook = BlockHook::Step;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.entity)
+        });
+        self.like.on_entity_step(args);
+    }
+
+    fn on_entity_collision(&self, args: OnEntityCollisionArgs<'_>) {
+        let hook = BlockHook::Touch;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.entity)
+        });
+        self.like.on_entity_collision(args);
+    }
+
+    fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
+        let hook = BlockHook::Projectile;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.projectile).with(args.hit_pos)
+        });
+        self.like.on_projectile_hit(args);
+    }
+
+    fn explode(&self, args: ExplodeArgs<'_>) {
+        let (hook, state) = (BlockHook::Explode, args.block.default_state.id);
+        self.hook(hook, args.world, state, args.position, |call| call);
+        self.like.explode(args);
+    }
+
+    same_as_like! {
+        is_valid_bonemeal_target(args: BonemealArgs<'_>) -> bool;
+        is_bonemeal_success(args: BonemealArgs<'_>) -> bool;
+        perform_bonemeal(args: BonemealArgs<'_>);
+        get_screen_handler_factory(args: GetScreenHandlerFactoryArgs<'_>) -> Option<Box<dyn ScreenHandlerFactory>>;
+        should_drop_items_on_explosion() -> bool;
+        remove_on_explosion(args: &ExplodeArgs<'_>, state: BlockStateId) -> ExplosionRemoval;
+        on_synced_block_event(args: OnSyncedBlockEventArgs<'_>) -> bool;
+        can_update_at(args: CanUpdateAtArgs<'_>) -> bool;
+        player_placed(args: PlayerPlacedArgs<'_>);
+        on_landed_upon(args: OnLandedUponArgs<'_>);
+        bounce_on(args: BounceOnArgs<'_>);
+        is_sticky() -> bool;
+        can_stick_to(other: &Block) -> bool;
+        launches_entities_when_moved() -> bool;
+        is_sticky_for_entities() -> bool;
+        broken(args: BrokenArgs<'_>);
+        prepare(args: PrepareArgs<'_>);
+        should_changed_state_keep_block_entity(old: &Block) -> bool;
+        get_strong_redstone_power(args: GetRedstonePowerArgs<'_>) -> u8;
+        collect_pick_item_components(state: BlockStateId, stack: &mut ItemStack);
+        get_inside_collision_shape(args: GetInsideCollisionShapeArgs<'_>) -> BoundingBox;
+        mirror(block: &Block, state: BlockStateId, mirror: Mirror) -> &'static BlockState;
+        rotate(block: &Block, state: BlockStateId, rotation: Rotation) -> &'static BlockState;
+        is_pathfindable(state: &BlockState, kind: PathComputationType) -> bool;
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
+    use crate::entity::ai::pathfinder::node::PathType;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::{Entity, living::LivingEntity};
+    use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
+    use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
+    use crate::stores::moves::tests::add_test_items;
+    use crate::test_support::TestWorld;
+    use pumpkin_data::Flammable;
+    use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_data::fluid::{Fluid, FluidFlow};
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
+    use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, publish};
+    use pumpkin_data::mod_fluids;
+    use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
+    use pumpkin_data::{Block, BlockDirection};
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::boundingbox::BoundingBox;
+    use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
+    use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::world::BlockFlags;
+    use std::sync::{Arc, Once};
+
+    fn block(name: &str, like: &'static Block) -> Declaration {
+        Declaration {
+            name: name.into(),
+            like,
+            inherits: false,
+            properties: Vec::new(),
+            hardness: None,
+            blast_resistance: None,
+            slipperiness: None,
+            flammable: None,
+            piston_behavior: None,
+            rules: Rules::default(),
+            stores: Stores::default(),
+            fluid: None,
+            random_ticks: false,
+            item_id: 0,
+            retired: false,
+            states: Vec::new(),
+        }
+    }
+
+    /// It takes water and oil.
+    fn basin() -> Declaration {
+        let mut basin = block("test:basin", &Block::STONE);
+        basin.properties = vec![
+            vec![Property::Lit(false), Property::Lit(true)],
+            (0..=2).map(Property::Level).collect(),
+        ];
+        let filled = |level, fluid: &str| StateChange {
+            when: vec![Property::Level(level)],
+            light: None,
+            power: None,
+            comparator: None,
+            shape: None,
+            fluid: Some(fluid.to_owned()),
+        };
+        basin.states = vec![filled(1, "water"), filled(2, "test:oil")];
+        basin
+    }
+    /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
+    /// making a world.
+    pub fn add_test_blocks() {
+        static DONE: Once = Once::new();
+        DONE.call_once(|| {
+            let mut lamp = block("test:lamp", &Block::STONE);
+            lamp.properties = vec![
+                vec![Property::Lit(false), Property::Lit(true)],
+                vec![Property::Waterlogged(false), Property::Waterlogged(true)],
+            ];
+            lamp.rules = Rules {
+                needs_support: true,
+                scaffolding: false,
+                blast: None,
+                path_type: Some(PathType::DamageOther.number()),
+                adjacent_path_type: Some(PathType::DangerOther.number()),
+                enchanting_power: Some(2.5),
+                moves_with_stores: false,
+                hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
+            };
+            lamp.random_ticks = true;
+            lamp.flammable = Some(Flammable {
+                spread_chance: 5,
+                burn_chance: 20,
+            });
+            lamp.states = vec![StateChange {
+                when: vec![Property::Lit(true)],
+                light: Some(15),
+                power: Some(9),
+                comparator: Some(4),
+                shape: None,
+                fluid: None,
+            }];
+            let mut door = block("test:door", &Block::OAK_DOOR);
+            door.inherits = true;
+            let mut press = block("test:press", &Block::STONE);
+            let access = |puts, takes| Access { puts, takes };
+            let store = |name: &str, holds, sides| Store {
+                name: name.to_owned(),
+                holds,
+                only: Vec::new(),
+                sides,
+                by_hand: name == "tank",
+            };
+            let fluid = Holds::Amount {
+                unit: FLUID.to_owned(),
+                capacity: 4000,
+            };
+            let power = Holds::Amount {
+                unit: POWER.to_owned(),
+                capacity: 100,
+            };
+            let mut mold = store("a_mold", Holds::Items(1), [Access::default(); 6]);
+            mold.only = vec!["minecraft:brick".to_owned(), "#minecraft:planks".to_owned()];
+            let mut sides = [Access::default(); 6];
+            sides[BlockDirection::Up.to_index() as usize] = access(true, false);
+            let input = store("in", Holds::Items(1), sides);
+            let output = store("out", Holds::Items(1), [access(false, true); 6]);
+            let tank = store("tank", fluid, [access(true, true); 6]);
+            let battery = store("power", power, [access(true, false); 6]);
+            press.rules.moves_with_stores = true;
+            press.rules.scaffolding = true;
+            press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
+            let mut bomb = block("test:bomb", &Block::TNT);
+            bomb.inherits = true;
+            bomb.rules.blast = Some(Blast {
+                power: 6.0,
+                fuse: 20,
+            });
+            let mut cauldron = block("test:oil_cauldron", &Block::CAULDRON);
+            cauldron.properties = vec![(1..=3).map(Property::Level).collect()];
+            let mut oil = block("test:oil", &Block::WATER);
+            oil.inherits = true;
+            oil.fluid = Some(mod_fluids::Rules {
+                flow: Some(FluidFlow {
+                    drop_off: 3,
+                    ..Fluid::WATER.flow
+                }),
+                extinguishes: Some(false),
+                drowns: Some(false),
+                friction: Some(0.25),
+                hydrates: Some(false),
+                boats: Some(false),
+                cauldron: Some("test:oil_cauldron"),
+                drip_chance: Some(1.0),
+                meets: Box::leak(Box::new([mod_fluids::Meeting {
+                    with: "minecraft:lava".to_owned(),
+                    source: "stone".to_owned(),
+                    flowing: "gravel".to_owned(),
+                }])),
+                bucket: add_test_items(),
+                ..mod_fluids::Rules::default()
+            });
+            publish(vec![oil, cauldron, bomb, lamp, door, press, basin()]).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_block_of_a_mod_is_lit_like_tnt() {
+        let world = world();
+        let bomb = Block::from_name("test:bomb").unwrap();
+        let place = BlockPos::new(3, 80, 3);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), ChunkData::empty_sync(0, 0));
+        world.set_block_state(&place, bomb.default_state.id, BlockFlags::FORCE_STATE);
+        assert!(TNTBlock::prime(&world, &place));
+        assert!(!TNTBlock::prime(&world, &place));
+        let near = world.get_entities_at_box(&BoundingBox::from_block(&place));
+        let tnt = near
+            .iter()
+            .find(|entity| entity.get_entity().entity_type == &EntityType::TNT);
+        let mut saved = NbtCompound::new();
+        tnt.unwrap().write_custom_nbt(&mut saved);
+        assert_eq!(saved.get_numeric_short("fuse"), Some(20));
+        assert_eq!(saved.get_numeric_float("explosion_power"), Some(6.0));
+        let state = saved.get_compound("block_state").unwrap();
+        assert_eq!(state.get_string("Name"), Some("test:bomb"));
+    }
+
+    fn world() -> TestWorld {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        world
+    }
+
+    #[tokio::test]
+    async fn a_mod_block_gives_signals_and_needs_support() {
+        let world = world();
+        let lamp = Block::from_name("test:lamp").unwrap();
+        let lit = lamp
+            .with_property(lamp.default_state.id, Property::Lit(true))
+            .unwrap();
+        let place = BlockPos::new(3, 70, 3);
+        world.set_block_state(
+            &place.down(),
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        world.set_block_state(&place, lit, BlockFlags::NOTIFY_ALL);
+        let state = lit.to_state();
+        let registry = &world.block_registry;
+        let power = |state| {
+            registry.get_weak_redstone_power(lamp, &world, &place, state, BlockDirection::Up)
+        };
+        assert!(registry.emits_redstone_power(lamp, state, BlockDirection::Up));
+        assert_eq!((power(state), power(lamp.default_state)), (9, 0));
+        assert_eq!(
+            lamp.flammable.as_ref().map(|fire| fire.burn_chance),
+            Some(20)
+        );
+
+        world.set_block_state(
+            &place.down(),
+            Block::AIR.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        assert!(world.get_block_state(&place).is_air());
+    }
+
+    /// The mod answers a random tick with the next state.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_block_grows_by_random_tick() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let lamp = Block::from_name("test:lamp").ok_or("no lamp")?;
+        let state = lamp.default_state.id;
+        let place = BlockPos::new(3, 70, 3);
+        world.set_block_state(
+            &place,
+            state,
+            BlockFlags::FORCE_STATE | BlockFlags::NOTIFY_ALL,
+        );
+        let expected = |hook: BlockHook| {
+            Call::new(hook.name())
+                .with(&world)
+                .with(&place)
+                .with(&state)
+        };
+        let (name, data) = heard.try_recv()?;
+        assert_eq!(name, "test:lamp");
+        let placed = expected(BlockHook::Placed).with(&Block::AIR.default_state.id);
+        assert_eq!(data, placed.data());
+
+        let behavior = world.block_registry.get_pumpkin_block(lamp.id);
+        behavior.ok_or("no behavior")?.random_tick(RandomTickArgs {
+            world: &world,
+            block: lamp,
+            state_id: state,
+            position: &place,
+        });
+        let (_, data) = heard.try_recv()?;
+        assert_eq!(data, expected(BlockHook::RandomTick).data());
+        assert!(heard.try_recv().is_err());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_inheriting_block_does_what_its_example_does() {
+        let world = world();
+        let door = Block::from_name("test:door").unwrap();
+        let place = BlockPos::new(3, 70, 3);
+        world.set_block_state(
+            &place.down(),
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let lower = OakDoorLikeProperties::default(door);
+        let mut upper = lower;
+        upper.half = pumpkin_data::block_properties::DoubleBlockHalf::Upper;
+        world.set_block_state(&place, lower.to_state_id(door), BlockFlags::FORCE_STATE);
+        world.set_block_state(
+            &place.up(),
+            upper.to_state_id(door),
+            BlockFlags::FORCE_STATE,
+        );
+
+        // Without one half, the other goes too.
+        world.set_block_state(
+            &place.up(),
+            Block::AIR.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        assert!(world.get_block_state(&place).is_air());
+    }
+
+    #[tokio::test]
+    async fn one_moves_in_a_mod_block_like_in_scaffolding() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let cow = Entity::new(world.clone(), place.to_f64(), &EntityType::COW);
+        let cow = LivingEntity::new(cow);
+        for (name, like_scaffolding) in [("test:lamp", false), ("test:press", true)] {
+            let state = Block::from_name(name).unwrap().default_state.id;
+            world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+            cow.entity.set_sneaking(false);
+            assert_eq!(cow.on_climbable(), like_scaffolding);
+            assert!(!cow.should_prevent_fall_damage());
+            cow.entity.set_sneaking(true);
+            assert_eq!(cow.should_prevent_fall_damage(), like_scaffolding);
+        }
+    }
+
+    #[tokio::test]
+    async fn buckets_fill_and_empty_a_block_with_the_fluids_it_takes() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let basin = Block::from_name("test:basin").unwrap();
+        let lit = basin
+            .with_property(basin.default_state.id, Property::Lit(true))
+            .unwrap();
+        world.set_block_state(&place, lit, BlockFlags::FORCE_STATE);
+        let pour = |item: &'static Item| {
+            let bucket = ItemStack::new(1, item);
+            dispense_filled_bucket_at(&world, place.up(), BlockDirection::Down, &bucket)
+        };
+        let oil = Item::from_registry_key("test:oil_bucket").unwrap();
+        for (bucket, level, fluid) in [(&Item::WATER_BUCKET, 1, "water"), (oil, 2, "test:oil")] {
+            assert!(pour(bucket));
+            let wanted = basin.with_property(lit, Property::Level(level));
+            assert_eq!(Some(world.get_block_state_id(&place)), wanted);
+            assert_eq!(world.get_fluid(&place).name, fluid);
+            assert!(world.get_fluid_and_fluid_state(&place).1.is_source);
+            // It is full.
+            assert!(!pour(&Item::WATER_BUCKET));
+            assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket));
+            assert_eq!(world.get_block_state_id(&place), lit);
+        }
+        assert!(!pour(&Item::LAVA_BUCKET));
+        assert_eq!(world.get_block_state_id(&place), lit);
+    }
+}

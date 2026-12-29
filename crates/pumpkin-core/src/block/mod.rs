@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub mod blocks;
 pub mod entities;
 pub mod fluid;
+pub mod mod_block;
 pub mod placement;
 pub mod registry;
 pub mod viewer;
@@ -674,8 +675,23 @@ pub(crate) fn drop_rolled_loot(
         && let Some(experience) = &block.experience
     {
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
-        let amount = experience.experience.get(&mut random);
+        let mut amount = experience.experience.get(&mut random);
+        if let Some(tool) = &params.tool {
+            amount = crate::enchantment::EnchantmentHelper::modify_block_experience(tool, amount);
+        }
         pop_experience(world, pos, pos.to_f64(), amount);
+    }
+}
+
+/// Vanilla `Block.tryDropExperience` for a block that an explosion broke, so without a tool.
+pub(crate) fn drop_explosion_experience(world: &Arc<World>, block: &Block, pos: &BlockPos) {
+    let Some(experience) = &block.experience else {
+        return;
+    };
+    if world.level_info.load().game_rules.block_drops {
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
+        let amount = experience.experience.get(&mut random);
+        pop_experience(world, pos, pos.to_centered_f64(), amount);
     }
 }
 
