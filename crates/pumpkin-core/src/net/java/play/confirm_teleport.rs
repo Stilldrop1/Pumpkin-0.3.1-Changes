@@ -735,6 +735,38 @@ mod view_tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_mod_name_reaches_each_player_in_all_worlds_once() -> TestResult<()> {
+        use crate::world::mod_requests::ModRequest;
+        let (server, end, renamed, own_peer) = java_player_in(&Dimension::THE_END)?;
+        let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (near, near_peer) = join_test_player(&server, &end, "Near")?;
+        let (far, far_peer) = join_test_player(&server, &overworld, "Far")?;
+        let new = "Renamed by a mod";
+        let request = ModRequest::ListName {
+            player: renamed.gameprofile.id,
+            name: Some(pumpkin_util::text::TextComponent::text(new)),
+        };
+        let mut viewers = Vec::new();
+        for (viewer, peer) in [(&renamed, own_peer), (&near, near_peer), (&far, far_peer)] {
+            let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+            received_packets(viewer, &mut decoder).await?;
+            viewers.push((viewer, decoder));
+        }
+        end.queue_mod_requests("kit".to_owned(), vec![request], drop);
+        end.run_mod_requests();
+        for (viewer, decoder) in &mut viewers {
+            let packets = received_packets(viewer, decoder).await?;
+            let has_name = |payload: &[u8]| {
+                let mut parts = payload.windows(new.len());
+                parts.any(|bytes| bytes == new.as_bytes())
+            };
+            let told = packets.iter().filter(|(_, payload)| has_name(payload));
+            assert_eq!(told.count(), 1, "{}", viewer.gameprofile.name);
+        }
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn signed_chat_goes_on_after_a_plugin_hid_its_sender() -> TestResult<()> {
         let server = TestServer::new();

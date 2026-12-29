@@ -12395,9 +12395,18 @@ mod mining_tag_tests {
 
 #[cfg(test)]
 mod menu_tests {
+    use super::Player;
+    use crate::entity::{EntityBase, ai::test_support::java_sound_recipient};
+    use crate::server::Server;
     use crate::test_support::TestServer;
-    use pumpkin_data::Block;
+    use crate::world::World;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::{Block, item::Item, item_stack::ItemStack};
+    use pumpkin_inventory::screen_handler::ScreenHandler;
+    use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+    use std::sync::Arc;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn block_menus_close_without_their_block_or_out_of_reach()
@@ -12497,6 +12506,260 @@ mod menu_tests {
         player.tick(&server);
         assert_eq!(player.inventory().count_item(&Item::OAK_PLANKS), 3);
         assert_eq!(player.inventory().count_item(&Item::STICK), 2);
+        Ok(())
+    }
+
+    type Menu = std::sync::Arc<std::sync::Mutex<dyn ScreenHandler>>;
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    const DESK: BlockPos = BlockPos::new(8, 64, 8);
+    const SMITHING: &str = r#""template": "bedrock", "base": "bedrock", "addition": "bedrock",
+        "result": "torch""#;
+    const BREWING: &str = r#""input": {"item": "bedrock"}, "reagent": {"item": "dirt"},
+        "output": {"id": "torch"}"#;
+
+    /// Places a block and opens its menu.
+    fn open(server: &Arc<Server>, player: &Arc<Player>, block: &Block) -> Option<Menu> {
+        let world = player.world();
+        world.set_block_state(&DESK, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        player.get_entity().set_pos(DESK.up().to_centered_f64());
+        let registry = &server.block_registry;
+        let factory = registry.get_screen_handler_factory(block, player, &DESK, server, &world)?;
+        player.open_handled_screen(factory.as_ref(), Some(DESK))?;
+        Some(player.current_screen_handler.lock().ok()?.clone())
+    }
+
+    /// Clicks a slot with this stack. Returns what is held then.
+    fn click(player: &Player, menu: &Menu, slot: i32, held: ItemStack) -> Option<ItemStack> {
+        let mut menu = menu.lock().ok()?;
+        let cursor = menu.get_behaviour().cursor_stack.clone();
+        *cursor.lock().ok()? = held;
+        menu.on_slot_click(slot, 0, SlotActionType::Pickup, player);
+        menu.send_content_updates();
+        let held = std::mem::replace(&mut *cursor.lock().ok()?, ItemStack::EMPTY.clone());
+        Some(held)
+    }
+
+    fn load_desk(world: &World) {
+        let chunk = ChunkData::empty_sync(0, 0);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(DESK.chunk_position(), chunk);
+    }
+
+    #[expect(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recipes_come_and_go_while_a_menu_is_open() -> TestResult {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        load_desk(&world);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Menus")?;
+        let recipes = &server.recipe_manager;
+        let bedrock = &Item::BEDROCK;
+        let one = r#""ingredient": "bedrock", "result": "torch""#;
+        let crafting = r#""ingredients": ["bedrock"], "result": "torch""#;
+        let shaped = r##""pattern": ["#", "#"], "key": {"#": "bedrock"}, "result": "torch""##;
+        let fuel = (1, &Item::COAL);
+        for (block, kind, rest, inputs, output, ticks) in [
+            (
+                &Block::CRAFTING_TABLE,
+                "crafting_shapeless",
+                crafting,
+                &[(1, bedrock)][..],
+                0,
+                0,
+            ),
+            (
+                &Block::CRAFTING_TABLE,
+                "crafting_shaped",
+                shaped,
+                &[(1, bedrock), (4, bedrock)],
+                0,
+                0,
+            ),
+            (
+                &Block::FURNACE,
+                "smelting",
+                one,
+                &[(0, bedrock), fuel],
+                2,
+                210,
+            ),
+            (
+                &Block::BLAST_FURNACE,
+                "blasting",
+                one,
+                &[(0, bedrock), fuel],
+                2,
+                210,
+            ),
+            (
+                &Block::SMOKER,
+                "smoking",
+                one,
+                &[(0, bedrock), fuel],
+                2,
+                210,
+            ),
+            (
+                &Block::STONECUTTER,
+                "stonecutting",
+                one,
+                &[(0, bedrock)],
+                1,
+                0,
+            ),
+            (
+                &Block::SMITHING_TABLE,
+                "smithing_transform",
+                SMITHING,
+                &[(0, bedrock), (1, bedrock), (2, bedrock)],
+                3,
+                0,
+            ),
+            (
+                &Block::BREWING_STAND,
+                "brewing",
+                BREWING,
+                &[(0, bedrock), (3, &Item::DIRT), (4, &Item::BLAZE_POWDER)],
+                0,
+                410,
+            ),
+        ] {
+            let menu = open(&server, &player, block).ok_or("no menu")?;
+            let makes_torch = || -> Result<bool, Box<dyn std::error::Error>> {
+                for (slot, item) in inputs {
+                    click(&player, &menu, *slot, ItemStack::new(1, item)).ok_or("lock")?;
+                }
+                if kind == "stonecutting" {
+                    let mut menu = menu.lock().map_err(|_| "lock")?;
+                    menu.on_button_click(player.as_ref(), 0);
+                }
+                for _ in 0..ticks {
+                    let entity = world.get_block_entity(&DESK).ok_or("no block entity")?;
+                    entity.tick(&world);
+                }
+                let slots = menu.lock().map_err(|_| "lock")?;
+                let made = slots.get_behaviour().slots[output].get_cloned_stack();
+                drop(slots);
+                // Leaves the menu empty and open.
+                for (slot, _) in inputs {
+                    click(&player, &menu, *slot, ItemStack::EMPTY.clone()).ok_or("lock")?;
+                }
+                let output = i32::try_from(output)?;
+                click(&player, &menu, output, ItemStack::EMPTY.clone()).ok_or("lock")?;
+                Ok(made.item == &Item::TORCH)
+            };
+            assert!(!makes_torch()?, "{kind} before");
+            let json = format!(r#"{{"type": "minecraft:{kind}", {rest}}}"#);
+            recipes.add_from_json("kit:torch", &json)?;
+            assert!(makes_torch()?, "{kind}");
+            assert!(recipes.remove_recipe("kit:torch"));
+            assert!(!makes_torch()?, "{kind} after");
+            let open = player.current_screen_handler.lock().map_err(|_| "lock")?;
+            assert!(Arc::ptr_eq(&open, &menu), "{kind}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_sets_the_cost_of_an_anvil_and_one_book_is_enchanted() -> TestResult {
+        use crate::entity::ai::test_support::server_with_mods;
+        use crate::mods::{Answer, questions};
+        use questions::tests::{Answers, bytes};
+        let made = (ItemStack::new(1, &Item::IRON_SWORD), (5i32, 0i32));
+        let mods = Arc::new(Answers {
+            answers: vec![(questions::ANVIL_WORKING, Answer::Usual, bytes(&made))],
+            news: std::sync::Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        load_desk(&world);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Smith")?;
+        player.set_experience_level(35, true);
+
+        let anvil = open(&server, &player, &Block::ANVIL).ok_or("no anvil")?;
+        let sword = ItemStack::new(1, &Item::IRON_SWORD);
+        click(&player, &anvil, 0, sword.clone()).ok_or("lock")?;
+        click(&player, &anvil, 1, sword).ok_or("lock")?;
+        let taken = click(&player, &anvil, 2, ItemStack::EMPTY.clone()).ok_or("lock")?;
+        assert_eq!(taken.item, &Item::IRON_SWORD);
+        assert_eq!(player.get_experience_level(), 30);
+
+        for x in -2i32..=2 {
+            for z in -2i32..=2 {
+                if x.abs().max(z.abs()) == 2 {
+                    let shelf = DESK.offset(Vector3::new(x, 0, z));
+                    let state = Block::BOOKSHELF.default_state.id;
+                    world.set_block_state(&shelf, state, BlockFlags::NOTIFY_ALL);
+                }
+            }
+        }
+        let table = open(&server, &player, &Block::ENCHANTING_TABLE).ok_or("no table")?;
+        let lapis = ItemStack::new(3, &Item::LAPIS_LAZULI);
+        click(&player, &table, 1, lapis).ok_or("lock")?;
+        // Only one book of the stack fits.
+        let books = ItemStack::new(64, &Item::BOOK);
+        let left = click(&player, &table, 0, books.clone()).ok_or("lock")?;
+        assert_eq!((left.item, left.item_count), (&Item::BOOK, 63));
+        let book = {
+            let mut table = table.lock().map_err(|_| "lock")?;
+            assert!(table.on_button_click(player.as_ref(), 2));
+            table.get_behaviour().slots[0].get_cloned_stack()
+        };
+        assert_eq!((book.item, book.item_count), (&Item::ENCHANTED_BOOK, 1));
+        assert_eq!(player.get_experience_level(), 27);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_night_waits_for_both_players_and_a_broken_bed_wakes_one() -> TestResult {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        load_desk(&world);
+        let night = 18000;
+        world.set_time_of_day(night);
+        world.tick_environment();
+        let beds = [DESK, BlockPos::new(11, 64, 8)];
+        let mut players = Vec::new();
+        for (bed, name) in beds.iter().zip(["First", "Second"]) {
+            let (player, peer) = java_sound_recipient(&server, &world, name)?;
+            player.set_client_loaded(true);
+            player.get_entity().set_pos(bed.up().to_centered_f64());
+            let state = Block::WHITE_BED.default_state.id;
+            world.set_block_state(bed, state, BlockFlags::FORCE_STATE);
+            players.push((player, peer));
+        }
+        let [(first, _), (second, _)] = &players[..] else {
+            return Err("two players".into());
+        };
+        let wait = || {
+            for _ in 0..101 {
+                first.tick(&server);
+                second.tick(&server);
+            }
+            world.tick_environment();
+            let time = world.level_time.lock().map(|time| time.time_of_day);
+            time.is_ok_and(|time| time % 24000 < 1000)
+        };
+        first.sleep(beds[0]);
+        assert!(!wait());
+        assert!(first.is_sleeping_long_enough() && !second.is_sleeping());
+
+        // The other bed breaks before its player has slept long enough.
+        second.sleep(beds[1]);
+        second.tick(&server);
+        assert!(second.is_sleeping());
+        let air = Block::AIR.default_state.id;
+        world.set_block_state(&beds[1], air, BlockFlags::FORCE_STATE);
+        assert!(!wait());
+        assert!(first.is_sleeping() && !second.is_sleeping());
+
+        let state = Block::WHITE_BED.default_state.id;
+        world.set_block_state(&beds[1], state, BlockFlags::FORCE_STATE);
+        second.sleep(beds[1]);
+        assert!(wait());
+        assert!(!first.is_sleeping() && !second.is_sleeping());
         Ok(())
     }
 
