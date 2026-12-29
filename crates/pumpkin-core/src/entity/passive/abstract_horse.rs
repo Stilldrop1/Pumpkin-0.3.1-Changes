@@ -521,8 +521,11 @@ pub trait AbstractHorse: Animal + AgeableMob {
         _player: &Arc<Player>,
         stack: &mut ItemStack,
     ) -> Option<bool> {
-        (stack.item == &Item::NAME_TAG || stack.item.registry_key.ends_with("_spawn_egg"))
-            .then_some(false)
+        (stack
+            .item
+            .can(pumpkin_data::abilities::Ability::NameTagName)
+            || stack.item.registry_key.ends_with("_spawn_egg"))
+        .then_some(false)
     }
 
     /// The feeding, anger and chest checks horses, zombie horses and chested horses run before

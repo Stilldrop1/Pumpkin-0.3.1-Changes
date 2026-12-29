@@ -59,6 +59,8 @@ abilities! {
     BrushBrush "brush_brush": |item| item == &Item::BRUSH,
     FirestarterLight "firestarter_light": |item| item == &Item::FLINT_AND_STEEL,
     FishingRodCast "fishing_rod_cast": |item| item == &Item::FISHING_ROD,
+    LeadTie "lead_tie": |item| item == &Item::LEAD,
+    NameTagName "name_tag_name": |item| item == &Item::NAME_TAG,
 }
 
 impl Ability {
