@@ -613,3 +613,80 @@ async fn plugins_hear_of_chunks() -> TestResult {
     assert_eq!(heard, expected);
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_result_pickup_and_packet_count() -> TestResult {
+    use super::api::events::entity::entity_pickup_item::EntityPickupItemEvent;
+    use super::api::events::inventory::prepare_smithing::PrepareSmithingEvent;
+    use crate::plugin::server::packet::PacketSentEvent;
+    use pumpkin_data::packet::CURRENT_MC_VERSION;
+    use pumpkin_inventory::smithing_table_screen_handler::SmithingTableScreenHandler;
+    use pumpkin_protocol::java::client::play::{CKeepAlive, CSetSelectedSlot};
+    use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
+    use pumpkin_protocol::packet::MultiVersionJavaPacket;
+
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, peer) = test_support::java_sound_recipient(&server, &world, "User")?;
+
+    let table = SmithingTableScreenHandler::new(1, &player.inventory, None);
+    for (slot, item) in [
+        &Item::NETHERITE_UPGRADE_SMITHING_TEMPLATE,
+        &Item::DIAMOND_SWORD,
+        &Item::NETHERITE_INGOT,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        table
+            .input_inventory
+            .set_stack(slot, ItemStack::new(1, item));
+    }
+    let result = || {
+        table.update_output_for(player.as_ref());
+        table.output_inventory.get_stack(0).item
+    };
+    assert_eq!(result(), &Item::NETHERITE_SWORD);
+    change(&server, |event: &mut PrepareSmithingEvent| {
+        assert_eq!(event.result_item.as_deref(), Some("netherite_sword"));
+        event.result_item = Some("minecraft:stick".to_owned());
+    });
+    assert_eq!(result(), &Item::STICK);
+
+    // Three of the ten stay on the ground.
+    change(&server, |event: &mut EntityPickupItemEvent| event.count = 7);
+    let place = player.living_entity.entity.pos.load();
+    let item = from_type(&EntityType::ITEM, place, &world, uuid::Uuid::new_v4());
+    let mut saved = NbtCompound::new();
+    item.write_nbt(&mut saved);
+    let stack = ItemStack::new(10, &Item::DIRT);
+    saved.put("Item", stack.to_nbt().ok_or("a stack")?);
+    saved.put_short("PickupDelay", 0);
+    item.read_nbt_non_mut(&saved);
+    item.on_player_collision(&player);
+    assert_eq!(player.inventory.held_item().item_count, 7);
+    let mut saved = NbtCompound::new();
+    item.write_nbt(&mut saved);
+    let left = saved
+        .get_compound("Item")
+        .and_then(|item| item.get_int("count"));
+    assert_eq!(left, Some(3));
+
+    let slot = CSetSelectedSlot::to_id(CURRENT_MC_VERSION);
+    change(&server, move |event: &mut PacketSentEvent| {
+        if event.packet_id == slot {
+            event.payload = vec![6].into();
+        }
+    });
+    let java = player.client.java().ok_or("a Java client")?;
+    assert!(java.try_send_packet(&CSetSelectedSlot::new(2)));
+    assert!(java.try_send_packet(&CKeepAlive::new(1)));
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let packets =
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, 1).await?;
+    let packet = packets.iter().rfind(|packet| packet.id == slot);
+    assert_eq!(packet.ok_or("no packet")?.payload.as_ref(), [6]);
+    server.shutdown().await;
+    Ok(())
+}

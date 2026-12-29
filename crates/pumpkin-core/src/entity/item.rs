@@ -904,6 +904,7 @@ impl EntityBase for ItemEntity {
         true
     }
 
+    #[expect(clippy::too_many_lines)]
     fn on_player_collision(&self, player: &Arc<Player>) {
         // Vanilla `playerTouch`: pickup only when `pickupDelay == 0`.
         if self.pickup_delay.load(Ordering::Relaxed) != 0 {
@@ -925,13 +926,16 @@ impl EntityBase for ItemEntity {
             stack.clone()
         };
         let (item_name, count) = (asked.item.registry_key.to_string(), asked.item_count);
-        if world.cancelled_by_plugin(|| {
+        let event = world.plugin_event(|| {
             crate::plugin::api::events::entity::entity_pickup_item::EntityPickupItemEvent::new(
                 player.entity_id(),
                 item_name,
                 count,
             )
-        }) {
+        });
+        // A plugin may leave a part of the stack on the ground.
+        let most = event.as_ref().map_or(count, |event| event.count.min(count));
+        if most == 0 || event.is_some_and(|event| event.cancelled) {
             return;
         }
 
@@ -960,11 +964,21 @@ impl EntityBase for ItemEntity {
                 }
                 *stack = left;
             }
+            let whole = stack.clone();
+            let stays = if most < count {
+                stack.item_count.saturating_sub(most)
+            } else {
+                0
+            };
+            stack.decrement(stays);
             let inserted = player.inventory.insert_stack_anywhere(&mut stack);
             // Vanilla `Inventory.add`: the loop ends on a pass that inserts nothing, so creative
             // voids whatever is left of a stack that did not fully fit, even after a partial insert.
             if !stack.is_empty() && player.is_creative() {
                 stack.set_count(0);
+            }
+            if stays > 0 {
+                *stack = whole.copy_with_count(stack.item_count + stays);
             }
             (
                 item_id,

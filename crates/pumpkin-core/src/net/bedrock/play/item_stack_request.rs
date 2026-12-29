@@ -1784,7 +1784,7 @@ fn refresh_specialized_screen_results(
                 .as_any_mut()
                 .downcast_mut::<SmithingTableScreenHandler>()
             {
-                smithing.update_output();
+                smithing.update_output_for(player);
                 let result_stack = smithing.output_inventory.get_stack(0);
                 record_preview_update(
                     updates,

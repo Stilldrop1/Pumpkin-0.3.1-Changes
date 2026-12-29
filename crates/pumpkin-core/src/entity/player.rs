@@ -9126,7 +9126,9 @@ impl Player {
             return;
         }
 
+        // The inventory of the player has no window type.
         if slot == 0
+            && matches!(window_type, None | Some(WindowType::Crafting))
             && let Some(ref stack) = clicked_item
             && !stack.is_empty()
         {
@@ -9160,14 +9162,8 @@ impl Player {
                     self.clone(),
                     stack.item.registry_key.to_string(),
                 );
-            let prep_smith =
-                crate::plugin::api::events::inventory::prepare_smithing::PrepareSmithingEvent::new(
-                    self.clone(),
-                    Some(stack.item.registry_key.to_string()),
-                );
             if let Some(server) = self.world().server.upgrade() {
                 smith_event = server.plugin_manager.fire_blocking(&server, smith_event);
-                server.plugin_manager.fire_blocking(&server, prep_smith);
             }
             if smith_event.cancelled {
                 cancel_screen();
@@ -9185,7 +9181,9 @@ impl Player {
             let extract_event =
                 crate::plugin::api::events::inventory::furnace_extract::FurnaceExtractEvent::new(
                     self.clone(),
-                    pumpkin_util::math::position::BlockPos::new(0, 0, 0),
+                    self.open_container_pos
+                        .load()
+                        .unwrap_or_else(|| self.living_entity.entity.block_pos.load()),
                     stack.item.registry_key.to_string(),
                     stack.item_count as u32,
                     0.0,
@@ -10880,6 +10878,15 @@ impl MessageCache {
     }
 }
 
+/// One of the item that a plugin named as the result of a station.
+fn named_result(name: Option<&str>) -> ItemStack {
+    let item = name.and_then(|name| {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        pumpkin_data::item::Item::from_registry_key(name)
+    });
+    item.map_or_else(|| ItemStack::EMPTY.clone(), |item| ItemStack::new(1, item))
+}
+
 impl InventoryPlayer for Player {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -11489,19 +11496,32 @@ impl InventoryPlayer for Player {
             let event = PrepareGrindstoneEvent::new(player, own.clone());
             let event = server.plugin_manager.fire_blocking(&server, event);
             if event.result_item != own {
-                let item = event.result_item.as_deref().and_then(|name| {
-                    pumpkin_data::item::Item::from_registry_key(
-                        name.strip_prefix("minecraft:").unwrap_or(name),
-                    )
-                });
-                result =
-                    item.map_or_else(|| ItemStack::EMPTY.clone(), |item| ItemStack::new(1, item));
+                result = named_result(event.result_item.as_deref());
             }
         }
         let data = |data: Call| data.with(self).with(inputs[0]).with(inputs[1]);
         match questions::ask(&world, GRINDING, data, result) {
             (Answer::No, _) => ItemStack::EMPTY.clone(),
             (_, result) => result,
+        }
+    }
+
+    fn change_smithing_result(&self, result: ItemStack) -> ItemStack {
+        let world = self.world();
+        let own = (!result.is_empty()).then(|| result.item.registry_key.to_owned());
+        let event = world
+            .get_player_by_uuid(self.gameprofile.id)
+            .and_then(|player| {
+                world.plugin_event(|| {
+                    crate::plugin::api::events::inventory::prepare_smithing::PrepareSmithingEvent::new(
+                        player,
+                        own.clone(),
+                    )
+                })
+            });
+        match event {
+            Some(event) if event.result_item != own => named_result(event.result_item.as_deref()),
+            _ => result,
         }
     }
 

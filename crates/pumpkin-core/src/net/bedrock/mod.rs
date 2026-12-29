@@ -471,15 +471,14 @@ impl BedrockClient {
         let Some(recipient) = recipient.upgrade().filter(|client| !client.is_closed()) else {
             return (None, Vec::new());
         };
-        let Some((server, event, current_version)) = recipient.prepare_play_sent_event(&data, true)
-        else {
+        let Some((server, event)) = recipient.prepare_play_sent_event(&data, true) else {
             return (Some(data), Vec::new());
         };
         let callback = self.writer_callback.lock().await;
         let event =
             scope_packet_writer(self.writer_id, server.plugin_manager.fire(&server, event)).await;
         drop(callback);
-        Self::finish_play_sent_event(data, &event, current_version)
+        Self::finish_play_sent_event(&event)
     }
 
     async fn write_outgoing_packet(
@@ -852,9 +851,8 @@ impl BedrockClient {
         &self,
         packet_data: &Bytes,
         observe: bool,
-    ) -> Option<(Arc<Server>, PacketSentEvent, bool)> {
-        let current_version = self.is_current_protocol();
-        if current_version && !observe {
+    ) -> Option<(Arc<Server>, PacketSentEvent)> {
+        if self.is_current_protocol() && !observe {
             return None;
         }
         let player_guard = self.player.load();
@@ -869,14 +867,10 @@ impl BedrockClient {
         }
         let (packet_id, payload) = split_raw_packet(packet_data)?;
         let event = PacketSentEvent::new_raw(player.clone(), i32::from(packet_id), payload);
-        Some((server, event, current_version))
+        Some((server, event))
     }
 
-    fn finish_play_sent_event(
-        packet_data: Bytes,
-        event: &PacketSentEvent,
-        current_version: bool,
-    ) -> TranslatedPacket {
+    fn finish_play_sent_event(event: &PacketSentEvent) -> TranslatedPacket {
         let extras = event
             .extra_packets
             .iter()
@@ -884,9 +878,6 @@ impl BedrockClient {
             .collect();
         if event.cancelled {
             return (None, extras);
-        }
-        if current_version {
-            return (Some(packet_data), extras);
         }
         (frame_raw_packet(event.packet_id, &event.payload), extras)
     }
@@ -929,11 +920,9 @@ impl BedrockClient {
     }
 
     fn translate_outgoing(&self, packet_data: Bytes, observe: bool) -> TranslatedPacket {
-        if let Some((server, mut event, current_version)) =
-            self.prepare_play_sent_event(&packet_data, observe)
-        {
+        if let Some((server, mut event)) = self.prepare_play_sent_event(&packet_data, observe) {
             event = server.plugin_manager.fire_blocking(&server, event);
-            return Self::finish_play_sent_event(packet_data, &event, current_version);
+            return Self::finish_play_sent_event(&event);
         }
         if let Some((server, mut event)) = self.prepare_connection_sent_event(&packet_data) {
             event = server.plugin_manager.fire_blocking(&server, event);
@@ -947,11 +936,9 @@ impl BedrockClient {
         packet_data: Bytes,
         observe: bool,
     ) -> TranslatedPacket {
-        if let Some((server, mut event, current_version)) =
-            self.prepare_play_sent_event(&packet_data, observe)
-        {
+        if let Some((server, mut event)) = self.prepare_play_sent_event(&packet_data, observe) {
             event = server.plugin_manager.fire(&server, event).await;
-            return Self::finish_play_sent_event(packet_data, &event, current_version);
+            return Self::finish_play_sent_event(&event);
         }
         if let Some((server, mut event)) = self.prepare_connection_sent_event(&packet_data) {
             event = server.plugin_manager.fire(&server, event).await;
