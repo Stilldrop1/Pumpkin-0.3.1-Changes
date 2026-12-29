@@ -226,26 +226,14 @@ pub(super) fn generate_with_random(
     rng: &mut impl RandomImpl,
     params: &LootContextParameters<'_>,
 ) -> Vec<ItemStack> {
-    let has_silk_touch = params
-        .tool
-        .as_ref()
-        .is_some_and(|tool| tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0);
-    let has_shears = params
-        .tool
-        .as_ref()
-        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
-    let mut generator = Generator {
-        params,
-        rng,
-        luck: by_mods::luck(params),
-        visited: HashSet::new(),
-        has_silk_touch,
-        has_shears,
-    };
+    let mut generator = generator(rng, params);
     let mut stacks = Vec::new();
     generator.table(table, &[], &mut stacks);
     let mut result = Vec::new();
     for stack in stacks {
+        if !stack.item.is_enabled() {
+            continue;
+        }
         let max_count = i32::from(ItemStack::new(1, stack.item).get_max_stack_size());
         let mut count = stack.count;
         while count > 0 {
@@ -263,6 +251,52 @@ pub(super) fn generate_with_random(
         }
     }
     result
+}
+
+/// Changes the stack as the functions say.
+pub(super) fn modify(
+    functions: &[DynamicLootFunction],
+    stack: ItemStack,
+    params: &LootContextParameters<'_>,
+) -> ItemStack {
+    let start = Stack {
+        item: stack.item,
+        count: i32::from(stack.item_count),
+        patch: stack.patch,
+    };
+    let mut rng = Xoroshiro::from_seed(rand::random());
+    let mut stacks = Vec::new();
+    generator(&mut rng, params).emit(start, &[Functions::Dynamic(functions)], &mut stacks);
+    let Some(changed) = stacks.pop().filter(|stack| stack.count > 0) else {
+        return ItemStack::EMPTY.clone();
+    };
+    let mut result = ItemStack::new(1, changed.item);
+    result.patch = changed.patch;
+    let most = i32::from(result.get_max_stack_size());
+    result.item_count = changed.count.min(most) as u8;
+    result
+}
+
+fn generator<'a, 'b, R: RandomImpl>(
+    rng: &'a mut R,
+    params: &'a LootContextParameters<'b>,
+) -> Generator<'a, 'b, R> {
+    let has_silk_touch = params
+        .tool
+        .as_ref()
+        .is_some_and(|tool| tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0);
+    let has_shears = params
+        .tool
+        .as_ref()
+        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
+    Generator {
+        params,
+        rng,
+        luck: by_mods::luck(params),
+        visited: HashSet::new(),
+        has_silk_touch,
+        has_shears,
+    }
 }
 
 struct Generator<'a, 'b, R> {

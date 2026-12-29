@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_dye::ask_dye;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicU8, Ordering},
@@ -16,7 +17,7 @@ use pumpkin_data::data_component_impl::{
     DataComponentImpl, WolfCollarImpl, WolfSoundVariantImpl, WolfVariantImpl,
 };
 use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::entity::{EntityStatus, EntityType, entity_from_egg};
+use pumpkin_data::entity::{EntityStatus, EntityType};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -61,7 +62,7 @@ use crate::entity::{
     },
     player::Player,
 };
-use crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack;
+use crate::item::items::spawn_egg::{entity_type_from_spawn_egg_stack, is_spawn_egg};
 use crate::plugin::api::events::entity::entity_target::TargetReason;
 
 const WOLF_PREY: TargetMatch =
@@ -709,14 +710,14 @@ impl Mob for WolfEntity {
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
         if self.is_tame() {
-            if self.is_food(item_stack) && self.mob_entity.living_entity.can_heal_naturally() {
+            if self.eats(item_stack) && self.mob_entity.living_entity.can_heal_naturally() {
                 self.feed(player, item_stack, 2.0, 2.0);
                 return true;
             }
 
             if self.is_owned_by(&player.gameprofile.id) {
                 // Let the spawn egg create offspring before handling the sit command.
-                if entity_from_egg(item.id).is_some()
+                if is_spawn_egg(item)
                     && entity_type_from_spawn_egg_stack(item_stack) == Some(&EntityType::WOLF)
                 {
                     return false;
@@ -724,6 +725,7 @@ impl Mob for WolfEntity {
                 if item.has_tag(&tag::Item::MINECRAFT_WOLF_COLLAR_DYES) {
                     if let Some(dye) = item_stack.dye_color()
                         && dye.id() != self.get_collar_color()
+                        && let Some(color) = ask_dye(self.get_entity(), dye.id(), player)
                     {
                         let entity = self.get_entity();
                         entity.world.load().play_sound_expect(
@@ -732,7 +734,7 @@ impl Mob for WolfEntity {
                             pumpkin_data::sound::SoundCategory::Players,
                             &entity.pos.load(),
                         );
-                        self.set_collar_color(dye.id());
+                        self.set_collar_color(color);
                         item_stack.decrement_unless_creative(player.gamemode.load(), 1);
                         return true;
                     }

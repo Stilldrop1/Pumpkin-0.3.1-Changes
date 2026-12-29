@@ -7,6 +7,8 @@ use super::generation_cache::WorldGenerationCache;
 use super::loot::LootContextParameters;
 use super::mod_requests::RequestRefusal;
 use crate::block::entities::mod_stores::StoresBlockEntity;
+use crate::command::CommandSender;
+use crate::command::context::command_source::CommandSource;
 use crate::entity::player::Player;
 use crate::mods::fields::{Input, Value};
 use crate::mods::hooks::Call;
@@ -27,6 +29,7 @@ use pumpkin_world::generation::height_limit::HeightLimitView;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tracing::warn;
 use uuid::Uuid;
 
 /// The most chunks that the areas of one mod can have in a world.
@@ -34,6 +37,15 @@ const MAX_HELD_CHUNKS: usize = 1024;
 const MAX_BARS: usize = 1024;
 const MAX_AREA_RADIUS: u8 = 15;
 const MAX_POWER: f32 = 128.0;
+
+/// Whose stores a screen shows.
+#[derive(Clone, Copy, Debug)]
+pub enum Place {
+    Block(BlockPos),
+    /// A slot of the player.
+    Slot(u32),
+    Mob(Uuid),
+}
 
 /// Something that a mod asks for. Names belong to the mod that uses them.
 #[derive(Clone)]
@@ -65,13 +77,12 @@ pub enum ModAction {
         /// The menu closes with this entity.
         owner: Option<Uuid>,
     },
-    /// Shows the stores of a block or of an item. The mod hears of clicks, buttons and closing.
+    /// Shows the stores of a block, a mob or an item. The mod hears of clicks, buttons and closing.
     OpenStores {
         name: String,
         player: Uuid,
         title: TextComponent,
-        /// The block, or a slot of the player.
-        place: Result<BlockPos, u32>,
+        place: Place,
         layout: Layout,
     },
     /// Keeps the chunks around a place loaded, for some ticks or until it is let go.
@@ -101,6 +112,11 @@ pub enum ModAction {
     PlaceFeature {
         name: String,
         position: BlockPos,
+    },
+    /// Runs a command with the rights of a data pack function.
+    Command {
+        text: String,
+        position: Vector3<f64>,
     },
 }
 
@@ -250,7 +266,7 @@ impl World {
             } => {
                 let player = self.get_player_by_uuid(*player);
                 let player = player.ok_or(RequestRefusal::NoEntity)?;
-                if let Ok(position) = place {
+                if let Place::Block(position) = place {
                     loaded(*position)?;
                 }
                 number(self.fits_stores(&player, *place, layout)?)?;
@@ -300,7 +316,7 @@ impl World {
                 loaded(*position)?;
                 PlacedFeature::from_name(name).ok_or(RequestRefusal::Unknown)?;
             }
-            ModAction::HideBar { .. } | ModAction::ReleaseArea { .. } => {}
+            _ => {}
         }
         Ok(())
     }
@@ -403,6 +419,33 @@ impl World {
                 entity,
             } => self.roll_mod_loot(&table, position, tool, luck, entity),
             ModAction::PlaceFeature { name, position } => self.place_mod_feature(&name, position),
+            ModAction::Command { text, position } => self.run_mod_command(mod_id, &text, position),
+        }
+    }
+
+    fn run_mod_command(self: &Arc<Self>, mod_id: &str, command: &str, position: Vector3<f64>) {
+        let Some(server) = self.server.upgrade() else {
+            return;
+        };
+        // This sender has the rights of a function, and nobody reads the answers.
+        let source = CommandSource::new(
+            CommandSender::Dummy,
+            self.clone(),
+            None,
+            position,
+            Vector2::default(),
+            mod_id.to_owned(),
+            TextComponent::text(mod_id.to_owned()),
+            server.clone(),
+        );
+        let command = command.strip_prefix('/').unwrap_or(command);
+        let dispatcher = server.command_dispatcher.load_full();
+        let word = command.split_whitespace().next().unwrap_or_default();
+        if dispatcher.is_disabled(word) {
+            warn!("The mod {mod_id} can not run /{word}, as this server has it turned off");
+        } else if let Err(error) = dispatcher.execute_input(command, &source) {
+            let reason = error.message.get_text();
+            warn!("The command /{command} of the mod {mod_id} failed: {reason}");
         }
     }
 
@@ -458,7 +501,7 @@ impl World {
     fn fits_stores(
         &self,
         player: &Player,
-        place: Result<BlockPos, u32>,
+        place: Place,
         layout: &Layout,
     ) -> Result<bool, RequestRefusal> {
         let shown = self.shown_stores(player, place);
@@ -467,14 +510,19 @@ impl World {
         Ok(layout.plan(stores).is_some())
     }
 
-    fn shown_stores(&self, player: &Player, place: Result<BlockPos, u32>) -> Option<Shown> {
+    fn shown_stores(&self, player: &Player, place: Place) -> Option<Shown> {
         match place {
-            Ok(position) => {
+            Place::Block(position) => {
                 let entity = self.get_block_entity(&position)?;
                 let holds = entity.as_any().is::<StoresBlockEntity>();
                 holds.then_some(Shown::Block(entity))
             }
-            Err(slot) => menu::held(player, slot as usize),
+            Place::Slot(slot) => menu::held(player, slot as usize),
+            Place::Mob(id) => {
+                let mob = self.get_entity_by_uuid(id)?;
+                let holds = mob.get_entity().carried.is_some();
+                holds.then_some(Shown::Mob(mob))
+            }
         }
     }
 
@@ -483,7 +531,7 @@ impl World {
         name: String,
         player: &Arc<Player>,
         title: &TextComponent,
-        place: Result<BlockPos, u32>,
+        place: Place,
         layout: &Layout,
     ) {
         let shown = self.shown_stores(player, place);
@@ -501,7 +549,10 @@ impl World {
         lock(&self.mod_things.menus).push(Arc::new(Menu {
             name,
             player: player.gameprofile.id,
-            owner: None,
+            owner: match place {
+                Place::Mob(id) => Some(id),
+                Place::Block(_) | Place::Slot(_) => None,
+            },
             inventory: shown.inventory(),
             screen,
         }));

@@ -20,8 +20,8 @@ impl JavaClient {
         use pumpkin_data::screen::WindowType;
         use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 
-        let target_id = packet.recipe_display_id.0 as usize;
-        let use_max = packet.use_max_items;
+        let mut target_id = packet.recipe_display_id.0 as usize;
+        let mut use_max = packet.use_max_items;
 
         let mut click_event = crate::plugin::api::events::player::player_recipe_book_click::PlayerRecipeBookClickEvent::new(
             player.clone(),
@@ -31,6 +31,11 @@ impl JavaClient {
         click_event = server.plugin_manager.fire_blocking(server, click_event);
         if click_event.cancelled {
             return;
+        }
+        use_max = click_event.make_all;
+        let id = click_event.recipe_id.strip_prefix("display_");
+        if let Some(id) = id.and_then(|id| id.parse().ok()) {
+            target_id = id;
         }
 
         // Count crafting display IDs.

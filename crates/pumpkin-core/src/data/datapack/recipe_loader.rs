@@ -1,7 +1,8 @@
+use pumpkin_data::item::Item;
 use pumpkin_data::recipes::RecipeCategoryTypes;
 use pumpkin_inventory::crafting::own_recipes;
 use pumpkin_protocol::codec::recipe::{
-    DynamicRecipe, OwnIngredient, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe,
+    DynamicRecipe, OwnFluid, OwnIngredient, OwnRecipe, OwnRecipeShape, OwnedBrewingRecipe,
     OwnedCookingRecipe, OwnedCookingRecipeType, OwnedCraftingRecipe, OwnedRecipeIngredient,
     OwnedRecipeResult, OwnedSmithingTransformRecipe, OwnedSmithingTrimRecipe,
     OwnedSpecialCraftingRecipe, OwnedStonecutterRecipe,
@@ -47,6 +48,24 @@ pub fn parse_recipe(namespace: &str, name: &str, json_str: &str) -> Option<Dynam
         own if own.contains(':') => parse_own(recipe_id, own, &value).map(DynamicRecipe::Own),
         _ => None,
     }
+}
+
+/// Whether the world has the flag of what the recipe makes.
+pub fn is_enabled(recipe: &DynamicRecipe) -> bool {
+    let made = match recipe {
+        DynamicRecipe::Crafting(
+            OwnedCraftingRecipe::Shaped { result, .. }
+            | OwnedCraftingRecipe::Shapeless { result, .. },
+        ) => Some(&result.item_id),
+        DynamicRecipe::Cooking(cooking) => Some(&cooking.recipe().result.item_id),
+        DynamicRecipe::Stonecutting(recipe) => Some(&recipe.result.item_id),
+        DynamicRecipe::SmithingTransform(recipe) => Some(&recipe.result.item_id),
+        DynamicRecipe::Brewing(recipe) => Some(&recipe.output_item),
+        DynamicRecipe::Own(recipe) => recipe.result.as_ref().map(|result| &result.item_id),
+        _ => None,
+    };
+    let item = made.and_then(|name| Item::from_registry_key(name));
+    item.is_none_or(Item::is_enabled)
 }
 
 fn normalize_id(id: &str) -> String {
@@ -179,6 +198,26 @@ fn parse_own_ingredient(value: &Value) -> Option<OwnIngredient> {
     Some(OwnIngredient { items, test })
 }
 
+/// Reads a list of `{"fluid": "lava", "amount": 1000}`. The amount is counted as in tanks.
+fn parse_fluids(value: Option<&Value>) -> Option<Vec<(String, u64)>> {
+    let Some(value) = value else {
+        return Some(Vec::new());
+    };
+    let fluids = value.as_array().filter(|fluids| fluids.len() <= 16)?;
+    let fluids = fluids.iter().map(|fluid| {
+        let name = fluid.get("fluid")?.as_str()?;
+        let (sign, name) = name.strip_prefix('#').map_or(("", name), |tag| ("#", tag));
+        let name = if name.contains(':') {
+            format!("{sign}{name}")
+        } else {
+            format!("{sign}minecraft:{name}")
+        };
+        let amount = fluid.get("amount")?.as_u64().filter(|amount| *amount > 0)?;
+        Some((name, amount))
+    });
+    fluids.collect()
+}
+
 /// Reads a recipe with a type that a mod made up.
 fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> {
     let in_table = kind == own_recipes::CRAFTING;
@@ -211,6 +250,13 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
     };
     let result = value.get("result").and_then(parse_result);
     let computed = value.get("computed").is_some_and(|own| own == true);
+    let fluids = parse_fluids(value.get("fluids"))?;
+    let made_fluids = parse_fluids(value.get("result_fluids"))?;
+    let made_tag = made_fluids.iter().any(|(name, _)| name.starts_with('#'));
+    // Crafting tables have no tanks.
+    if made_tag || in_table && !(fluids.is_empty() && made_fluids.is_empty()) {
+        return None;
+    }
     if in_table && !computed && (result.is_none() || matches!(shape, OwnRecipeShape::Free)) {
         return None;
     }
@@ -220,6 +266,11 @@ fn parse_own(recipe_id: String, kind: &str, value: &Value) -> Option<OwnRecipe> 
         shape,
         result,
         computed,
+        fluids: fluids
+            .into_iter()
+            .map(|(name, amount)| OwnFluid { name, amount })
+            .collect(),
+        made_fluids,
         json: value.to_string(),
     })
 }
@@ -631,6 +682,18 @@ mod tests {
             assert_eq!(brewing.output_potion.as_deref(), Some("minecraft:awkward"));
         } else {
             panic!("Expected brewing recipe");
+        }
+    }
+
+    #[test]
+    fn a_recipe_for_a_hidden_item_is_left_out() {
+        crate::stores::moves::tests::add_test_items();
+        for (made, expected) in [("test:hidden", false), ("test:bag", true)] {
+            let json = format!(
+                r#"{{"type": "crafting_shapeless", "ingredients": ["stick"], "result": "{made}"}}"#
+            );
+            let recipe = parse_recipe("test", "one", &json).unwrap();
+            assert_eq!(is_enabled(&recipe), expected);
         }
     }
 }

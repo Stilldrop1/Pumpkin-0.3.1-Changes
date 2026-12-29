@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use pumpkin_data::biome::Biome;
-use pumpkin_data::structures::{StructureKeys, StructurePlacementType, StructureSet};
+use pumpkin_data::structures::{StructureKeys, StructurePlacementType};
 use pumpkin_data::tag::{self, RegistryKey};
 use pumpkin_data::translation;
 use pumpkin_util::PermissionLvl;
@@ -126,11 +126,9 @@ fn result_name(searched: &ResourceOrTag, found: &str) -> String {
 /// `None` means the id or tag is unknown; a known empty tag is still valid.
 fn wanted_structures(searched: &ResourceOrTag) -> Option<Vec<StructureKeys>> {
     match searched {
-        ResourceOrTag::Resource(id) => id
-            .is_vanilla()
-            .then(|| StructureKeys::from_name(id.path()))
-            .flatten()
-            .map(|key| vec![key]),
+        ResourceOrTag::Resource(id) => {
+            StructureKeys::from_name(&id.to_string()).map(|key| vec![key])
+        }
         ResourceOrTag::Tag(id) => {
             tag::get_tag_values(RegistryKey::WorldgenStructure, &id.to_string()).map(|names| {
                 names
@@ -139,6 +137,15 @@ fn wanted_structures(searched: &ResourceOrTag) -> Option<Vec<StructureKeys>> {
                     .collect()
             })
         }
+    }
+}
+
+fn full_name(key: StructureKeys) -> String {
+    let name = key.to_name();
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
     }
 }
 
@@ -224,7 +231,7 @@ impl CommandExecutor for LocateStructureExecutor {
 
         let mut found: Option<(BlockPos, StructureKeys)> = None;
         for (set_index, keys) in scans {
-            let set = &StructureSet::ALL[set_index];
+            let set = pumpkin_data::pack_structures::sets()[set_index];
             let nearest = match &set.placement.placement_type {
                 StructurePlacementType::ConcentricRings(_) => {
                     match find_nearest_structure(
@@ -273,7 +280,7 @@ impl CommandExecutor for LocateStructureExecutor {
             context,
             translation::java::COMMANDS_LOCATE_STRUCTURE_SUCCESS,
             translation::bedrock::COMMANDS_LOCATE_STRUCTURE_SUCCESS,
-            result_name(searched, &format!("minecraft:{}", key.to_name())),
+            result_name(searched, &full_name(key)),
             &target,
             false,
             distance,
@@ -462,7 +469,10 @@ mod tests {
         let fortress_set = structure_set_containing(StructureKeys::Fortress).unwrap();
         let bastion_set = structure_set_containing(StructureKeys::BastionRemnant).unwrap();
         assert_eq!(fortress_set, bastion_set);
-        assert_eq!(StructureSet::NAMES[fortress_set], "nether_complexes");
+        assert_eq!(
+            pumpkin_data::pack_structures::set_names()[fortress_set],
+            "nether_complexes"
+        );
     }
 
     /// Set names are not structure ids and must no longer be accepted.
