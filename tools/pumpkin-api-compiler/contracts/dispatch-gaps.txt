@@ -21,6 +21,7 @@ PlayerPreLoginEvent
 PlayerShowEntityEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent
+VaultDisplayItemEvent
 VillagerAcquireTradeEvent
 VillagerCareerChangeEvent
 VillagerReplenishTradeEvent
