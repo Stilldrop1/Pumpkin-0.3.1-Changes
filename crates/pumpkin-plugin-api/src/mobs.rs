@@ -741,7 +741,8 @@ impl EntityCastExt for LivingEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::AgeableData;
+    use super::{AgeableData, Uuid};
+    use std::collections::HashMap;
 
     #[test]
     fn age_and_baby_flag_stay_in_sync() {
@@ -769,5 +770,15 @@ mod tests {
             (data.is_baby, data.age, data.in_love_ticks),
             (false, 20, 20)
         );
+    }
+
+    #[test]
+    fn ids_work_as_keys() {
+        let id = |low| Uuid { high: 1, low };
+        let mut names = HashMap::from([(id(1), "first"), (id(2), "second")]);
+        names.insert(id(1), "changed");
+        assert_eq!(names.len(), 2);
+        assert_eq!(names.get(&id(1)), Some(&"changed"));
+        assert_eq!(names.get(&id(3)), None);
     }
 }

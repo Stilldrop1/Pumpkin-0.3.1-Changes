@@ -23,7 +23,7 @@ use pumpkin_protocol::packet::MultiVersionJavaPacket;
 use pumpkin_protocol::{RawPacket, ser::NetworkReadExt};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::{Hand, PermissionLvl};
-use pumpkin_world::chunk::ChunkData;
+use pumpkin_world::chunk::{ChunkData, format::LightContainer};
 use pumpkin_world::world::BlockFlags;
 use tokio::io::{BufReader, DuplexStream};
 use uuid::Uuid;
@@ -32,6 +32,7 @@ use crate::block::entities::chest::ChestBlockEntity;
 use crate::command::CommandSender;
 use crate::entity::ai::test_support::{java_sound_recipient, read_java_packets_through_marker};
 use crate::entity::falling::FallingEntity;
+use crate::entity::mob::MobEntity;
 use crate::entity::player::Player;
 use crate::entity::r#type::from_type;
 use crate::entity::{Entity, EntityBase};
@@ -284,5 +285,63 @@ async fn particles_with_options_reach_only_players_nearby() -> TestResult {
         "particle flame 8.5 80.5 8.5 0 0 0 0 1 force"
     ));
     assert_eq!(far.count(id).await?, 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_packet_ends_only_that_connection() -> TestResult {
+    use tokio::io::AsyncWriteExt;
+
+    let (server, world) = stage();
+    let (healthy, _healthy_peer) = java_sound_recipient(&server, &world, "Healthy")?;
+    // A length that is too big, and one that never ends.
+    let broken: [&[u8]; 2] = [&[0xff, 0xff, 0xff, 0x7f], &[0xff, 0xff, 0xff, 0xff, 0xff]];
+    for (number, bytes) in broken.into_iter().enumerate() {
+        let (player, mut peer) = java_sound_recipient(&server, &world, &format!("Bad{number}"))?;
+        let client = player.client.java().ok_or("a Java client")?;
+        peer.write_all(bytes).await?;
+        let reading = client.progress_player_packets(&player, &server);
+        tokio::time::timeout(std::time::Duration::from_secs(10), reading).await?;
+        assert!(client.is_closed(), "{bytes:?}");
+        let other = healthy.client.java().ok_or("a Java client")?;
+        assert!(!other.is_closed(), "{bytes:?}");
+    }
+
+    // Whatever is in a packet, reading it may fail but not bring the server down.
+    let client = healthy.client.java().ok_or("a Java client")?;
+    for id in 0..90 {
+        for payload in [Vec::new(), vec![0xff; 3], vec![0xff; 40], vec![0x7f; 40]] {
+            let payload = payload.into();
+            let _ = client.handle_play_packet(&healthy, &server, &RawPacket { id, payload });
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mobs_know_a_cave_from_the_surface() -> TestResult {
+    let (_server, world) = stage();
+    let chunk = ChunkData::empty_sync(0, 0);
+    let dark = || (0..chunk.section.count).map(|_| LightContainer::new_empty(0));
+    let mut light = chunk.light_engine.lock().map_err(|_| "lock")?;
+    light.sky_light = dark().collect();
+    light.block_light = dark().collect();
+    drop(light);
+    world
+        .level
+        .loaded_chunks
+        .insert(PLACE.chunk_position(), chunk);
+    let (surface, cave) = (PLACE.up(), PLACE.down());
+    world.set_sky_light_level(&surface, 15);
+    world.set_sky_light_level(&cave, 0);
+    let dark = |place| {
+        let tries = 0..200;
+        let dark = tries.filter(|_| MobEntity::is_dark_enough_to_spawn(&*world, place, false));
+        dark.count()
+    };
+    assert_eq!((dark(&surface), dark(&cave)), (0, 200));
+    // A torch in the cave keeps them away.
+    world.set_block_light_level(&cave, 14);
+    assert_eq!(dark(&cave), 0);
     Ok(())
 }

@@ -287,10 +287,12 @@ mod joined_tests1 {
         world.tell_chunk_changes(&[
             LoadedChunkChange::Loaded(pos),
             LoadedChunkChange::Generated(pos),
+            LoadedChunkChange::Level(pos, Some(0), None),
             LoadedChunkChange::Unloaded(pos),
         ]);
         let news = mods.news.lock().map_err(|_| "lock")?.clone();
-        assert_eq!(news, [CHUNK_LOADED, CHUNK_GENERATED, CHUNK_UNLOADED]);
+        let expected = [CHUNK_LOADED, CHUNK_GENERATED, CHUNK_LEVEL, CHUNK_UNLOADED];
+        assert_eq!(news, expected);
         server.shutdown().await;
         Ok(())
     }
