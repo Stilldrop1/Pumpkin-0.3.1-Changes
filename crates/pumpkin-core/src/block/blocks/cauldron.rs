@@ -16,6 +16,7 @@ use pumpkin_data::block_properties::WaterCauldronLikeProperties;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{BannerPatternsImpl, DyedColorImpl, PotionContentsImpl};
+use pumpkin_data::data_maps;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -24,13 +25,14 @@ use pumpkin_data::mod_fluids;
 use pumpkin_data::potion::Potion;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::tag::{self, RegistryKey, Taggable};
 use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, Property, PropertyKey};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockFlags;
 use rand::RngExt;
+use serde::Deserialize;
 
 const RAIN_FILL_CHANCE: f32 = 0.05;
 const POWDER_SNOW_FILL_CHANCE: f32 = 0.1;
@@ -671,11 +673,107 @@ impl CauldronBlock {
     }
 }
 
+/// What packs and mods let items do at cauldrons. Each item has a list, and the first use that
+/// fits counts.
+const USES_MAP: &str = "pumpkin:cauldron_uses";
+
+#[derive(Deserialize)]
+struct CauldronUse {
+    /// The cauldron that it works at.
+    #[serde(rename = "in")]
+    cauldron: String,
+    /// How full that has to be.
+    #[serde(default)]
+    min_level: i32,
+    /// The cauldron after it, or the same one.
+    becomes: Option<String>,
+    /// How full it is after it, or as before.
+    level: Option<i32>,
+    /// What the player gets for the item.
+    gives: Option<String>,
+    #[serde(default = "one")]
+    count: u8,
+    sound: Option<String>,
+}
+
+const fn one() -> u8 {
+    1
+}
+
+impl CauldronUse {
+    /// The state and the level after it, if it works at this cauldron.
+    fn result(&self, state_id: BlockStateId, old_level: i32) -> Option<(BlockStateId, i32)> {
+        let block = state_id.to_block();
+        if old_level < self.min_level || *Block::from_name(&self.cauldron)? != *block {
+            return None;
+        }
+        let level = self.level.unwrap_or(old_level);
+        let state = match &self.becomes {
+            Some(name) => Block::from_name(name)?.default_state.id,
+            None => state_id,
+        };
+        Some((with_level(state, level), level))
+    }
+}
+
+/// Nothing if no pack or mod says what the item does here.
+fn use_from_map(args: &mut UseWithItemArgs<'_>, state_id: BlockStateId) -> Option<bool> {
+    let uses = data_maps::value(RegistryKey::Item, USES_MAP, args.item_stack.item.id)?;
+    let uses: Vec<CauldronUse> = serde_json::from_value(uses).ok()?;
+    let old_level = cauldron_level(args.block.id, state_id);
+    let (own, (state, level)) = uses
+        .iter()
+        .find_map(|own| Some((own, own.result(state_id, old_level)?)))?;
+    let entity: Arc<dyn EntityBase> = Arc::clone(args.player) as Arc<dyn EntityBase>;
+    let reason = CauldronChangeReason::Unknown;
+    let position = *args.position;
+    if state != state_id
+        && !change_cauldron(
+            args.world,
+            position,
+            state_id,
+            old_level,
+            level,
+            state,
+            reason,
+            Some(entity),
+        )
+    {
+        return Some(false);
+    }
+    match own.gives.as_deref().and_then(Item::from_registry_key) {
+        Some(item) => {
+            let result = ItemStack::new(own.count, item);
+            create_filled_result(args.item_stack, args.player, result, false);
+        }
+        None => args
+            .item_stack
+            .decrement_unless_creative(args.player.gamemode.load(), 1),
+    }
+    let use_statistic = CustomStatistic::UseCauldron as i32;
+    args.player
+        .increment_stat(StatisticCategory::Custom, use_statistic, 1);
+    let sound = own.sound.as_deref();
+    let sound = sound.map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+    if let Some(sound) = sound.and_then(Sound::from_name) {
+        args.world
+            .play_sound(sound, SoundCategory::Blocks, &position.to_f64());
+    }
+    args.world
+        .emit_game_event(GameEvent::BlockChange.name(), position.to_centered_f64());
+    Some(true)
+}
+
 impl BlockBehaviour for CauldronBlock {
-    fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
+    fn use_with_item(&self, mut args: UseWithItemArgs<'_>) -> BlockActionResult {
+        let state_id = args.world.get_block_state_id(args.position);
+        match use_from_map(&mut args, state_id) {
+            Some(true) => return BlockActionResult::Success,
+            Some(false) => return BlockActionResult::Pass,
+            None => {}
+        }
         let item_id = args.item_stack.item.id;
         let block_id = args.block.id;
-        let state_id = args.world.get_block_state_id(args.position);
 
         if item_id == Item::WATER_BUCKET.id {
             return Self::try_empty_bucket(
@@ -991,6 +1089,22 @@ mod tests {
             });
             assert_eq!(content(), Some(("test:oil", amount)));
         }
+    }
+
+    #[test]
+    fn a_pack_says_what_an_item_does_at_a_cauldron() -> Result<(), serde_json::Error> {
+        let own: CauldronUse = serde_json::from_str(
+            r#"{"in": "water_cauldron", "min_level": 2, "level": 1, "gives": "minecraft:clay"}"#,
+        )?;
+        let state = |level| layered_state_id(&Block::WATER_CAULDRON, level);
+        assert_eq!(own.result(state(3), 3), Some((state(1), 1)));
+        assert_eq!(own.result(state(1), 1), None);
+        assert_eq!(own.result(Block::LAVA_CAULDRON.default_state.id, 3), None);
+        let fills = r#"{"in": "cauldron", "becomes": "water_cauldron", "level": 2}"#;
+        let fills: CauldronUse = serde_json::from_str(fills)?;
+        let empty = Block::CAULDRON.default_state.id;
+        assert_eq!(fills.result(empty, 0), Some((state(2), 2)));
+        Ok(())
     }
 
     #[test]
