@@ -178,6 +178,45 @@ pub(crate) fn remove_cauldron_dye(stack: &mut ItemStack) -> bool {
     true
 }
 
+/// The fluid and how much of it a cauldron has, where 1000 fill it. Only fluids count.
+pub(crate) fn fluid_in(state_id: BlockStateId) -> Option<(&'static str, u64)> {
+    let block = state_id.to_block().id;
+    let level = cauldron_level(block, state_id) as u64;
+    match block {
+        BlockId::CAULDRON => Some(("", 0)),
+        BlockId::WATER_CAULDRON => Some(("minecraft:water", level * 1000 / 3)),
+        BlockId::LAVA_CAULDRON => Some(("minecraft:lava", 1000)),
+        _ => None,
+    }
+}
+
+/// Fills or empties a cauldron, if it is as it was and no plugin is against it.
+pub(crate) fn set_fluid(
+    world: &Arc<World>,
+    position: BlockPos,
+    old: BlockStateId,
+    content: &str,
+) -> bool {
+    let new = match content {
+        "" => Block::CAULDRON.default_state.id,
+        "minecraft:water" => layered_state_id(&Block::WATER_CAULDRON, 3),
+        "minecraft:lava" => Block::LAVA_CAULDRON.default_state.id,
+        _ => return false,
+    };
+    let level = |state: BlockStateId| cauldron_level(state.to_block().id, state);
+    let reason = CauldronChangeReason::Unknown;
+    change_cauldron(
+        world,
+        position,
+        old,
+        level(old),
+        level(new),
+        new,
+        reason,
+        None,
+    )
+}
+
 impl CauldronBlock {
     pub fn handle_precipitation(
         world: &Arc<World>,
