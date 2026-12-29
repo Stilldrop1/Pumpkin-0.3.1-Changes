@@ -91,12 +91,26 @@ impl WorldGenSettingsData {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct DimensionClock {
     pub total_ticks: i64,
+    pub partial_tick: f32,
+    pub rate: f32,
+    pub paused: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+impl Default for DimensionClock {
+    fn default() -> Self {
+        Self {
+            total_ticks: 0,
+            partial_tick: 0.0,
+            rate: 1.0,
+            paused: false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct WorldClocksData {
     pub clocks: std::collections::HashMap<String, DimensionClock>,
     pub data_version: i32,
@@ -741,10 +755,13 @@ fn world_clocks_from_nbt(root: &NbtCompound) -> WorldClocksData {
             continue;
         }
         if let NbtTag::Compound(dim_compound) = tag {
-            let total_ticks = dim_compound.get_long("total_ticks").unwrap_or(0);
-            result
-                .clocks
-                .insert(key.to_string(), DimensionClock { total_ticks });
+            let clock = DimensionClock {
+                total_ticks: dim_compound.get_long("total_ticks").unwrap_or(0),
+                partial_tick: dim_compound.get_float("partial_tick").unwrap_or(0.0),
+                rate: dim_compound.get_float("rate").unwrap_or(1.0),
+                paused: dim_compound.get_bool("paused").unwrap_or(false),
+            };
+            result.clocks.insert(key.to_string(), clock);
         }
     }
 
@@ -762,6 +779,9 @@ pub fn write_world_clocks(
     for (dim_name, clock) in &clocks.clocks {
         let mut dim_compound = NbtCompound::new();
         dim_compound.put_long("total_ticks", clock.total_ticks);
+        dim_compound.put_float("partial_tick", clock.partial_tick);
+        dim_compound.put_float("rate", clock.rate);
+        dim_compound.put_bool("paused", clock.paused);
         inner.put_compound(dim_name, dim_compound);
     }
     inner.put_int("DataVersion", clocks.data_version);
@@ -845,7 +865,33 @@ pub fn write_custom_boss_events_stub(
     replace_compound(&path, root, None)
 }
 
-/// Creates an empty root scheduled-events file only when neither supported layout has one.
+/// The scheduled functions that older versions kept in `level.dat`, in the form of now.
+fn old_scheduled_events(level_folder: &Path) -> Vec<NbtTag> {
+    let level = File::open(level_folder.join("level.dat")).ok();
+    let Some(level) = level.and_then(|file| read_gzip_compound_tag(file).ok()) else {
+        return Vec::new();
+    };
+    let events = level.get_compound("Data");
+    let events = events.and_then(|data| data.get_list("ScheduledEvents"));
+    let events = events.unwrap_or_default().iter().filter_map(|event| {
+        let NbtTag::Compound(event) = event else {
+            return None;
+        };
+        let old = event.get_compound("Callback")?;
+        let mut callback = NbtCompound::new();
+        callback.put_string("type", old.get_string("Type")?.to_owned());
+        callback.put_string("id", old.get_string("Name")?.to_owned());
+        let mut new = NbtCompound::new();
+        new.put_string("id", event.get_string("Name")?.to_owned());
+        new.put_long("trigger_time", event.get_long("TriggerTime")?);
+        new.put_compound("callback", callback);
+        Some(NbtTag::Compound(new))
+    });
+    events.collect()
+}
+
+/// Creates a root scheduled-events file only when neither supported layout has one. It has the
+/// events that an older version kept in `level.dat`.
 ///
 /// Preserves imported events without loading or executing them. A path inspection error
 /// also prevents stub creation so potentially existing events are not shadowed.
@@ -864,7 +910,8 @@ pub fn write_scheduled_events_stub(
     let path = dir.join("scheduled_events.dat");
 
     let mut inner = NbtCompound::new();
-    inner.put("events", NbtTag::List(vec![]));
+    let events = old_scheduled_events(level_folder);
+    inner.put("events", NbtTag::List(events));
     let mut root = NbtCompound::new();
     root.put_int("DataVersion", data_version);
     root.put_compound("data", inner);

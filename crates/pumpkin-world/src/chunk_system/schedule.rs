@@ -31,6 +31,9 @@ use tracing::{debug, error, info, trace, warn};
 /// changes arrive per ticket change, so this batches them to one tick.
 const DEPENDENCY_GC_INTERVAL: Duration = Duration::from_millis(50);
 
+/// How often chunks are unloaded and blocked ones are tried again.
+const PERIODIC_WORK_INTERVAL: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TaskPriority {
     eff_level: i8,
@@ -76,8 +79,10 @@ pub struct GenerationSchedule {
     last_high_priority: Vec<ChunkPos>,
     send_level: Arc<LevelChannel>,
 
+    new_structures: Arc<crate::level::NewStructures>,
     public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
+    levels_watched: Arc<std::sync::atomic::AtomicBool>,
     chunk_map: HashMap<ChunkPos, ChunkHolder>,
     unload_chunks: HashSetType<ChunkPos>,
 
@@ -114,6 +119,18 @@ impl GenerationSchedule {
                 .push(LoadedChunkChange::Loaded(pos));
         }
         previous
+    }
+
+    fn note_level(&self, pos: ChunkPos, old: Option<i8>, new: Option<i8>) {
+        if old != new && self.levels_watched.load(Relaxed) {
+            self.loaded_chunk_changes
+                .push(LoadedChunkChange::Level(pos, old, new));
+        }
+    }
+
+    fn note_generated(&self, pos: ChunkPos) {
+        self.loaded_chunk_changes
+            .push(LoadedChunkChange::Generated(pos));
     }
 
     fn unpublish_chunk(&self, pos: ChunkPos) -> Option<SyncChunk> {
@@ -187,8 +204,10 @@ impl GenerationSchedule {
                     last_level: ChunkLevel::default(),
                     last_high_priority: Vec::new(),
                     send_level: level_channel,
+                    new_structures: level_sched.new_structures.clone(),
                     public_chunk_map: level_sched.loaded_chunks.clone(),
                     loaded_chunk_changes: level_sched.loaded_chunk_changes.clone(),
+                    levels_watched: level_sched.levels_watched.clone(),
                     unload_chunks: HashSetType::default(),
                     waiting_for_chunks: HashSetType::default(),
                     blocked_stages: HashMapType::default(),
@@ -625,11 +644,12 @@ impl GenerationSchedule {
             return false;
         };
         for (pos, level) in new_level.1 {
-            if level >= ChunkLoading::MAX_LEVEL {
-                self.last_level.remove(&pos);
-            } else {
-                self.last_level.insert(pos, level);
-            }
+            let new = (level < ChunkLoading::MAX_LEVEL).then_some(level);
+            let old = match new {
+                Some(level) => self.last_level.insert(pos, level),
+                None => self.last_level.remove(&pos),
+            };
+            self.note_level(pos, old, new);
         }
         let mut worklist: std::collections::VecDeque<(ChunkPos, StagedChunkEnum, NodeKey)> =
             std::collections::VecDeque::new();
@@ -1321,6 +1341,7 @@ impl GenerationSchedule {
             RecvChunk::Generation(data) => {
                 let mut dx = 0;
                 let mut dy = 0;
+                let mut structures = data.structures;
                 for chunk in data.chunks {
                     let new_pos = ChunkPos::new(data.x + dx, data.z + dy);
                     match chunk {
@@ -1349,6 +1370,7 @@ impl GenerationSchedule {
                                 let public_chunk = chunk.clone();
                                 if was_public {
                                     self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     info!(
                                         "Notifying players: regenerated chunk at {:?} (was already public)",
                                         new_pos
@@ -1356,8 +1378,12 @@ impl GenerationSchedule {
                                     self.listener.process_new_chunk(new_pos, &chunk);
                                     holder.chunk = Some(Chunk::Level(chunk));
                                 } else {
+                                    for structure in std::mem::take(&mut structures) {
+                                        self.new_structures.push(structure);
+                                    }
                                     holder.chunk = Some(Chunk::Level(chunk));
                                     let result = self.publish_chunk(new_pos, public_chunk);
+                                    self.note_generated(new_pos);
                                     holder.public = true;
                                     if result.is_some() {
                                         warn!(
@@ -1619,7 +1645,7 @@ impl GenerationSchedule {
             // and act as a brief memory cache if a player walks back into the chunk.
             // This must run even when the queue is empty: `garbage_collect_dependencies`
             // is what puts stale dependency holders into the queue in the first place.
-            if self.last_unload.elapsed() >= std::time::Duration::from_secs(1) {
+            if self.last_unload.elapsed() >= PERIODIC_WORK_INTERVAL {
                 self.garbage_collect_dependencies();
                 self.process_unload_queue(level);
                 self.check_waiting_tasks();
@@ -1650,6 +1676,12 @@ impl GenerationSchedule {
                         self.queue_dirty = true;
                         break 'out2;
                     }
+                }
+
+                // Chunks that keep failing refill the queue at once. Requests that wait for
+                // something else still have to be released.
+                if self.last_unload.elapsed() >= PERIODIC_WORK_INTERVAL {
+                    break 'out2;
                 }
 
                 let Some(task) = self.queue.pop() else {

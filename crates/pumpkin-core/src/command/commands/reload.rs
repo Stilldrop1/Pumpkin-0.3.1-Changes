@@ -5,11 +5,21 @@ use pumpkin_util::text::TextComponent;
 
 use crate::command::argument_builder::{ArgumentBuilder, command};
 use crate::command::context::command_context::CommandContext;
+use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 
 const DESCRIPTION: &str = "Reloads the server's datapacks.";
 const PERMISSION: &str = "minecraft:command.reload";
+
+/// Tells the source that a reload failed and the old data stays.
+pub(super) fn send_failure(source: &CommandSource) {
+    source.send_error(TextComponent::translate_cross(
+        translation::java::COMMANDS_RELOAD_FAILURE,
+        translation::java::COMMANDS_RELOAD_FAILURE,
+        [],
+    ));
+}
 
 struct ReloadExecutor;
 
@@ -27,7 +37,9 @@ impl CommandExecutor for ReloadExecutor {
         );
 
         let server = context.server().clone();
-        server.reload_datapacks(&server);
+        if server.reload_datapacks(&server).is_err() {
+            send_failure(&context.source);
+        }
 
         Ok(0)
     }
