@@ -1,3 +1,4 @@
+use crate::entity::shearable::shearing_table;
 use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
@@ -201,9 +202,8 @@ impl Shearable for SheepEntity {
         let pos = entity.pos.load();
         world.play_sound(Sound::EntitySheepShear, category, &pos);
         let color = DyeColor::from(self.get_color());
-        if let Some(table) =
-            world.get_loot_table(&format!("minecraft:shearing/sheep/{}", color.name()))
-        {
+        let table = format!("minecraft:shearing/sheep/{}", color.name());
+        if let Some(table) = world.get_loot_table(&shearing_table(entity, &table)) {
             let params = LootContextParameters {
                 world: Some(&world),
                 position: Some(pos),

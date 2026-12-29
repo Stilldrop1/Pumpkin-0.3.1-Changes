@@ -276,6 +276,14 @@ impl EntityType {
         format!("{owner}:entities/{path}")
     }
 
+    /// The name of the loot table for shearing a mob of a mod.
+    #[must_use]
+    pub fn shearing_table(&self) -> Option<String> {
+        self.mod_index()?;
+        let (owner, path) = self.owner_and_path();
+        Some(format!("{owner}:shearing/{path}"))
+    }
+
     #[must_use]
     pub fn translation_key(&self) -> String {
         let (owner, path) = self.owner_and_path();
@@ -342,6 +350,9 @@ mod tests {
         assert_eq!(health.next().map(|(_, value)| *value), Some(60.0));
         assert!(health.next().is_none());
         assert_eq!(mob.loot_table(), "caves:entities/deep/brute");
+        let shearing = mob.shearing_table();
+        assert_eq!(shearing.as_deref(), Some("caves:shearing/deep/brute"));
+        assert_eq!(EntityType::SHEEP.shearing_table(), None);
         assert_eq!(mob.translation_key(), "entity.caves.deep.brute");
         assert_eq!(EntityType::PIG.key(), "minecraft:pig");
         assert!(EntityType::from_name("caves:gone").unwrap().is_retired());

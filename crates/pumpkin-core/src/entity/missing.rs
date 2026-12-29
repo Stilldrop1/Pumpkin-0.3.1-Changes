@@ -108,10 +108,15 @@ impl EntityBase for MissingEntity {
 #[cfg(test)]
 mod tests {
     use crate::entity::ai::goal::zombie_attack::ZombieAttackGoal;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use crate::entity::shearable::shearing_loot;
     use crate::entity::r#type::{from_type, load_entity_from_nbt};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
+    use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::mod_entities::{Declaration, publish};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
@@ -134,10 +139,14 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
         let brute = declaration("caves:brute", false);
-        publish(vec![brute, declaration("caves:gone", true)]).unwrap();
+        let ram = Declaration {
+            like: &EntityType::SHEEP,
+            ..declaration("caves:ram", false)
+        };
+        publish(vec![brute, declaration("caves:gone", true), ram]).unwrap();
         let world = TestWorld::new();
         let kind = EntityType::from_name("caves:brute").unwrap();
         let brute = from_type(kind, Vector3::default(), &world, Uuid::new_v4());
@@ -166,5 +175,26 @@ mod tests {
         load(&saved).write_nbt(&mut again);
         assert_eq!(again.get_string("id"), Some("caves:gone"));
         assert_eq!(again.get_int("Mood"), Some(3));
+
+        let folder = tempfile::tempdir().unwrap();
+        let server = server(&folder).await.unwrap();
+        let table = r#"{"type": "minecraft:shearing", "pools": [{"rolls": 1,
+            "entries": [{"type": "minecraft:item", "name": "minecraft:diamond"}]}]}"#;
+        load_pack(
+            &server,
+            &[(
+                "caves/loot_table/shearing/ram.json",
+                serde_json::from_str(table).unwrap(),
+            )],
+        )
+        .unwrap();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let ram = EntityType::from_name("caves:ram").unwrap();
+        let ram = from_type(ram, Vector3::default(), &world, Uuid::new_v4());
+        let tool = ItemStack::new(1, &Item::SHEARS);
+        let loot = shearing_loot(ram.as_ref(), "minecraft:shearing/sheep/white", &tool);
+        assert_eq!(loot.len(), 1);
+        assert_eq!(loot[0].item, &Item::DIAMOND);
+        server.shutdown().await;
     }
 }
