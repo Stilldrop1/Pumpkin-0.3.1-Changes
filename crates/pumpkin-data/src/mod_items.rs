@@ -28,6 +28,8 @@ pub struct Rules {
     pub hooks: u32,
     /// How much more than usual mending repairs.
     pub mending: Option<f32>,
+    /// The bits of what it can do as a tool. Without this it can do what its example can.
+    pub abilities: Option<u32>,
     /// Two damaged ones can not be crafted into one.
     pub no_combining: bool,
     /// Grindstones do not take it.

@@ -118,6 +118,9 @@ impl Generator {
                 quote! { LootCondition::NoSilkTouchOrShears }
             }
             DynamicLootCondition::SurvivesExplosion => quote! { LootCondition::SurvivesExplosion },
+            DynamicLootCondition::ToolCan(ability) => {
+                panic!("Vanilla tables do not ask for the ability {ability}")
+            }
             DynamicLootCondition::KilledByPlayer => quote! { LootCondition::KilledByPlayer },
             DynamicLootCondition::RandomChance { chance } => {
                 quote! { LootCondition::RandomChance { chance: #chance } }

@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicI32, AtomicI64, Ordering},
@@ -530,7 +531,7 @@ impl CopperGolemEntity {
             }
         }
 
-        if item_stack.item.id == Item::SHEARS.id && self.ready_for_shearing() {
+        if item_stack.item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return shear_by_player_in_hand(self, player, item_stack, hand);
         }
 
@@ -555,7 +556,7 @@ impl CopperGolemEntity {
             return true;
         }
 
-        if item_stack.item.has_tag(&tag::Item::MINECRAFT_AXES) {
+        if item_stack.item.can(Ability::AxeScrape) {
             if self.next_weathering_tick.load(Ordering::Relaxed) == IGNORE_WEATHERING_TICK {
                 self.play_entity_sound(Sound::ItemAxeScrape, 1.0, 1.0);
                 world.sync_world_event(WorldEvent::ParticlesWaxOff, block_pos, 0);

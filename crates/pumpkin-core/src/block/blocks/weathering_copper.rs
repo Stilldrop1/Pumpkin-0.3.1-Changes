@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::Arc;
 
 use pumpkin_data::block_properties::{
@@ -494,7 +495,7 @@ impl BlockBehaviour for CopperGolemStatueBlock {
     }
 
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
-        if args.item_stack.item.has_tag(&tag::Item::MINECRAFT_AXES) {
+        if args.item_stack.item.can(Ability::AxeScrape) {
             if args.block == &Block::COPPER_GOLEM_STATUE {
                 let state_id = args.world.get_block_state_id(args.position);
                 let props = CopperGolemStatueLikeProperties::from_state_id(state_id);

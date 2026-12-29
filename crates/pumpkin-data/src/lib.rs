@@ -112,6 +112,7 @@ pub mod mod_potions;
 pub mod attributes;
 
 #[cfg(feature = "attributes")]
+pub mod abilities;
 pub mod damage_kinds;
 pub mod data_maps;
 pub mod mod_attributes;

@@ -1,5 +1,6 @@
 use crate::{entity::EntityBase, world::World};
 use pumpkin_data::BlockState;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -136,6 +137,13 @@ fn weather_matches(
     })
 }
 
+fn tool_can(params: &LootContextParameters, ability: &str) -> bool {
+    let tool = params.tool.as_ref();
+    Ability::from_name(ability)
+        .zip(tool)
+        .is_some_and(|(ability, tool)| tool.item.can(ability))
+}
+
 fn check_dynamic_condition(
     cond: &DynamicLootCondition,
     has_silk_touch: bool,
@@ -169,6 +177,7 @@ fn check_dynamic_condition(
         DynamicLootCondition::Shears => has_shears,
         DynamicLootCondition::SilkTouchOrShears => has_silk_touch || has_shears,
         DynamicLootCondition::NoSilkTouchOrShears => !has_silk_touch && !has_shears,
+        DynamicLootCondition::ToolCan(ability) => tool_can(params, ability),
         DynamicLootCondition::KilledByPlayer => params.killed_by_player.unwrap_or(false),
         DynamicLootCondition::SurvivesExplosion => params
             .explosion_radius
@@ -354,7 +363,7 @@ pub(crate) fn test_loot_condition(
     let has_shears = params
         .tool
         .as_ref()
-        .is_some_and(|tool| tool.item.id == pumpkin_data::item::Item::SHEARS.id);
+        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
     let mut rng = Xoroshiro::from_seed(rand::random());
     check_condition(condition, has_silk_touch, has_shears, params, &mut rng)
 }
@@ -522,7 +531,7 @@ pub fn evaluate_predicate_value(
             let has_shears = params
                 .tool
                 .as_ref()
-                .is_some_and(|tool| tool.item.id == pumpkin_data::item::Item::SHEARS.id);
+                .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
             let mut rng = Xoroshiro::from_seed(rand::random());
             check_dynamic_condition(&cond, has_silk_touch, has_shears, params, &mut rng)
         },

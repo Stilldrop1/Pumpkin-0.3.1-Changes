@@ -1,5 +1,6 @@
 use pumpkin_data::Block;
 use pumpkin_data::BlockStateId;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_properties::TntLikeProperties;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -124,14 +125,15 @@ impl TNTBlock {
 
 impl BlockBehaviour for TNTBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
-        let item_id = args.item_stack.item.id;
-        if item_id != Item::FLINT_AND_STEEL.id && item_id != Item::FIRE_CHARGE.id {
+        let item = args.item_stack.item;
+        let lights = item.can(Ability::FirestarterLight);
+        if !lights && item != &Item::FIRE_CHARGE {
             return BlockActionResult::PassToDefaultBlockAction;
         }
 
         if Self::prime_by(args.world, args.position, Some(args.player.get_entity())) {
             if args.player.gamemode.load() != GameMode::Creative {
-                if item_id == Item::FLINT_AND_STEEL.id {
+                if lights {
                     let _ = args.item_stack.damage_item(1);
                 } else {
                     args.item_stack.decrement(1);

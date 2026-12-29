@@ -7,10 +7,12 @@ use crate::item::items::dye::DyeItem;
 use crate::item::items::glowing_ink_sac::GlowingInkSacItem;
 use crate::item::items::honeycomb::HoneyCombItem;
 use crate::item::items::ink_sac::InkSacItem;
+use crate::item::items::{ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem};
 use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_items;
@@ -265,6 +267,8 @@ impl ItemRegistry {
         };
         let hook = ItemHook::UseOnBlock;
         let own = Self::ask_on_block(hook, stack, player, &location, &hit, hand);
+        let own =
+            own.or_else(|| use_abilities(stack, player, location, face, cursor_pos, block, server));
         let result = own.unwrap_or_else(|| {
             if let Some(pumpkin_item) = pumpkin_item {
                 pumpkin_item.use_on_block_with_hand(
@@ -339,6 +343,33 @@ impl ItemRegistry {
         let item = mod_items::example(item).map_or(item, |example| example.id);
         self.items.get(&item)
     }
+}
+
+/// Does what a mod says that its item can do. Nothing comes back if there is no such thing here.
+fn use_abilities(
+    stack: &mut ItemStack,
+    player: &Player,
+    location: BlockPos,
+    face: BlockDirection,
+    cursor_pos: Vector3<f32>,
+    block: &Block,
+    server: &Server,
+) -> Option<BlockActionResult> {
+    stack.item.own_abilities()?;
+    let tools: [(&[Ability], &dyn ItemBehaviour); 2] = [
+        (&[Ability::ShearsTrim], &ShearsItem),
+        (&[Ability::FirestarterLight], &FlintAndSteelItem),
+    ];
+    for (abilities, tool) in tools {
+        if abilities.iter().any(|ability| stack.item.can(*ability)) {
+            let result =
+                tool.use_on_block(stack, player, location, face, cursor_pos, block, server);
+            if !matches!(result, BlockActionResult::Pass) {
+                return Some(result);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ use living::LivingEntity;
 use player::Player;
 use projectile_deflection::ProjectileDeflection;
 use pumpkin_data::BlockState;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::biome::Biome;
 use pumpkin_data::block_properties::blocks_movement;
 use pumpkin_data::block_state::PistonBehavior;
@@ -7955,7 +7956,7 @@ fn interact_with_shears(
     stack: &mut ItemStack,
     hand: pumpkin_util::Hand,
 ) -> Option<bool> {
-    if stack.item != &pumpkin_data::item::Item::SHEARS {
+    if !stack.item.can(Ability::ShearsRemoveArmor) {
         return None;
     }
     if let Some(sheared) = target
