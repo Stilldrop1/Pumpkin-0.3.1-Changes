@@ -23,7 +23,7 @@ impl TemptingSensor {
     #[must_use]
     pub const fn for_animal() -> Self {
         Self {
-            temptations: |mob, stack| mob.as_animal().is_some_and(|animal| animal.is_food(stack)),
+            temptations: |mob, stack| mob.as_animal().is_some_and(|animal| animal.eats(stack)),
         }
     }
 

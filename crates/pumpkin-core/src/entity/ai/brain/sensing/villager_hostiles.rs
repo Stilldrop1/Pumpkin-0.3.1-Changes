@@ -29,18 +29,19 @@ const ACCEPTABLE_DISTANCE_FROM_HOSTILES: &[(&EntityType, f32)] = &[
 pub struct VillagerHostilesSensor;
 
 /// Packs can change it with the data map `pumpkin:acceptable_villager_distances` of mobs. `null`
-/// is a mob that villagers do not fear.
-fn hostile_distance(entity_type: &EntityType) -> Option<f32> {
+/// is a mob that villagers do not fear. Other mobs of mods are like the vanilla mob they follow.
+fn hostile_distance(entity_type: &'static EntityType) -> Option<f32> {
     let map = "pumpkin:acceptable_villager_distances";
     if let Some(own) = data_maps::value(RegistryKey::EntityType, map, entity_type.id) {
         return own.as_f64().map(|distance| distance as f32);
     }
+    let entity_type = entity_type.example();
     ACCEPTABLE_DISTANCE_FROM_HOSTILES
         .iter()
         .find_map(|(hostile, distance)| (*hostile == entity_type).then_some(*distance))
 }
 
-fn is_matching_entity(entity_type: &EntityType, squared_distance: f64) -> bool {
+fn is_matching_entity(entity_type: &'static EntityType, squared_distance: f64) -> bool {
     hostile_distance(entity_type)
         .is_some_and(|distance| squared_distance <= f64::from(distance * distance))
 }
