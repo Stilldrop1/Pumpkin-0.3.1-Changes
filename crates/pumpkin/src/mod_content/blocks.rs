@@ -104,6 +104,10 @@ struct FluidForm {
     /// What it turns to when it touches others. The first that fits counts.
     #[serde(default)]
     meets: Vec<MeetingForm>,
+    /// The block of a mod that a cauldron turns to with this in it. It is like `cauldron` and
+    /// its property `level` is how full it is.
+    cauldron: Option<String>,
+    drip_chance: Option<f32>,
     #[serde(default)]
     no_bucket: bool,
 }
@@ -441,6 +445,17 @@ fn meetings(forms: &[MeetingForm]) -> Result<&'static [mod_fluids::Meeting], Str
     Ok(Box::leak(all.collect::<Result<Box<_>, _>>()?))
 }
 
+fn cauldron(name: Option<&str>) -> Result<Option<&'static str>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    if !name.contains(':') || name.starts_with("minecraft:") {
+        return Err(format!("{name} is no block of a mod"));
+    }
+    // Fluids stay for as long as the server runs.
+    Ok(Some(Box::leak(Box::from(name))))
+}
+
 fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
     let Some(name) = name else {
         return Ok(None);
@@ -488,6 +503,8 @@ fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
         item_friction: form.item_friction,
         slows_mining: form.slows_mining,
         hydrates: form.hydrates,
+        cauldron: cauldron(form.cauldron.as_deref())?,
+        drip_chance: form.drip_chance,
         meets: meetings(&form.meets)?,
         fill_sound: sound(form.fill_sound.as_deref())?,
         empty_sound: sound(form.empty_sound.as_deref())?,

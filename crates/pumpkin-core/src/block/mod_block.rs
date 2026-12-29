@@ -388,6 +388,8 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
+            let mut cauldron = block("test:oil_cauldron", &Block::CAULDRON);
+            cauldron.properties = vec![(1..=3).map(Property::Level).collect()];
             let mut oil = block("test:oil", &Block::WATER);
             oil.inherits = true;
             oil.fluid = Some(mod_fluids::Rules {
@@ -400,6 +402,8 @@ pub mod tests {
                 friction: Some(0.25),
                 hydrates: Some(false),
                 boats: Some(false),
+                cauldron: Some("test:oil_cauldron"),
+                drip_chance: Some(1.0),
                 meets: Box::leak(Box::new([mod_fluids::Meeting {
                     with: "minecraft:lava".to_owned(),
                     source: "stone".to_owned(),
@@ -408,7 +412,7 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            publish(vec![oil, lamp, door, press]).unwrap();
+            publish(vec![oil, cauldron, lamp, door, press]).unwrap();
         });
     }
 

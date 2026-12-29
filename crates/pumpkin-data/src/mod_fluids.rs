@@ -45,6 +45,10 @@ pub struct Rules {
     pub boats: Option<bool>,
     /// What it turns to when it touches others. The first that fits counts.
     pub meets: &'static [Meeting],
+    /// The name of the cauldron block that holds it. Its `level` is how full it is.
+    pub cauldron: Option<&'static str>,
+    /// How likely dripstone below it gives a level to a cauldron in one random tick.
+    pub drip_chance: Option<f32>,
     /// The number of the item that holds a source of it, or 0.
     pub bucket: u16,
 }
@@ -150,6 +154,14 @@ pub(crate) fn by_state(id: BlockStateId) -> Option<&'static Fluid> {
         let first = fluid.liquid_block_source.map(BlockStateId::as_u16);
         first.is_some_and(|first| (first..first + 16).contains(&id.as_u16()))
     })
+}
+
+/// The fluid that is in a cauldron of a mod.
+#[must_use]
+pub fn in_cauldron(block: &Block) -> Option<&'static Fluid> {
+    let mut all = mod_blocks::fluids().iter();
+    let found = all.find(|entry| entry.rules.cauldron == Some(block.name));
+    found.map(|entry| &entry.fluid)
 }
 
 /// The fluid in a bucket of a mod.
