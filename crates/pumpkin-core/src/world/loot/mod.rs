@@ -17,6 +17,7 @@ use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
 mod by_mods;
 mod components;
+mod copied_functions;
 mod functions;
 mod generation;
 mod modifiers;

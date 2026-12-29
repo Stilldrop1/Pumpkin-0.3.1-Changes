@@ -37,7 +37,11 @@ const DYE_COLORS: [i32; 16] = [
 pub(super) fn needs_roll(function: &Value) -> bool {
     matches!(
         kind(function),
-        "set_random_dyes" | "set_random_potion" | "set_attributes" | "set_custom_model_data"
+        "set_random_dyes"
+            | "set_random_potion"
+            | "set_attributes"
+            | "set_custom_model_data"
+            | "set_instrument"
     )
 }
 
@@ -62,20 +66,26 @@ fn mix(colors: &[i32]) -> i32 {
 
 /// The potions an id, a list or a `#tag` stands for; every potion when none is named.
 fn potions(options: Option<&Value>) -> Vec<String> {
-    let Some(options) = options else {
-        return (0..=u8::MAX)
-            .map_while(Potion::from_id)
-            .map(|potion| potion.name.to_owned())
-            .collect();
-    };
-    many(options)
+    if options.is_some() {
+        return named(options, RegistryKey::Potion);
+    }
+    (0..=u8::MAX)
+        .map_while(Potion::from_id)
+        .map(|potion| potion.name.to_owned())
+        .collect()
+}
+
+/// The names an id, a list or a `#tag` stands for.
+fn named(options: Option<&Value>, registry: RegistryKey) -> Vec<String> {
+    options
+        .map_or(&[][..], many)
         .iter()
         .filter_map(Value::as_str)
         .flat_map(|name| {
             name.strip_prefix('#').map_or_else(
                 || vec![name.to_owned()],
                 |tag| {
-                    get_tag_values(RegistryKey::Potion, &format!("minecraft:{}", bare(tag)))
+                    get_tag_values(registry, &format!("minecraft:{}", bare(tag)))
                         .unwrap_or_default()
                         .iter()
                         .map(|name| (*name).to_owned())
@@ -106,6 +116,13 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         DataComponent::PotionContents,
                         &NbtTag::Compound(potion),
                     );
+                }
+            }
+            "set_instrument" => {
+                let options = named(function.get("options"), RegistryKey::Instrument);
+                if let Some(name) = self.pick(&options) {
+                    let name = NbtTag::String(format!("minecraft:{}", bare(&name)).into());
+                    set_nbt(&mut item, DataComponent::Instrument, &name);
                 }
             }
             "set_attributes" => self.set_attributes(function, &mut item),
