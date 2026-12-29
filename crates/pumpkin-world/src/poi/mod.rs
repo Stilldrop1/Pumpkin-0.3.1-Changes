@@ -1,5 +1,5 @@
 use rustc_hash::FxHashMap;
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -356,27 +356,15 @@ impl PoiRegion {
             }
         }
 
-        // Write file
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let mut bytes = Vec::with_capacity(current_sector as usize * SECTOR_SIZE);
+        for number in location_table.iter().chain(&timestamp_table) {
+            bytes.extend_from_slice(&number.to_be_bytes());
         }
-
-        let mut file = std::fs::File::create(path)?;
-
-        // Write location table
-        for loc in &location_table {
-            file.write_all(&loc.to_be_bytes())?;
-        }
-
-        // Write timestamp table
-        for ts in &timestamp_table {
-            file.write_all(&ts.to_be_bytes())?;
-        }
-
-        // Write chunk data
         for data in &sector_data {
-            file.write_all(data)?;
+            bytes.extend_from_slice(data);
         }
+        // A stop in the middle leaves the old file.
+        crate::chunk::io::write_file_atomically(path, &bytes, false)?;
 
         self.dirty = false;
         self.dirty_chunks.clear();
