@@ -16,7 +16,7 @@ use crate::generation::height_provider::HeightProvider;
 use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
 
-use super::configured_features::{CONFIGURED_FEATURES, ConfiguredFeature};
+use super::configured_features::ConfiguredFeature;
 
 pub static PLACED_FEATURES: LazyLock<
     HashMap<pumpkin_data::placed_feature::PlacedFeature, PlacedFeature>,
@@ -31,7 +31,7 @@ impl PlacedFeatureWrapper {
     #[must_use]
     pub fn get(&self) -> Option<&PlacedFeature> {
         match self {
-            Self::Named(name) => PLACED_FEATURES.get(name),
+            Self::Named(name) => super::pack_features::placed(name),
             Self::Direct(feature) => Some(feature),
         }
     }
@@ -82,7 +82,7 @@ impl PlacedFeature {
         pos: BlockPos,
     ) -> bool {
         let feature = match &self.feature {
-            Feature::Named(name) => CONFIGURED_FEATURES.get(name),
+            Feature::Named(name) => super::pack_features::configured(name),
             Feature::Inlined(feature) => Some(feature.as_ref()),
         };
 
@@ -155,6 +155,7 @@ where
     generated
 }
 
+#[derive(Debug)]
 pub enum PlacementModifier {
     BlockPredicateFilter(BlockFilterPlacementModifier),
     RarityFilter(RarityFilterPlacementModifier),
@@ -221,6 +222,7 @@ impl PlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct NoiseBasedCountPlacementModifier {
     pub to_count_ratio: i32,
     pub factor: f64,
@@ -238,6 +240,7 @@ impl CountPlacementModifierBase for NoiseBasedCountPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct NoiseThresholdCountPlacementModifier {
     pub noise_level: f64,
     pub below_noise: i32,
@@ -255,6 +258,7 @@ impl CountPlacementModifierBase for NoiseThresholdCountPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct EnvironmentScanPlacementModifier {
     pub direction_of_search: BlockDirection,
     pub target_condition: BlockPredicate,
@@ -300,6 +304,7 @@ impl EnvironmentScanPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct RandomOffsetPlacementModifier {
     pub xz_spread: IntProvider,
     pub y_spread: IntProvider,
@@ -318,6 +323,7 @@ impl RandomOffsetPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct OffsetPlacementModifier {
     pub x: IntProvider,
     pub y: IntProvider,
@@ -337,6 +343,7 @@ impl OffsetPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct CountOnEveryLayerPlacementModifier {
     pub count: IntProvider,
 }
@@ -404,6 +411,7 @@ impl CountOnEveryLayerPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct BlockFilterPlacementModifier {
     pub predicate: BlockPredicate,
 }
@@ -421,6 +429,7 @@ impl ConditionalPlacementModifier for BlockFilterPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct SurfaceThresholdFilterPlacementModifier {
     pub heightmap: HeightMap,
     pub min_inclusive: Option<i32>,
@@ -443,6 +452,7 @@ impl ConditionalPlacementModifier for SurfaceThresholdFilterPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct RarityFilterPlacementModifier {
     pub chance: u32,
 }
@@ -460,6 +470,7 @@ impl ConditionalPlacementModifier for RarityFilterPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct SquarePlacementModifier;
 
 impl SquarePlacementModifier {
@@ -473,6 +484,7 @@ impl SquarePlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct CountPlacementModifier {
     pub count: IntProvider,
 }
@@ -483,6 +495,7 @@ impl CountPlacementModifierBase for CountPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct SurfaceWaterDepthFilterPlacementModifier {
     pub max_water_depth: i32,
 }
@@ -502,6 +515,7 @@ impl ConditionalPlacementModifier for SurfaceWaterDepthFilterPlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct BiomePlacementModifier;
 
 impl ConditionalPlacementModifier for BiomePlacementModifier {
@@ -524,6 +538,7 @@ impl ConditionalPlacementModifier for BiomePlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct HeightRangePlacementModifier {
     pub height: HeightProvider,
 }
@@ -542,6 +557,7 @@ impl HeightRangePlacementModifier {
     }
 }
 
+#[derive(Debug)]
 pub struct HeightmapPlacementModifier {
     pub heightmap: HeightMap,
 }

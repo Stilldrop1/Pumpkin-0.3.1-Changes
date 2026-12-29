@@ -89,16 +89,16 @@ interface attributes {
     waypoint-transmit-range,
     waypoint-receive-range,
   }
-  enum modifier-operation {
-    add,
-    multiply-base,
-    multiply-total,
-  }
-  record attribute-modifier {
-    id: string,
-    amount: f64,
-    operation: modifier-operation,
-  }
+    enum modifier-operation {
+        add,
+        multiply-base,
+        multiply-total,
+    }
+    record attribute-modifier {
+        id: string,
+        amount: f64,
+        operation: modifier-operation,
+    }
 }
 
 // bedrock-packets.wit
@@ -3736,6 +3736,10 @@ interface command {
         then: func(node: command-node);
         execute-with-handler-id: func(handler-id: u32);
         suggest-with-handler-id: func(handler-id: u32);
+        /// Only lets senders with a permission use this node and the nodes below it.
+        /// Others don't see it. Takes the full name, such as `my-plugin:warp`.
+        @since(version = 0.2.1)
+        require-permission: func(permission: string);
         require-with-handler-id: func(handler-id: u32);
     }
 
@@ -4101,6 +4105,22 @@ interface context {
         issued-at: string,
     }
 
+    /// What happens when a command is registered under a name that is already in use.
+    @since(version = 0.2.1)
+    enum command-conflict {
+        /// Both stay usable, each with its own permission. Where both define the same
+        /// input, the plugin's version runs for everyone who may use it.
+        merge,
+        /// The plugin's command takes the name. A built-in command stays available as
+        /// `minecraft:<name>` and gets its name back when the plugin unloads.
+        replace,
+        /// Nothing is registered if the name or an alias is in use.
+        refuse,
+        /// The command that is there keeps the name. The plugin's command is called
+        /// `<plugin>:<name>` instead, and loses the aliases that are in use.
+        keep,
+    }
+
     resource context {
         /// Registers a handler for a specific event.
         ///
@@ -4116,6 +4136,10 @@ interface context {
         /// * `command`: The command definition.
         /// * `permission`: The required permission node to execute this command.
         register-command: async func(command: command, permission: string);
+        /// Registers a new command and decides what happens to names already in use.
+        /// `register-command` does the same with `merge`.
+        @since(version = 0.2.1)
+        register-command-with: async func(command: command, permission: string, on-conflict: command-conflict) -> result<_, string>;
         /// Resends the command tree to all currently connected players.
         reload-commands-for-everyone: async func();
         /// Registers a permission node with the server.
@@ -5054,6 +5078,14 @@ interface event {
         unknown,
     }
 
+    /// What the server decided about a login.
+    enum login-result {
+        allowed,
+        banned,
+        not-whitelisted,
+        server-full,
+    }
+
     /// Why a player is teleported.
     enum teleport-cause {
         ender-pearl,
@@ -5068,6 +5100,15 @@ interface event {
         dismount,
         exit-bed,
         unknown,
+    }
+
+    /// What decided where a player respawns.
+    enum respawn-place {
+        bed,
+        anchor,
+        forced,
+        world-spawn,
+        missing-block,
     }
 
     record enchantment-offer {
@@ -5193,6 +5234,13 @@ interface event {
         cause: teleport-cause
     }
 
+    record teleport-worlds {
+        /// The world the player leaves. Changing it does nothing.
+        from-world: %world,
+        /// The world the player ends up in. Changing it does nothing.
+        to-world: %world
+    }
+
     /// An event that occurs when a player gets teleported to another world.
     ///
     /// `new_world` and the position/yaw/pitch fields are mutable; when not
@@ -5254,6 +5302,11 @@ interface event {
         /// Whether the player kept their data (`true` when respawning while still
         /// alive, e.g. when leaving the End).
         alive: bool
+    }
+
+    record respawn-details {
+        /// What decided the position.
+        place: respawn-place
     }
 
     /// An event that occurs when a player gains experience points.
@@ -5830,12 +5883,25 @@ interface event {
         cancelled: bool
     }
 
-    /// An event that occurs when an entity dies.
+    /// An event that occurs when an entity dies, before its drops appear.
+    ///
+    /// The inventory of a player and of mobs that carry things is not among the drops.
     record entity-death-event {
         /// The ID of the entity that died.
         entity-id: s32,
         /// The amount of experience dropped by the entity.
         dropped-exp: s32
+    }
+
+    record entity-death-details {
+        /// The dropped items.
+        drops: list<item-stack>,
+        /// The kind of damage that killed the entity.
+        damage-type: damage-type,
+        /// Who is responsible, such as the shooter of an arrow.
+        killer: option<s32>,
+        /// What touched the entity, such as the arrow.
+        direct-killer: option<s32>
     }
 
     /// An event that occurs when a player dies.
@@ -6108,6 +6174,11 @@ interface event {
         cancelled: bool
     }
 
+    record bucket-empty-details {
+        /// The hand holding the bucket.
+        hand: hand
+    }
+
     /// An event that occurs when a player fills a bucket.
     record player-bucket-fill-event {
         target-world: %world,
@@ -6118,6 +6189,11 @@ interface event {
         /// The bucket item used.
         bucket: string,
         cancelled: bool
+    }
+
+    record bucket-fill-details {
+        /// The hand holding the bucket.
+        hand: hand
     }
 
     /// An event that occurs when a player damages / breaks a block.
@@ -6326,11 +6402,22 @@ interface event {
         cancelled: bool
     }
 
-    /// An event that occurs when loot is generated.
+    /// An event that occurs when the loot of a container is generated, before it goes in.
+    ///
+    /// If the event is cancelled, the container stays empty.
     record loot-generate-event {
-        /// Loot table identifier.
+        /// Loot table identifier. The loot is already made, so changing it does nothing.
         loot-table: string,
         cancelled: bool
+    }
+
+    record loot-details {
+        /// What goes into the container.
+        items: list<item-stack>,
+        /// The place of the container.
+        position: option<block-pos>,
+        /// The ID of the entity that opened or broke it. Hoppers have none.
+        entity-id: option<s32>
     }
 
     /// An event that occurs when a nether or end portal frame/block is created.
@@ -7545,6 +7632,9 @@ interface event {
     }
 
     /// An asynchronous event that occurs when a connection attempts to pre-login.
+    ///
+    /// `result` and `kick_message` start with what the server decided. A plugin that sets the
+    /// result to `Allowed` lets the player in anyway. Cancelling always refuses the login.
     record async-player-pre-login-event {
         /// The player username.
         player-name: string,
@@ -7555,6 +7645,11 @@ interface event {
         /// The kick message if the connection is rejected.
         kick-message: text-component,
         cancelled: bool
+    }
+
+    record login-details {
+        /// What the server decided.
+        %result: login-result
     }
 
     /// An event that occurs when a player completes an advancement.
@@ -8345,12 +8440,18 @@ interface event {
         /// Separate from the original record so older handlers can still read and update it.
         teleport-details: func() -> result<teleport-details>;
         set-teleport-details: func(data: teleport-details) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        teleport-worlds: func() -> result<teleport-worlds>;
+        set-teleport-worlds: func(data: teleport-worlds) -> result;
 
         get-player-change-world: func() -> result<player-change-world-event>;
         set-player-change-world: func(data: player-change-world-event) -> result;
 
         get-player-respawn: func() -> result<player-respawn-event>;
         set-player-respawn: func(data: player-respawn-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        respawn-details: func() -> result<respawn-details>;
+        set-respawn-details: func(data: respawn-details) -> result;
 
         get-player-exp-change: func() -> result<player-exp-change-event>;
         set-player-exp-change: func(data: player-exp-change-event) -> result;
@@ -8498,6 +8599,9 @@ interface event {
 
         get-entity-death: func() -> result<entity-death-event>;
         set-entity-death: func(data: entity-death-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        entity-death-details: func() -> result<entity-death-details>;
+        set-entity-death-details: func(data: entity-death-details) -> result;
 
         get-player-death: func() -> result<player-death-event>;
         set-player-death: func(data: player-death-event) -> result;
@@ -8576,9 +8680,15 @@ interface event {
 
         get-player-bucket-empty: func() -> result<player-bucket-empty-event>;
         set-player-bucket-empty: func(data: player-bucket-empty-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-empty-details: func() -> result<bucket-empty-details>;
+        set-bucket-empty-details: func(data: bucket-empty-details) -> result;
 
         get-player-bucket-fill: func() -> result<player-bucket-fill-event>;
         set-player-bucket-fill: func(data: player-bucket-fill-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        bucket-fill-details: func() -> result<bucket-fill-details>;
+        set-bucket-fill-details: func(data: bucket-fill-details) -> result;
 
         get-block-damage: func() -> result<block-damage-event>;
         set-block-damage: func(data: block-damage-event) -> result;
@@ -8657,6 +8767,9 @@ interface event {
 
         get-loot-generate: func() -> result<loot-generate-event>;
         set-loot-generate: func(data: loot-generate-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        loot-details: func() -> result<loot-details>;
+        set-loot-details: func(data: loot-details) -> result;
 
         get-portal-create: func() -> result<portal-create-event>;
         set-portal-create: func(data: portal-create-event) -> result;
@@ -9032,6 +9145,9 @@ interface event {
 
         get-async-player-pre-login: func() -> result<async-player-pre-login-event>;
         set-async-player-pre-login: func(data: async-player-pre-login-event) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        login-details: func() -> result<login-details>;
+        set-login-details: func(data: login-details) -> result;
 
         get-player-advancement-done: func() -> result<player-advancement-done-event>;
         set-player-advancement-done: func(data: player-advancement-done-event) -> result;
@@ -13549,6 +13665,19 @@ interface player {
         wind-charge,
     }
 
+    /// Working stations that can be opened without a block.
+    @since(version = 0.2.1)
+    enum station {
+        crafting-table,
+        anvil,
+        grindstone,
+        loom,
+        smithing-table,
+        stonecutter,
+        cartography-table,
+        enchanting-table,
+    }
+
     /// Types of clientbound game events.
     enum client-game-event {
         no-respawn-block-available,
@@ -14660,6 +14789,14 @@ interface player {
         respawn: async func();
         /// Opens a GUI for the player.
         open-gui: async func(gui-ref: gui);
+        /// Opens a working station without a block. It works at the place of the player.
+        /// Returns whether it opened.
+        @since(version = 0.2.1)
+        open-station: async func(station: station) -> bool;
+        /// Shows this player the inventory of another one, with armor and off hand in the last row.
+        /// Without `allow-edit` nothing can be moved. Returns whether it opened.
+        @since(version = 0.2.1)
+        open-inventory-of: async func(owner: player, title: text-component, allow-edit: bool) -> bool;
         /// Closes the player's currently open container or GUI screen.
         close-inventory: async func();
         /// Returns whether the player currently has an external container or GUI screen open.
@@ -14862,10 +14999,20 @@ interface player {
         get-last-death-location: func() -> option<tuple<string, block-pos>>;
         /// Returns the view distance reported by the player's client settings.
         get-client-view-distance: func() -> u8;
-        /// Hides another player from this player's view (vanish).
-        hide-player: func(other: player);
-        /// Shows a previously hidden player to this player.
-        show-player: func(other: player);
+        /// Hides another player from this player, also in the tab list and in commands.
+        /// The other player stays hidden until every plugin that hid them shows them again.
+        hide-player: async func(other: player);
+        /// Shows a player again that this plugin hid from this player.
+        show-player: async func(other: player);
+        /// Hides an entity from this player until every plugin that hid it shows it again.
+        @since(version = 0.2.1)
+        hide-entity: async func(other: entity);
+        /// Shows an entity again that this plugin hid from this player.
+        @since(version = 0.2.1)
+        show-entity: async func(other: entity);
+        /// Checks whether no plugin hides an entity from this player.
+        @since(version = 0.2.1)
+        can-see-entity: func(other: entity) -> bool;
         /// Checks if this player can see another specified player.
         can-see: func(other: player) -> bool;
         /// Checks if this player can see another specified player.
@@ -14889,7 +15036,12 @@ interface player {
         /// Performs a raycast from the player's eyes to find the exact block and face being targeted.
         get-target-block-exact: func(max-distance: f64, include-fluids: bool) -> option<ray-trace-block-result>;
         /// Launches a projectile from the player's eyes in their line of sight.
-        launch-projectile: func(%type: projectile-type) -> option<entity>;
+        /// Returns nothing if a plugin cancelled it.
+        launch-projectile: async func(%type: projectile-type) -> option<entity>;
+        /// Launches a firework rocket from the player's eyes in their line of sight.
+        /// Returns nothing if the item is not a firework rocket or a plugin cancelled it.
+        @since(version = 0.2.1)
+        launch-firework: async func(rocket: item-stack) -> option<entity>;
         /// Returns the progress of the specified advancement for this player, if the advancement exists.
         get-advancement-progress: func(advancement-id: string) -> option<advancement-progress>;
         /// Awards a specific criterion of an advancement to the player.
@@ -15217,6 +15369,61 @@ interface recipe {
         campfire,
     }
 
+    /// A stonecutter recipe.
+    @since(version = 0.2.1)
+    record stonecutting-recipe {
+        ingredient: ingredient,
+        output: item-stack,
+        /// The recipe group (optional).
+        group: option<string>,
+    }
+
+    /// A smithing table recipe that turns the base into another item and keeps its components.
+    @since(version = 0.2.1)
+    record smithing-transform-recipe {
+        template: ingredient,
+        base: ingredient,
+        addition: ingredient,
+        output: item-stack,
+    }
+
+    /// A smithing table recipe that gives the base an armor trim.
+    @since(version = 0.2.1)
+    record smithing-trim-recipe {
+        template: ingredient,
+        base: ingredient,
+        addition: ingredient,
+        /// The trim pattern, such as "minecraft:coast".
+        pattern: string,
+    }
+
+    /// A brewing stand recipe. Items and potions are given by id.
+    @since(version = 0.2.1)
+    record brewing-recipe {
+        input-item: string,
+        /// Any potion fits without one.
+        input-potion: option<string>,
+        /// The item in the upper slot.
+        reagent: string,
+        output-item: string,
+        /// Without one, the potion stays the same.
+        output-potion: option<string>,
+    }
+
+    /// What there is to know about a recipe of any kind.
+    @since(version = 0.2.1)
+    record recipe-info {
+        id: string,
+        /// The type as in a file of a data pack, such as "minecraft:smelting".
+        kind: string,
+        group: option<string>,
+        /// Shaped recipes list them row by row, without the empty places. Smithing recipes list the
+        /// template, the base and the addition. It is empty where code decides what fits.
+        ingredients: list<ingredient>,
+        /// Missing where it depends on what is used.
+        output: option<item-stack>,
+    }
+
     resource recipe-manager {
         /// Registers a shaped crafting recipe.
         register-shaped: async func(id: string, recipe: shaped-recipe);
@@ -15224,6 +15431,44 @@ interface recipe {
         register-shapeless: async func(id: string, recipe: shapeless-recipe);
         /// Registers a cooking recipe.
         register-cooking: async func(id: string, station-type: cooking-type, recipe: cooking-recipe);
+        /// Registers a stonecutter recipe. Like all recipes, it replaces one with the same id, stays
+        /// after `/reload`, and players see it within a tick.
+        @since(version = 0.2.1)
+        register-stonecutting: async func(id: string, recipe: stonecutting-recipe);
+        /// Registers a smithing table recipe that turns an item into another.
+        @since(version = 0.2.1)
+        register-smithing-transform: async func(id: string, recipe: smithing-transform-recipe);
+        /// Registers a smithing table recipe that gives an item an armor trim.
+        @since(version = 0.2.1)
+        register-smithing-trim: func(id: string, recipe: smithing-trim-recipe);
+        /// Registers a brewing stand recipe.
+        @since(version = 0.2.1)
+        register-brewing: func(id: string, recipe: brewing-recipe);
+        /// Registers a recipe of any kind from the JSON of a data pack file.
+        @since(version = 0.2.1)
+        register-json: func(id: string, json: string) -> result<_, string>;
+        /// Removes a recipe, also a vanilla one, until one with this id is registered again. Returns
+        /// whether it was in use.
+        @since(version = 0.2.1)
+        remove-recipe: func(id: string) -> bool;
+        /// The ids of all recipes that are in use.
+        @since(version = 0.2.1)
+        get-recipe-ids: func() -> list<string>;
+        @since(version = 0.2.1)
+        get-recipe: func(id: string) -> option<recipe-info>;
+        /// The recipes that make an item.
+        @since(version = 0.2.1)
+        get-recipes-for: func(item-id: string) -> list<recipe-info>;
+        /// The recipes that can use an item.
+        @since(version = 0.2.1)
+        get-recipes-with: func(item-id: string) -> list<recipe-info>;
+        /// What a crafting grid with 1, 4 or 9 places makes. Nothing is used up.
+        @since(version = 0.2.1)
+        craft: async func(grid: list<option<item-stack>>) -> option<item-stack>;
+        /// What stays in each place of such a grid if one of each item is used, such as an empty
+        /// bucket. It is empty if the grid makes nothing.
+        @since(version = 0.2.1)
+        get-crafting-leftovers: async func(grid: list<option<item-stack>>) -> list<option<item-stack>>;
     }
 }
 
@@ -15252,6 +15497,28 @@ interface scheduler {
     ///
     /// * `task-id`: The ID of the task to cancel.
     cancel-task: func(task-id: u32);
+
+    /// Schedules a task that is saved with the world and goes on after a restart.
+    ///
+    /// The plugin says what the task does with `on-saved-task`, each time it is loaded. Scheduling
+    /// a name again replaces the task.
+    ///
+    /// * `name`: The name of the task. Each plugin has its own names.
+    /// * `delay-ticks`: The number of game ticks to wait before the first execution.
+    /// * `period-ticks`: The number of game ticks between executions, or none to run once.
+    @since(version = 0.2.1)
+    schedule-saved-task: func(name: string, delay-ticks: u64, period-ticks: option<u64>);
+
+    /// Cancels a saved task. Returns whether this plugin had a task with that name.
+    @since(version = 0.2.1)
+    cancel-saved-task: func(name: string) -> bool;
+
+    /// Sets the handler of a saved task. A task that came due in the meantime runs on the next tick.
+    ///
+    /// * `name`: The name of the task.
+    /// * `handler-id`: The unique ID of the handler to call when the task executes.
+    @since(version = 0.2.1)
+    on-saved-task: func(name: string, handler-id: u32);
 }
 
 // scoreboard.wit
@@ -15463,7 +15730,10 @@ interface screens {
 @since(version = 0.1.0)
 interface server {
     use advancement.{advancement-info};
+    use common.{block-pos};
     use common.{game-mode};
+    use common.{nbt-tree};
+    use common.{position};
     use datapack.{datapack-info};
     use enchantments.{custom-enchantment};
     use permission.{permission};
@@ -15565,6 +15835,63 @@ interface server {
         pumpkin-version: string,
     }
 
+    /// What a command did and said.
+    @since(version = 0.2.1)
+    record command-output {
+        success: bool,
+        /// The number the command returned, or 0 if it failed.
+        value: s32,
+        /// The messages for the sender, also if they were not shown.
+        messages: list<text-component>,
+    }
+
+    /// A command of the server with its other names.
+    @since(version = 0.2.1)
+    record command-info {
+        name: string,
+        aliases: list<string>,
+        description: string,
+    }
+
+    /// Figures about the process of the server.
+    @since(version = 0.2.1)
+    record process-info {
+        /// The memory in use, in bytes.
+        used-memory: option<u64>,
+        /// How long the server has been running, in seconds.
+        uptime-seconds: option<u64>,
+    }
+
+    /// The place where a player respawns.
+    @since(version = 0.2.1)
+    record saved-respawn {
+        /// The dimension, such as `minecraft:overworld`.
+        dimension: string,
+        pos: block-pos,
+        yaw: f32,
+        pitch: f32,
+        /// Set by a command, not by a bed or respawn anchor.
+        forced: bool,
+    }
+
+    /// What is saved about a player. For somebody online, it is the present state.
+    @since(version = 0.2.1)
+    record offline-player {
+        /// The last known name.
+        name: option<string>,
+        online: bool,
+        /// The dimension the player was last in, such as `minecraft:overworld`.
+        dimension: option<string>,
+        position: option<position>,
+        yaw: f32,
+        pitch: f32,
+        game-mode: option<game-mode>,
+        /// The saved respawn point. The bed or anchor may be gone by now.
+        respawn: option<saved-respawn>,
+        /// The dimension and place of the last death.
+        last-death: option<tuple<string, block-pos>>,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -15629,6 +15956,10 @@ interface server {
         /// Returns system information (CPU, Memory, OS).
         /// Fields are returned only if the plugin has the corresponding permissions.
         get-sys-info: func() -> sys-info;
+        /// Returns figures about the process of the server.
+        /// The memory needs the same permission as in `get-sys-info`.
+        @since(version = 0.2.1)
+        get-process-info: async func() -> process-info;
         /// Returns the current difficulty level of the server.
         get-difficulty: func() -> difficulty;
         /// Sets the difficulty level of the server and broadcasts the change to all worlds.
@@ -15645,12 +15976,24 @@ interface server {
         /// Returns the effective Ticks Per Second (TPS).
         /// Ideal value is 20.0.
         get-tps: func() -> f64;
+        /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+        @since(version = 0.2.1)
+        get-tps-averages: func() -> tuple<f64, f64, f64>;
         /// Returns a list of all online players across all worlds.
         get-all-players: func() -> list<player>;
         /// Searches for a player by their exact name.
         get-player-by-name: func(name: string) -> option<player>;
         /// Searches for a player by their UUID string.
         get-player-by-uuid: func(id: uuid) -> option<player>;
+        /// Searches for a player by entity ID, for events that give only the number.
+        @since(version = 0.2.1)
+        get-player-by-entity-id: func(id: s32) -> option<player>;
+        /// Reads what is saved about a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player: async func(id: uuid) -> option<offline-player>;
+        /// Reads all saved data of a player, also while they are offline.
+        @since(version = 0.2.1)
+        get-offline-player-data: async func(id: uuid) -> option<nbt-tree>;
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
         /// Gets a world by its dimension name (e.g., `"minecraft:overworld"`) or custom world name (e.g., `"world"`, `"arena_1"`).
@@ -15658,6 +16001,13 @@ interface server {
         /// Checks if a world exists by name or dimension.
         has-world: func(name: string) -> bool;
         execute-command: async func(command: string, sender: command-sender);
+        /// Runs a command and returns its result and messages.
+        /// If silent, the sender and the operators don't see the messages.
+        @since(version = 0.2.1)
+        execute-command-with-output: async func(command: string, sender: command-sender, silent: bool) -> command-output;
+        /// Lists the commands of the server, or only those a player may use.
+        @since(version = 0.2.1)
+        get-commands: func(for-player: option<player>) -> list<command-info>;
         /// Creates or loads a world by its name and dimension.
         /// If a world with the given name already exists, it will be returned.
         create-world: async func(name: string, dimension: dimension) -> %world;
@@ -15684,6 +16034,9 @@ interface server {
         delete-message-by-signature: func(signature: list<u8>);
         /// Deletes a signed chat message from all players' chat windows using its signature cache ID.
         delete-message-by-id: func(signature-id: s32);
+        /// Returns the chat format of the server config, with its placeholders.
+        @since(version = 0.2.1)
+        get-chat-format: func() -> string;
         /// Broadcasts a tab list header and footer to all players.
         broadcast-tab-list-header-footer: func(header: text-component, footer: text-component);
         /// Returns the maximum number of players allowed on the server.
@@ -18746,6 +19099,26 @@ interface %world {
         get-scoreboard-tags: func() -> list<string>;
         /// Returns whether this entity carries the specified scoreboard tag.
         has-scoreboard-tag: func(tag: string) -> bool;
+        /// Returns the saved data of this entity, as `/data get entity` shows it.
+        @since(version = 0.2.1)
+        get-nbt: func() -> nbt-tree;
+        /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+        @since(version = 0.2.1)
+        merge-nbt: async func(data: nbt-tree) -> result<_, string>;
+        /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+        @since(version = 0.2.1)
+        get-owner: func() -> option<uuid>;
+        /// Gives a pet to a player, which tames it, or sets it free.
+        /// Returns false for entities that can't be tamed this way.
+        @since(version = 0.2.1)
+        set-owner: async func(owner: option<uuid>) -> bool;
+        /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+        /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+        @since(version = 0.2.1)
+        get-variant: func() -> option<string>;
+        /// Changes the kind of an animal. Returns false if it has no such kind.
+        @since(version = 0.2.1)
+        set-variant: async func(%variant: string) -> bool;
         remove: func();
         /// Performs a raycast from the entity's eye position in its looking direction.
         raycast: func(max-distance: f64, fluid-handling: bool) -> option<raycast-result>;
@@ -18814,6 +19187,14 @@ interface %world {
         is-chunk-force-loaded: func(x: s32, z: s32) -> bool;
         /// Sets whether the chunk at the specified chunk coordinates is force-loaded.
         set-chunk-force-loaded: func(x: s32, z: s32, forced: bool);
+        /// Keeps a chunk loaded and ticking for this plugin, for a number of ticks or, without one,
+        /// until it is released. Holding it again replaces the time. This lasts through a restart, and
+        /// ends when the plugin is unloaded.
+        @since(version = 0.2.1)
+        hold-chunk: func(x: s32, z: s32, ticks: option<u32>);
+        /// Releases a chunk that this plugin holds. Returns whether it held the chunk.
+        @since(version = 0.2.1)
+        release-chunk: func(x: s32, z: s32) -> bool;
         /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
         get-force-loaded-chunks: func() -> list<tuple<s32, s32>>;
         /// Gets the block state ID at the specified position.
@@ -18923,6 +19304,9 @@ interface %world {
         set-biome: func(pos: block-pos, biome: biome);
         /// Spawns an entity of the specified type at the given position.
         spawn-entity: async func(entity-type: entity-type, pos: position) -> entity;
+        /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+        @since(version = 0.2.1)
+        spawn-entity-with-data: async func(entity-type: entity-type, pos: position, data: nbt-tree) -> result<entity, string>;
         /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
         drop-item: async func(pos: position, item: item-stack) -> entity;
         /// Spawns a dropped item entity with natural random block-drop velocity and offset around the given position.
@@ -18949,6 +19333,12 @@ interface %world {
         ray-trace-entity: func(start: position, end: position) -> option<ray-trace-entity-result>;
         /// Performs a raycast from start position to end position to find all entities hit along the ray.
         ray-trace-entities: func(start: position, end: position) -> list<ray-trace-entity-result>;
+        /// Places a configured feature, such as `minecraft:oak` or `minecraft:ore_iron`.
+        ///
+        /// Returns false when it does not fit, and an error when the feature is unknown or the
+        /// chunks around the position are not loaded.
+        @since(version = 0.2.1)
+        place-feature: async func(pos: block-pos, feature: string) -> result<bool, string>;
         /// Returns the block entity at the specified position, if any.
         get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
         /// Returns the raw NBT bytes of the block entity at the given position, if any.
@@ -19090,6 +19480,9 @@ interface %world {
         /// Gets the block entity at the specified position relative to the chunk, if any.
         /// X and Z must be in the range [0, 15].
         get-block-entity: func(pos: block-pos) -> option<block-entity-type>;
+        /// The number of block entities in this chunk.
+        @since(version = 0.2.1)
+        count-block-entities: func() -> u32;
         /// Gets the highest non-air block Y coordinate at the specified X and Z relative to the chunk.
         /// X and Z must be in the range [0, 15].
         get-top-block-y: func(x: s32, z: s32) -> s32;
@@ -19233,6 +19626,12 @@ interface %world {
         as-entity: func() -> entity;
         /// Converts to the living-entity handle.
         as-living: func() -> living-entity;
+        /// Returns whether the mob stays when no player is near, such as one with a name tag.
+        @since(version = 0.2.1)
+        is-persistent: func() -> bool;
+        /// Sets whether the mob stays when no player is near.
+        @since(version = 0.2.1)
+        set-persistent: func(persistent: bool);
         add-ai-goal: func(priority: u8, goal: builtin-ai-goal);
         add-custom-ai-goal: func(priority: u8, goal-id: u32);
         clear-ai-goals: async func();

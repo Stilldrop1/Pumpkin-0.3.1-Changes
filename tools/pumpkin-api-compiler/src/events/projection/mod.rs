@@ -112,7 +112,7 @@ pub(super) fn resolve_event<'a>(name: &str, core: &'a Event) -> Result<ResolvedE
                         ty,
                         conversion,
                         vec![source],
-                    )?;
+                    );
                     continue;
                 }
                 if source == "entity"
@@ -191,12 +191,9 @@ fn check_chunk(name: &str, ty: &Type) -> Result<(), String> {
         return Err("expected chunk type".into());
     };
     let valid = match (name, path.as_str(), args.as_slice()) {
-        ("ChunkLoad" | "ChunkSave", "std::sync::Arc", [Type::Named { path, args }])
-            if path == "tokio::sync::RwLock" =>
-        {
-            matches!(args.as_slice(), [inner] if named(inner, "pumpkin_world::chunk::ChunkData"))
+        ("ChunkLoad" | "ChunkSave" | "ChunkSend", "std::sync::Arc", [inner]) => {
+            named(inner, "pumpkin_world::chunk::ChunkData")
         }
-        ("ChunkSend", "std::sync::Arc", [inner]) => named(inner, "pumpkin_world::chunk::ChunkData"),
         (_, "pumpkin_util::math::vector2::Vector2", [inner]) => named(inner, "i32"),
         _ => false,
     };

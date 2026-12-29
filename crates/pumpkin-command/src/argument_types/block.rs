@@ -1,5 +1,7 @@
+use crate::argument_types::content_names;
 use pumpkin_data::{Block, BlockStateId, Property, PropertyLookupError, translation};
 use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::text::TextComponent;
 
@@ -204,7 +206,7 @@ fn parse_block_input_inner(
     let id_start = reader.cursor();
     let id = Identifier::from_reader(reader)?;
     let id_str = id.to_string();
-    let Some(block) = Block::from_name(&id_str) else {
+    let Some(block) = Block::from_name(&id_str).filter(|block| block.is_enabled()) else {
         reader.set_cursor(id_start);
         return Err(INVALID_BLOCK_ERROR_TYPE.create(reader, TextComponent::text(id_str)));
     };
@@ -248,7 +250,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for BlockArgumentType {
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        content_names::suggest_blocks(builder, false)
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        content_names::block_provider()
     }
 }
 

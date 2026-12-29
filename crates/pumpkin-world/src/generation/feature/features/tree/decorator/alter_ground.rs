@@ -1,3 +1,4 @@
+use crate::generation::feature::features::tree::trunk::soil_by_packs;
 use pumpkin_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -110,6 +111,9 @@ impl AlterGroundTreeDecorator {
     ) {
         for dy in (-3..=2).rev() {
             let cursor = pos.up_height(dy);
+            if soil_by_packs(chunk, &cursor).is_some() {
+                break;
+            }
             if let Some(replace_with) =
                 self.provider
                     .get_optional(block_registry, chunk, random, cursor)
