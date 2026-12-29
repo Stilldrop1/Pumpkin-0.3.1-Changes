@@ -215,7 +215,7 @@ impl BlockBehaviour for DispenserBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let block_entity = args.world.get_block_entity(args.position)?;
+        let block_entity = crate::block::blocks::chests::open_container(&args)?;
         let inventory = block_entity.get_inventory()?;
         Some(Box::new(DispenserScreenFactory(inventory)))
     }
@@ -275,6 +275,7 @@ impl BlockBehaviour for DispenserBlock {
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
         let (_block, state) = args.world.get_block_and_state(args.position);
         if let Some(block_entity) = args.world.get_block_entity(args.position) {
+            crate::block::blocks::chests::unpack_loot_table(args.world, &block_entity, None);
             let Some(dispenser) = block_entity.as_any().downcast_ref::<DispenserBlockEntity>()
             else {
                 return;

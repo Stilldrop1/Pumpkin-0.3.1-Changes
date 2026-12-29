@@ -552,6 +552,7 @@ impl CommandExecutor for LootExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                     )
                 })?;
+                crate::block::blocks::chests::unpack_loot_table(&world, &block_entity, None);
                 let inventory = block_entity.get_inventory().ok_or_else(|| {
                     ERROR_NOT_CONTAINER.create_without_context(
                         TextComponent::text(pos.0.x.to_string()),
@@ -586,6 +587,7 @@ impl CommandExecutor for LootExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                     )
                 })?;
+                crate::block::blocks::chests::unpack_loot_table(&world, &block_entity, None);
                 let inventory = block_entity.get_inventory().ok_or_else(|| {
                     ERROR_NOT_CONTAINER.create_without_context(
                         TextComponent::text(pos.0.x.to_string()),
