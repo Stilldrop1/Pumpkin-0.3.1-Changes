@@ -1756,12 +1756,12 @@ impl Level {
         &self,
         block: &Block,
         block_pos: BlockPos,
-        delay: u8,
+        delay: impl Into<i32>,
         priority: TickPriority,
     ) {
         // SAFETY: Existing callers pass blocks from the static registry.
         let block = unsafe { &*std::ptr::from_ref::<Block>(block) };
-        self.schedule_block_tick_inner(block, block_pos, delay, priority, false);
+        self.schedule_block_tick_inner(block, block_pos, delay.into(), priority, false);
     }
 
     /// Save this tick even when the change that triggered it dirtied only a neighboring chunk.
@@ -1769,10 +1769,10 @@ impl Level {
         &self,
         block: &'static Block,
         block_pos: BlockPos,
-        delay: u8,
+        delay: impl Into<i32>,
         priority: TickPriority,
     ) {
-        self.schedule_block_tick_inner(block, block_pos, delay, priority, true);
+        self.schedule_block_tick_inner(block, block_pos, delay.into(), priority, true);
     }
 
     /// Vanilla `subTickOrder`: one counter per level, taken from the ticking entity if any.
@@ -1786,14 +1786,14 @@ impl Level {
         &self,
         block: &'static Block,
         block_pos: BlockPos,
-        delay: u8,
+        delay: i32,
         priority: TickPriority,
         persist: bool,
     ) {
         let tick_order = self.next_tick_order();
         let now = self.tick_clock.load(Ordering::Relaxed);
         let scheduled_tick = ScheduledTick {
-            delay: i32::from(delay),
+            delay,
             position: block_pos,
             priority,
             value: block,

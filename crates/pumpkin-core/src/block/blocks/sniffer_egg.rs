@@ -6,12 +6,18 @@ use pumpkin_data::{BlockState, BlockStateId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
+use rand::RngExt;
 use uuid::Uuid;
 
 use crate::block::{
     BlockBehaviour, OnPlaceArgs, OnScheduledTickArgs, PathComputationType, PlacedArgs,
 };
 use crate::entity::r#type::from_type;
+
+const MAX_HATCH_LEVEL: u8 = 2;
+const REGULAR_HATCH_TIME_TICKS: i32 = 24000;
+const BOOSTED_HATCH_TIME_TICKS: i32 = 12000;
+const RANDOM_HATCH_OFFSET_TICKS: i32 = 300;
 
 #[pumpkin_block("minecraft:sniffer_egg")]
 pub struct SnifferEggBlock;
@@ -26,8 +32,14 @@ impl SnifferEggBlock {
             .has_tag(&tag::Block::MINECRAFT_SNIFFER_EGG_HATCH_BOOST)
     }
 
-    const fn get_hatch_delay(boosted: bool) -> u8 {
-        if boosted { 100 } else { 200 }
+    /// Ticks until the next stage. An egg has three: two cracks, then it hatches.
+    fn get_hatch_delay(boosted: bool) -> i32 {
+        let hatch_time = if boosted {
+            BOOSTED_HATCH_TIME_TICKS
+        } else {
+            REGULAR_HATCH_TIME_TICKS
+        };
+        hatch_time / 3 + rand::rng().random_range(0..RANDOM_HATCH_OFFSET_TICKS)
     }
 }
 
@@ -48,7 +60,7 @@ impl BlockBehaviour for SnifferEggBlock {
         let state_id = args.world.get_block_state_id(args.position);
         let mut props = SnifferEggLikeProperties::from_state_id(state_id);
 
-        if props.hatch < 2 {
+        if props.hatch < MAX_HATCH_LEVEL {
             props.hatch += 1;
             args.world.set_block_state(
                 args.position,
