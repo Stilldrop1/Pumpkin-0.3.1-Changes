@@ -24,4 +24,3 @@ PlayerShowEntityEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent
 VaultDisplayItemEvent
-VillagerReputationChangeEvent
