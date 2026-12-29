@@ -244,7 +244,7 @@ impl BlockEntity for BeehiveBlockEntity {
         }
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::BeeNestDestroyed {
-                block_id: format!("minecraft:{}", Block::from_state_id(state).name),
+                block_id: Block::from_state_id(state).key(),
                 tool: tool.clone(),
                 num_bees_inside: self.occupant_count() as i32,
             },

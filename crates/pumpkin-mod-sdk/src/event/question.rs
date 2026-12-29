@@ -1,0 +1,334 @@
+//! Events that only mods hear of, besides the ones of plugins.
+use super::Event;
+use crate::types::{Id, Pos, Stack, State, Vec3};
+use crate::{Fixed, record};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+macro_rules! events {
+    ($($(#[$note:meta])* $name:ident = $event:literal {
+        $($(#[$about:meta])* $field:ident: $kind:ty,)*
+    })*) => {
+        record! {$(
+            $(#[$note])*
+            pub struct $name {
+                $($(#[$about])* pub $field: $kind,)*
+            }
+        )*}
+
+        $(impl Event for $name {
+            const NAME: &'static str = concat!("pumpkin:", $event);
+        })*
+    };
+}
+
+events! {
+    /// The worlds are ready, and players can join soon.
+    ServerStarted = "server_started" {}
+
+    /// The last player left, and the worlds are saved next.
+    ServerStopping = "server_stopping" {}
+
+    /// An entity is about to get a status effect.
+    EffectAdding = "effect_adding" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        effect: Fixed<String>,
+        ticks: Fixed<i32>,
+        /// 0 is level one.
+        amplifier: Fixed<u8>,
+    }
+
+    /// A status effect is about to end.
+    EffectEnding = "effect_ending" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        effect: Fixed<String>,
+        ticks: Fixed<i32>,
+        /// 0 is level one.
+        amplifier: Fixed<u8>,
+        /// 0 if something removes it, 1 if it ran out and 2 if the entity died. Only the first can be
+        /// refused.
+        reason: Fixed<u8>,
+    }
+
+    /// An axe, a hoe or a shovel is about to change a block.
+    ToolUsing = "tool_using" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        position: Fixed<Pos>,
+        state: Fixed<State>,
+        /// What the tool does, such as `axe_strip`.
+        ability: Fixed<String>,
+        new_state: State,
+    }
+
+    /// A player breaks a block, or starts to.
+    Harvesting = "harvesting" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        state: Fixed<State>,
+        gives_drops: bool,
+    }
+
+    /// How fast a player mines a block. Clients show their own speed, so change it on both sides.
+    MiningSpeed = "mining_speed" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        block: Fixed<String>,
+        speed: f32,
+    }
+
+    /// A player is about to attack an entity.
+    Attacking = "attacking" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        target: Fixed<Id>,
+        /// How much of the usual damage it does.
+        share: f64,
+    }
+
+    /// A player hit an entity.
+    Attacked = "attacked" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        target: Fixed<Id>,
+        /// Before armor.
+        damage: Fixed<f64>,
+    }
+
+    /// Whether an entity is immune to a hit. This comes before everything else about a hit.
+    Immune = "immune" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        /// Such as `minecraft:lava`.
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        immune: bool,
+    }
+
+    /// An entity blocks a hit with its item. With no, it does not.
+    Blocking = "blocking" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        damage: Fixed<f32>,
+        blocked: f32,
+        /// How much this wears out the item.
+        wear: i32,
+    }
+
+    /// A hit wears out what an entity wears.
+    GearWearing = "gear_wearing" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        /// Not known here.
+        attacker: Fixed<Option<Id>>,
+        /// Such as `chest`.
+        slot: Fixed<String>,
+        item: Fixed<Stack>,
+        wear: i32,
+    }
+
+    /// Armor, effects and enchantments made a hit weaker. With no, nothing is left of it.
+    HitReduced = "hit_reduced" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        before: Fixed<f32>,
+        left: f32,
+    }
+
+    /// A part of a mob is hit, such as its head. With no, nothing happens.
+    PartHit = "part_hit" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        part: Fixed<String>,
+        damage: f32,
+    }
+
+    /// A hit landed.
+    HitLanded = "hit_landed" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        lost_health: Fixed<f32>,
+    }
+
+    /// A teleport of a player ended, and the client of the player is there too.
+    Teleported = "teleported" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        position: Fixed<Vec3>,
+    }
+
+    /// A hit also reaches others that are this close to the entity that was hit.
+    Sweeping = "sweeping" {
+        world: Fixed<String>,
+        attacker: Fixed<Id>,
+        target: Fixed<Id>,
+        sides: f64,
+        up: f64,
+    }
+
+    /// A living entity landed.
+    Falling = "falling" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        distance: f64,
+        /// What the damage is multiplied with.
+        damage: f32,
+    }
+
+    /// A bow or crossbow of a player needs ammunition, and the inventory comes after you. Give one
+    /// arrow, or a rocket for a crossbow, such as from a quiver. Take it out only if `take` is set. The
+    /// client also needs to know that there is an arrow, or it does not draw the bow.
+    FindingAmmo = "finding_ammo" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        weapon: Fixed<Stack>,
+        take: Fixed<bool>,
+        ammo: Option<Stack>,
+    }
+
+    /// A living entity jumped.
+    Jumped = "jumped" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+    }
+
+    /// Whether a living entity can breathe where it is.
+    Breathing = "breathing" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        breathes: bool,
+    }
+
+    /// How well mobs see an entity. They notice it from that part of the usual distance.
+    Visibility = "visibility" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        part: f64,
+    }
+
+    /// Whether a player stares at an enderman or a creaking.
+    Staring = "staring" {
+        world: Fixed<String>,
+        mob: Fixed<Id>,
+        player: Fixed<Id>,
+        stares: bool,
+    }
+
+    /// A player clicks a slot of a menu with a stack. If a mod changes the stacks or says yes, that is
+    /// all that happens.
+    Stacking = "stacking" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        right_click: Fixed<bool>,
+        in_slot: Stack,
+        held: Stack,
+    }
+
+    /// A player took what a station made.
+    ResultTaken = "result_taken" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        /// Such as `crafting`, `smelting` or `anvil`.
+        station: Fixed<String>,
+        result: Fixed<Stack>,
+    }
+
+    /// An anvil works out its result. With no, there is none.
+    AnvilWorking = "anvil_working" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        first: Fixed<Stack>,
+        second: Fixed<Stack>,
+        name: Fixed<Option<String>>,
+        result: Stack,
+        levels: i32,
+        /// How many items of the second slot are used, where 0 means all of them.
+        materials: i32,
+    }
+
+    /// How likely an anvil gets damaged.
+    AnvilBreaking = "anvil_breaking" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        position: Fixed<Pos>,
+        chance: f32,
+    }
+
+    /// A grindstone works out its result. With no, there is none.
+    Grinding = "grinding" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        first: Fixed<Stack>,
+        second: Fixed<Stack>,
+        result: Stack,
+    }
+
+    /// What a player gets for the enchantments that a grindstone removed.
+    GrindstoneExperience = "grindstone_experience" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        first: Fixed<Stack>,
+        second: Fixed<Stack>,
+        experience: i32,
+    }
+
+    /// A recipe has an ingredient with a `test`. No stack passes until a mod says so.
+    TestingIngredient = "testing_ingredient" {
+        test: Fixed<String>,
+        /// The JSON of the ingredient.
+        ingredient: Fixed<String>,
+        stack: Fixed<Stack>,
+        passes: bool,
+    }
+
+    /// A recipe is `computed`. With no, it does not fit.
+    Crafting = "crafting" {
+        recipe: Fixed<String>,
+        /// The JSON of the recipe.
+        file: Fixed<String>,
+        columns: Fixed<u32>,
+        /// Row by row.
+        items: Fixed<Vec<Stack>>,
+        result: Stack,
+        /// What stays in the first places. Nothing means as usual.
+        leftovers: Vec<Option<Stack>>,
+    }
+
+    /// Whether an item can get an enchantment.
+    AcceptingEnchantment = "accepting_enchantment" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        item: Fixed<Stack>,
+        enchantment: Fixed<String>,
+        /// Whether this is an enchanting table and not an anvil.
+        in_table: Fixed<bool>,
+        accepts: bool,
+    }
+
+    /// An enchanting table enchanted an item, which can still become another one.
+    Enchanted = "enchanted" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        result: Stack,
+    }
+
+    /// A block is about to tell the blocks next to it that it changed.
+    TellingNeighbors = "telling_neighbors" {
+        world: Fixed<String>,
+        position: Fixed<Pos>,
+        block: Fixed<String>,
+        /// A bit for each side: down, up, north, south, west and east.
+        sides: u8,
+    }
+}

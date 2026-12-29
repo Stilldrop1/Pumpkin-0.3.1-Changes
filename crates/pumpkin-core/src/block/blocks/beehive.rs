@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -274,7 +275,7 @@ impl BlockBehaviour for BeehiveBlock {
         }
 
         let used_item_id = args.item_stack.item.id;
-        let hive_emptied = if used_item_id == Item::SHEARS.id {
+        let hive_emptied = if args.item_stack.item.can(Ability::ShearsHarvest) {
             Self::shear_honeycomb(&args, state_id)
         } else {
             used_item_id == Item::GLASS_BOTTLE.id && Self::collect_honey_bottle(&mut args)

@@ -379,7 +379,8 @@ impl PlayerInventory {
     /// Finds an empty hotbar slot to swap an item to.
     ///
     /// First looks for empty slots, then slots without enchantments.
-    fn get_swappable_hotbar_slot(&self) -> usize {
+    #[must_use]
+    pub fn get_swappable_hotbar_slot(&self) -> usize {
         let inv = self
             .main_inventory
             .read()
@@ -651,6 +652,23 @@ impl Inventory for PlayerInventory {
         } else {
             warn!("Failed to get Equipment Slot at {slot}");
         }
+    }
+
+    fn update_stack(&self, slot: usize, update: &mut dyn FnMut(&mut ItemStack) -> bool) -> bool {
+        if slot < Self::MAIN_SIZE {
+            return crate::update_locked_stack(&self.main_inventory, slot, update);
+        }
+        let Some(slot) = self.equipment_slots.get(&slot) else {
+            return false;
+        };
+        let equipment = self.entity_equipment.lock();
+        let mut equipment = equipment.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stack = equipment.get(slot);
+        let changed = update(&mut stack);
+        if changed {
+            equipment.put(slot, stack);
+        }
+        changed
     }
 
     fn mark_dirty(&self) {}

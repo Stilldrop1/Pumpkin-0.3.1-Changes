@@ -94,6 +94,12 @@ pub struct PendingConnection {
     pub awaiting_known_packs: bool,
     /// Whether `CFinishConfig` was sent. `SAcknowledgeFinishConfig` is only valid after it.
     pub finish_config_sent: bool,
+    /// Whether the client showed that it has the mods it needs.
+    pub mods_checked: bool,
+    /// The channels on which a mod still waits for the client, and until when it can.
+    pub mod_tasks: Vec<String>,
+    pub mod_deadline: Option<tokio::time::Instant>,
+    pub registries_sent: bool,
     /// For the connection packet events.
     server: Weak<Server>,
 }
@@ -146,6 +152,10 @@ impl PendingConnection {
             known_packs_started: false,
             awaiting_known_packs: false,
             finish_config_sent: false,
+            mods_checked: false,
+            mod_tasks: Vec::new(),
+            mod_deadline: None,
+            registries_sent: false,
             pending_stream_keys: None,
             requested_compression: None,
             verify_token: None,
@@ -634,6 +644,16 @@ impl PendingConnection {
         let mut payload = &packet.payload[..];
         let version = CURRENT_MC_VERSION;
 
+        let deadline = self.mod_deadline.filter(|_| !self.mod_tasks.is_empty());
+        if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            let waiting = self.mod_tasks.join(", ");
+            self.kick(TextComponent::text(format!(
+                "Your mods took too long: {waiting}"
+            )))
+            .await;
+            return Ok(Some(PacketHandlerResult::Stop));
+        }
+
         match packet.id {
             id if id == SClientInformationConfig::to_id(version) => {
                 self.handle_client_information_config(SClientInformationConfig::read(
@@ -644,8 +664,16 @@ impl PendingConnection {
                 Ok(None)
             }
             id if id == SPluginMessage::to_id(version) => {
-                self.handle_plugin_message(SPluginMessage::read(&mut payload, &version)?)
-                    .await;
+                let message = SPluginMessage::read(&mut payload, &version)?;
+                if self.mod_tasks.iter().any(|name| name == message.channel) {
+                    let refused = !self.go_on_with_mod(server, &message).await;
+                    return Ok(refused.then_some(PacketHandlerResult::Stop));
+                }
+                if message.channel == crate::mods::clients::CHANNEL {
+                    let refused = !self.check_mods(server, Some(message.data)).await;
+                    return Ok(refused.then_some(PacketHandlerResult::Stop));
+                }
+                self.handle_plugin_message(message).await;
                 Ok(None)
             }
             id if id == SAcknowledgeFinishConfig::to_id(version) => {
@@ -671,6 +699,10 @@ impl PendingConnection {
                     return Err(ReadingError::Message(
                         "Unexpected known packs response".into(),
                     ));
+                }
+                // Its answer about mods would have come before this one.
+                if !self.mods_checked && !self.check_mods(server, None).await {
+                    return Ok(Some(PacketHandlerResult::Stop));
                 }
                 self.handle_known_packs(server).await;
                 Ok(None)

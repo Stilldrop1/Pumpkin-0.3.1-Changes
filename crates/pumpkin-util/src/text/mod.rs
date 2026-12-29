@@ -2,7 +2,8 @@ use crate::identifier::Identifier;
 use crate::text::color::{ARGBColor, hsv_to_rgb};
 use crate::translation::{
     Locale, get_bedrock_translation, get_translation, get_translation_text,
-    has_bedrock_translation, reorder_substitutions, substitute_translation, translation_to_pretty,
+    has_bedrock_translation, has_translation, reorder_substitutions, substitute_translation,
+    translation_to_pretty,
 };
 use crate::version::JavaMinecraftVersion;
 use click::ClickEvent;
@@ -83,9 +84,15 @@ impl TextComponentBase {
                 compound.put_string("text", text.to_string());
             }
             TextContent::Translate {
-                translate, with, ..
+                translate,
+                with,
+                fallback,
+                ..
             } => {
                 compound.put_string("translate", translate.to_string());
+                if let Some(fallback) = fallback {
+                    compound.put_string("fallback", fallback.to_string());
+                }
                 if !with.is_empty() {
                     let list = with
                         .iter()
@@ -436,12 +443,19 @@ impl TextComponentBase {
                 );
             }
             TextContent::Translate {
-                translate, with, ..
+                translate,
+                with,
+                fallback,
+                ..
             } => {
                 map.insert(
                     "translate".to_string(),
                     serde_json::Value::String(translate.to_string()),
                 );
+                if let Some(fallback) = fallback {
+                    let fallback = serde_json::Value::String(fallback.to_string());
+                    map.insert("fallback".to_string(), fallback);
+                }
                 if !with.is_empty() {
                     let list: Vec<serde_json::Value> = with
                         .iter()
@@ -997,6 +1011,14 @@ impl TextComponentBase {
         let mut text = match *self.content {
             TextContent::Text { text } => text.into_owned(),
             TextContent::Translate {
+                translate,
+                fallback: Some(fallback),
+                with,
+                ..
+            } if !has_translation(&translate) => {
+                substitute_translation(&fallback, with, |sub| sub.get_text(Locale::EnUs))
+            }
+            TextContent::Translate {
                 translate, with, ..
             } => translation_to_pretty(format!("minecraft:{translate}"), Locale::EnUs, with),
             TextContent::EntityNames {
@@ -1050,8 +1072,19 @@ impl TextComponentBase {
             TextContent::Text { text: t } => text.push_str(t),
             TextContent::Translate {
                 translate,
+                fallback: Some(fallback),
+                with,
+                ..
+            } if !has_translation(translate) => {
+                text.push_str(&substitute_translation(fallback, with.clone(), |sub| {
+                    sub.get_text(Locale::EnUs)
+                }));
+            }
+            TextContent::Translate {
+                translate,
                 bedrock_translate,
                 with,
+                ..
             } => {
                 let key = bedrock_translate.as_deref().unwrap_or(translate.as_ref());
                 if with.is_empty() && has_bedrock_translation(key) {
@@ -1148,8 +1181,19 @@ impl TextComponentBase {
             TextContent::Text { text: t } => text.push_str(t),
             TextContent::Translate {
                 translate,
+                fallback: Some(fallback),
+                with,
+                ..
+            } if !has_translation(translate) => {
+                text.push_str(&substitute_translation(fallback, with.clone(), |sub| {
+                    sub.to_bedrock_legacy(locale)
+                }));
+            }
+            TextContent::Translate {
+                translate,
                 bedrock_translate,
                 with,
+                ..
             } => {
                 let translation =
                     get_bedrock_translation(translate, bedrock_translate.as_deref(), locale);
@@ -1199,8 +1243,17 @@ impl TextComponentBase {
             TextContent::Text { text } => text.into_owned(),
             TextContent::Translate {
                 translate,
+                fallback: Some(fallback),
+                with,
+                ..
+            } if !has_translation(&translate) => {
+                substitute_translation(&fallback, with, |sub| sub.get_text(locale))
+            }
+            TextContent::Translate {
+                translate,
                 bedrock_translate,
                 with,
+                ..
             } => {
                 let key = bedrock_translate.as_ref().unwrap_or(&translate);
                 get_translation_text(format!("minecraft:{key}"), locale, with)
@@ -1282,6 +1335,7 @@ impl TextComponentBase {
             TextContent::Translate {
                 translate,
                 bedrock_translate,
+                fallback,
                 with,
             } => {
                 let mut translated_with = vec![];
@@ -1292,6 +1346,7 @@ impl TextComponentBase {
                     content: Box::new(TextContent::Translate {
                         translate,
                         bedrock_translate,
+                        fallback,
                         with: translated_with,
                     }),
                     style: self.style,
@@ -1423,11 +1478,21 @@ impl TextComponent {
             content: Box::new(TextContent::Translate {
                 translate: key.into(),
                 bedrock_translate: None,
+                fallback: None,
                 with: with.into().into_iter().map(|x| x.0).collect(),
             }),
             style: Box::new(Style::default()),
             extra: vec![],
         })
+    }
+
+    /// Text to show when a client does not know the translation, instead of its key.
+    #[must_use]
+    pub fn with_fallback<F: Into<Cow<'static, str>>>(mut self, text: F) -> Self {
+        if let TextContent::Translate { fallback, .. } = &mut *self.0.content {
+            *fallback = Some(text.into());
+        }
+        self
     }
 
     /// Creates a new text component with a translation key that has a Bedrock-specific fallback.
@@ -1457,6 +1522,7 @@ impl TextComponent {
             content: Box::new(TextContent::Translate {
                 translate: java_key.into(),
                 bedrock_translate: Some(bedrock_key.into()),
+                fallback: None,
                 with: with.into().into_iter().map(|x| x.0).collect(),
             }),
             style: Box::new(Style::default()),
@@ -2189,6 +2255,9 @@ pub enum TextContent {
         /// Bedrock translation key. If specified, Bedrock clients receive an `SText::translation` packet.
         #[serde(skip, default)]
         bedrock_translate: Option<Cow<'static, str>>,
+        /// What is shown if there is no translation, instead of the key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<Cow<'static, str>>,
         /// Substitution parameters for the translation.
         #[serde(
             default,
@@ -2603,6 +2672,22 @@ mod custom_name_nbt_tests {
             .map(|arg| super::TextComponent(arg).get_text())
             .collect();
         assert_eq!(texts, ["Bob", "1", "2", "3", "4", "5.5", "6.5"]);
+    }
+
+    #[test]
+    fn a_translation_nobody_knows_shows_its_fallback() {
+        let read = |key: &str| {
+            let json = format!(r#"{{"translate":"{key}","fallback":"Hi %s","with":["Bob"]}}"#);
+            serde_json::from_str::<TextComponent>(&json).unwrap()
+        };
+        let unknown = read("kit.nothing");
+        let sent = serde_json::to_string(&unknown).unwrap();
+        assert!(sent.contains(r#""fallback":"Hi %s""#), "{sent}");
+        let version = crate::version::JavaMinecraftVersion::V_26_4;
+        let sent = TextComponent::from_nbt(&unknown.to_nbt_tag_for_version(&version));
+        assert_eq!(sent.get_text(), "Hi Bob");
+        assert_eq!(unknown.get_text(), "Hi Bob");
+        assert_ne!(read("chat.type.text").get_text(), "Hi Bob");
     }
 
     #[test]

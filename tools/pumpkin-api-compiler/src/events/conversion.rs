@@ -289,15 +289,7 @@ pub(super) fn generate(event: &ResolvedEvent<'_>) -> Result<String, String> {
             }
             Conversion::ChunkX => {
                 let (position, chunk) = match event.case.as_str() {
-                    "chunk-load" | "chunk-save" => (
-                        quote!(
-                            self.chunk
-                                .try_read()
-                                .map_or((0, 0), |guard| (guard.x, guard.z))
-                        ),
-                        quote!(chunk: Arc::new(tokio::sync::RwLock::new(world::chunk(data.chunk_x, data.chunk_z)))),
-                    ),
-                    "chunk-send" => (
+                    "chunk-load" | "chunk-save" | "chunk-send" => (
                         quote!((self.chunk.x, self.chunk.z)),
                         quote!(chunk: Arc::new(world::chunk(data.chunk_x, data.chunk_z))),
                     ),

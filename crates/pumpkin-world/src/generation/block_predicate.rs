@@ -9,6 +9,7 @@ use crate::generation::proto_chunk::GenerationCache;
 use crate::world::BlockAccessor;
 use crate::{block::BlockStateCodec, world::WorldPortalExt};
 
+#[derive(Debug)]
 pub enum BlockPredicate {
     MatchingBlocks(MatchingBlocksBlockPredicate),
     MatchingBlockTag(MatchingBlockTagPredicate),
@@ -79,6 +80,7 @@ impl BlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct MatchingBlocksBlockPredicate {
     pub offset: OffsetBlocksBlockPredicate,
     pub blocks: MatchingBlocksWrapper,
@@ -116,6 +118,7 @@ impl MatchingBlocksBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct InsideWorldBoundsBlockPredicate {
     pub offset: Vector3<i32>,
 }
@@ -132,6 +135,7 @@ impl InsideWorldBoundsBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct HeightRangeBlockPredicate {
     pub min_inclusive: YOffset,
     pub max_inclusive: YOffset,
@@ -159,6 +163,7 @@ impl HeightRangeBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct BelowHeightmapBlockPredicate {
     pub heightmap: HeightMap,
 }
@@ -177,6 +182,7 @@ impl BelowHeightmapBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct MatchingFluidsBlockPredicate {
     pub offset: OffsetBlocksBlockPredicate,
     pub fluids: MatchingBlocksWrapper,
@@ -213,6 +219,7 @@ impl MatchingFluidsBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct MatchingBlockTagPredicate {
     pub offset: OffsetBlocksBlockPredicate,
     pub tag: tag::Tag,
@@ -230,6 +237,7 @@ impl MatchingBlockTagPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct HasSturdyFacePredicate {
     pub offset: OffsetBlocksBlockPredicate,
     pub direction: BlockDirection,
@@ -247,6 +255,7 @@ impl HasSturdyFacePredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct AnyOfBlockPredicate {
     pub predicates: Vec<BlockPredicate>,
 }
@@ -282,6 +291,7 @@ impl AnyOfBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct AllOfBlockPredicate {
     pub predicates: Vec<BlockPredicate>,
 }
@@ -317,6 +327,7 @@ impl AllOfBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct NotBlockPredicate {
     pub predicate: Box<BlockPredicate>,
 }
@@ -341,6 +352,7 @@ impl NotBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct SolidBlockPredicate {
     pub offset: OffsetBlocksBlockPredicate,
 }
@@ -357,6 +369,7 @@ impl SolidBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct WouldSurviveBlockPredicate {
     pub offset: OffsetBlocksBlockPredicate,
     pub state: BlockStateCodec,
@@ -389,6 +402,7 @@ impl WouldSurviveBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct ReplaceableBlockPredicate {
     pub offset: OffsetBlocksBlockPredicate,
 }
@@ -405,6 +419,7 @@ impl ReplaceableBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct UnobstructedBlockPredicate {
     pub offset: Option<Vector3<i32>>,
 }
@@ -419,6 +434,7 @@ impl UnobstructedBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub struct OffsetBlocksBlockPredicate {
     pub offset: Option<Vector3<i32>>,
 }
@@ -475,6 +491,7 @@ impl OffsetBlocksBlockPredicate {
     }
 }
 
+#[derive(Debug)]
 pub enum MatchingBlocksWrapper {
     Single(String),
     Multiple(Vec<String>),

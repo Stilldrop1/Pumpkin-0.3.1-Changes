@@ -87,7 +87,7 @@ pub async fn run(options: DedicatedServerOptions) {
             TextComponent::text("Pumpkin")
                 .color_named(NamedColor::Gold)
                 .to_pretty_console(),
-            TextComponent::text(CARGO_PKG_VERSION.to_string())
+            TextComponent::text(format!("{CARGO_PKG_VERSION} {}", pumpkin_core::BUILD_MARK))
                 .color_named(NamedColor::Green)
                 .to_pretty_console(),
             TextComponent::text(CURRENT_MC_VERSION.protocol_version().to_string())
@@ -184,12 +184,20 @@ pub async fn run(options: DedicatedServerOptions) {
     let native_wit_loader = Arc::new(wasm_loader.native_wit_loader());
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];
 
+    let world = exec_dir.join(config.basic.get_world_path());
+    let mods =
+        crate::mods::load(&exec_dir, &world, &config.advanced.mods).unwrap_or_else(|error| {
+            tracing::error!("{error}");
+            exit(1);
+        });
+
     let pumpkin_server = PumpkinServer::new(
         config.basic,
         config.advanced,
         config.telemetry,
         vanilla_data,
         plugin_loaders,
+        mods,
         true,
     )
     .await

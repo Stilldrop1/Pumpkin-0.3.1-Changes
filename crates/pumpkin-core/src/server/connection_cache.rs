@@ -1,3 +1,4 @@
+use crate::BUILD_MARK;
 use crate::entity::player::Player;
 use base64::{Engine as _, engine::general_purpose};
 use core::error;
@@ -201,13 +202,14 @@ impl CachedStatus {
             None
         };
 
+        let versions = if LOWEST_SUPPORTED_MC_VERSION == CURRENT_MC_VERSION {
+            CURRENT_MC_VERSION.to_string()
+        } else {
+            format!("{LOWEST_SUPPORTED_MC_VERSION}-{CURRENT_MC_VERSION}")
+        };
         StatusResponse {
             version: Some(Version {
-                name: if LOWEST_SUPPORTED_MC_VERSION == CURRENT_MC_VERSION {
-                    CURRENT_MC_VERSION.to_string()
-                } else {
-                    format!("{LOWEST_SUPPORTED_MC_VERSION}-{CURRENT_MC_VERSION}")
-                },
+                name: format!("{} {BUILD_MARK} {versions}", CachedBranding::BRAND),
                 protocol: CURRENT_MC_VERSION.protocol_version() as u32,
             }),
             players: Some(Players {
@@ -222,6 +224,7 @@ impl CachedStatus {
             enforce_secure_chat: true,
             contact: (!config.status_contact_details.is_empty())
                 .then(|| config.status_contact_details.clone()),
+            mods: Vec::new(),
         }
     }
 }
@@ -233,5 +236,18 @@ impl Default for CachedStatus {
             "A blazingly fast Pumpkin server!",
             1000,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_server_list_and_reports_tell_that_this_is_an_own_build() {
+        let version = CachedStatus::default().status_response.version;
+        let name = version.map(|version| version.name).unwrap_or_default();
+        assert!(name.starts_with("Pumpkin modded "), "{name}");
+        assert!(crate::crash::CrashReport::get_pumpkin_version().contains(" modded "));
     }
 }

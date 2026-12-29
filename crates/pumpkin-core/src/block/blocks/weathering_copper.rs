@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::Arc;
 
 use pumpkin_data::block_properties::{
@@ -5,12 +6,14 @@ use pumpkin_data::block_properties::{
     DoubleBlockHalf, EnumVariants, HorizontalFacing, MangroveRootsLikeProperties,
     OakDoorLikeProperties,
 };
-use pumpkin_data::block_transformer::{get_next_weathering, get_previous_weathering};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item::Item;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::weathering::{
+    get_first_weathering, get_next_weathering, get_previous_weathering,
+};
 use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, Mirror, Rotation};
 use pumpkin_macros::pumpkin_block_from_tag;
 use pumpkin_util::GameMode;
@@ -156,29 +159,13 @@ pub fn get_previous(block: &Block) -> Option<&'static Block> {
 /// Returns the first unaffected block in this copper family, or `None` if not a weathering copper block.
 #[must_use]
 pub fn get_first(block: &Block) -> Option<&'static Block> {
-    if get_previous(block).is_none() && get_next(block).is_none() {
-        return None;
-    }
-    let mut first = Block::from_id(block.id);
-    while let Some(prev) = get_previous(first) {
-        first = prev;
-    }
-    Some(first)
+    get_first_weathering(block.id).map(|(first, _)| first.to_block())
 }
 
 /// Returns the `WeatherState` of the given block, or `None` if it is not an unwaxed weathering copper block.
 #[must_use]
 pub fn get_weather_state(block: &Block) -> Option<WeatherState> {
-    if get_previous(block).is_none() && get_next(block).is_none() {
-        return None;
-    }
-    let mut steps = 0usize;
-    let mut cur = block;
-    while let Some(prev) = get_previous(cur) {
-        cur = prev;
-        steps += 1;
-    }
-    WeatherState::from_ordinal(steps)
+    WeatherState::from_ordinal(get_first_weathering(block.id)?.1)
 }
 
 /// Returns true if the block can weather further (has a next state).
@@ -508,7 +495,7 @@ impl BlockBehaviour for CopperGolemStatueBlock {
     }
 
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
-        if args.item_stack.item.has_tag(&tag::Item::MINECRAFT_AXES) {
+        if args.item_stack.item.can(Ability::AxeScrape) {
             if args.block == &Block::COPPER_GOLEM_STATUE {
                 let state_id = args.world.get_block_state_id(args.position);
                 let props = CopperGolemStatueLikeProperties::from_state_id(state_id);

@@ -107,10 +107,7 @@ impl JavaClient {
                 crate::entity::player::advancement::trigger::AdvancementTrigger::RideEntityInLava {
                     distance_horizontal,
                     dimension: world.dimension.minecraft_name.to_string(),
-                    vehicle_type: Some(format!(
-                        "minecraft:{}",
-                        vehicle_entity.entity_type.resource_name
-                    )),
+                    vehicle_type: Some(vehicle_entity.entity_type.key()),
                 },
             );
         } else {
@@ -133,7 +130,7 @@ impl JavaClient {
     }
 
     /// Vanilla `ClientboundMoveVehiclePacket.fromEntity`.
-    fn send_vehicle_position(&self, vehicle: &crate::entity::Entity) {
+    pub(crate) fn send_vehicle_position(&self, vehicle: &crate::entity::Entity) {
         let pos = vehicle.pos.load();
         let packet = CMoveVehicle::new(
             pos.x,

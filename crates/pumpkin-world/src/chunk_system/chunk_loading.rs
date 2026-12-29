@@ -37,6 +37,8 @@ fn ticket_ring(radius: u8) -> impl Iterator<Item = (i32, i32)> {
 impl ChunkLoading {
     // pub const FULL_CHUNK_LEVEL: i8 = 33;
     pub const FULL_CHUNK_LEVEL: i8 = 43;
+    /// A chunk only ticks when all chunks up to two away from it are loaded.
+    pub const TICKING_CHUNK_LEVEL: i8 = Self::FULL_CHUNK_LEVEL - 2;
     pub const MAX_LEVEL: i8 = 49; // level 49 will be unloaded.
     fn debug_check_error(&self) -> bool {
         let mut temp = ChunkLevel::default();
@@ -126,7 +128,7 @@ impl ChunkLoading {
     #[inline]
     #[must_use]
     pub const fn get_level_from_simulation_distance(simulation_distance: u8) -> i8 {
-        Self::FULL_CHUNK_LEVEL - (simulation_distance as i8)
+        Self::TICKING_CHUNK_LEVEL - (simulation_distance as i8)
     }
 
     pub fn new(sender: Arc<LevelChannel>) -> Self {
@@ -191,6 +193,22 @@ impl ChunkLoading {
         }
     }
 
+    /// Loads the chunk so that it can tick.
+    pub fn add_ticking_ticket(&mut self, pos: ChunkPos) {
+        self.high_priority.push(pos);
+        self.is_priority_dirty = true;
+        self.add_ticket(pos, Self::TICKING_CHUNK_LEVEL);
+    }
+
+    pub fn remove_ticking_ticket(&mut self, pos: ChunkPos) {
+        if let Some(index) = self.high_priority.iter().position(|x| *x == pos) {
+            self.high_priority.remove(index);
+        }
+        self.is_priority_dirty = true;
+        self.remove_ticket(pos, Self::TICKING_CHUNK_LEVEL);
+    }
+
+    /// Loads only the chunk itself.
     pub fn add_force_ticket(&mut self, pos: ChunkPos) {
         // debug!("add force ticket at {pos:?}");
         self.high_priority.push(pos);

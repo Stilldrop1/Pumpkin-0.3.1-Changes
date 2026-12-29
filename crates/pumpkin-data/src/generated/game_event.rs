@@ -1,4 +1,5 @@
 /* This file is generated. Do not edit manually. */
+use crate::own_game_events::OwnGameEvent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum PositionSourceType {
@@ -74,8 +75,78 @@ pub enum GameEvent {
     Resonate13,
     Resonate14,
     Resonate15,
+    #[doc = r" One from a data pack."]
+    Own(&'static OwnGameEvent),
 }
 impl GameEvent {
+    #[doc = r" The number in the vanilla registry."]
+    #[must_use]
+    pub const fn id(self) -> Option<u16> {
+        match self {
+            Self::BlockActivate => Some(0u16),
+            Self::BlockAttach => Some(1u16),
+            Self::BlockChange => Some(2u16),
+            Self::BlockClose => Some(3u16),
+            Self::BlockDeactivate => Some(4u16),
+            Self::BlockDestroy => Some(5u16),
+            Self::BlockDetach => Some(6u16),
+            Self::BlockOpen => Some(7u16),
+            Self::BlockPlace => Some(8u16),
+            Self::Bounce => Some(9u16),
+            Self::ContainerClose => Some(10u16),
+            Self::ContainerOpen => Some(11u16),
+            Self::Drink => Some(12u16),
+            Self::Eat => Some(13u16),
+            Self::ElytraGlide => Some(14u16),
+            Self::EntityDamage => Some(15u16),
+            Self::EntityDie => Some(16u16),
+            Self::EntityDismount => Some(17u16),
+            Self::EntityInteract => Some(18u16),
+            Self::EntityMount => Some(19u16),
+            Self::EntityPlace => Some(20u16),
+            Self::EntityAction => Some(21u16),
+            Self::Equip => Some(22u16),
+            Self::Explode => Some(23u16),
+            Self::Flap => Some(24u16),
+            Self::FluidPickup => Some(25u16),
+            Self::FluidPlace => Some(26u16),
+            Self::HitGround => Some(27u16),
+            Self::InstrumentPlay => Some(28u16),
+            Self::ItemInteractFinish => Some(29u16),
+            Self::ItemInteractStart => Some(30u16),
+            Self::JukeboxPlay => Some(31u16),
+            Self::JukeboxStopPlay => Some(32u16),
+            Self::LightningStrike => Some(33u16),
+            Self::NoteBlockPlay => Some(34u16),
+            Self::PrimeFuse => Some(35u16),
+            Self::ProjectileLand => Some(36u16),
+            Self::ProjectileShoot => Some(37u16),
+            Self::SculkSensorTendrilsClicking => Some(38u16),
+            Self::Shear => Some(39u16),
+            Self::Shriek => Some(40u16),
+            Self::Splash => Some(41u16),
+            Self::Step => Some(42u16),
+            Self::Swim => Some(43u16),
+            Self::Teleport => Some(44u16),
+            Self::Unequip => Some(45u16),
+            Self::Resonate1 => Some(46u16),
+            Self::Resonate2 => Some(47u16),
+            Self::Resonate3 => Some(48u16),
+            Self::Resonate4 => Some(49u16),
+            Self::Resonate5 => Some(50u16),
+            Self::Resonate6 => Some(51u16),
+            Self::Resonate7 => Some(52u16),
+            Self::Resonate8 => Some(53u16),
+            Self::Resonate9 => Some(54u16),
+            Self::Resonate10 => Some(55u16),
+            Self::Resonate11 => Some(56u16),
+            Self::Resonate12 => Some(57u16),
+            Self::Resonate13 => Some(58u16),
+            Self::Resonate14 => Some(59u16),
+            Self::Resonate15 => Some(60u16),
+            Self::Own(_) => None,
+        }
+    }
     #[must_use]
     pub const fn notification_radius(self) -> i32 {
         match self {
@@ -140,6 +211,7 @@ impl GameEvent {
             Self::Resonate13 => 16i32,
             Self::Resonate14 => 16i32,
             Self::Resonate15 => 16i32,
+            Self::Own(own) => own.radius,
         }
     }
     #[must_use]
@@ -206,6 +278,7 @@ impl GameEvent {
             Self::Resonate13 => 13u8,
             Self::Resonate14 => 14u8,
             Self::Resonate15 => 15u8,
+            Self::Own(own) => own.frequency,
         }
     }
     #[must_use]
@@ -272,6 +345,7 @@ impl GameEvent {
             Self::Resonate13 => "resonate_13",
             Self::Resonate14 => "resonate_14",
             Self::Resonate15 => "resonate_15",
+            Self::Own(own) => own.name,
         }
     }
     #[must_use]
@@ -344,7 +418,7 @@ impl GameEvent {
             "resonate_13" | "minecraft:resonate_13" => Some(Self::Resonate13),
             "resonate_14" | "minecraft:resonate_14" => Some(Self::Resonate14),
             "resonate_15" | "minecraft:resonate_15" => Some(Self::Resonate15),
-            _ => None,
+            _ => crate::own_game_events::by_name(name).map(Self::Own),
         }
     }
 }

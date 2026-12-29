@@ -1,6 +1,6 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::Arc;
 
-use pumpkin_data::item::Item;
 use pumpkin_data::{Block, BlockDirection, BlockStateId, block_properties::HorizontalFacing};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
@@ -45,6 +45,7 @@ impl BlockBehaviour for TripwireBlock {
             || args
                 .world
                 .is_block_tick_scheduled(args.position, args.block)
+            || !super::may_trigger(&args)
         {
             return;
         }
@@ -92,7 +93,8 @@ impl BlockBehaviour for TripwireBlock {
     }
 
     fn broken(&self, args: BrokenArgs<'_>) {
-        let has_shears = args.player.inventory().held_item().get_item() == &Item::SHEARS;
+        let held = args.player.inventory().held_item();
+        let has_shears = held.item.can(Ability::ShearsDisarm);
         if has_shears {
             let mut props = TripwireProperties::from_state_id(args.state.id);
             props.disarmed = true;

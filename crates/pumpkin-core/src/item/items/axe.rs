@@ -1,16 +1,18 @@
 use crate::block::registry::BlockActionResult;
 use crate::entity::player::Player;
+use crate::item::tools::{self, Tool};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
 use pumpkin_data::block_properties::{
     ChestLikeProperties, ChestType, DoubleBlockHalf, OakDoorLikeProperties,
 };
-use pumpkin_data::data_component_impl::BlockTransformerImpl;
+use pumpkin_data::block_transformer::{BlockTransformer, TransformResult};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, tag};
+use pumpkin_data::weathering::{get_previous_weathering, get_unwaxed};
+use pumpkin_data::{Block, BlockDirection, BlockStateId, block_transformer, tag};
 use pumpkin_util::GameMode;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -35,22 +37,10 @@ impl ItemBehaviour for AxeItem {
         block: &Block,
         _server: &Server,
     ) -> BlockActionResult {
-        let Some(transformer) = item
-            .get_data_component::<BlockTransformerImpl>()
-            .and_then(BlockTransformerImpl::get_transformer)
-        else {
-            return BlockActionResult::Pass;
-        };
-
         let world = player.world();
-        let get_block = |dx: i8, dy: i8, dz: i8| {
-            let check_pos = BlockPos(location.0 + Vector3::new(dx as i32, dy as i32, dz as i32));
-            world.get_block(&check_pos)
-        };
-
         let current_state_id = world.get_block_state_id(&location);
 
-        if let Some(result) = transformer.transform(block, current_state_id, face, &get_block) {
+        if let Some(result) = tools::change(Tool::Axe, item, player, location, face) {
             if let Some(sound) = result.entry.sound {
                 world.play_block_sound_expect(player, sound, SoundCategory::Blocks, location);
             }
@@ -115,5 +105,84 @@ impl ItemBehaviour for AxeItem {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+/// What the tool makes of a block. Packs can change how copper is scraped and loses its wax.
+pub(crate) fn transform(
+    transformer: &BlockTransformer,
+    block: &Block,
+    state: BlockStateId,
+    face: BlockDirection,
+    get_block: &impl Fn(i8, i8, i8) -> &'static Block,
+) -> Option<TransformResult> {
+    let scraped = get_previous_weathering(block.id);
+    let unwaxed = get_unwaxed(block.id);
+    let (target, example) = if scraped != block_transformer::get_previous_weathering(block.id) {
+        (scraped?, &Block::EXPOSED_COPPER)
+    } else if unwaxed != block_transformer::get_unwaxed(block.id) {
+        (unwaxed?, &Block::WAXED_COPPER_BLOCK)
+    } else {
+        return transformer.transform(block, state, face, get_block);
+    };
+    let example_state = example.default_state.id;
+    let result = transformer.transform(example, example_state, face, &|_, _, _| example)?;
+    let target_block = target.to_block();
+    Some(TransformResult {
+        new_state_id: target_block.with_properties_of(block, state),
+        target_block,
+        ..result
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use pumpkin_data::block_transformer::AXE;
+    use pumpkin_data::weathering::{get_first_weathering, get_next_weathering, get_waxed};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn packs_change_how_blocks_age_and_get_wax() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let load = |ages: serde_json::Value, wax: serde_json::Value| {
+            let ages = json!({ "values": ages });
+            let wax = json!({ "values": wax });
+            let map = "pumpkin/data_maps/block";
+            let files = [
+                (&*format!("{map}/oxidizables.json"), ages),
+                (&*format!("{map}/waxables.json"), wax),
+            ];
+            load_pack(&server, &files)
+        };
+        let axe = |block: &'static Block| {
+            let state = block.default_state.id;
+            let face = BlockDirection::Up;
+            transform(&AXE, block, state, face, &|_, _, _| block).map(|result| result.target_block)
+        };
+        let (bricks, mossy) = (&Block::MUD_BRICKS, &Block::PACKED_MUD);
+        assert_eq!(axe(mossy), None);
+        load(
+            json!({"mud_bricks": "minecraft:packed_mud", "packed_mud": "mud_bricks"}),
+            json!({"mud_bricks": "mud"}),
+        )?;
+        assert_eq!(get_next_weathering(bricks.id), Some(mossy.id));
+        assert_eq!(axe(mossy), Some(bricks));
+        assert_eq!(axe(&Block::MUD), Some(bricks));
+        assert_eq!(axe(&Block::OAK_LOG), Some(&Block::STRIPPED_OAK_LOG));
+        assert_eq!(axe(&Block::EXPOSED_COPPER), Some(&Block::COPPER_BLOCK));
+        // A circle has no first block.
+        assert_eq!(get_first_weathering(bricks.id), None);
+
+        load(json!({"mud_bricks": "clay"}), json!({"mud_bricks": null}))?;
+        assert_eq!(axe(mossy), None);
+        assert_eq!(axe(&Block::CLAY), Some(bricks));
+        assert_eq!(get_first_weathering(Block::CLAY.id), Some((bricks.id, 1)));
+        assert_eq!(get_waxed(bricks.id), None);
+        assert_eq!(axe(&Block::MUD), None);
+        server.shutdown().await;
+        Ok(())
     }
 }

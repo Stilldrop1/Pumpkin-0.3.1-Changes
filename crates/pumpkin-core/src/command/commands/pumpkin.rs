@@ -21,7 +21,7 @@ use crate::telemetry::{
     HEADER_PUBLIC_KEY, HEADER_SIGNATURE, HEADER_TIMESTAMP, TelemetryClient,
     build_heartbeat_payload, resolve_identity_key, sign_telemetry_payload,
 };
-use crate::{GIT_HASH, GIT_HASH_FULL};
+use crate::{BUILD_MARK, GIT_HASH, GIT_HASH_FULL};
 
 const DESCRIPTION: &str = "Display information about Pumpkin.";
 const PERMISSION: &str = "pumpkin:command.pumpkin";
@@ -297,7 +297,8 @@ impl CommandExecutor for Executor {
         } else {
             "release"
         };
-        let version_string = format!("{CARGO_PKG_VERSION} (Commit: {GIT_HASH}/{profile})");
+        let version_string =
+            format!("{CARGO_PKG_VERSION} {BUILD_MARK} (Commit: {GIT_HASH}/{profile})");
         let mut msg = TextComponent::text("");
 
         let version_translation = get_translation_text(
@@ -795,6 +796,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                         argument(ARG_SERVER_NAME, MessageArgumentType).executes(LinkNamedExecutor),
                     ),
             )
+            .then(super::timings::timings(registry))
             .executes(Executor),
         &["version"],
     );

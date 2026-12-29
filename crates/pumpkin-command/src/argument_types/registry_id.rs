@@ -82,8 +82,11 @@ impl RegistryIdArgumentType {
         Self::with_names(
             JavaClientArgumentType::Feature,
             || {
-                pumpkin_data::placed_feature::PlacedFeature::all_names()
+                let vanilla = pumpkin_data::placed_feature::PlacedFeature::all_names();
+                let own = pumpkin_data::pack_features::names();
+                vanilla
                     .iter()
+                    .chain(own)
                     .map(|name| (*name).to_owned())
                     .collect()
             },

@@ -1,3 +1,5 @@
+use super::by_mods;
+use pumpkin_data::abilities::Ability;
 use std::collections::HashSet;
 
 use super::{
@@ -231,10 +233,11 @@ pub(super) fn generate_with_random(
     let has_shears = params
         .tool
         .as_ref()
-        .is_some_and(|tool| tool.item == &Item::SHEARS);
+        .is_some_and(|tool| tool.item.can(Ability::ShearsDig));
     let mut generator = Generator {
         params,
         rng,
+        luck: by_mods::luck(params),
         visited: HashSet::new(),
         has_silk_touch,
         has_shears,
@@ -265,6 +268,7 @@ pub(super) fn generate_with_random(
 struct Generator<'a, 'b, R> {
     params: &'a LootContextParameters<'b>,
     rng: &'a mut R,
+    luck: f32,
     visited: HashSet<*const ()>,
     has_silk_touch: bool,
     has_shears: bool,
@@ -347,15 +351,15 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
         let (rolls, bonus) = pool.rolls();
         let rolls = self
             .number_int(rolls)
-            .saturating_add((self.number_float(bonus) * self.params.luck).floor() as i32);
+            .saturating_add((self.number_float(bonus) * self.luck).floor() as i32);
         for _ in 0..rolls {
             let mut candidates = Vec::new();
             for entry in pool.entries().iter() {
                 self.expand(entry, &mut Vec::new(), &mut candidates);
             }
-            candidates.retain(|candidate| candidate.entry.weight(self.params.luck) > 0);
+            candidates.retain(|candidate| candidate.entry.weight(self.luck) > 0);
             let Some(total) = candidates.iter().try_fold(0i32, |sum, candidate| {
-                sum.checked_add(candidate.entry.weight(self.params.luck))
+                sum.checked_add(candidate.entry.weight(self.luck))
             }) else {
                 tracing::warn!("Loot pool weights overflow");
                 continue;
@@ -368,7 +372,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
             } else {
                 let mut pick = self.rng.next_bounded_i32(total);
                 let Some(index) = candidates.iter().position(|candidate| {
-                    pick -= candidate.entry.weight(self.params.luck);
+                    pick -= candidate.entry.weight(self.luck);
                     pick < 0
                 }) else {
                     continue;
@@ -623,7 +627,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         if stack.count <= 0 {
                             continue;
                         }
-                        let (item, count) = smelt(stack.item, stack.count);
+                        let (item, count) = smelt(stack.item, stack.count, self.params.world);
                         stack.item = item;
                         stack.count = count;
                     }
@@ -691,6 +695,20 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                             ));
                         }
                     }
+                    LootFunctionKind::Code { name, json } => {
+                        if stack.count <= 0 {
+                            continue;
+                        }
+                        let mut made = ItemStack::new(1, stack.item);
+                        made.patch = std::mem::take(&mut stack.patch);
+                        let code = [name.as_ref(), json.as_ref()];
+                        let (made, count) = by_mods::change(self.params, code, made, stack.count);
+                        stack = Stack {
+                            item: made.item,
+                            count: if made.is_empty() { 0 } else { count },
+                            patch: made.patch,
+                        };
+                    }
                     LootFunctionKind::DiscardWithoutMapId => {
                         use pumpkin_data::data_component::DataComponent;
                         let has_map_id = stack
@@ -706,17 +724,13 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         use pumpkin_data::data_component_impl::{
                             DataComponentImpl, PotionContentsImpl,
                         };
-                        use pumpkin_data::potion::Potion;
 
-                        let key = potion_name
-                            .strip_prefix("minecraft:")
-                            .unwrap_or(&potion_name);
-                        if let Some(potion) = Potion::from_name(key) {
+                        if let Some(id) = pumpkin_data::mod_potions::usable_id_of(&potion_name) {
                             set_patch_component(
                                 &mut stack.patch,
                                 DataComponent::PotionContents,
                                 PotionContentsImpl {
-                                    potion_id: Some(i32::from(potion.id)),
+                                    potion_id: Some(id),
                                     custom_color: None,
                                     custom_effects: Vec::new(),
                                     custom_name: None,
@@ -1003,7 +1017,7 @@ fn resolve_enchantment_options(
     use pumpkin_data::tag::{self, RegistryKey};
 
     if options.is_empty() {
-        return Enchantment::ALL.to_vec();
+        return pumpkin_data::pack_enchantments::all();
     }
     let mut result = Vec::new();
     for entry in options {

@@ -58,6 +58,8 @@ pub fn build_enum() -> TokenStream {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum PlacedFeature {
             #(#variants)*
+            /// One of a data pack or mod, by its place in the list of these.
+            Pack(u16),
         }
 
         impl PlacedFeature {
@@ -65,13 +67,14 @@ pub fn build_enum() -> TokenStream {
                 let name = name.strip_prefix("minecraft:").unwrap_or(name);
                 match name {
                     #(#from_name_arms)*
-                    _ => None,
+                    _ => crate::pack_features::by_name(name),
                 }
             }
 
-            pub const fn to_name(&self) -> &'static str {
+            pub fn to_name(&self) -> &'static str {
                 match self {
                     #(#to_name_arms)*
+                    Self::Pack(index) => crate::pack_features::name(*index),
                 }
             }
 

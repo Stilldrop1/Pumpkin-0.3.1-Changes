@@ -8,7 +8,7 @@ use crate::block::{
 };
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
-use crate::item::items::bucket::create_filled_result;
+use crate::item::items::bucket::{create_filled_result, get_empty_sound, get_fill_sound};
 use crate::item::items::glass_bottle::water_bottle;
 use crate::plugin::block::cauldron_level_change::{CauldronChangeReason, CauldronLevelChangeEvent};
 use crate::world::World;
@@ -16,19 +16,23 @@ use pumpkin_data::block_properties::WaterCauldronLikeProperties;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{BannerPatternsImpl, DyedColorImpl, PotionContentsImpl};
+use pumpkin_data::data_maps;
+use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_fluids;
 use pumpkin_data::potion::Potion;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::tag::{self, RegistryKey, Taggable};
 use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId};
+use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, Property, PropertyKey};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockFlags;
 use rand::RngExt;
+use serde::Deserialize;
 
 const RAIN_FILL_CHANCE: f32 = 0.05;
 const POWDER_SNOW_FILL_CHANCE: f32 = 0.1;
@@ -63,17 +67,99 @@ fn change_cauldron(
     if world.get_block_state_id(&pos) != state_id {
         return false;
     }
-    // TODO: `new_level` is writable by listeners but ignored; apply it to `new_state_id`.
     let event =
         CauldronLevelChangeEvent::new(pos, world.clone(), old_level, new_level, reason, entity);
+    let Some(event) = world.fire_block_event(&pos, Block::from_state_id(state_id), event) else {
+        return false;
+    };
+    let new_state_id = if event.new_level == new_level {
+        new_state_id
+    } else {
+        with_level(new_state_id, event.new_level)
+    };
     world
-        .fire_block_event(&pos, Block::from_state_id(state_id), event)
+        .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
+            id == state_id
+        })
         .is_some()
-        && world
-            .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
-                id == state_id
-            })
-            .is_some()
+}
+
+/// The state of the same cauldron with the closest level that is not higher.
+fn with_level(state_id: BlockStateId, level: i32) -> BlockStateId {
+    if level <= 0 {
+        return Block::CAULDRON.default_state.id;
+    }
+    let block = state_id.to_block();
+    let Some(slot) = block.property_slot(PropertyKey::Level) else {
+        return state_id;
+    };
+    let fits =
+        |value: &&Property| matches!(value, Property::Level(own) if i32::from(*own) <= level);
+    let best = slot.values.iter().rfind(fits);
+    let state = best.and_then(|value| block.with_property(state_id, *value));
+    state.unwrap_or(state_id)
+}
+
+/// The cauldron of a mod that is full of a fluid.
+fn full_of(fluid: &Fluid) -> Option<BlockStateId> {
+    let block = Block::from_name(mod_fluids::rules(fluid)?.cauldron?)?;
+    Some(with_level(block.default_state.id, i32::MAX))
+}
+
+/// The fluid in the cauldron of a mod, its level and the highest level.
+fn mod_content(state_id: BlockStateId) -> Option<(&'static Fluid, i32, i32)> {
+    let fluid = mod_fluids::in_cauldron(state_id.to_block())?;
+    let level = |state: BlockStateId| {
+        let level = state.to_block().get_property(state, PropertyKey::Level);
+        level.map_or(1, |level| match level {
+            Property::Level(level) => i32::from(level),
+            _ => 1,
+        })
+    };
+    let highest = level(with_level(state_id, i32::MAX));
+    Some((fluid, level(state_id), highest))
+}
+
+/// Whether a drop of a fluid of a mod can get into this block.
+pub(super) fn takes_drip(block: &Block, fluid: u16) -> bool {
+    let own = mod_fluids::in_cauldron(block);
+    block.id == BlockId::CAULDRON || own.is_some_and(|own| own.id == fluid)
+}
+
+fn drip_into(world: &Arc<World>, position: &BlockPos, state_id: BlockStateId, fluid: u16) {
+    let Some(fluid) = Fluid::from_id(fluid) else {
+        return;
+    };
+    let (level, new) = if state_id == Block::CAULDRON.default_state.id {
+        (0, full_of(fluid).map(|full| with_level(full, 1)))
+    } else {
+        let content = mod_content(state_id);
+        let content = content.filter(|(own, level, highest)| own.id == fluid.id && level < highest);
+        let level = content.map_or(0, |(_, level, _)| level);
+        (level, content.map(|_| with_level(state_id, level + 1)))
+    };
+    let Some(new) = new else {
+        return;
+    };
+    let reason = CauldronChangeReason::NaturalFill;
+    if change_cauldron(
+        world,
+        *position,
+        state_id,
+        level,
+        level + 1,
+        new,
+        reason,
+        None,
+    ) {
+        world.emit_game_event(GameEvent::BlockChange.name(), position.to_centered_f64());
+        let sound = if *fluid.example() == Fluid::LAVA {
+            WorldEvent::SoundDripLavaIntoCauldron
+        } else {
+            WorldEvent::SoundDripWaterIntoCauldron
+        };
+        world.sync_world_event(sound, *position, 0);
+    }
 }
 
 fn cauldron_level(block_id: BlockId, state_id: BlockStateId) -> i32 {
@@ -82,7 +168,7 @@ fn cauldron_level(block_id: BlockId, state_id: BlockStateId) -> i32 {
             i32::from(WaterCauldronLikeProperties::from_state_id(state_id).level)
         }
         BlockId::LAVA_CAULDRON => 3,
-        _ => 0,
+        _ => mod_content(state_id).map_or(0, |(_, level, _)| level),
     }
 }
 
@@ -165,7 +251,7 @@ pub(crate) fn remove_cauldron_dye(stack: &mut ItemStack) -> bool {
     }
     if stack
         .item
-        .components
+        .defaults()
         .iter()
         .any(|(id, _)| *id == DataComponent::DyedColor)
     {
@@ -176,6 +262,51 @@ pub(crate) fn remove_cauldron_dye(stack: &mut ItemStack) -> bool {
             .retain(|(id, _)| *id != DataComponent::DyedColor);
     }
     true
+}
+
+/// The fluid and how much of it a cauldron has, where 1000 fill it. Only fluids count.
+pub(crate) fn fluid_in(state_id: BlockStateId) -> Option<(&'static str, u64)> {
+    let block = state_id.to_block().id;
+    let level = cauldron_level(block, state_id) as u64;
+    match block {
+        BlockId::CAULDRON => Some(("", 0)),
+        BlockId::WATER_CAULDRON => Some(("minecraft:water", level * 1000 / 3)),
+        BlockId::LAVA_CAULDRON => Some(("minecraft:lava", 1000)),
+        _ => mod_content(state_id).map(|(fluid, level, highest)| {
+            let part = level.unsigned_abs() * 1000 / highest.unsigned_abs().max(1);
+            (fluid.name, u64::from(part))
+        }),
+    }
+}
+
+/// Fills or empties a cauldron, if it is as it was and no plugin is against it.
+pub(crate) fn set_fluid(
+    world: &Arc<World>,
+    position: BlockPos,
+    old: BlockStateId,
+    content: &str,
+) -> bool {
+    let new = match content {
+        "" => Block::CAULDRON.default_state.id,
+        "minecraft:water" => layered_state_id(&Block::WATER_CAULDRON, 3),
+        "minecraft:lava" => Block::LAVA_CAULDRON.default_state.id,
+        _ => match Fluid::from_registry_key(content).and_then(full_of) {
+            Some(full) => full,
+            None => return false,
+        },
+    };
+    let level = |state: BlockStateId| cauldron_level(state.to_block().id, state);
+    let reason = CauldronChangeReason::Unknown;
+    change_cauldron(
+        world,
+        position,
+        old,
+        level(old),
+        level(new),
+        new,
+        reason,
+        None,
+    )
 }
 
 impl CauldronBlock {
@@ -308,7 +439,15 @@ impl CauldronBlock {
             {
                 (&Item::POWDER_SNOW_BUCKET, Sound::ItemBucketFillPowderSnow)
             }
-            _ => return BlockActionResult::PassToDefaultBlockAction,
+            _ => {
+                let content = mod_content(state_id);
+                let content = content.filter(|(_, level, highest)| level == highest);
+                let source = content.and_then(|(fluid, ..)| fluid.liquid_block_source);
+                match source.and_then(mod_fluids::bucket_of) {
+                    Some(bucket) => (bucket, get_fill_sound(bucket)),
+                    None => return BlockActionResult::PassToDefaultBlockAction,
+                }
+            }
         };
         let entity: Arc<dyn EntityBase> = Arc::clone(player) as Arc<dyn EntityBase>;
         if !change_cauldron(
@@ -538,11 +677,107 @@ impl CauldronBlock {
     }
 }
 
+/// What packs and mods let items do at cauldrons. Each item has a list, and the first use that
+/// fits counts.
+const USES_MAP: &str = "pumpkin:cauldron_uses";
+
+#[derive(Deserialize)]
+struct CauldronUse {
+    /// The cauldron that it works at.
+    #[serde(rename = "in")]
+    cauldron: String,
+    /// How full that has to be.
+    #[serde(default)]
+    min_level: i32,
+    /// The cauldron after it, or the same one.
+    becomes: Option<String>,
+    /// How full it is after it, or as before.
+    level: Option<i32>,
+    /// What the player gets for the item.
+    gives: Option<String>,
+    #[serde(default = "one")]
+    count: u8,
+    sound: Option<String>,
+}
+
+const fn one() -> u8 {
+    1
+}
+
+impl CauldronUse {
+    /// The state and the level after it, if it works at this cauldron.
+    fn result(&self, state_id: BlockStateId, old_level: i32) -> Option<(BlockStateId, i32)> {
+        let block = state_id.to_block();
+        if old_level < self.min_level || *Block::from_name(&self.cauldron)? != *block {
+            return None;
+        }
+        let level = self.level.unwrap_or(old_level);
+        let state = match &self.becomes {
+            Some(name) => Block::from_name(name)?.default_state.id,
+            None => state_id,
+        };
+        Some((with_level(state, level), level))
+    }
+}
+
+/// Nothing if no pack or mod says what the item does here.
+fn use_from_map(args: &mut UseWithItemArgs<'_>, state_id: BlockStateId) -> Option<bool> {
+    let uses = data_maps::value(RegistryKey::Item, USES_MAP, args.item_stack.item.id)?;
+    let uses: Vec<CauldronUse> = serde_json::from_value(uses).ok()?;
+    let old_level = cauldron_level(args.block.id, state_id);
+    let (own, (state, level)) = uses
+        .iter()
+        .find_map(|own| Some((own, own.result(state_id, old_level)?)))?;
+    let entity: Arc<dyn EntityBase> = Arc::clone(args.player) as Arc<dyn EntityBase>;
+    let reason = CauldronChangeReason::Unknown;
+    let position = *args.position;
+    if state != state_id
+        && !change_cauldron(
+            args.world,
+            position,
+            state_id,
+            old_level,
+            level,
+            state,
+            reason,
+            Some(entity),
+        )
+    {
+        return Some(false);
+    }
+    match own.gives.as_deref().and_then(Item::from_registry_key) {
+        Some(item) => {
+            let result = ItemStack::new(own.count, item);
+            create_filled_result(args.item_stack, args.player, result, false);
+        }
+        None => args
+            .item_stack
+            .decrement_unless_creative(args.player.gamemode.load(), 1),
+    }
+    let use_statistic = CustomStatistic::UseCauldron as i32;
+    args.player
+        .increment_stat(StatisticCategory::Custom, use_statistic, 1);
+    let sound = own.sound.as_deref();
+    let sound = sound.map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+    if let Some(sound) = sound.and_then(Sound::from_name) {
+        args.world
+            .play_sound(sound, SoundCategory::Blocks, &position.to_f64());
+    }
+    args.world
+        .emit_game_event(GameEvent::BlockChange.name(), position.to_centered_f64());
+    Some(true)
+}
+
 impl BlockBehaviour for CauldronBlock {
-    fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
+    fn use_with_item(&self, mut args: UseWithItemArgs<'_>) -> BlockActionResult {
+        let state_id = args.world.get_block_state_id(args.position);
+        match use_from_map(&mut args, state_id) {
+            Some(true) => return BlockActionResult::Success,
+            Some(false) => return BlockActionResult::Pass,
+            None => {}
+        }
         let item_id = args.item_stack.item.id;
         let block_id = args.block.id;
-        let state_id = args.world.get_block_state_id(args.position);
 
         if item_id == Item::WATER_BUCKET.id {
             return Self::try_empty_bucket(
@@ -581,6 +816,23 @@ impl BlockBehaviour for CauldronBlock {
                 state_id,
                 layered_state_id(&Block::POWDER_SNOW_CAULDRON, 3),
                 Sound::ItemBucketEmptyPowderSnow,
+            );
+        }
+        if let Some(fluid) = mod_fluids::in_bucket(args.item_stack.item)
+            && let Some(full) = full_of(fluid)
+        {
+            if *fluid.example() == Fluid::LAVA && is_under_water(args.world, args.position) {
+                return BlockActionResult::Consume;
+            }
+            let sound = get_empty_sound(args.item_stack.item);
+            return Self::try_empty_bucket(
+                args.world,
+                args.position,
+                args.player,
+                args.item_stack,
+                state_id,
+                full,
+                sound,
             );
         }
         if item_id == Item::BUCKET.id {
@@ -690,6 +942,9 @@ impl BlockBehaviour for CauldronBlock {
         };
         let state_id = args.world.get_block_state_id(args.position);
         match (args.block.id, fluid) {
+            (_, CauldronDripFluid::Mod(fluid)) => {
+                drip_into(args.world, args.position, state_id, fluid);
+            }
             (BlockId::CAULDRON, CauldronDripFluid::Water) => {
                 if !change_cauldron(
                     args.world,
@@ -786,11 +1041,88 @@ impl BlockBehaviour for CauldronBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::mod_block::tests::add_test_blocks;
+    use crate::test_support::TestWorld;
+    use pumpkin_data::block_properties::{PointedDripstoneLikeProperties, VerticalDirection};
     use pumpkin_data::data_component_impl::{
         BannerPatternHolder, BannerPatternLayer, CustomNameImpl,
     };
     use pumpkin_data::dye_color::DyeColor;
     use pumpkin_util::text::TextComponent;
+    use pumpkin_world::chunk::ChunkData;
+
+    #[test]
+    fn a_cauldron_holds_a_fluid_of_a_mod() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(5, 70, 5);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let set = |position: &BlockPos, state| {
+            world.set_block_state(position, state, BlockFlags::FORCE_STATE);
+        };
+        let empty = Block::CAULDRON.default_state.id;
+        set(&place, empty);
+        let content = || fluid_in(world.get_block_state_id(&place));
+        assert!(set_fluid(&world, place, empty, "test:oil"));
+        assert_eq!(content(), Some(("test:oil", 1000)));
+        let full = world.get_block_state_id(&place);
+        assert!(set_fluid(&world, place, full, ""));
+
+        // One drop after the other.
+        let mut tip = PointedDripstoneLikeProperties::default(&Block::POINTED_DRIPSTONE);
+        tip.vertical_direction = VerticalDirection::Down;
+        set(
+            &place.up_height(4),
+            Block::from_name("test:oil").unwrap().default_state.id,
+        );
+        set(&place.up_height(3), Block::STONE.default_state.id);
+        set(
+            &place.up_height(2),
+            tip.to_state_id(&Block::POINTED_DRIPSTONE),
+        );
+        for amount in [333, 666, 1000, 1000] {
+            CauldronBlock.on_scheduled_tick(OnScheduledTickArgs {
+                world: &world,
+                block: world.get_block(&place),
+                state_id: world.get_block_state_id(&place),
+                position: &place,
+            });
+            assert_eq!(content(), Some(("test:oil", amount)));
+        }
+    }
+
+    #[test]
+    fn a_pack_says_what_an_item_does_at_a_cauldron() -> Result<(), serde_json::Error> {
+        let own: CauldronUse = serde_json::from_str(
+            r#"{"in": "water_cauldron", "min_level": 2, "level": 1, "gives": "minecraft:clay"}"#,
+        )?;
+        let state = |level| layered_state_id(&Block::WATER_CAULDRON, level);
+        assert_eq!(own.result(state(3), 3), Some((state(1), 1)));
+        assert_eq!(own.result(state(1), 1), None);
+        assert_eq!(own.result(Block::LAVA_CAULDRON.default_state.id, 3), None);
+        let fills = r#"{"in": "cauldron", "becomes": "water_cauldron", "level": 2}"#;
+        let fills: CauldronUse = serde_json::from_str(fills)?;
+        let empty = Block::CAULDRON.default_state.id;
+        assert_eq!(fills.result(empty, 0), Some((state(2), 2)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_cauldron_has_the_closest_level() {
+        let full = layered_state_id(&Block::WATER_CAULDRON, 3);
+        let lava = Block::LAVA_CAULDRON.default_state.id;
+        assert_eq!(
+            with_level(full, 2),
+            layered_state_id(&Block::WATER_CAULDRON, 2)
+        );
+        assert_eq!(with_level(full, 9), full);
+        assert_eq!(with_level(full, 0), Block::CAULDRON.default_state.id);
+        assert_eq!(with_level(lava, 1), lava);
+    }
 
     #[test]
     fn water_potion_detection_rejects_non_water_potions() {

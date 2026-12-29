@@ -25,16 +25,24 @@ pub struct AdvancementDisplay {
     pub announce_to_chat: bool,
     pub x: f32,
     pub y: f32,
+    /// The title and the description if they are not in the language files of the game.
+    pub own_texts: Option<(TextComponent, TextComponent)>,
 }
 
 impl AdvancementDisplay {
     #[allow(deprecated)]
     pub fn get_title(&self) -> TextComponent {
+        if let Some((title, _)) = &self.own_texts {
+            return title.clone();
+        }
         TextComponent::translate(self.title, [])
     }
 
     #[allow(deprecated)]
     pub fn get_description(&self) -> TextComponent {
+        if let Some((_, description)) = &self.own_texts {
+            return description.clone();
+        }
         TextComponent::translate(self.description, [])
     }
 
@@ -65,6 +73,7 @@ impl AdvancementDisplay {
             announce_to_chat,
             x,
             y,
+            own_texts: None,
         }
     }
 }

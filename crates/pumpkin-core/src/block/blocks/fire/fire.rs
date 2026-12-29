@@ -4,7 +4,7 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection};
+use pumpkin_data::{Block, BlockDirection, BlockId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -41,7 +41,7 @@ impl FireBlock {
             return false;
         }
 
-        block.flammable.as_ref().is_some_and(|f| f.burn_chance > 0)
+        block.burning().is_some_and(|f| f.burn_chance > 0)
     }
 
     fn are_blocks_around_flammable(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
@@ -97,7 +97,7 @@ impl FireBlock {
             if *world.get_fluid(&pos.offset(dir.to_offset())) != Fluid::EMPTY {
                 continue; // Skip if there is a fluid
             }
-            if let Some(flammable) = &neighbor_block.flammable {
+            if let Some(flammable) = neighbor_block.burning() {
                 total_burn_chance = total_burn_chance.max(i32::from(flammable.spread_chance));
             }
         }
@@ -115,7 +115,7 @@ impl FireBlock {
 
     // Get burn odds for a block, used in try_spreading_fire
     fn get_burn_odds(block: &Block) -> i32 {
-        block.flammable.as_ref().map_or(0, |f| f.burn_chance.into())
+        block.burning().map_or(0, |f| f.burn_chance.into())
     }
 
     fn is_increased_burnout_biome(world: &World, pos: &BlockPos) -> bool {
@@ -147,8 +147,8 @@ impl FireBlock {
                 && !Self::is_near_rain(world.as_ref(), pos)
             {
                 let new_age = (age + (rand::rng().random_range(0..5) / 4)).min(15) as u8;
-                let state_id = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
-                let mut fire_props = FireProperties::from_state_id(state_id);
+                let fire = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
+                let mut fire_props = FireProperties::from_state_id(fire);
                 fire_props.age = new_age;
                 let new_state_id = fire_props.to_state_id(&Block::FIRE);
                 world.set_block_state(pos, new_state_id, BlockFlags::NOTIFY_ALL);
@@ -157,8 +157,8 @@ impl FireBlock {
             }
 
             // The TNT was already replaced above, so `prime` would find no TNT here.
-            if old_block == &Block::TNT {
-                TNTBlock::spawn_primed(world, pos, None);
+            if old_block.id.kind() == BlockId::TNT {
+                TNTBlock::spawn_primed(world, pos, state_id, None);
             }
         }
     }
@@ -262,18 +262,9 @@ impl BlockBehaviour for FireBlock {
         let block_below = world.get_block(&pos.down());
 
         // Check for infiniburn blocks (depending on dimension)
-        let infiniburn = match world.dimension.id {
-            id if id == Dimension::OVERWORLD.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_OVERWORLD)
-            }
-            id if id == Dimension::THE_NETHER.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_NETHER)
-            }
-            id if id == Dimension::THE_END.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_END)
-            }
-            _ => false,
-        };
+        let infiniburn = world.dimension.infiniburn.trim_start_matches('#');
+        let infiniburn = pumpkin_data::pack_tags::find(tag::RegistryKey::Block, infiniburn)
+            .is_some_and(|tag| block_below.has_tag(tag));
 
         let mut fire_props = FireProperties::from_state_id(block_state.id);
         let age = fire_props.age;
@@ -434,20 +425,16 @@ impl BlockBehaviour for FireBlock {
                                     world.clone(),
                                     new_state_id,
                                 );
-                                if world
-                                    .fire_block_event(
-                                        &offset_pos,
-                                        Block::from_state_id(target_state_id),
-                                        event,
-                                    )
-                                    .is_none()
-                                {
+                                let target = Block::from_state_id(target_state_id);
+                                let Some(event) =
+                                    world.fire_block_event(&offset_pos, target, event)
+                                else {
                                     continue;
-                                }
+                                };
 
                                 world.set_block_state_if(
                                     &offset_pos,
-                                    new_state_id,
+                                    event.new_state_id,
                                     BlockFlags::NOTIFY_NEIGHBORS,
                                     |id| id == target_state_id,
                                 );
@@ -457,5 +444,40 @@ impl BlockBehaviour for FireBlock {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn packs_change_how_blocks_burn() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let load = |value: serde_json::Value| {
+            let file = json!({"values": {"end_stone_bricks": value, "dried_kelp_block": null}});
+            load_pack(&server, &[("pumpkin/data_maps/block/flammable.json", file)])
+        };
+        let burns = |block: &Block| {
+            let state = block.default_state;
+            (
+                FireBlock::is_flammable(state.id),
+                FireBlock::get_burn_odds(block),
+                block.burns_from_lava(state),
+            )
+        };
+        let bricks = &Block::END_STONE_BRICKS;
+        assert_eq!(burns(bricks), (false, 0, false));
+        load(json!({"ignite": 30, "burn": 60}))?;
+        assert_eq!(burns(bricks), (true, 60, true));
+        assert_eq!(burns(&Block::DRIED_KELP_BLOCK), (false, 0, false));
+        assert_eq!(burns(&Block::OAK_PLANKS), (true, 20, true));
+        load(json!({"burn": 5}))?;
+        assert_eq!(burns(bricks), (true, 5, false));
+        server.shutdown().await;
+        Ok(())
     }
 }

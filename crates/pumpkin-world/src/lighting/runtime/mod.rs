@@ -176,7 +176,8 @@ impl DynamicLightEngine {
         if entry.from_emission && stored < entry.level {
             // Vanilla drains every queue in one run, so its emitter is still there. The budget
             // can carry this entry into a later tick, after the emitter is gone.
-            if crate::lighting::luminance_of(state_id) < entry.level {
+            let own = chunk.own_light.at(pos);
+            if crate::lighting::luminance_of(state_id).max(own) < entry.level {
                 return None;
             }
             if !ChunkCursor::write_light_at(chunk, cell, entry.level, true) {

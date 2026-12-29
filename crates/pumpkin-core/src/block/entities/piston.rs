@@ -16,7 +16,7 @@ use crate::entity::{EntityBase, MoverType};
 use crate::world::redstone::moving_block_nbt::MovingBlockData;
 use crate::world::{BlockFlags, World};
 
-use super::BlockEntity;
+use super::{BlockEntity, block_entity_from_nbt};
 
 /// Vanilla `PistonMovingBlockEntity.TICK_MOVEMENT`: the most a piston moves an entity per axis
 /// each game tick.
@@ -45,7 +45,12 @@ pub struct PistonBlockEntity {
     pub last_ticked: AtomicI64,
     pub extending: bool,
     pub source: bool,
+    /// What the moved block holds, if it is one of a mod.
+    carried: Option<NbtCompound>,
 }
+
+/// Where the data of the moved block is saved.
+const CARRIED: &str = "pumpkin:carried";
 
 impl PistonBlockEntity {
     pub const ID: &'static str = "minecraft:piston";
@@ -67,6 +72,32 @@ impl PistonBlockEntity {
             last_ticked: AtomicI64::new(0),
             extending,
             source,
+            carried: None,
+        }
+    }
+
+    /// Takes the data of the moved block along.
+    #[must_use]
+    pub fn with_carried(mut self, carried: Option<NbtCompound>) -> Self {
+        self.carried = carried;
+        self
+    }
+
+    /// Gives the block its data back, or drops it if there is another block now.
+    fn put_down_carried(&self, world: &Arc<World>) {
+        let Some(mut carried) = self.carried.clone() else {
+            return;
+        };
+        carried.put_int("x", self.position.0.x);
+        carried.put_int("y", self.position.0.y);
+        carried.put_int("z", self.position.0.z);
+        let Some(entity) = block_entity_from_nbt(&carried) else {
+            return;
+        };
+        if world.get_block(&self.position) == self.pushed_block() {
+            world.add_block_entity(entity);
+        } else {
+            entity.on_block_replaced(world, &self.position);
         }
     }
 
@@ -100,7 +131,7 @@ impl PistonBlockEntity {
         dir.to_offset().to_f64() * scale
     }
 
-    const fn pushed_block(&self) -> &'static Block {
+    fn pushed_block(&self) -> &'static Block {
         Block::from_state_id(self.pushed_block_state.id)
     }
 
@@ -400,6 +431,7 @@ impl PistonBlockEntity {
                 }
             });
             if finished {
+                self.put_down_carried(world);
                 world.update_neighbors(&pos, None);
             }
         }
@@ -451,6 +483,7 @@ impl BlockEntity for PistonBlockEntity {
                 if world.finish_moving_block(&pos, flags, || {
                     world.update_from_neighbor_shapes(pushed.id, &pos)
                 }) {
+                    self.put_down_carried(world);
                     world.update_neighbors(&pos, None);
                 }
             }
@@ -476,11 +509,15 @@ impl BlockEntity for PistonBlockEntity {
             last_ticked: AtomicI64::new(0),
             extending: data.extending,
             source: data.source,
+            carried: nbt.get_compound(CARRIED).cloned(),
         }
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
         self.data().write(nbt);
+        if let Some(carried) = &self.carried {
+            nbt.put_compound(CARRIED, carried.clone());
+        }
     }
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {

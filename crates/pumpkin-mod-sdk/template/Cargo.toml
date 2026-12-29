@@ -1,0 +1,21 @@
+# Copy this folder and change every `my_mod` in it to the id of your mod.
+[package]
+name = "my_mod"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Change the path if this folder is somewhere else.
+pumpkin-mod-sdk = { path = ".." }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# It is no part of another workspace.
+[workspace]

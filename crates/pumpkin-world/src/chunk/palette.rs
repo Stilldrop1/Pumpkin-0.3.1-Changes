@@ -25,7 +25,7 @@ type AbstractCube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
 #[inline]
 #[must_use]
 pub fn has_random_ticking_fluid(id: BlockStateId) -> bool {
-    Fluid::from_state_id(id).is_some_and(|fluid| Fluid::same_fluid_type(fluid.id, Fluid::LAVA.id))
+    Fluid::from_state_id(id).is_some_and(|fluid| fluid.example().matches_type(&Fluid::LAVA))
 }
 
 /// Returns the block state for Bedrock's secondary water storage.
@@ -839,7 +839,7 @@ impl BlockPalette {
         match self {
             Self::Homogeneous(registry_id) => NetworkSerialization {
                 bits_per_entry: 0,
-                palette: NetworkPalette::Single(registry_id.as_u16()),
+                palette: NetworkPalette::Single(registry_id.network_id()),
                 packed_data: Box::new([]),
             },
             Self::Heterogeneous(data) => {
@@ -857,7 +857,7 @@ impl BlockPalette {
                                 let y = (current_idx + i) / (Self::SIZE * Self::SIZE);
                                 let z = ((current_idx + i) / Self::SIZE) % Self::SIZE;
                                 let x = (current_idx + i) % Self::SIZE;
-                                let value = data.get(x, y, z).as_u16();
+                                let value = data.get(x, y, z).network_id();
                                 debug_assert!((1u32 << bits_per_entry) > u32::from(value));
                                 acc |= (value as u64) << (bits_per_entry as u64 * i as u64);
                             }
@@ -878,7 +878,7 @@ impl BlockPalette {
                     NetworkSerialization {
                         bits_per_entry,
                         palette: NetworkPalette::Indirect(
-                            palette.iter().map(|v| v.as_u16()).collect(),
+                            palette.iter().map(|v| v.network_id()).collect(),
                         ),
                         packed_data: packed,
                     }
@@ -1272,7 +1272,9 @@ impl BlockPalette {
                         "Unexpected EOF reading homogeneous block palette".into(),
                     ));
                 }
-                Ok(Self::Homogeneous(BlockStateId::new_or_air(buf.get_u16())))
+                Ok(Self::Homogeneous(
+                    BlockStateId::from_number(buf.get_u16()).unwrap_or_default(),
+                ))
             }
             1 => {
                 if buf.remaining() < 2 {
@@ -1290,7 +1292,7 @@ impl BlockPalette {
                 }
                 let mut palette = Vec::with_capacity(palette_len);
                 for _ in 0..palette_len {
-                    palette.push(BlockStateId::new_or_air(buf.get_u16()));
+                    palette.push(BlockStateId::from_number(buf.get_u16()).unwrap_or_default());
                     buf.advance(2);
                 }
                 if palette_len == 1 {
@@ -1324,7 +1326,7 @@ impl BlockPalette {
                 let mut cube =
                     Box::new([[[BlockStateId::AIR; Self::SIZE]; Self::SIZE]; Self::SIZE]);
                 for slot in cube.as_flattened_mut().as_flattened_mut() {
-                    *slot = BlockStateId::new_or_air(buf.get_u16());
+                    *slot = BlockStateId::from_number(buf.get_u16()).unwrap_or_default();
                 }
                 Ok(Self::from_cube(cube))
             }

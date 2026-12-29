@@ -26,9 +26,20 @@ impl BedrockClient {
         }
 
         let slot_with_stack = player.inventory().get_slot_with_stack(&stack);
+        if slot_with_stack == -1 && player.gamemode.load() != GameMode::Creative {
+            return;
+        }
+        let Some(server) = world.server.upgrade() else {
+            return;
+        };
+        if !player.change_selected_slot(&server, target_hotbar_slot as u8) {
+            player.show_selected_slot();
+            return;
+        }
 
-        if slot_with_stack != -1 {
-            if pumpkin_inventory::player::player_inventory::PlayerInventory::is_valid_hotbar_index(
+        if slot_with_stack == -1 {
+            player.inventory.set_stack(target_hotbar_slot, stack);
+        } else if pumpkin_inventory::player::player_inventory::PlayerInventory::is_valid_hotbar_index(
                 slot_with_stack as usize,
             ) {
                 if slot_with_stack as usize != target_hotbar_slot {
@@ -51,23 +62,9 @@ impl BedrockClient {
                     .inventory
                     .set_stack(slot_with_stack as usize, target_stack);
             }
-        } else if player.gamemode.load() == GameMode::Creative {
-            player.inventory.set_stack(target_hotbar_slot, stack);
-        } else {
-            return;
-        }
-
-        player.inventory.set_selected_slot(target_hotbar_slot as u8);
 
         // Send hotbar updates
-        player.client.try_enqueue_packet_editioned(
-            &CSetSelectedSlot::new(player.inventory.get_selected_slot() as i8),
-            &CPlayerHotbar {
-                selected_slot: VarUInt(player.inventory.get_selected_slot() as u32),
-                container_id: 0,
-                should_select_slot: true,
-            },
-        );
+        player.show_selected_slot();
 
         // Send screen handler / Java inventory updates
         player

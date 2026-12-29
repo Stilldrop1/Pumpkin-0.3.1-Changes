@@ -10,6 +10,7 @@ use pumpkin_data::block_properties::CampfireLikeProperties;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::{EntityType, MobCategory, SpawnLocation};
 use pumpkin_data::fluid::Fluid;
+use pumpkin_data::mod_groups;
 use pumpkin_data::tag::Block::{
     MINECRAFT_CAMPFIRES, MINECRAFT_FIRE, MINECRAFT_PREVENT_MOB_SPAWNING_INSIDE,
 };
@@ -36,7 +37,7 @@ const MAGIC_NUMBER: i32 = 17 * 17;
 
 pub(crate) const SPAWN_DISTANCE_CHUNK: u8 = 8;
 
-pub struct MobCounts([AtomicI32; 8]);
+pub struct MobCounts([AtomicI32; mod_groups::MAX]);
 
 impl Default for MobCounts {
     fn default() -> Self {
@@ -517,8 +518,9 @@ pub fn get_filtered_spawning_categories(
     spawn_enemies: bool,
     spawn_passives: bool,
 ) -> Vec<&'static MobCategory> {
-    let mut ret = Vec::with_capacity(MobCategory::SPAWNING_CATEGORIES.len());
-    for category in MobCategory::SPAWNING_CATEGORIES {
+    let categories = mod_groups::all();
+    let mut ret = Vec::with_capacity(categories.len());
+    for category in categories {
         let is_type_allowed = if category.is_friendly {
             spawn_friendlies
         } else {
@@ -639,8 +641,7 @@ pub fn spawn_mobs_for_chunk_generation(
     chunk_x: i32,
     chunk_z: i32,
 ) {
-    let mob_settings = &biome.spawners;
-    let creatures = &mob_settings.creature;
+    let creatures = pumpkin_data::mod_entities::spawners(biome, &MobCategory::CREATURE);
 
     if !creatures.iter().any(|s| s.weight > 0) || !world.level_info.load().game_rules.spawn_mobs {
         return;

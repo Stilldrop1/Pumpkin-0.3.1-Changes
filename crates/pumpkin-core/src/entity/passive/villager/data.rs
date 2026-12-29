@@ -1,4 +1,5 @@
 use pumpkin_data::item::Item;
+use pumpkin_data::mod_jobs;
 pub use pumpkin_data::villager::{VillagerProfession, VillagerType};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -11,7 +12,7 @@ pub fn get_food_points(item: &Item) -> i32 {
     use pumpkin_data::data_component::DataComponent;
     use pumpkin_data::data_component_impl::{VillagerFoodImpl, get};
 
-    for (id, component) in item.components {
+    for (id, component) in item.defaults() {
         if *id == DataComponent::VillagerFood {
             return get::<VillagerFoodImpl>(*component).nutrition;
         }
@@ -137,17 +138,22 @@ impl pumpkin_protocol::java::client::play::MetadataSerializer for VillagerData {
     ) -> Result<(), pumpkin_protocol::ser::WritingError> {
         use pumpkin_protocol::ser::NetworkWriteExt;
         writer.write_var_int(&self.r#type)?;
-        writer.write_var_int(&self.profession)?;
+        let profession = match self.profession_enum() {
+            // Clients only know the jobs of mods that are there.
+            VillagerProfession::Own(number) if !mod_jobs::is_present(number) => 0,
+            profession => profession.to_i32(),
+        };
+        writer.write_var_int(&VarInt(profession))?;
         writer.write_var_int(&self.level)
     }
 }
 
 impl VillagerData {
     #[must_use]
-    pub const fn new(r#type: VillagerType, profession: VillagerProfession, level: i32) -> Self {
+    pub fn new(r#type: VillagerType, profession: VillagerProfession, level: i32) -> Self {
         Self {
             r#type: VarInt(r#type as i32),
-            profession: VarInt(profession as i32),
+            profession: VarInt(profession.to_i32()),
             level: VarInt(level),
         }
     }
@@ -190,7 +196,12 @@ impl VillagerData {
         nbt.put_string("type", format!("minecraft:{}", self.type_enum().to_name()));
         nbt.put_string(
             "profession",
-            format!("minecraft:{}", self.profession_enum().to_name()),
+            match self.profession_enum() {
+                VillagerProfession::Own(number) => {
+                    VillagerProfession::Own(number).to_name().to_owned()
+                }
+                profession => format!("minecraft:{}", profession.to_name()),
+            },
         );
         nbt.put_int("level", self.level.0);
         nbt

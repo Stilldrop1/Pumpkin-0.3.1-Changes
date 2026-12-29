@@ -8,6 +8,7 @@ use crate::{
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
 use pumpkin_data::attributes::Attributes;
+use pumpkin_data::mod_attributes;
 use pumpkin_data::translation;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::text::TextComponent;
@@ -27,9 +28,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for AttributeArgumentType 
         let identifier = Identifier::from_reader(reader)?;
         let ident_str = identifier.to_string();
 
-        let attr = Attributes::ALL
-            .iter()
-            .find(|a| a.name == ident_str)
+        let attr = mod_attributes::by_name(&ident_str)
             .cloned()
             .ok_or_else(|| {
                 INVALID_ATTRIBUTE_ERROR_TYPE.create(reader, TextComponent::text(ident_str))
@@ -50,7 +49,12 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for AttributeArgumentType 
         builder: SuggestionsBuilder,
     ) -> Suggestions {
         builder
-            .filter_and_suggest_iter(Attributes::ALL.iter().map(|a| a.name))
+            .filter_and_suggest_iter(
+                Attributes::ALL
+                    .iter()
+                    .chain(mod_attributes::declared().iter().copied())
+                    .map(|a| a.name),
+            )
             .build()
     }
 }

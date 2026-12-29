@@ -1,3 +1,4 @@
+use super::may_trigger;
 use std::sync::Arc;
 
 use pumpkin_data::game_event::GameEvent;
@@ -36,7 +37,7 @@ pub(crate) trait PressurePlate {
             return;
         }
         let output = self.get_redstone_output(args.block, args.state.id);
-        if output == 0 {
+        if output == 0 && may_trigger(&args) {
             self.update_plate_state(args.world, args.position, args.block, args.state, output);
         }
     }

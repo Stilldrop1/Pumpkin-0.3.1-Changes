@@ -1,3 +1,4 @@
+use crate::mods::fields::Input;
 use std::any::Any;
 use std::sync::Arc;
 
@@ -46,6 +47,31 @@ pub trait Payload: Send + Sync {
     /// # Returns
     /// A mutable reference to the payload as a `dyn Any` trait object.
     fn as_any_mut(&mut self) -> &mut dyn Any;
+
+    /// What mods call this event, or nothing if they can not hear of it.
+    #[must_use]
+    fn mod_name() -> Option<&'static str>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// Writes the fields for mods, in the order of the struct.
+    fn write_fields(&self, _out: &mut Vec<u8>) {}
+
+    /// Nothing if a mod changed something that has no good value or that it can not change.
+    fn accepts_fields(&self, _input: &mut Input<'_>) -> Option<()> {
+        None
+    }
+
+    /// Takes over what a mod changed. Check it with `accepts_fields` before.
+    fn change_fields(&mut self, _input: &mut Input<'_>) -> Option<()> {
+        None
+    }
+
+    /// What a mod wants to happen. Does nothing for an event that can not be cancelled.
+    fn set_answer(&mut self, _yes: bool) {}
 }
 
 /// Helper functions for safe downcasting of Payload implementations.

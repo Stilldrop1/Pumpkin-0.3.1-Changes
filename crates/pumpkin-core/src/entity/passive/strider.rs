@@ -276,7 +276,10 @@ impl StriderEntity {
             let pos = entity.block_pos.load();
             let world = entity.world.load();
             if !entity.is_above_shape(&STRIDER_LIQUID_COLLISION_SHAPE, &pos)
-                || world.get_fluid(&pos.up()).matches_type(&Fluid::LAVA)
+                || world
+                    .get_fluid(&pos.up())
+                    .example()
+                    .matches_type(&Fluid::LAVA)
             {
                 let velo = entity.velocity.load();
                 entity.velocity.store(Vector3::new(
@@ -400,7 +403,7 @@ impl Mob for StriderEntity {
     }
 
     fn can_stand_on_fluid(&self, fluid: &Fluid) -> bool {
-        fluid.matches_type(&Fluid::LAVA)
+        fluid.example().matches_type(&Fluid::LAVA)
     }
 
     fn liquid_collision_shape(&self) -> Option<BoundingBox> {

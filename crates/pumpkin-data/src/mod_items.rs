@@ -1,0 +1,370 @@
+//! Items declared by mods, next to the generated vanilla list.
+//!
+//! They get the numbers after vanilla's, once, before a world is opened. Items are saved by name.
+use crate::data_component::DataComponent;
+use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
+use crate::enchantment::Enchantment;
+use crate::entity::EntityType;
+use crate::item::Item;
+use crate::mod_stores::Stores;
+use crate::tag::Taggable;
+use pumpkin_nbt::compound::NbtCompound;
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+pub struct Declaration {
+    /// `mod:path`.
+    pub name: String,
+    /// The vanilla item that decides everything which is not said here.
+    pub like: &'static Item,
+    /// Written as in a saved item. `!name` takes one away.
+    pub components: NbtCompound,
+    pub rules: Rules,
+    /// What a single one holds.
+    pub stores: Stores,
+    /// Its mod is gone. It is only kept, and clients see the example.
+    pub retired: bool,
+}
+
+/// How an item shoots that is like a bow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launcher {
+    /// The names of what it shoots, or tags with a `#`.
+    pub ammunition: Vec<String>,
+    /// More of that, which only counts in the other hand.
+    pub held_ammunition: Vec<String>,
+    /// The ticks until it is drawn completely.
+    pub draw_time: f32,
+    /// The speed of a complete draw, in blocks per tick. A bow has 3.
+    pub velocity: f32,
+    /// How far shots stray. A bow has 1.
+    pub spread: f32,
+    /// What flies. Without it, that is an arrow like the ammunition.
+    pub projectile: Option<&'static EntityType>,
+    /// What it shoots in creative mode without ammunition.
+    pub creative_ammunition: &'static Item,
+}
+
+impl Launcher {
+    /// Whether it shoots this item. `held` says that it is in a hand.
+    #[must_use]
+    pub fn takes(&self, item: &Item, held: bool) -> bool {
+        let fits = |name: &String| {
+            name.strip_prefix('#').map_or_else(
+                || *name == item.key(),
+                |tag| item.is_tagged_with(tag).unwrap_or(false),
+            )
+        };
+        self.ammunition.iter().any(fits) || (held && self.held_ammunition.iter().any(fits))
+    }
+}
+
+/// Nothing if this item is no launcher of a mod.
+#[must_use]
+pub fn launcher(item: &Item) -> Option<&'static Launcher> {
+    rules(item)?.launcher.as_ref()
+}
+
+/// What the game asks about a mod item.
+#[derive(Clone, Default)]
+pub struct Rules {
+    /// Which code of the mod runs for it. The game gives the bits their meaning.
+    pub hooks: u32,
+    /// How it shoots. Its example is the bow then.
+    pub launcher: Option<Launcher>,
+    /// How much more than usual mending repairs.
+    pub mending: Option<f32>,
+    /// The bits of what it can do as a tool. Without this it can do what its example can.
+    pub abilities: Option<u32>,
+    /// Two damaged ones can not be crafted into one.
+    pub no_combining: bool,
+    /// Grindstones do not take it.
+    pub no_grindstone: bool,
+    /// Every stack has at least these levels, without showing them.
+    pub enchantments: Vec<(&'static Enchantment, i32)>,
+    /// Added to the levels of a stack that has them.
+    pub enchantment_bonus: Vec<(&'static Enchantment, i32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The items are already there.
+    TooLate,
+    TooMany,
+    BadName(String),
+    NameTwice(String),
+    /// The item, and the component that is not known or makes no sense.
+    BadComponent(String, String),
+}
+
+struct Table {
+    items: Vec<Item>,
+    /// What each item is like, for clients that can not have mods.
+    examples: Vec<&'static Item>,
+    retired: Vec<bool>,
+    rules: Vec<Rules>,
+    stores: Vec<Stores>,
+}
+
+static TABLE: OnceLock<Table> = OnceLock::new();
+
+/// Adds the items. The first one gets the number [`Item::COUNT`]. This works once.
+pub fn publish(items: Vec<Declaration>) -> Result<(), Refusal> {
+    if TABLE.get().is_some() {
+        return Err(Refusal::TooLate);
+    }
+    let table = build(items)?;
+    TABLE.set(table).map_err(|_| Refusal::TooLate)
+}
+
+fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
+    let mut names = HashSet::new();
+    let mut table = Table {
+        items: Vec::new(),
+        examples: Vec::new(),
+        retired: Vec::new(),
+        rules: Vec::new(),
+        stores: Vec::new(),
+    };
+    for declared in declarations {
+        let name = declared.name.clone();
+        let split = name.split_once(':');
+        if !split.is_some_and(|(owner, path)| owner != "minecraft" && !path.is_empty()) {
+            return Err(Refusal::BadName(name));
+        }
+        if !names.insert(name.clone()) {
+            return Err(Refusal::NameTwice(name));
+        }
+        // The last number says that there is no item.
+        let id = usize::from(Item::COUNT) + table.items.len();
+        let id = u16::try_from(id).ok().filter(|id| *id != u16::MAX);
+        table.examples.push(declared.like);
+        table.retired.push(declared.retired);
+        table.rules.push(declared.rules.clone());
+        let components = components(&declared)?;
+        table.stores.push(declared.stores);
+        table.items.push(Item {
+            id: id.ok_or(Refusal::TooMany)?,
+            components,
+            // These stay for as long as the server runs, like the vanilla items.
+            registry_key: Box::leak(declared.name.into_boxed_str()),
+            crafting_remainder: declared.like.crafting_remainder,
+        });
+    }
+    Ok(table)
+}
+
+pub(crate) type Component = (DataComponent, &'static dyn DataComponentImpl);
+
+fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
+    let mut components = declared.like.components.to_vec();
+    let name = ItemNameImpl {
+        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
+    };
+    components.retain(|(other, _)| *other != DataComponent::ItemName);
+    components.push((DataComponent::ItemName, &*Box::leak(name.to_dyn())));
+    change_components(&declared.name, &mut components, &declared.components)?;
+    Ok(Box::leak(components.into_boxed_slice()))
+}
+
+/// Puts the values of a description over those that are there.
+pub(crate) fn change_components(
+    item: &str,
+    components: &mut Vec<Component>,
+    changes: &NbtCompound,
+) -> Result<(), Refusal> {
+    let mut set = |id, value: Option<&'static dyn DataComponentImpl>| {
+        components.retain(|(other, _)| *other != id);
+        components.extend(value.map(|value| (id, value)));
+    };
+    for (name, data) in &changes.child_tags {
+        let bad = || Refusal::BadComponent(item.to_owned(), name.to_string());
+        if let Some(name) = name.strip_prefix('!') {
+            set(DataComponent::try_from_name(name).ok_or_else(bad)?, None);
+        } else {
+            let id = DataComponent::try_from_name(name).ok_or_else(bad)?;
+            let value = read_data(id, data).ok_or_else(bad)?;
+            set(id, Some(&*Box::leak(value)));
+        }
+    }
+    Ok(())
+}
+
+/// The items of all mods.
+#[must_use]
+pub fn all() -> &'static [Item] {
+    TABLE.get().map_or(&[], |table| &table.items)
+}
+
+pub(crate) fn by_id(id: u16) -> Option<&'static Item> {
+    all().get(usize::from(id.checked_sub(Item::COUNT)?))
+}
+
+/// The names of those whose mod is still there.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let table = TABLE.get().into_iter();
+    let all = table.flat_map(|table| table.items.iter().zip(&table.retired));
+    all.filter_map(|(entry, retired)| (!retired).then_some(entry.registry_key))
+}
+
+pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
+    // Vanilla names are never looked for here.
+    name.contains(':')
+        .then(|| all().iter().find(|item| item.registry_key == name))?
+}
+
+/// What an item holds: something that a mod declared, or a bucket of a fluid.
+#[must_use]
+pub fn stores(item: &Item) -> Option<&'static Stores> {
+    if crate::mod_stores::bucket_content(item).is_some() {
+        return Some(crate::mod_stores::bucket());
+    }
+    let index = usize::from(item.id.checked_sub(Item::COUNT)?);
+    let stores = TABLE.get()?.stores.get(index)?;
+    (!stores.list().is_empty()).then_some(stores)
+}
+
+/// Nothing if this is not a mod item.
+#[must_use]
+pub fn rules(item: &Item) -> Option<&'static Rules> {
+    let index = usize::from(item.id.checked_sub(Item::COUNT)?);
+    TABLE.get()?.rules.get(index)
+}
+
+impl Rules {
+    pub(crate) fn enchantments_of(&self, own: Option<&EnchantmentsImpl>) -> EnchantmentsImpl {
+        let mut levels = own.map_or_else(Vec::new, |own| own.enchantment.to_vec());
+        for (enchantment, least) in &self.enchantments {
+            let known = levels.iter_mut().find(|(other, _)| other == enchantment);
+            match known {
+                Some((_, level)) => *level = (*level).max(*least),
+                None => levels.push((enchantment, *least)),
+            }
+        }
+        for (enchantment, more) in &self.enchantment_bonus {
+            for (other, level) in &mut levels {
+                if other == enchantment {
+                    *level += more;
+                }
+            }
+        }
+        EnchantmentsImpl {
+            enchantment: levels.into(),
+        }
+    }
+}
+
+/// The vanilla item that a mod item is like.
+#[must_use]
+pub fn example(id: u16) -> Option<&'static Item> {
+    let index = usize::from(id.checked_sub(Item::COUNT)?);
+    TABLE.get()?.examples.get(index).copied()
+}
+
+impl Item {
+    /// The number that Java clients are sent.
+    #[must_use]
+    pub fn network_id(&self) -> u16 {
+        let retired = || {
+            let index = usize::from(self.id.checked_sub(Self::COUNT)?);
+            let table = TABLE.get()?;
+            table.retired.get(index)?.then(|| table.examples[index].id)
+        };
+        retired().unwrap_or(self.id)
+    }
+
+    /// The full name, such as `minecraft:stone` or `mod:path`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        if self.registry_key.contains(':') {
+            self.registry_key.to_owned()
+        } else {
+            format!("minecraft:{}", self.registry_key)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_component_impl::MaxStackSizeImpl;
+    use crate::item_stack::ItemStack;
+
+    fn wrench(name: &str, component: &str) -> Declaration {
+        let mut components = NbtCompound::new();
+        components.put_int(component, 7);
+        components.put_int("!minecraft:rarity", 0);
+        Declaration {
+            name: name.into(),
+            like: &Item::STICK,
+            components,
+            rules: Rules {
+                enchantments: vec![(&Enchantment::EFFICIENCY, 2)],
+                enchantment_bonus: vec![(&Enchantment::EFFICIENCY, 1)],
+                ..Rules::default()
+            },
+            stores: Stores::default(),
+            retired: name == "tools:other",
+        }
+    }
+
+    #[test]
+    fn a_mod_item_is_saved_by_name() {
+        let size = "minecraft:max_stack_size";
+        let refused = |names: [&str; 2], component| {
+            let items = names.map(|name| wrench(name, component));
+            build(items.into()).err().unwrap()
+        };
+        let name = || "tools:wrench".to_owned();
+        assert_eq!(
+            refused(["tools:wrench"; 2], size),
+            Refusal::NameTwice(name())
+        );
+        assert_eq!(
+            refused(["tools:wrench", "wrench"], size),
+            Refusal::BadName("wrench".into())
+        );
+        assert_eq!(
+            refused(["tools:wrench"; 2], "minecraft:nothing"),
+            Refusal::BadComponent(name(), "minecraft:nothing".into())
+        );
+
+        assert!(Item::from_id(Item::COUNT).is_none());
+        assert!(Item::from_id(Item::COUNT - 1).is_some());
+        publish(vec![
+            wrench("tools:other", size),
+            wrench("tools:wrench", size),
+        ])
+        .unwrap();
+        assert_eq!(publish(Vec::new()), Err(Refusal::TooLate));
+
+        let item = Item::from_registry_key("tools:wrench").unwrap();
+        assert_eq!(
+            (item.id, item.network_id()),
+            (Item::COUNT + 1, Item::COUNT + 1)
+        );
+        let gone = Item::from_registry_key("tools:other").unwrap();
+        assert_eq!(gone.network_id(), Item::STICK.id);
+        assert_eq!(Item::from_id(item.id), Some(item));
+        let stack = ItemStack::new(3, item);
+        assert_eq!(stack.get_max_stack_size(), 7);
+        let saved = stack.to_nbt().unwrap();
+        assert_eq!(saved.get_string("id"), Some("tools:wrench"));
+        let read = ItemStack::read_item_stack(&saved).unwrap();
+        assert!(read.are_equal(&stack));
+
+        let level = |stack: &ItemStack| stack.get_enchantment_level(&Enchantment::EFFICIENCY);
+        assert_eq!((level(&stack), stack.has_enchantments()), (3, false));
+        let mut better = stack.clone();
+        better.add_enchantment(&Enchantment::EFFICIENCY, 4);
+        assert_eq!(level(&better), 5);
+        assert_eq!(level(&ItemStack::new(1, &Item::STICK)), 0);
+
+        let named = stack.get_data_component::<ItemNameImpl>().unwrap();
+        assert_eq!(named.name, "item.tools.wrench");
+        assert!(stack.get_data_component::<MaxStackSizeImpl>().is_some());
+        assert!(!stack.has_data_component(DataComponent::Rarity));
+        assert_eq!(example(item.id), Some(&Item::STICK));
+        assert_eq!(Item::STICK.key(), "minecraft:stick");
+    }
+}

@@ -517,11 +517,8 @@ impl PandaEntity {
     /// Fires `EntityDropItemEvent` for a drop at the panda's feet; false when a plugin cancelled it.
     fn plugin_allows_drop(&self, stack: &ItemStack) -> bool {
         let entity = self.get_entity();
-        let mut drop_event = EntityDropItemEvent::new(
-            entity.entity_id,
-            format!("minecraft:{}", stack.item.registry_key),
-            stack.item_count,
-        );
+        let mut drop_event =
+            EntityDropItemEvent::new(entity.entity_id, stack.item.key(), stack.item_count);
         if let Some(server) = entity.world.load().server.upgrade() {
             drop_event = server.plugin_manager.fire_blocking(&server, drop_event);
         }

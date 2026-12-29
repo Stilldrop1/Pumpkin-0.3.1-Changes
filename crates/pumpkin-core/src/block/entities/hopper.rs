@@ -275,7 +275,10 @@ impl HopperBlockEntity {
     }
 
     /// Vanilla `HopperBlockEntity.getBlockContainer`.
-    fn get_block_container(world: &Arc<World>, pos: &BlockPos) -> Option<Arc<dyn Inventory>> {
+    pub(crate) fn get_block_container(
+        world: &Arc<World>,
+        pos: &BlockPos,
+    ) -> Option<Arc<dyn Inventory>> {
         let (block, state) = world.get_block_and_state(pos);
         // `WorldlyContainerHolder`: the composter has no block entity.
         if block == &Block::COMPOSTER {

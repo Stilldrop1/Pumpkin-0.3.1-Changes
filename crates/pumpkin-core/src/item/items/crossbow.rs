@@ -1,3 +1,4 @@
+use crate::enchantment::EnchantmentHelper;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -8,7 +9,8 @@ use crate::entity::player::Player;
 use crate::item::items::projectile_weapon::ProjectileWeaponItem;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EnchantmentsImpl, EquipmentSlot};
+use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EquipmentSlot};
+use pumpkin_data::enchantment::ChargingSounds;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
@@ -45,7 +47,8 @@ impl ItemBehaviour for CrossbowItem {
             return;
         }
 
-        let has_projectiles = player.find_crossbow_projectile().is_some();
+        let has_projectiles = player.find_crossbow_projectile().is_some()
+            || Self::find_own_ammo(player, &stack, false).is_some();
         if !has_projectiles && player.gamemode.load() != GameMode::Creative {
             return;
         }
@@ -74,7 +77,7 @@ impl ItemBehaviour for CrossbowItem {
             && !Self::is_charged(&stack)
             && Self::try_load_projectiles_for_living(user, hand, &slot, &mut stack)
         {
-            Self::play_loading_end_sound(&world, &pos, user.sound_source());
+            Self::play_loading_end_sound(&world, &pos, &stack, user.sound_source());
         }
         if user.get_player().is_none()
             && let Some(living) = user.get_living_entity()
@@ -97,6 +100,7 @@ impl ItemBehaviour for CrossbowItem {
             Self::play_loading_end_sound(
                 &player.world(),
                 &player.position(),
+                &stack,
                 player.sound_source(),
             );
         }
@@ -150,36 +154,34 @@ impl CrossbowItem {
         let charge_time = Self::get_charge_duration(stack) as f32;
         let prev_percent = (use_ticks - 1) as f32 / charge_time;
         let tick_percent = use_ticks as f32 / charge_time;
-        let quick_charge = Self::quick_charge_level(stack);
+        let sounds = Self::charging_sounds(stack);
 
-        if prev_percent < 0.2 && tick_percent >= 0.2 {
-            let start_sound = match quick_charge {
-                1 => Sound::ItemCrossbowQuickCharge1,
-                2 => Sound::ItemCrossbowQuickCharge2,
-                3.. => Sound::ItemCrossbowQuickCharge3,
-                _ => Sound::ItemCrossbowLoadingStart,
-            };
-            world.play_sound_fine(start_sound, SoundCategory::Players, pos, 0.5, 1.0);
+        if prev_percent < 0.2
+            && tick_percent >= 0.2
+            && let Some(sound) = sounds.start
+        {
+            world.play_sound_fine(sound, SoundCategory::Players, pos, 0.5, 1.0);
         }
 
-        if prev_percent < 0.5 && tick_percent >= 0.5 && quick_charge == 0 {
-            world.play_sound_fine(
-                Sound::ItemCrossbowLoadingMiddle,
-                SoundCategory::Players,
-                pos,
-                0.5,
-                1.0,
-            );
+        if prev_percent < 0.5
+            && tick_percent >= 0.5
+            && let Some(sound) = sounds.mid
+        {
+            world.play_sound_fine(sound, SoundCategory::Players, pos, 0.5, 1.0);
         }
     }
 
     pub fn play_loading_end_sound(
         world: &crate::world::World,
         pos: &Vector3<f64>,
+        stack: &ItemStack,
         category: SoundCategory,
     ) {
+        let Some(sound) = Self::charging_sounds(stack).end else {
+            return;
+        };
         world.play_sound_fine(
-            Sound::ItemCrossbowLoadingEnd,
+            sound,
             category,
             pos,
             1.0,
@@ -354,7 +356,7 @@ impl CrossbowItem {
                 && !Self::is_charged(&stack)
                 && Self::try_load_projectiles_for_living(user, hand, &slot, &mut stack)
             {
-                Self::play_loading_end_sound(&world, &pos, user.sound_source());
+                Self::play_loading_end_sound(&world, &pos, &stack, user.sound_source());
             }
         }
         living.clear_active_hand();
@@ -421,9 +423,12 @@ impl CrossbowItem {
         cleared
     }
 
-    fn fire_mob_crossbow_shoot_event(world: &Arc<crate::world::World>, entity_id: i32) -> bool {
+    fn fire_mob_crossbow_shoot_event(
+        world: &Arc<crate::world::World>,
+        entity_id: i32,
+    ) -> Option<f32> {
         let Some(server) = world.server.upgrade() else {
-            return true;
+            return Some(1.0);
         };
         let mut event =
             crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent::new(
@@ -432,7 +437,7 @@ impl CrossbowItem {
                 1.0,
             );
         event = server.plugin_manager.fire_blocking(&server, event);
-        !event.cancelled
+        (!event.cancelled).then_some(event.force)
     }
 
     fn shot_sound_pitch(index: usize) -> f32 {
@@ -460,9 +465,10 @@ impl CrossbowItem {
         else {
             return;
         };
-        if !Self::fire_mob_crossbow_shoot_event(&world, entity.entity_id) {
+        let Some(force) = Self::fire_mob_crossbow_shoot_event(&world, entity.entity_id) else {
             return;
-        }
+        };
+        let power = power * force;
 
         if !Self::clear_charged_projectiles_if_unchanged(living, &slot, &mut weapon) {
             return;
@@ -472,8 +478,9 @@ impl CrossbowItem {
         let difficulty = world.level_info.load().difficulty as i32;
         let uncertainty = f64::from(14 - difficulty * 4);
 
+        let params = crate::enchantment::EnchantmentHelper::user_context(&world, target);
         let max_angle =
-            crate::enchantment::EnchantmentHelper::process_projectile_spread(&weapon, 0.0);
+            crate::enchantment::EnchantmentHelper::process_projectile_spread(&weapon, 0.0, &params);
         let angle_step = if charged_projectiles.len() <= 1 {
             0.0
         } else {
@@ -626,32 +633,42 @@ impl CrossbowItem {
             .is_some_and(|charged| !charged.projectiles.is_empty())
     }
 
-    fn quick_charge_level(stack: &ItemStack) -> i32 {
-        stack
-            .get_data_component::<EnchantmentsImpl>()
-            .and_then(|enchantments| {
-                enchantments
-                    .enchantment
-                    .iter()
-                    .find(|(e, _)| **e == pumpkin_data::Enchantment::QUICK_CHARGE)
-                    .map(|(_, level)| *level)
-            })
-            .unwrap_or(0)
+    /// The sounds of an enchantment (e.g. Quick Charge), or those of a plain crossbow.
+    fn charging_sounds(stack: &ItemStack) -> ChargingSounds {
+        crate::enchantment::EnchantmentHelper::pick_highest_level(stack, |own| {
+            own.effects.crossbow_charging_sounds
+        })
+        .copied()
+        .unwrap_or(ChargingSounds {
+            start: Some(Sound::ItemCrossbowLoadingStart),
+            mid: Some(Sound::ItemCrossbowLoadingMiddle),
+            end: Some(Sound::ItemCrossbowLoadingEnd),
+        })
+    }
+
+    fn find_own_ammo(player: &Player, weapon: &ItemStack, take: bool) -> Option<ItemStack> {
+        player.find_ammo_of_mods(weapon, take, ProjectileWeaponItem::is_arrow_or_firework)
     }
 
     fn try_load_projectiles(player: &Player, hand: Hand, stack: &mut ItemStack) -> bool {
-        let arrow_slot = player.find_crossbow_projectile();
-        let gamemode = player.gamemode.load();
-        let is_creative = gamemode == GameMode::Creative;
+        let is_creative = player.gamemode.load() == GameMode::Creative;
+        let own = Self::find_own_ammo(player, stack, false);
+        let own = own.filter(|own| {
+            let is_free = is_creative || EnchantmentHelper::keeps_ammo(own);
+            is_free || Self::find_own_ammo(player, stack, true).is_some()
+        });
+        let arrow_slot = player.find_crossbow_projectile().filter(|_| own.is_none());
 
-        if arrow_slot.is_none() && !is_creative {
+        if arrow_slot.is_none() && own.is_none() && !is_creative {
             return false;
         }
 
-        let projectile = arrow_slot.map_or_else(
-            || ItemStack::new(1, &Item::ARROW),
-            |slot| player.inventory().get_slot(slot).copy_with_count(1),
-        );
+        let projectile = own.unwrap_or_else(|| {
+            arrow_slot.map_or_else(
+                || ItemStack::new(1, &Item::ARROW),
+                |slot| player.inventory().get_slot(slot).copy_with_count(1),
+            )
+        });
 
         if !Self::load_projectiles_into_stack(stack, &projectile, is_creative) {
             return false;
@@ -660,6 +677,7 @@ impl CrossbowItem {
 
         if let Some(slot) = arrow_slot
             && !is_creative
+            && !EnchantmentHelper::keeps_ammo(&projectile)
         {
             player.consume_arrow(slot);
         }
@@ -1031,6 +1049,48 @@ mod tests {
         assert_eq!(charged.projectiles.len(), 3);
 
         srv.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_gives_ammunition_from_a_quiver() -> TestResult {
+        use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+        use crate::item::items::projectile_weapon::ProjectileWeaponItem;
+        use crate::mods::{
+            Answer,
+            questions::{
+                FINDING_AMMO,
+                tests::{Answers, bytes},
+            },
+        };
+        let rockets = Some(ItemStack::new(3, &Item::FIREWORK_ROCKET));
+        let mods = std::sync::Arc::new(Answers {
+            answers: vec![(FINDING_AMMO, Answer::Usual, bytes(&rockets))],
+            news: std::sync::Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Archer")?;
+
+        // A bow does not shoot rockets.
+        let bow = ItemStack::new(1, &Item::BOW);
+        let found = player.find_ammo_of_mods(&bow, false, ProjectileWeaponItem::is_arrow);
+        assert!(found.is_none());
+        let mut crossbow = ItemStack::new(1, &Item::CROSSBOW);
+        assert!(CrossbowItem::try_load_projectiles(
+            &player,
+            Hand::Right,
+            &mut crossbow
+        ));
+        let loaded = crossbow.get_data_component::<ChargedProjectilesImpl>();
+        let loaded = loaded.ok_or("not loaded")?;
+        let loaded = ItemStack::read_item_stack(&loaded.projectiles[0]).ok_or("empty")?;
+        assert_eq!(
+            (loaded.item, loaded.item_count),
+            (&Item::FIREWORK_ROCKET, 1)
+        );
+        server.shutdown().await;
         Ok(())
     }
 }

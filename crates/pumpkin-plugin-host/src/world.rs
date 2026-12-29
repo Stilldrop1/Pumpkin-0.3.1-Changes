@@ -350,7 +350,7 @@ impl EntityHandle {
     }
 
     pub fn get_type(&self) -> HostResult<EntityType, String> {
-        EntityTypeIndex::try_from(self.0.get_entity().entity_type.resource_name)
+        EntityTypeIndex::try_from(self.0.get_entity().entity_type.example().resource_name)
     }
 
     #[must_use]
@@ -1161,9 +1161,9 @@ impl WorldHandle {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if forced {
-                loading.add_force_ticket(pos);
+                loading.add_ticking_ticket(pos);
             } else {
-                loading.remove_force_ticket(pos);
+                loading.remove_ticking_ticket(pos);
             }
             loading.send_change();
             drop(loading);
@@ -1204,7 +1204,7 @@ impl WorldHandle {
         state: u16,
         update_flags: BlockFlags,
     ) -> HostResult<()> {
-        let state_id = BlockStateId::new(state).ok_or("Invalid BlockStateId")?;
+        let state_id = BlockStateId::from_number(state).ok_or("Invalid BlockStateId")?;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());
         Ok(())
@@ -1307,7 +1307,7 @@ impl WorldHandle {
         reason = "the WIT signature takes ownership"
     )]
     pub fn set_block(&self, pos: BlockPos, block: Block, update_flags: BlockFlags) {
-        let block_id = BlockId::new_or_air(block.id);
+        let block_id = BlockId::from_number(block.id).unwrap_or(BlockId::AIR);
         let state_id = pumpkin_data::Block::from_id(block_id).default_state.id;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());
@@ -1321,7 +1321,7 @@ impl WorldHandle {
         block_id: u16,
         update_flags: BlockFlags,
     ) -> HostResult<()> {
-        let id = BlockId::new(block_id).ok_or("Invalid BlockId")?;
+        let id = BlockId::from_number(block_id).ok_or("Invalid BlockId")?;
         let state_id = pumpkin_data::Block::from_id(id).default_state.id;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());

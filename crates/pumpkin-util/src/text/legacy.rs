@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use crate::text::color::Color;
 use crate::text::{TextComponent, TextContent};
-use crate::translation::{Locale, get_translation_text};
+use crate::translation::{Locale, get_translation_text, has_translation, substitute_translation};
 
 impl TextComponent {
     /// Parses a legacy Minecraft formatted string (using section signs '§' by default) into a text component.
@@ -268,8 +268,16 @@ impl TextComponent {
             TextContent::Text { text: t } => text.push_str(t),
             TextContent::Translate {
                 translate,
-                bedrock_translate: _,
+                fallback: Some(fallback),
                 with,
+                ..
+            } if !has_translation(translate) => {
+                text.push_str(&substitute_translation(fallback, with.clone(), |sub| {
+                    sub.get_text(locale)
+                }));
+            }
+            TextContent::Translate {
+                translate, with, ..
             } => {
                 text.push_str(&get_translation_text(
                     format!("minecraft:{translate}"),

@@ -6,6 +6,7 @@ use crate::data_component_impl::{
     MAX_ENCHANTMENT_LEVEL, MaxDamageImpl, MaxStackSizeImpl, Rarity, RarityImpl, SwingAnimationImpl,
     ToolImpl, UnbreakableImpl, UseCooldownImpl, get, get_mut, read_data,
 };
+use crate::mod_items;
 
 use crate::item::Item;
 use crate::recipes::RecipeResultStruct;
@@ -155,7 +156,7 @@ impl ItemStack {
                     .map(|component| get::<T>(component.as_ref()));
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if id == to_get_id {
                 return Some(get::<T>(*component));
             }
@@ -173,7 +174,7 @@ impl ItemStack {
                 return component.as_deref();
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 return Some(*component);
             }
@@ -207,7 +208,7 @@ impl ItemStack {
 
         // If not in patch, clone from item to patch and return mut
         let mut cloned = None;
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 cloned = Some((*id, Some(component.clone_dyn())));
                 break;
@@ -232,7 +233,7 @@ impl ItemStack {
                 return component.is_some();
             }
         }
-        for (id, _) in self.item.components {
+        for (id, _) in self.item.defaults() {
             if *id == to_get_id {
                 return true;
             }
@@ -285,7 +286,7 @@ impl ItemStack {
         let to_set_id = T::get_enum();
         if self
             .item
-            .components
+            .defaults()
             .iter()
             .any(|(id, default_val)| *id == to_set_id && component.equal(*default_val))
         {
@@ -361,9 +362,22 @@ impl ItemStack {
             .map_or(0, |value| value.damage)
     }
 
+    /// The enchantments that count. For items of mods these can be more than the stack shows.
+    #[must_use]
+    pub fn active_enchantments(&self) -> Option<Cow<'_, EnchantmentsImpl>> {
+        let own = self.get_data_component::<EnchantmentsImpl>();
+        let rules = mod_items::rules(self.item);
+        let rules = rules
+            .filter(|rules| !rules.enchantments.is_empty() || !rules.enchantment_bonus.is_empty());
+        rules.map_or_else(
+            || own.map(Cow::Borrowed),
+            |rules| Some(Cow::Owned(rules.enchantments_of(own))),
+        )
+    }
+
     #[must_use]
     pub fn get_enchantment_level(&self, enchantment: &'static Enchantment) -> i32 {
-        let Some(data) = self.get_data_component::<EnchantmentsImpl>() else {
+        let Some(data) = self.active_enchantments() else {
             return 0;
         };
         for (enc, level) in data.enchantment.iter() {
@@ -376,7 +390,7 @@ impl ItemStack {
 
     #[must_use]
     pub fn has_enchantment_tag(&self, tag: &'static crate::tag::Tag) -> bool {
-        let Some(data) = self.get_data_component::<EnchantmentsImpl>() else {
+        let Some(data) = self.active_enchantments() else {
             return false;
         };
         data.enchantment
@@ -387,7 +401,7 @@ impl ItemStack {
     /// Vanilla `EnchantmentHelper.has(stack, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE)`.
     #[must_use]
     pub fn has_prevent_armor_change(&self) -> bool {
-        let Some(data) = self.get_data_component::<EnchantmentsImpl>() else {
+        let Some(data) = self.active_enchantments() else {
             return false;
         };
         data.enchantment
@@ -491,6 +505,7 @@ impl ItemStack {
                 applied += 1;
             }
         }
+        let applied = crate::pack_enchantments::wear(self, applied);
 
         (applied > 0).then_some((applied, max_damage))
     }
@@ -699,7 +714,7 @@ impl ItemStack {
         match base {
             Rarity::Common | Rarity::Uncommon => Rarity::Rare,
             Rarity::Rare => Rarity::Epic,
-            Rarity::Epic => Rarity::Epic,
+            Rarity::Epic | Rarity::Own(_) => base,
         }
     }
 
@@ -975,7 +990,7 @@ impl ItemStack {
             return None;
         }
         let mut compound = NbtCompound::new();
-        compound.put_string("id", format!("minecraft:{}", self.item.registry_key));
+        compound.put_string("id", self.item.key());
         compound.put_int("count", i32::from(self.item_count));
 
         let mut tag = NbtCompound::new();
@@ -1037,7 +1052,7 @@ impl ItemStack {
     #[must_use]
     pub fn write_item_stack_template(&self) -> NbtTag {
         let mut compound = NbtCompound::new();
-        compound.put_string("id", format!("minecraft:{}", self.item.registry_key));
+        compound.put_string("id", self.item.key());
         if self.item_count != 1 {
             compound.put_int("count", i32::from(self.item_count));
         }

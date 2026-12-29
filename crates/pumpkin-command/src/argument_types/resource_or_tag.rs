@@ -53,7 +53,7 @@ impl ResourceOrTag {
     pub fn biome_ids(&self) -> Vec<u8> {
         use pumpkin_data::biome::Biome;
         match self {
-            Self::Resource(id) => Biome::from_name(id.path())
+            Self::Resource(id) => Biome::from_full_name(&id.to_string())
                 .map(|b| b.id)
                 .into_iter()
                 .collect(),
@@ -86,17 +86,17 @@ impl ResourceOrTag {
 }
 
 fn find_mob_effect(id: &Identifier) -> Option<&'static StatusEffect> {
-    if id.is_vanilla() {
-        StatusEffect::from_name(id.path())
-    } else {
-        None
-    }
+    StatusEffect::from_minecraft_name(&id.to_string())
 }
 
 /// Registry-aware suggestions shared by both argument types: the known entry
 /// ids plus, when tag data exists for the registry, its `#`-prefixed tags.
 fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> Suggestions {
-    let tags = |key: RegistryKey| tag::get_latest_map(key).keys().copied();
+    let tags = |key: RegistryKey| {
+        pumpkin_data::pack_tags::all(key)
+            .into_iter()
+            .map(|(name, _)| name)
+    };
 
     if *registry == STRUCTURE_REGISTRY {
         let structures = StructureKeys::all_names()
@@ -107,17 +107,13 @@ fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> S
             .filter_and_suggest_iter(structures)
             .build()
     } else if *registry == BIOME_REGISTRY {
-        let biomes = pumpkin_data::biome::Biome::ALL
-            .iter()
-            .map(|biome| format!("minecraft:{}", biome.registry_id));
+        let biomes = pumpkin_data::pack_biomes::names();
         builder
             .filter_and_suggest_tags(tags(RegistryKey::WorldgenBiome))
             .filter_and_suggest_iter(biomes)
             .build()
     } else if *registry == MOB_EFFECT_REGISTRY {
-        let effects = StatusEffect::ALL
-            .iter()
-            .map(|effect| effect.minecraft_name.to_string());
+        let effects = StatusEffect::all_with_mods().map(|effect| effect.minecraft_name.to_string());
         builder.filter_and_suggest_iter(effects).build()
     } else if *registry == POI_REGISTRY {
         // There is no generated POI type registry (yet), so offer the types
@@ -204,7 +200,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceOrTagArgument 
         match &value {
             ResourceOrTag::Resource(id) => {
                 let known = if self.0 == BIOME_REGISTRY {
-                    id.is_vanilla() && pumpkin_data::biome::Biome::from_name(id.path()).is_some()
+                    pumpkin_data::biome::Biome::from_full_name(&id.to_string()).is_some()
                 } else if self.0 == MOB_EFFECT_REGISTRY {
                     find_mob_effect(id).is_some()
                 } else {

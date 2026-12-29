@@ -304,6 +304,7 @@ impl Chunk {
                 dirty: AtomicBool::new(false),
                 inhabited_time: AtomicU64::new(0),
                 custom_data: Mutex::new(NbtCompound::new()),
+                own_light: crate::chunk::own_light::OwnLight::default(),
                 sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
                 preserved_tags: Mutex::new(NbtCompound::new()),
                 structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),
@@ -319,20 +320,13 @@ impl Chunk {
         let sections = Self::build_level_sections(&proto_chunk, dimension);
         let heightmaps = Self::build_level_heightmaps(&proto_chunk, dimension.min_y);
 
-        let pending = proto_chunk.take_pending_block_entities();
-
-        // Move the light data instead of cloning it
-        // By taking ownership of proto_chunk, we can move the light data directly
-        // This prevents keeping duplicate lighting data in memory
-        let light_data = proto_chunk.light;
-
         // Only mark lit if past the lighting stage, and the lighting config is "default" ("full" and "dark" modes skip proper lighting)
         let is_lit = proto_chunk.stage >= StagedChunkEnum::Lighting
             && *lighting_config == LightingEngineConfig::Default;
 
         // Convert pending block entities from structure generation to actual block entities
         let mut pending_block_entities = FxHashMap::default();
-        for nbt in pending {
+        for nbt in proto_chunk.take_pending_block_entities() {
             if let Some(x) = nbt.get_int("x")
                 && let Some(y) = nbt.get_int("y")
                 && let Some(z) = nbt.get_int("z")
@@ -376,7 +370,8 @@ impl Chunk {
         };
 
         let chunk = ChunkData {
-            light_engine: Mutex::new(light_data),
+            // Moved and not cloned, so that it is not in memory twice.
+            light_engine: Mutex::new(proto_chunk.light),
             light_populated: AtomicBool::new(is_lit),
             section: sections,
             heightmap: Mutex::new(heightmaps),
@@ -393,6 +388,7 @@ impl Chunk {
             // Carried over, not dropped. A full chunk with uniform lighting is demoted to a
             // proto chunk and rebuilt through here; starting from an empty compound would
             // erase every plugin's stored data and the unmodeled vanilla tags on that round trip.
+            own_light: crate::chunk::own_light::OwnLight::read(&proto_chunk.custom_data),
             custom_data: Mutex::new(proto_chunk.custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(proto_chunk.sky_light_height),
             preserved_tags: Mutex::new(proto_chunk.preserved_tags),

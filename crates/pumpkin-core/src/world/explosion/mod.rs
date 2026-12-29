@@ -652,12 +652,12 @@ impl<'a> Explosion<'a> {
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(source) = self.source else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let yield_rate = if self.power > 0.0 {
             1.0 / self.power
@@ -674,16 +674,17 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 
     fn fire_block_explode_event(
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let center_pos = BlockPos::floored(self.pos.x, self.pos.y, self.pos.z);
         let yield_rate = if self.power > 0.0 {
@@ -700,7 +701,8 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 
     fn trigger_blocks(&self, world: &Arc<World>, blocks: &[BlockPos]) {
@@ -725,7 +727,8 @@ impl<'a> Explosion<'a> {
         // Covers the rays (at most 1.74 × power long) and the entity search box (2 × power + 1).
         let chunks = ExplosionChunks::around(world, self.pos, f64::from(self.power) * 2.0 + 2.0);
         let candidate_blocks = self.get_blocks_to_destroy(world, &chunks);
-        let blocks = if self.source.is_some() {
+        // A plugin that changes how many blocks drop gives another radius for that.
+        let (blocks, radius) = if self.source.is_some() {
             self.fire_entity_explode_event(world, candidate_blocks)?
         } else {
             self.fire_block_explode_event(world, candidate_blocks)?
@@ -748,7 +751,7 @@ impl<'a> Explosion<'a> {
             BlockInteraction::Destroy | BlockInteraction::DestroyWithDecay => {
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let base_params = LootContextParameters {
-                    explosion_radius: decay_drops.then_some(self.power),
+                    explosion_radius: radius.or_else(|| decay_drops.then_some(self.power)),
                     world_time: world.level_info.load().day_time as u64,
                     is_raining: Some(world.is_raining()),
                     is_thundering: Some(world.is_thundering()),

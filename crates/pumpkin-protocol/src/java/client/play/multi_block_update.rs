@@ -75,7 +75,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
 
             for (pos, state_id) in self.updates.iter() {
                 let local_pos = pack_local_chunk_section(pos) as u64;
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 let packed = (u64::from(raw_state_id) << 12) | (local_pos & 0xFFF);
                 write.write_var_long(&VarLong(packed as i64))?;
             }
@@ -92,7 +92,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
                 let packed_pos = (rel_x << 12) | (rel_z << 8) | rel_y;
                 write.write_i16_be(packed_pos as i16)?;
 
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 write.write_i16_be(raw_state_id as i16)?;
             }
         } else {
@@ -107,7 +107,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
                 let packed_pos = (rel_x << 12) | (rel_z << 8) | rel_y;
                 write.write_i16_be(packed_pos as i16)?;
 
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 write.write_var_int(&VarInt(i32::from(raw_state_id)))?;
             }
         }
@@ -141,7 +141,10 @@ impl<'a> ServerPacket<'a> for CMultiBlockUpdate<'_> {
                     (chunk_section.y << 4) + rel_y,
                     (chunk_section.z << 4) + rel_z,
                 );
-                updates.push((block_pos, BlockStateId::new_or_air(state_id)));
+                updates.push((
+                    block_pos,
+                    BlockStateId::from_number(state_id).unwrap_or_default(),
+                ));
             }
 
             Ok(Self {
@@ -167,7 +170,7 @@ impl<'a> ServerPacket<'a> for CMultiBlockUpdate<'_> {
                 let block_state_id = bytebuf.get_i16_be()? as u16;
                 updates.push((
                     BlockPos::new(x, y, z),
-                    BlockStateId::new_or_air(block_state_id),
+                    BlockStateId::from_number(block_state_id).unwrap_or_default(),
                 ));
             }
 
@@ -198,7 +201,7 @@ impl<'a> ServerPacket<'a> for CMultiBlockUpdate<'_> {
                 let block_state_id = bytebuf.get_var_int()?.0 as u16;
                 updates.push((
                     BlockPos::new(x, y, z),
-                    BlockStateId::new_or_air(block_state_id),
+                    BlockStateId::from_number(block_state_id).unwrap_or_default(),
                 ));
             }
 

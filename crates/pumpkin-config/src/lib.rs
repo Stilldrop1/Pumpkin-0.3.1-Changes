@@ -20,6 +20,8 @@ use tracing::{debug, warn};
 pub mod fun;
 /// Server logging configuration options.
 pub mod logging;
+/// Mod loading configuration options.
+pub mod mods;
 /// Networking and protocol configuration options.
 pub mod networking;
 /// Plugin management configuration options.
@@ -32,6 +34,7 @@ pub mod resource_pack;
 
 pub use chat::{AntiSpamConfig, ChatConfig};
 pub use commands::{CommandOverride, CommandsConfig};
+pub use mods::ModsConfig;
 pub use networking::auth::AuthenticationConfig;
 pub use networking::bedrock::BedrockConfig;
 pub use networking::book_size::BookSizeConfig;
@@ -213,6 +216,9 @@ pub struct AdvancedConfiguration {
     /// Plugin-related configuration.
     #[toml(default = Self::default().plugins)]
     pub plugins: PluginsConfig,
+    /// Mod-related configuration.
+    #[toml(default = Self::default().mods)]
+    pub mods: ModsConfig,
     /// Advancement configuration
     #[toml(default = Self::default().advancement)]
     pub advancement: AdvancementConfig,
@@ -301,6 +307,10 @@ pub struct BasicConfiguration {
     /// Data packs a new world starts without, like vanilla's `initial-disabled-packs`.
     #[toml(default = Self::default().initial_disabled_packs)]
     pub initial_disabled_packs: Vec<String>,
+    /// The namespace of a mod or data pack whose spawn point a new world takes, such as `lamps`.
+    /// The log of a new world says which ones propose one.
+    #[toml(default = Self::default().initial_spawn_from)]
+    pub initial_spawn_from: String,
 }
 
 impl Default for BasicConfiguration {
@@ -328,6 +338,7 @@ impl Default for BasicConfiguration {
             status_contact_details: String::new(),
             initial_enabled_packs: vec!["vanilla".to_string()],
             initial_disabled_packs: Vec::new(),
+            initial_spawn_from: String::new(),
         }
     }
 }

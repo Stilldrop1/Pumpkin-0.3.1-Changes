@@ -305,7 +305,7 @@ impl BlockRegistry {
             true,
         );
         event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled || !Arc::ptr_eq(&player.world(), &world) {
+        if event.cancelled || !event.can_build || !Arc::ptr_eq(&player.world(), &world) {
             return Ok(None);
         }
 
@@ -394,7 +394,7 @@ impl BlockRegistry {
         );
 
         player.trigger_advancement(AdvancementTrigger::PlacedBlock {
-            block_id: format!("minecraft:{}", placed_block.name),
+            block_id: placed_block.key(),
         });
 
         world.emit_game_event_with_context(

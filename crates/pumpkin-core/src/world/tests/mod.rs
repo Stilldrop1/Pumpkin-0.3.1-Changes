@@ -504,6 +504,7 @@ fn force_test_chunk(world: &super::World) {
         chunk,
         pumpkin_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y),
     );
+    crate::test_support::load_around(world, chunk);
     world
         .forced_chunks
         .lock()
@@ -1792,6 +1793,10 @@ async fn saved_moving_blocks_resume_in_the_block_ticking_ring()
     // Vanilla creates the block entities of every loaded chunk, also in the ring.
     let folder = tempfile::tempdir()?;
     let world = crate::entity::ai::test_support::world(&folder);
+    // All chunks around it but the one with the block are there.
+    let moving = Vector2::new(1, 0);
+    crate::test_support::load_around(&world, Vector2::new(0, 0));
+    world.level.loaded_chunks.remove(&moving);
     world
         .forced_chunks
         .lock()
@@ -2015,6 +2020,7 @@ async fn observer_pulse_survives_a_save_and_reload_mid_tick()
     let target = BlockPos::new(1, 64, 1);
     let observer = BlockPos::new(1, 64, 2);
     let force = |world: &Arc<World>| {
+        crate::test_support::load_around(world, pos);
         world
             .forced_chunks
             .lock()
@@ -2156,6 +2162,13 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .level
             .loaded_chunks
             .insert(chunk_pos, std::sync::Arc::new(chunk));
+        let neighbor = ChunkData::empty_sync(1, 0);
+        neighbor.set_block_absolute_y(0, 64, 8, log);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.east().chunk_position(), neighbor);
+        crate::test_support::load_around(&world, chunk_pos);
         world
             .forced_chunks
             .lock()
@@ -2163,12 +2176,6 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .insert(chunk_pos);
         world.update_active_chunks();
         load_entities(&world, chunk_pos);
-        let neighbor = ChunkData::empty_sync(1, 0);
-        neighbor.set_block_absolute_y(0, 64, 8, log);
-        world
-            .level
-            .loaded_chunks
-            .insert(pos.east().chunk_position(), neighbor);
         for _ in 0..20 {
             world.tick_chunks();
         }
@@ -2476,6 +2483,7 @@ async fn listener_collision_changes_in_ticking_chunks_invalidate_nearby_routes()
         | BlockFlags::UPDATE_KNOWN_SHAPE;
     world.set_block_state(&near, Block::STONE.default_state.id, flags);
     assert_eq!(next_node_index(), Some(1));
+    crate::test_support::load_around(&world, chunk);
     world
         .forced_chunks
         .lock()

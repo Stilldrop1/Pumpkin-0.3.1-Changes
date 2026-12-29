@@ -75,6 +75,61 @@ interface recipe {
         campfire,
     }
 
+    /// A stonecutter recipe.
+    @since(version = 0.2.1)
+    record stonecutting-recipe {
+        ingredient: ingredient,
+        output: item-stack,
+        /// The recipe group (optional).
+        group: option<string>,
+    }
+
+    /// A smithing table recipe that turns the base into another item and keeps its components.
+    @since(version = 0.2.1)
+    record smithing-transform-recipe {
+        template: ingredient,
+        base: ingredient,
+        addition: ingredient,
+        output: item-stack,
+    }
+
+    /// A smithing table recipe that gives the base an armor trim.
+    @since(version = 0.2.1)
+    record smithing-trim-recipe {
+        template: ingredient,
+        base: ingredient,
+        addition: ingredient,
+        /// The trim pattern, such as "minecraft:coast".
+        pattern: string,
+    }
+
+    /// A brewing stand recipe. Items and potions are given by id.
+    @since(version = 0.2.1)
+    record brewing-recipe {
+        input-item: string,
+        /// Any potion fits without one.
+        input-potion: option<string>,
+        /// The item in the upper slot.
+        reagent: string,
+        output-item: string,
+        /// Without one, the potion stays the same.
+        output-potion: option<string>,
+    }
+
+    /// What there is to know about a recipe of any kind.
+    @since(version = 0.2.1)
+    record recipe-info {
+        id: string,
+        /// The type as in a file of a data pack, such as "minecraft:smelting".
+        kind: string,
+        group: option<string>,
+        /// Shaped recipes list them row by row, without the empty places. Smithing recipes list the
+        /// template, the base and the addition. It is empty where code decides what fits.
+        ingredients: list<ingredient>,
+        /// Missing where it depends on what is used.
+        output: option<item-stack>,
+    }
+
     resource recipe-manager {
         /// Registers a shaped crafting recipe.
         register-shaped: async func(id: string, recipe: shaped-recipe);
@@ -82,5 +137,43 @@ interface recipe {
         register-shapeless: async func(id: string, recipe: shapeless-recipe);
         /// Registers a cooking recipe.
         register-cooking: async func(id: string, station-type: cooking-type, recipe: cooking-recipe);
+        /// Registers a stonecutter recipe. Like all recipes, it replaces one with the same id, stays
+        /// after `/reload`, and players see it within a tick.
+        @since(version = 0.2.1)
+        register-stonecutting: async func(id: string, recipe: stonecutting-recipe);
+        /// Registers a smithing table recipe that turns an item into another.
+        @since(version = 0.2.1)
+        register-smithing-transform: async func(id: string, recipe: smithing-transform-recipe);
+        /// Registers a smithing table recipe that gives an item an armor trim.
+        @since(version = 0.2.1)
+        register-smithing-trim: func(id: string, recipe: smithing-trim-recipe);
+        /// Registers a brewing stand recipe.
+        @since(version = 0.2.1)
+        register-brewing: func(id: string, recipe: brewing-recipe);
+        /// Registers a recipe of any kind from the JSON of a data pack file.
+        @since(version = 0.2.1)
+        register-json: func(id: string, json: string) -> result<_, string>;
+        /// Removes a recipe, also a vanilla one, until one with this id is registered again. Returns
+        /// whether it was in use.
+        @since(version = 0.2.1)
+        remove-recipe: func(id: string) -> bool;
+        /// The ids of all recipes that are in use.
+        @since(version = 0.2.1)
+        get-recipe-ids: func() -> list<string>;
+        @since(version = 0.2.1)
+        get-recipe: func(id: string) -> option<recipe-info>;
+        /// The recipes that make an item.
+        @since(version = 0.2.1)
+        get-recipes-for: func(item-id: string) -> list<recipe-info>;
+        /// The recipes that can use an item.
+        @since(version = 0.2.1)
+        get-recipes-with: func(item-id: string) -> list<recipe-info>;
+        /// What a crafting grid with 1, 4 or 9 places makes. Nothing is used up.
+        @since(version = 0.2.1)
+        craft: async func(grid: list<option<item-stack>>) -> option<item-stack>;
+        /// What stays in each place of such a grid if one of each item is used, such as an empty
+        /// bucket. It is empty if the grid makes nothing.
+        @since(version = 0.2.1)
+        get-crafting-leftovers: async func(grid: list<option<item-stack>>) -> list<option<item-stack>>;
     }
 }
