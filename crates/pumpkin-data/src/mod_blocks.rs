@@ -60,6 +60,10 @@ pub struct Rules {
     pub hooks: u32,
     /// How many bookshelves it counts as for an enchanting table.
     pub enchanting_power: Option<f32>,
+    /// What mobs think of it when they plan a way. The game gives the numbers their meaning.
+    pub path_type: Option<u8>,
+    /// What they think of the places next to it.
+    pub adjacent_path_type: Option<u8>,
 }
 
 /// What a state gives to redstone.

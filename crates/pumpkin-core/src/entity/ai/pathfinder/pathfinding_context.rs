@@ -1,7 +1,8 @@
 use pumpkin_data::{
-    Block, BlockState,
+    Block, BlockState, BlockStateId,
     block_properties::OakDoorLikeProperties,
     fluid::Fluid,
+    mod_blocks,
     tag::{self, Taggable},
 };
 use pumpkin_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
@@ -22,6 +23,17 @@ pub struct PathfindingContext {
     mob_position: Vector3<i32>,
     world: Arc<World>,
     collision_cache: FxHashMap<[u64; 6], bool>,
+    /// Whether there are blocks of mods.
+    asks_mods: bool,
+}
+
+/// What the mod of a block or fluid says about it, and about the places next to it.
+fn declared(state_id: BlockStateId) -> (Option<PathType>, Option<PathType>) {
+    let Some(rules) = mod_blocks::rules(Block::from_state_id(state_id).id) else {
+        return (None, None);
+    };
+    let path = |number: Option<u8>| number.and_then(PathType::from_number);
+    (path(rules.path_type), path(rules.adjacent_path_type))
 }
 
 impl PathfindingContext {
@@ -32,6 +44,7 @@ impl PathfindingContext {
             mob_position,
             world,
             collision_cache: FxHashMap::default(),
+            asks_mods: !mod_blocks::all().is_empty(),
         }
     }
 
@@ -42,6 +55,7 @@ impl PathfindingContext {
             mob_position,
             world,
             collision_cache: FxHashMap::default(),
+            asks_mods: !mod_blocks::all().is_empty(),
         }
     }
 
@@ -90,6 +104,10 @@ impl PathfindingContext {
 
         if state.is_air() {
             return PathType::Open;
+        }
+
+        if let Some(own) = declared(state_id).0 {
+            return own;
         }
 
         if block.has_tag(&tag::Block::MINECRAFT_TRAPDOORS)
@@ -218,11 +236,14 @@ impl PathfindingContext {
                         continue;
                     }
 
-                    let neighbor_type = self.get_path_type_from_state(Vector3::new(
-                        pos.x + dx,
-                        pos.y + dy,
-                        pos.z + dz,
-                    ));
+                    let neighbor = Vector3::new(pos.x + dx, pos.y + dy, pos.z + dz);
+                    if self.asks_mods
+                        && let Some(own) =
+                            declared(self.world.get_block_state_id(&neighbor.as_blockpos())).1
+                    {
+                        return own;
+                    }
+                    let neighbor_type = self.get_path_type_from_state(neighbor);
 
                     if neighbor_type == PathType::DamageOther {
                         return PathType::DangerOther;
@@ -324,5 +345,50 @@ impl PathfindingContext {
             cache.clear();
         }
         self.collision_cache.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PathType, PathfindingContext};
+    use crate::block::mod_block::tests::add_test_blocks;
+    use crate::test_support::TestWorld;
+    use pumpkin_data::Block;
+    use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    #[test]
+    fn mobs_know_what_a_mod_says_about_its_block() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(5, 70, 5);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        for x in 3..=5 {
+            let floor = BlockPos::new(x, 69, 5);
+            world.set_block_state(
+                &floor,
+                Block::STONE.default_state.id,
+                BlockFlags::FORCE_STATE,
+            );
+        }
+        let lamp = Block::from_name("test:lamp").unwrap();
+        world.set_block_state(&place, lamp.default_state.id, BlockFlags::FORCE_STATE);
+        let mut context = PathfindingContext::new(place.0, world.clone());
+        let found = [5, 4, 3].map(|x| context.get_land_node_type(Vector3::new(x, 70, 5)));
+        let hurts = [
+            PathType::DamageOther,
+            PathType::DangerOther,
+            PathType::Walkable,
+        ];
+        assert_eq!(found, hurts);
+        assert_eq!(
+            PathType::from_name("big_mobs_close_to_danger"),
+            Some(PathType::BigMobsCloseToDanger)
+        );
+        assert_eq!(PathType::from_name("hot"), None);
     }
 }
