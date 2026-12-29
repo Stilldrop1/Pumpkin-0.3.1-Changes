@@ -27,8 +27,11 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
+use pumpkin_util::version::JavaMinecraftVersion;
 use pumpkin_world::generation::generator::{GeneratorInit, WorldGenerator};
 use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
@@ -1119,7 +1122,6 @@ impl Server {
             .datapack_manager
             .execute_function(server, &source, "#minecraft:load");
 
-        let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
         let tags = pumpkin_protocol::java::client::play::CUpdateTagsPlay::new(
             pumpkin_data::tag::RegistryKey::NETWORK_KEYS,
         );
@@ -1137,17 +1139,30 @@ impl Server {
             for message in &maps {
                 player.try_send_client_packet(&CCustomPayload::new(DATA_MAPS, message));
             }
-            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
-                if let Ok(data) = java_client.serialize_packet(&tags) {
-                    java_client.try_enqueue_packet(data);
-                }
-                let add_packet = pumpkin_protocol::java::client::play::CRecipeBookAdd::new(
-                    true,
-                    &dynamic_recipes,
-                );
-                if let Ok(data) = java_client.serialize_packet(&add_packet) {
-                    java_client.try_enqueue_packet(data);
-                }
+            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+                && let Ok(data) = java_client.serialize_packet(&tags)
+            {
+                java_client.try_enqueue_packet(data);
+            }
+        }
+        self.recipe_manager.take_changed();
+        self.send_recipe_book();
+    }
+
+    /// Shows all players the recipes that are in use now.
+    fn send_recipe_book(&self) {
+        if !self.advanced_config.recipe.send_recipes {
+            return;
+        }
+        let dynamic_recipes = self.recipe_manager.get_dynamic_recipes();
+        let hidden = self.recipe_manager.hidden_recipes();
+        let book = RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
+        for player in self.get_all_players() {
+            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+                && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
+                && let Ok(data) = java_client.serialize_packet(&book)
+            {
+                java_client.try_enqueue_packet(data);
             }
         }
     }
@@ -2112,6 +2127,9 @@ impl Server {
     /// Ticks essential server functions that must run even when the game is frozen.
     /// This includes player ticking (network, keep-alives) and flushing world updates to clients.
     pub fn tick_players_and_network(self: &Arc<Self>) {
+        if self.recipe_manager.take_changed() {
+            self.send_recipe_book();
+        }
         let worlds = self.worlds.load();
 
         for world in worlds.iter() {

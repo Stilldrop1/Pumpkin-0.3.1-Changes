@@ -758,6 +758,10 @@ pub fn build() -> TokenStream {
     let mut stonecutting_recipes = Vec::new();
     let mut smithing_trim_recipes = Vec::new();
     let mut smithing_transform_recipes = Vec::new();
+    let mut crafting_ids = Vec::new();
+    let mut stonecutting_ids = Vec::new();
+    let mut smithing_trim_ids = Vec::new();
+    let mut smithing_transform_ids = Vec::new();
 
     for (recipe_id, recipe) in recipes_assets {
         match recipe {
@@ -953,6 +957,16 @@ pub fn build() -> TokenStream {
                 });
             }
             RecipeTypes::CraftingSpecial => {}
+        }
+        for (recipes, ids) in [
+            (&crafting_recipes, &mut crafting_ids),
+            (&stonecutting_recipes, &mut stonecutting_ids),
+            (&smithing_trim_recipes, &mut smithing_trim_ids),
+            (&smithing_transform_recipes, &mut smithing_transform_ids),
+        ] {
+            if recipes.len() > ids.len() {
+                ids.push(recipe_id.clone());
+            }
         }
     }
 
@@ -1181,6 +1195,14 @@ pub fn build() -> TokenStream {
         pub static RECIPES_CRAFTING: &[CraftingRecipeTypes] = &[
             #(#crafting_recipes),*
         ];
+        /// The id of each entry of `RECIPES_CRAFTING`.
+        pub static RECIPES_CRAFTING_IDS: &[&str] = &[#(#crafting_ids),*];
+        /// The id of each entry of `RECIPES_STONECUTTING`.
+        pub static RECIPES_STONECUTTING_IDS: &[&str] = &[#(#stonecutting_ids),*];
+        /// The id of each entry of `RECIPES_SMITHING_TRIM`.
+        pub static RECIPES_SMITHING_TRIM_IDS: &[&str] = &[#(#smithing_trim_ids),*];
+        /// The id of each entry of `RECIPES_SMITHING_TRANSFORM`.
+        pub static RECIPES_SMITHING_TRANSFORM_IDS: &[&str] = &[#(#smithing_transform_ids),*];
         pub static RECIPES_COOKING: &[CookingRecipeType] = &[
             #(#cooking_recipes ),*
         ];
