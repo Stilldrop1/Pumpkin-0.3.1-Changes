@@ -24,6 +24,5 @@ PlayerPortalEvent
 PlayerShowEntityEvent
 PlayerPreLoginEvent
 SculkBloomEvent
-SheepDyeWoolEvent
 SheepRegrowWoolEvent
 VaultDisplayItemEvent
