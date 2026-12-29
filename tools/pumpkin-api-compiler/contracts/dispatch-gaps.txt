@@ -10,6 +10,9 @@ ChunkLoad
 ChunkSave
 EntityPortalExitEvent
 FluidLevelChangeEvent
+HangingBreakByEntityEvent
+HangingBreakEvent
+HangingPlaceEvent
 InventoryBlockStartEvent
 MapInitializeEvent
 PigZapEvent

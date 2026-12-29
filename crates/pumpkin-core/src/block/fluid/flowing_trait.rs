@@ -1,4 +1,5 @@
 use super::{pathfinder, physics};
+use crate::plugin::api::events::block::fluid_level_change::FluidLevelChangeEvent;
 use crate::world::World;
 pub use pumpkin_data::fluid::FlowingFluidProperties;
 use pumpkin_data::{
@@ -13,6 +14,20 @@ use std::sync::Arc;
 /// Whether data packs keep fluids from making new sources in this biome.
 fn limits_sources(world: &World, pos: &BlockPos) -> bool {
     world.has_live_tag(world.get_biome(pos), "#pumpkin:no_new_fluid_sources")
+}
+
+/// The state that plugins let a fluid change to, or `None` when it has to stay as it is.
+fn allowed_level_change(
+    world: &Arc<World>,
+    pos: &BlockPos,
+    current: BlockStateId,
+    new: BlockStateId,
+) -> Option<BlockStateId> {
+    let Some(event) = world.plugin_event(|| FluidLevelChangeEvent::new(*pos, world.clone(), new))
+    else {
+        return Some(new);
+    };
+    (!event.cancelled && world.get_block_state_id(pos) == current).then_some(event.new_state_id)
 }
 
 #[allow(async_fn_in_trait)]
@@ -114,39 +129,42 @@ pub trait FlowingFluid: Send + Sync {
         };
         let is_source =
             current_fluid_state.level == Level::L8 && current_fluid_state.falling != Falling::True;
-        let state_for_spreading: FlowingFluidProperties;
 
         // Update state if non-source
-        if !is_source && !waterlogged {
-            let new_fluid_state = self.get_new_liquid(world, fluid, block_pos);
-
-            if let Some(new_state) = new_fluid_state {
-                let new_state_id = new_state.to_state_id(fluid);
-
-                if new_state_id != current_block_state_id {
-                    world.set_block_state(block_pos, new_state_id, BlockFlags::NOTIFY_ALL);
-
-                    // Schedule next tick for this position
-                    let tick_delay = self.get_flow_speed(world);
-                    world.schedule_fluid_tick(fluid, *block_pos, tick_delay, TickPriority::Normal);
-                }
-
-                // Use the new state for spreading
-                state_for_spreading = new_state;
+        let state_for_spreading = if !is_source && !waterlogged {
+            let new_state_id = self
+                .get_new_liquid(world, fluid, block_pos)
+                .map_or(Block::AIR.default_state.id, |state| {
+                    state.to_state_id(fluid)
+                });
+            let new_state_id = if new_state_id == current_block_state_id {
+                new_state_id
             } else {
-                if !waterlogged {
-                    world.set_block_state(
-                        block_pos,
-                        Block::AIR.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
-                }
-                return; // Don't spread if fluid is gone
+                let Some(new_state_id) =
+                    allowed_level_change(world, block_pos, current_block_state_id, new_state_id)
+                else {
+                    return;
+                };
+                world.set_block_state(block_pos, new_state_id, BlockFlags::NOTIFY_ALL);
+                new_state_id
+            };
+
+            // Don't spread if the fluid is gone
+            let Some(new_state) = FlowingFluidProperties::from_state_id(new_state_id, fluid) else {
+                return;
+            };
+            if new_state_id != current_block_state_id {
+                // Schedule next tick for this position
+                let tick_delay = self.get_flow_speed(world);
+                world.schedule_fluid_tick(fluid, *block_pos, tick_delay, TickPriority::Normal);
             }
+
+            // Use the new state for spreading
+            new_state
         } else {
             // Sources use their current state
-            state_for_spreading = current_fluid_state;
-        }
+            current_fluid_state
+        };
 
         // Then, spread using the appropriate state
         self.try_flow(world, fluid, block_pos, &state_for_spreading);
@@ -500,6 +518,68 @@ pub trait FlowingFluid: Send + Sync {
             let side_pos = block_pos.offset(direction.to_offset());
 
             self.spread_to(world, fluid, &side_pos, props);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        block::fluid::water::FlowingWater,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_world::chunk::ChunkData;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    /// Cancels the first change, turns the second into gold and allows the third.
+    struct Dry(AtomicUsize);
+
+    impl EventRwHandler<FluidLevelChangeEvent> for Dry {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut FluidLevelChangeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.new_state_id, Block::AIR.default_state.id);
+                match self.0.fetch_add(1, Relaxed) {
+                    0 => event.cancelled = true,
+                    1 => event.new_state_id = Block::GOLD_BLOCK.default_state.id,
+                    _ => {}
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_and_change_a_drying_fluid() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        server.plugin_manager.register_blocking(
+            Arc::new(Dry(AtomicUsize::new(0))),
+            EventPriority::Normal,
+            None,
+        );
+        let water = FlowingWater
+            .get_flowing(Level::L5, false)
+            .to_state_id(&Fluid::WATER);
+        for expected in [
+            water,
+            Block::GOLD_BLOCK.default_state.id,
+            Block::AIR.default_state.id,
+        ] {
+            world.set_block_state(&pos, water, BlockFlags::empty());
+            FlowingWater.on_scheduled_tick_internal(&world, &Fluid::WATER, &pos);
+            assert_eq!(world.get_block_state_id(&pos), expected);
         }
     }
 }
