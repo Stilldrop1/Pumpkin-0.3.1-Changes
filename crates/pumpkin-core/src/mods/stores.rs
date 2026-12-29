@@ -15,7 +15,8 @@ use std::sync::Arc;
 const MAX_LIST: u32 = 256;
 
 /// The kind, the world, the position or the id, and the number of the side or 6. Kind 0 is a
-/// block and 1 an entity. `allowed` gets the permission that it needs to change the thing.
+/// block and 1 an entity. Kind 2 is an item: the place of an earlier holder in the list, a store
+/// if it matters, and the slot in it. `allowed` gets the permission that it needs to change the thing.
 fn read_holders(
     server: &Server,
     input: &mut Input<'_>,
@@ -28,6 +29,14 @@ fn read_holders(
     let mut holders = Holders::default();
     for _ in 0..count {
         let kind: u8 = value(input)?;
+        if kind == 2 {
+            let holder: u32 = value(input)?;
+            let store: Option<String> = value(input)?;
+            let slot: u32 = value(input)?;
+            let added = holders.add_item(holder as usize, store.as_deref(), slot as usize);
+            added.ok_or(Refusal::Gone)?;
+            continue;
+        }
         let world: Arc<World> = world(server, input)?;
         if kind == 0 {
             let position: BlockPos = value(input)?;

@@ -10,9 +10,10 @@ use crate::block::entities::{
 };
 use crate::entity::EntityBase;
 use crate::world::World;
-use pumpkin_data::BlockDirection;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_stores::{Access, Holds, Stores};
+use pumpkin_data::mod_stores::{Access, Holds, Stores, bucket};
+use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::{BlockDirection, mod_items};
 use pumpkin_inventory::Inventory;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -61,6 +62,11 @@ enum Kind {
     /// A block of a mod.
     Block(Arc<dyn BlockEntity>),
     Plain(Arc<dyn Inventory>),
+    /// The item in a slot of another space. Its changes are changes of that slot.
+    Item {
+        space: usize,
+        slot: usize,
+    },
 }
 
 /// Two holders can be the same thing seen from two sides.
@@ -68,6 +74,7 @@ enum Kind {
 enum Key {
     Block(&'static str, BlockPos),
     Entity(Uuid),
+    Slot(usize, usize),
 }
 
 /// Something that can hold things, with the changes that are planned.
@@ -88,19 +95,15 @@ impl Space {
                 let entity = entity.as_any().downcast_ref::<StoresBlockEntity>();
                 entity.map(|entity| &entity.contents)
             }
-            Kind::Plain(_) | Kind::Nothing => None,
+            Kind::Plain(_) | Kind::Item { .. } | Kind::Nothing => None,
         }
-    }
-
-    fn stores(&self) -> Option<&'static Stores> {
-        self.contents().map(|contents| contents.stores)
     }
 
     fn inventory(&self) -> Option<Arc<dyn Inventory>> {
         match &self.kind {
             Kind::Block(entity) => entity.clone().get_inventory(),
             Kind::Plain(inventory) => Some(inventory.clone()),
-            Kind::Nothing => None,
+            Kind::Item { .. } | Kind::Nothing => None,
         }
     }
 
@@ -183,6 +186,59 @@ impl Holders {
         self.add(side, space);
     }
 
+    /// The item in a slot of an earlier holder. It holds nothing if there are more than one.
+    pub fn add_item(&mut self, holder: usize, store: Option<&str>, slot: usize) -> Option<()> {
+        let &(space, _) = self.list.get(holder)?;
+        let slots = match (store, self.stores(space)) {
+            (Some(name), Some(stores)) => stores.slots_of(stores.find(name)?),
+            (None, Some(stores)) => 0..stores.slots(),
+            (_, None) => 0..self.spaces[space].inventory()?.size(),
+        };
+        let slot = slots.start + slot;
+        if !slots.contains(&slot) {
+            return None;
+        }
+        let own = &self.spaces[space];
+        let item = Space {
+            key: Key::Slot(space, slot),
+            kind: Kind::Item { space, slot },
+            world: own.world.clone(),
+            position: own.position,
+            slots: BTreeMap::new(),
+            amounts: None,
+        };
+        self.add(None, item);
+        Some(())
+    }
+
+    fn stores(&self, space: usize) -> Option<&'static Stores> {
+        if let Kind::Item { space, slot } = self.spaces[space].kind {
+            let stack = self.stack(space, slot);
+            return mod_items::stores(stack.item).filter(|_| stack.item_count == 1);
+        }
+        let contents = self.spaces[space].contents();
+        contents.map(|contents| contents.stores)
+    }
+
+    /// What the item in a slot holds, if this is one.
+    fn inside(&self, space: usize) -> Option<Contents> {
+        let Kind::Item { space, slot } = self.spaces[space].kind else {
+            return None;
+        };
+        Contents::of_item(&self.stack(space, slot))
+    }
+
+    fn change_inside(&mut self, space: usize, change: impl FnOnce(&mut Contents)) {
+        if let Kind::Item { space: outer, slot } = self.spaces[space].kind
+            && let Some(mut contents) = self.inside(space)
+        {
+            let mut stack = self.stack(outer, slot);
+            change(&mut contents);
+            contents.put_into(&mut stack);
+            self.set_stack(outer, slot, stack);
+        }
+    }
+
     #[must_use]
     pub const fn len(&self) -> usize {
         self.list.len()
@@ -200,7 +256,7 @@ impl Holders {
             return Vec::new();
         };
         let stack = |slot| self.stack(space, slot);
-        let Some(stores) = self.spaces[space].stores() else {
+        let Some(stores) = self.stores(space) else {
             let size = self.spaces[space]
                 .inventory()
                 .map(|inventory| inventory.size());
@@ -309,7 +365,7 @@ impl Holders {
         let count = stack.item_count;
         let room = if way == Way::Put {
             let inventory = self.spaces[space].inventory();
-            let most = inventory.map_or(0, |inventory| inventory.get_max_count_per_stack());
+            let most = inventory.map_or(99, |inventory| inventory.get_max_count_per_stack());
             most.min(item.get_max_stack_size()).saturating_sub(count)
         } else {
             count
@@ -335,9 +391,12 @@ impl Holders {
         amount: u64,
         way: Way,
     ) -> u64 {
-        let Some(stores) = self.spaces[space].stores() else {
+        let Some(stores) = self.stores(space) else {
             return 0;
         };
+        // A bucket is full or empty.
+        let is_bucket = std::ptr::eq(stores, bucket());
+        let whole = |fits| if is_bucket && fits < 1000 { 0 } else { fits };
         let mut left = amount;
         for (place, store) in stores.list().iter().enumerate() {
             let Holds::Amount {
@@ -356,12 +415,12 @@ impl Holders {
             let moved = if way == Way::Put {
                 let fits = now.amount == 0 || now.content == content;
                 if fits && store.takes_content(content) {
-                    left.min(capacity.saturating_sub(now.amount))
+                    whole(left.min(capacity.saturating_sub(now.amount)))
                 } else {
                     0
                 }
             } else if now.content == content {
-                left.min(now.amount)
+                whole(left.min(now.amount))
             } else {
                 0
             };
@@ -394,22 +453,34 @@ impl Holders {
         item: &ItemStack,
         way: Way,
     ) -> Vec<usize> {
-        let stores = self.spaces[space].stores();
-        let Some(inventory) = self.spaces[space].inventory() else {
-            return Vec::new();
-        };
+        let stores = self.stores(space);
+        let inventory = self.spaces[space].inventory();
+        let size = inventory.as_ref().map(|inventory| inventory.size());
+        let size = size.or_else(|| Some(stores?.slots())).unwrap_or(0);
         let named = match (&spot.store, stores) {
-            (None, _) => 0..inventory.size(),
+            (None, _) => 0..size,
             (Some(name), Some(stores)) => stores
                 .find(name)
                 .map_or(0..0, |store| stores.slots_of(store)),
-            (Some(name), None) if name == ITEMS => 0..inventory.size(),
+            (Some(name), None) if name == ITEMS => 0..size,
             (Some(_), None) => 0..0,
         };
         let mut slots: Vec<_> = named.collect();
         if let Some(slot) = spot.slot {
             slots = slots.get(slot).copied().into_iter().collect();
         }
+        let Some(inventory) = inventory else {
+            if way == Way::Put {
+                // Nothing that holds items goes into an item.
+                let nested = mod_items::stores(item.item).is_some_and(|own| own.slots() > 0)
+                    || item.item.has_tag(&tag::Item::MINECRAFT_SHULKER_BOXES);
+                let store = |slot: &usize| stores?.of_slot(*slot);
+                slots.retain(|slot| {
+                    !nested && store(slot).is_some_and(|store| store.takes_item(item.item))
+                });
+            }
+            return slots;
+        };
         slots.retain(|slot| {
             let slot = *slot;
             if way == Way::Put && !inventory.is_valid_slot_for(slot, item) {
@@ -429,6 +500,12 @@ impl Holders {
     }
 
     fn stack(&self, space: usize, slot: usize) -> ItemStack {
+        if let Some(contents) = self.inside(space) {
+            let items = contents.items.into_inner();
+            return items
+                .unwrap_or_else(PoisonError::into_inner)
+                .swap_remove(slot);
+        }
         let space = &self.spaces[space];
         let planned = space.slots.get(&slot).map(|(_, new)| new.clone());
         planned.unwrap_or_else(|| {
@@ -438,12 +515,21 @@ impl Holders {
     }
 
     fn set_stack(&mut self, space: usize, slot: usize, stack: ItemStack) {
+        if let Kind::Item { .. } = self.spaces[space].kind {
+            return self.change_inside(space, |contents| {
+                let items = contents.items.get_mut();
+                items.unwrap_or_else(PoisonError::into_inner)[slot] = stack;
+            });
+        }
         let old = self.stack(space, slot);
         let planned = self.spaces[space].slots.entry(slot);
         planned.or_insert_with(|| (old, ItemStack::EMPTY.clone())).1 = stack;
     }
 
     fn amount(&self, space: usize, place: usize) -> Amount {
+        if let Some(contents) = self.inside(space) {
+            return contents.amounts().swap_remove(place);
+        }
         let space = &self.spaces[space];
         let planned = space.amounts.as_ref().map(|amounts| amounts[place].clone());
         let now = || Some(space.contents()?.amounts()[place].clone());
@@ -451,6 +537,9 @@ impl Holders {
     }
 
     fn set_amount(&mut self, space: usize, place: usize, amount: Amount) {
+        if let Kind::Item { .. } = self.spaces[space].kind {
+            return self.change_inside(space, |contents| contents.amounts()[place] = amount);
+        }
         let space = &mut self.spaces[space];
         if space.amounts.is_none() {
             space.amounts = space.contents().map(|contents| contents.amounts().clone());
@@ -582,16 +671,50 @@ fn replace(inventory: &dyn Inventory, slot: usize, old: &ItemStack, new: &ItemSt
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::block::entities::chest::ChestBlockEntity;
     use crate::block::mod_block::tests::add_test_blocks;
+    use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
     use pumpkin_data::item::Item;
-    use pumpkin_data::mod_stores::{FLUID, POWER};
+    use pumpkin_data::mod_stores::{FLUID, POWER, Store};
+    use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
+
+    /// Things to hold and one that melts. The items can only be added once.
+    pub fn add_test_items() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let item = |name: &str, hooks, stores| mod_items::Declaration {
+                name: name.to_owned(),
+                like: &Item::STICK,
+                components: NbtCompound::new(),
+                rules: mod_items::Rules {
+                    hooks,
+                    ..mod_items::Rules::default()
+                },
+                stores: Stores::new(stores).unwrap(),
+                retired: false,
+            };
+            let store = |name: &str, holds| Store {
+                name: name.to_owned(),
+                holds,
+                only: Vec::new(),
+                sides: [Access::default(); 6],
+            };
+            let power = Holds::Amount {
+                unit: POWER.to_owned(),
+                capacity: 500,
+            };
+            let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
+            let bag = store("pocket", Holds::Items(2));
+            let bag = item("test:bag", 0, vec![bag, store("power", power)]);
+            mod_items::publish(vec![ice, bag]).unwrap();
+        });
+    }
 
     #[expect(clippy::unnecessary_wraps, reason = "steps can also have none")]
     fn spot(holder: usize, store: Option<&str>) -> Option<Spot> {
@@ -688,6 +811,67 @@ mod tests {
         assert!(matches!(&found[2].1, Found::Items(items) if items[0].item == &Item::STICK));
         assert!(matches!(&found[3].1, Found::Amount { now, .. } if *now == Amount::default()));
         assert_eq!(holders.read(1).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn items_can_hold_things_too() {
+        add_test_items();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let state = Block::BARREL.default_state.id;
+        world.set_block_state(&place, state, BlockFlags::NOTIFY_ALL);
+        let barrel = world
+            .get_block_entity(&place)
+            .unwrap()
+            .get_inventory()
+            .unwrap();
+        let bag = Item::from_registry_key("test:bag").unwrap();
+        barrel.set_stack(0, ItemStack::new(1, bag));
+        barrel.set_stack(1, ItemStack::new(70, &Item::COAL));
+        barrel.set_stack(2, ItemStack::new(1, &Item::BUCKET));
+        let mut holders = Holders::default();
+        holders.add_block(&world, place, None);
+        for slot in [0, 2] {
+            holders.add_item(0, None, slot).unwrap();
+        }
+        let fluid = |name: &str| Goods::Content {
+            unit: FLUID.to_owned(),
+            content: format!("minecraft:{name}"),
+        };
+        let power = || Goods::Content {
+            unit: POWER.to_owned(),
+            content: POWER.to_owned(),
+        };
+        let coal = || Goods::Item(ItemStack::new(1, &Item::COAL));
+        let steps = [
+            step(spot(0, None), spot(1, None), coal(), 66, true),
+            step(None, spot(1, None), power(), 600, false),
+            step(None, spot(2, None), fluid("water"), 999, false),
+            step(None, spot(2, None), fluid("lava"), 1000, true),
+        ];
+        assert_eq!(holders.run(&steps, true), Some(vec![66, 500, 0, 1000]));
+        assert_eq!(barrel.get_stack(1).item_count, 4);
+        assert_eq!(barrel.get_stack(2).item, &Item::LAVA_BUCKET);
+        let found = holders.read(1);
+        assert!(matches!(&found[0].1, Found::Items(items) if items[0].item_count == 64));
+
+        // The bag does not go into itself, and is like new without its things.
+        let goods = Goods::Item(barrel.get_stack(0));
+        let nested = step(spot(0, None), spot(1, None), goods, 1, false);
+        assert_eq!(holders.run(&[nested], true), Some(vec![0]));
+        let empty = [
+            step(spot(1, None), spot(0, None), coal(), 66, true),
+            step(spot(1, None), None, power(), 500, true),
+            step(spot(2, None), None, fluid("lava"), 1000, true),
+        ];
+        assert_eq!(holders.run(&empty, true), Some(vec![66, 500, 1000]));
+        assert!(barrel.get_stack(0).are_equal(&ItemStack::new(1, bag)));
+        assert_eq!(barrel.get_stack(2).item, &Item::BUCKET);
     }
 
     /// A hopper takes an item between the plan and the change.

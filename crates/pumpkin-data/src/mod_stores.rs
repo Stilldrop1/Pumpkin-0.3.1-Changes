@@ -3,6 +3,7 @@ use crate::BlockDirection;
 use crate::item::Item;
 use crate::tag::Taggable;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 /// The unit of tanks. The content is the name of a fluid, and 1000 are a block or a bucket of it.
 pub const FLUID: &str = "pumpkin:fluid";
@@ -56,6 +57,49 @@ impl Store {
             }
         }
     }
+}
+
+/// What a bucket has in it. An empty one has an empty name, and other items have none.
+#[must_use]
+pub fn bucket_content(item: &Item) -> Option<&'static str> {
+    BUCKETS
+        .iter()
+        .find_map(|(own, content)| (**own == *item).then_some(*content))
+}
+
+/// The bucket with this in it.
+#[must_use]
+pub fn bucket_of(content: &str) -> Option<&'static Item> {
+    BUCKETS
+        .iter()
+        .find_map(|(item, own)| (*own == content).then_some(*item))
+}
+
+const BUCKETS: [(&Item, &str); 3] = [
+    (&Item::BUCKET, ""),
+    (&Item::WATER_BUCKET, "minecraft:water"),
+    (&Item::LAVA_BUCKET, "minecraft:lava"),
+];
+
+/// What buckets hold.
+#[must_use]
+pub fn bucket() -> &'static Stores {
+    static BUCKET: LazyLock<Stores> = LazyLock::new(|| {
+        let store = Store {
+            name: "fluid".to_owned(),
+            holds: Holds::Amount {
+                unit: FLUID.to_owned(),
+                capacity: 1000,
+            },
+            only: BUCKETS[1..]
+                .iter()
+                .map(|(_, content)| (*content).to_owned())
+                .collect(),
+            sides: [Access::default(); 6],
+        };
+        Stores::new(vec![store]).unwrap_or_default()
+    });
+    &BUCKET
 }
 
 /// All stores of one kind of thing. The slots of the item stores follow each other.

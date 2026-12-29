@@ -5,6 +5,7 @@ use crate::data_component::DataComponent;
 use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameImpl, read_data};
 use crate::enchantment::Enchantment;
 use crate::item::Item;
+use crate::mod_stores::Stores;
 use pumpkin_nbt::compound::NbtCompound;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -17,6 +18,8 @@ pub struct Declaration {
     /// Written as in a saved item. `!name` takes one away.
     pub components: NbtCompound,
     pub rules: Rules,
+    /// What a single one holds.
+    pub stores: Stores,
     /// Its mod is gone. It is only kept, and clients see the example.
     pub retired: bool,
 }
@@ -57,6 +60,7 @@ struct Table {
     examples: Vec<&'static Item>,
     retired: Vec<bool>,
     rules: Vec<Rules>,
+    stores: Vec<Stores>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -77,6 +81,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         examples: Vec::new(),
         retired: Vec::new(),
         rules: Vec::new(),
+        stores: Vec::new(),
     };
     for declared in declarations {
         let name = declared.name.clone();
@@ -93,9 +98,11 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.examples.push(declared.like);
         table.retired.push(declared.retired);
         table.rules.push(declared.rules.clone());
+        let components = components(&declared)?;
+        table.stores.push(declared.stores);
         table.items.push(Item {
             id: id.ok_or(Refusal::TooMany)?,
-            components: components(&declared)?,
+            components,
             // These stay for as long as the server runs, like the vanilla items.
             registry_key: Box::leak(declared.name.into_boxed_str()),
             crafting_remainder: declared.like.crafting_remainder,
@@ -143,6 +150,17 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Item> {
     // Vanilla names are never looked for here.
     name.contains(':')
         .then(|| all().iter().find(|item| item.registry_key == name))?
+}
+
+/// What an item holds: something that a mod declared, or a bucket of a fluid.
+#[must_use]
+pub fn stores(item: &Item) -> Option<&'static Stores> {
+    if crate::mod_stores::bucket_content(item).is_some() {
+        return Some(crate::mod_stores::bucket());
+    }
+    let index = usize::from(item.id.checked_sub(Item::COUNT)?);
+    let stores = TABLE.get()?.stores.get(index)?;
+    (!stores.list().is_empty()).then_some(stores)
 }
 
 /// Nothing if this is not a mod item.
@@ -224,6 +242,7 @@ mod tests {
                 enchantment_bonus: vec![(&Enchantment::EFFICIENCY, 1)],
                 ..Rules::default()
             },
+            stores: Stores::default(),
             retired: name == "tools:other",
         }
     }

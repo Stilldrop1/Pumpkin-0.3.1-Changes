@@ -2,10 +2,16 @@
 pub mod moves;
 mod worn;
 
+use pumpkin_data::data_component::DataComponent;
+use pumpkin_data::data_component_impl::CustomDataImpl;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_stores::{Holds, Stores};
+use pumpkin_data::mod_items;
+use pumpkin_data::mod_stores::{Holds, Stores, bucket_content, bucket_of};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+
+/// Where an item has this in its custom data.
+const IN_ITEM: &str = "pumpkin:stores";
 
 /// The content is empty if there is nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,6 +86,48 @@ impl Contents {
             items: RwLock::new(items),
             amounts: Mutex::new(amounts),
             rest,
+        }
+    }
+
+    /// What a single item holds.
+    #[must_use]
+    pub fn of_item(stack: &ItemStack) -> Option<Self> {
+        let stores = mod_items::stores(stack.item).filter(|_| stack.item_count == 1)?;
+        if let Some(content) = bucket_content(stack.item) {
+            let own = Self::new(stores);
+            own.amounts()[0] = Amount {
+                content: content.to_owned(),
+                amount: if content.is_empty() { 0 } else { 1000 },
+            };
+            return Some(own);
+        }
+        let data = stack.get_data_component::<CustomDataImpl>();
+        let saved = data.and_then(|data| data.data.get_compound(IN_ITEM));
+        let empty = NbtCompound::new();
+        Some(Self::read(stores, saved.unwrap_or(&empty)))
+    }
+
+    /// Puts this into the item that it was read from.
+    pub fn put_into(&self, stack: &mut ItemStack) {
+        if bucket_content(stack.item).is_some() {
+            if let Some(item) = bucket_of(&self.amounts()[0].content) {
+                *stack = ItemStack::new(1, item);
+            }
+            return;
+        }
+        let data = stack.get_data_component::<CustomDataImpl>();
+        let mut data = data.map_or_else(NbtCompound::new, |data| data.data.clone());
+        data.child_tags.remove(IN_ITEM);
+        let saved = self.write();
+        if !saved.child_tags.is_empty() {
+            data.put(IN_ITEM, NbtTag::Compound(saved));
+        }
+        // An empty one is the same as a new one.
+        stack
+            .patch
+            .retain(|(id, _)| *id != DataComponent::CustomData);
+        if !data.child_tags.is_empty() {
+            stack.set_data_component(CustomDataImpl::new(data));
         }
     }
 
