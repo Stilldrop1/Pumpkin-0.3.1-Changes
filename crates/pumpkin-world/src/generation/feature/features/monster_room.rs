@@ -1,4 +1,5 @@
-use pumpkin_data::{Block, BlockDirection};
+use pumpkin_data::tag::RegistryKey;
+use pumpkin_data::{Block, BlockDirection, data_maps};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::{
     math::{position::BlockPos, vector3::Vector3},
@@ -14,9 +15,55 @@ const DUNGEON_MOBS: [&str; 4] = [
     "minecraft:spider",
 ];
 
+const MOBS_MAP: &str = "pumpkin:monster_room_mobs";
+/// Zombies are in the list twice.
+const VANILLA_WEIGHT: i32 = 100;
+const MOST_WEIGHT: u64 = 1_000_000;
+
+fn named(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
+    }
+}
+
 pub struct DungeonFeature;
 
 impl DungeonFeature {
+    /// Packs can change the mobs with the data map `pumpkin:monster_room_mobs`, which gives each
+    /// a weight. In vanilla, zombies have 200 and skeletons and spiders 100.
+    fn random_mob(random: &mut RandomGenerator) -> String {
+        let own = data_maps::with(RegistryKey::EntityType, MOBS_MAP, |values| {
+            let weights = values.values().map(|(name, weight)| {
+                let weight = weight.as_u64().unwrap_or(0).min(MOST_WEIGHT);
+                (named(name), weight as i32)
+            });
+            let mut all: Vec<_> = weights.collect();
+            for mob in DUNGEON_MOBS {
+                let changed = values.values().any(|(name, _)| named(name) == mob);
+                if !changed {
+                    all.push((mob.to_owned(), VANILLA_WEIGHT));
+                }
+            }
+            all
+        });
+        let own = own.unwrap_or_default();
+        let total = own
+            .iter()
+            .fold(0i32, |total, (_, weight)| total.saturating_add(*weight));
+        if total == 0 {
+            let index = random.next_bounded_i32(DUNGEON_MOBS.len() as i32);
+            return DUNGEON_MOBS[index as usize].to_owned();
+        }
+        let mut left = random.next_bounded_i32(total);
+        let chosen = own.into_iter().find(|(_, weight)| {
+            left -= weight;
+            left < 0
+        });
+        chosen.map_or_else(|| DUNGEON_MOBS[0].to_owned(), |(mob, _)| mob)
+    }
+
     #[expect(clippy::too_many_lines)]
     pub fn generate<T: GenerationCache>(
         chunk: &mut T,
@@ -159,7 +206,7 @@ impl DungeonFeature {
             }
         }
 
-        let mob = DUNGEON_MOBS[random.next_bounded_i32(DUNGEON_MOBS.len() as i32) as usize];
+        let mob = Self::random_mob(random);
         chunk.set_block_state(&pos.0, Block::SPAWNER.default_state);
 
         let mut entity_nbt = NbtCompound::new();
@@ -170,12 +217,46 @@ impl DungeonFeature {
 
         let mut spawn_entry = NbtCompound::new();
         let mut entity_nbt_inner = NbtCompound::new();
-        entity_nbt_inner.put_string("id", mob.to_string());
+        entity_nbt_inner.put_string("id", mob);
         spawn_entry.put_compound("entity", entity_nbt_inner);
         entity_nbt.put_compound("SpawnData", spawn_entry);
 
         chunk.add_block_entity(&pos.0, entity_nbt);
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_data::data_maps::DataMap;
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_util::random::xoroshiro128::Xoroshiro;
+
+    #[test]
+    fn packs_change_the_mobs_of_dungeons() {
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(1));
+        let use_mobs = |mobs: &[(&'static EntityType, u32)]| {
+            let value = |(mob, weight): &(&'static EntityType, u32)| {
+                (mob.id, (mob.resource_name.to_owned(), (*weight).into()))
+            };
+            data_maps::add(vec![DataMap {
+                registry: RegistryKey::EntityType,
+                name: MOBS_MAP.to_owned(),
+                for_clients: false,
+                values: mobs.iter().map(value).collect(),
+            }]);
+        };
+        let mut found = || {
+            let mobs = (0..500).map(|_| DungeonFeature::random_mob(&mut random));
+            mobs.collect::<std::collections::BTreeSet<_>>()
+        };
+        use_mobs(&[(&EntityType::HUSK, 300), (&EntityType::ZOMBIE, 0)]);
+        let expected = ["minecraft:husk", "minecraft:skeleton", "minecraft:spider"];
+        assert!(found().iter().eq(expected));
+        use_mobs(&[]);
+        let expected = ["minecraft:skeleton", "minecraft:spider", "minecraft:zombie"];
+        assert!(found().iter().eq(expected));
     }
 }
