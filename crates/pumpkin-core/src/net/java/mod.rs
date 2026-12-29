@@ -1606,16 +1606,16 @@ impl JavaClient {
                 if self.pass_to_mod(player, server, &payload) {
                     return Ok(());
                 }
-                let channel_str = payload.channel.to_string();
-                let event = PlayerCustomPayloadEvent::new(
+                let mut event = PlayerCustomPayloadEvent::new(
                     player.clone(),
-                    channel_str.clone(),
+                    payload.channel.to_string(),
                     Bytes::copy_from_slice(payload.data),
                 );
-                server.plugin_manager.fire_blocking(server, event);
+                event = server.plugin_manager.fire_blocking(server, event);
+                let (channel_str, data) = (event.channel, event.data);
 
                 if channel_str == "minecraft:register" {
-                    if let Ok(channels_data) = std::str::from_utf8(payload.data) {
+                    if let Ok(channels_data) = std::str::from_utf8(&data) {
                         for ch in channels_data.split('\0') {
                             if !ch.is_empty() {
                                 let mut reg_event = crate::plugin::api::events::player::player_register_channel::PlayerRegisterChannelEvent::new(
@@ -1623,9 +1623,12 @@ impl JavaClient {
                                     ch.to_string(),
                                 );
                                 reg_event = server.plugin_manager.fire_blocking(server, reg_event);
+                                if reg_event.cancelled {
+                                    continue;
+                                }
                                 let ch_event = crate::plugin::api::events::player::player_channel::PlayerChannelEvent {
                                     player: player.clone(),
-                                    channel: ch.to_string(),
+                                    channel: reg_event.channel,
                                     cancelled: false,
                                 };
                                 server.plugin_manager.fire_blocking(server, ch_event);
@@ -1633,7 +1636,7 @@ impl JavaClient {
                         }
                     }
                 } else if channel_str == "minecraft:unregister"
-                    && let Ok(channels_data) = std::str::from_utf8(payload.data)
+                    && let Ok(channels_data) = std::str::from_utf8(&data)
                 {
                     for ch in channels_data.split('\0') {
                         if !ch.is_empty() {
@@ -1646,7 +1649,7 @@ impl JavaClient {
                     }
                 } else if channel_str == "minecraft:brand" {
                     use pumpkin_protocol::ser::NetworkReadSliceExt;
-                    let mut brand_slice = payload.data;
+                    let mut brand_slice = &data[..];
                     if let Ok(brand) = brand_slice.get_str_bounded_borrowed(256) {
                         self.brand.store(Arc::new(Some(brand.to_string())));
                     }

@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use pumpkin_protocol::java::server::play::{PlayResourcePackResult, SPlayResourcePack};
+use pumpkin_protocol::java::server::play::SPlayResourcePack;
 use pumpkin_util::text::TextComponent;
 
 use crate::plugin::api::events::player::player_resource_pack_status::PlayerResourcePackStatusEvent;
@@ -18,16 +18,16 @@ impl JavaClient {
             player.gameprofile.name, packet.uuid, result
         );
 
-        let event = PlayerResourcePackStatusEvent::new(
+        let mut event = PlayerResourcePackStatusEvent::new(
             player.clone(),
             packet.uuid.to_string(),
             format!("{result:?}"),
         );
-        server.plugin_manager.fire_blocking(server, event);
+        event = server.plugin_manager.fire_blocking(server, event);
 
         if server.advanced_config.resource_pack.java.force
-            && (result == PlayResourcePackResult::Declined
-                || result == PlayResourcePackResult::DownloadFail)
+            && !event.cancelled
+            && matches!(event.status.as_str(), "Declined" | "DownloadFail")
         {
             self.try_kick(&TextComponent::text(
                 "You must accept the resource pack to play on this server.",

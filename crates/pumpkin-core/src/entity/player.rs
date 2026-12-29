@@ -6793,16 +6793,23 @@ impl Player {
     }
 
     pub fn kick(&self, reason: DisconnectReason, message: &TextComponent) {
+        let changed;
+        let mut message = message;
         if let Some(server) = self.world().server.upgrade()
             && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
         {
+            let usual = message.clone().to_pretty_console();
             let mut event = crate::plugin::api::events::player::player_kick::PlayerKickEvent::new(
                 player_arc.clone(),
-                message.clone().to_pretty_console(),
+                usual.clone(),
             );
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return;
+            }
+            if event.reason != usual {
+                changed = TextComponent::text(event.reason);
+                message = &changed;
             }
             if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
                 let server_clone = server.clone();

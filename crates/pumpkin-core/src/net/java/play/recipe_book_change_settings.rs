@@ -8,19 +8,24 @@ impl JavaClient {
         player: &Arc<Player>,
         packet: &SRecipeBookChangeSettings,
     ) {
-        player
-            .recipe_book_settings
-            .store(player.recipe_book_settings.load().with(
-                packet.book_type.0,
-                packet.is_open,
-                packet.is_filtering,
-            ));
-        let event = crate::plugin::api::events::player::player_recipe_book_settings_change::PlayerRecipeBookSettingsChangeEvent::new(
+        let book = |kind: i32| format!("{:?}", VarInt(kind));
+        let mut event = crate::plugin::api::events::player::player_recipe_book_settings_change::PlayerRecipeBookSettingsChangeEvent::new(
             player.clone(),
-            format!("{:?}", packet.book_type),
+            book(packet.book_type.0),
             packet.is_open,
             packet.is_filtering,
         );
-        server.plugin_manager.fire_blocking(server, event);
+        event = server.plugin_manager.fire_blocking(server, event);
+        if event.cancelled {
+            return;
+        }
+        let chosen = (0..4).find(|kind| book(*kind) == event.book_type);
+        player
+            .recipe_book_settings
+            .store(player.recipe_book_settings.load().with(
+                chosen.unwrap_or(packet.book_type.0),
+                event.is_open,
+                event.is_filtering,
+            ));
     }
 }

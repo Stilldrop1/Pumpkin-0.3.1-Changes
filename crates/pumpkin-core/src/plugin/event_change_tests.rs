@@ -82,7 +82,7 @@ impl<E: Payload, F: Fn(&mut E) + Send + Sync> EventRwHandler<E> for Change<F> {
 }
 
 /// A plugin that changes every event of this kind.
-fn change<E: Payload + Send + Sync + 'static>(
+pub fn change<E: Payload + Send + Sync + 'static>(
     server: &Server,
     how: impl Fn(&mut E) + Send + Sync + 'static,
 ) {

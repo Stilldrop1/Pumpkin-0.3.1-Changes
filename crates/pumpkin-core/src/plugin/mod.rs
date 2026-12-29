@@ -2594,6 +2594,12 @@ impl PluginManager {
 }
 
 #[cfg(test)]
-mod event_change_tests;
+mod block_question_tests;
+
+#[cfg(test)]
+pub(crate) mod event_change_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod event_effect_tests;

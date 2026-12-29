@@ -3535,6 +3535,9 @@ impl Entity {
             event.cancelled = cancelled;
             event = server.plugin_manager.fire_blocking(&server, event);
             knockback = Vector3::new(event.x, event.y, event.z);
+            if event.force != strength && strength != 0.0 {
+                knockback = knockback * (event.force / strength);
+            }
             cancelled = event.cancelled;
         }
         (!cancelled).then_some(knockback)
@@ -5604,7 +5607,7 @@ impl Entity {
         self.set_pose_if(pose, || true);
     }
 
-    fn set_pose_if(&self, pose: EntityPose, current: impl Fn() -> bool) {
+    fn set_pose_if(&self, mut pose: EntityPose, current: impl Fn() -> bool) {
         if self.pose.load() == pose || !current() {
             return;
         }
@@ -5619,6 +5622,9 @@ impl Entity {
             if pose_event.cancelled || !current() {
                 return;
             }
+            // The event has the number of the pose.
+            let chosen = pose_event.pose.parse().ok().and_then(pose_by_number);
+            pose = chosen.unwrap_or(pose);
         }
 
         self.restore_pose(pose);
@@ -8859,6 +8865,32 @@ mod velocity_sync_tests {
         world.level.shutdown().await;
         Ok(())
     }
+}
+
+fn pose_by_number(number: u8) -> Option<EntityPose> {
+    use EntityPose as Pose;
+    [
+        Pose::Standing,
+        Pose::FallFlying,
+        Pose::Sleeping,
+        Pose::Swimming,
+        Pose::SpinAttack,
+        Pose::Crouching,
+        Pose::LongJumping,
+        Pose::Dying,
+        Pose::Croaking,
+        Pose::UsingTongue,
+        Pose::Sitting,
+        Pose::Roaring,
+        Pose::Sniffing,
+        Pose::Emerging,
+        Pose::Digging,
+        Pose::Sliding,
+        Pose::Shooting,
+        Pose::Inhaling,
+    ]
+    .into_iter()
+    .find(|pose| *pose as u8 == number)
 }
 
 #[cfg(test)]
