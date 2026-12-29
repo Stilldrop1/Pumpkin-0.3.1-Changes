@@ -1,5 +1,6 @@
 //! Damage types from data packs and mods, next to the generated vanilla list.
 use crate::damage::DamageType;
+use crate::damage_kinds::POISON_KEY;
 use crate::sound::Sound;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -46,7 +47,21 @@ fn find(wanted: impl Fn(&PackDamage) -> bool) -> Option<&'static PackDamage> {
     set.iter().copied().find(|kind| wanted(kind))
 }
 
+static POISON: PackDamage = PackDamage {
+    name: Cow::Borrowed(POISON_KEY),
+    kind: DamageType::POISON,
+    rules: Rules {
+        sound: None,
+        difficulty_factors: None,
+        message_by_entity: None,
+        message_with_item: None,
+    },
+};
+
 pub(crate) fn by_name(name: &str) -> Option<&'static PackDamage> {
+    if name == POISON_KEY {
+        return Some(&POISON);
+    }
     // Vanilla names are never looked for here.
     name.contains(':')
         .then(|| find(|kind| kind.name == name))
@@ -54,6 +69,9 @@ pub(crate) fn by_name(name: &str) -> Option<&'static PackDamage> {
 }
 
 pub(crate) fn by_id(id: u8) -> Option<&'static PackDamage> {
+    if id == POISON.kind.id {
+        return Some(&POISON);
+    }
     (id >= FIRST_ID)
         .then(|| find(|kind| kind.kind.id == id))
         .flatten()

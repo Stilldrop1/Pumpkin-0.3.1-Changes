@@ -5,6 +5,7 @@ use std::path::Path;
 
 use pumpkin_data::biome::Biome;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::damage_kinds;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
@@ -178,6 +179,12 @@ fn walk<'a, S: std::hash::BuildHasher>(
         } else {
             get_tag_references(registry, &full_tag)
                 .or_else(|| get_latest_map(registry).get(&full_tag).map(|tag| tag.0))
+                .or_else(|| {
+                    let mut kinds = damage_kinds::all();
+                    let own = kinds.find(|(name, _)| *name == full_tag);
+                    own.filter(|_| registry == RegistryKey::DamageType)
+                        .map(|(_, tag)| tag.0)
+                })
                 .unwrap_or_default()
         };
         let pack_values = pack_tag.into_iter().flat_map(|tag| &tag.values);
