@@ -1051,9 +1051,25 @@ impl StructureTemplate {
     }
 
     /// Loads a structure template from gzipped NBT bytes.
+    ///
+    /// One of an older version is upgraded first.
     pub fn from_nbt_bytes(bytes: &[u8]) -> Result<Self, TemplateError> {
-        let compound = read_gzip_compound_tag(Cursor::new(bytes))?;
+        let mut compound = read_gzip_compound_tag(Cursor::new(bytes))?;
+        Self::upgrade(&mut compound);
         Self::from_nbt_compound(&compound)
+    }
+
+    /// Changes a structure of an older version to the current one. Returns whether it was older.
+    pub fn upgrade(compound: &mut NbtCompound) -> bool {
+        let version = compound.get_int("DataVersion");
+        version.is_some_and(|version| {
+            pumpkin_datafix::update_to_current(
+                pumpkin_datafix::DataFixType::Structure,
+                compound,
+                version,
+                &pumpkin_datafix::FixContext::default(),
+            )
+        })
     }
 
     /// Loads a structure template from a parsed NBT compound.

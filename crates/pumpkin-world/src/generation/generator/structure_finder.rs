@@ -1,3 +1,4 @@
+use pumpkin_data::pack_structures;
 use pumpkin_data::structures::{
     ConcentricRingsStructurePlacement, RandomSpreadStructurePlacement, StructureKeys,
     StructurePlacement, StructurePlacementType, StructureSet,
@@ -10,10 +11,10 @@ use crate::generation::structure::placement::{
 
 use super::WorldGenerator;
 
-/// Returns the index into `StructureSet::ALL`. The sets are constants without stable addresses.
+/// Returns the index into [`pack_structures::sets`].
 #[must_use]
 pub fn structure_set_containing(key: StructureKeys) -> Option<usize> {
-    StructureSet::ALL
+    pack_structures::sets()
         .iter()
         .position(|set| set.structures.iter().any(|entry| entry.structure == key))
 }

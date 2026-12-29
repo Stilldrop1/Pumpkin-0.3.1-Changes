@@ -8,6 +8,7 @@ use crate::errors::error_types::{
 use crate::node::Redirection;
 use crate::node::attached::{CommandNodeId, NodeId};
 use crate::node::detached::CommandDetachedNode;
+use crate::node::overlay::Overlay;
 use crate::node::tree::{NodeIdClassification, ROOT_NODE_ID, Tree};
 use crate::source::{CommandSource, DummySource, ReturnValue};
 use crate::string_reader::StringReader;
@@ -99,7 +100,18 @@ pub struct CommandDispatcher<S: CommandSource = DummySource> {
     /// Commands whose plugin source is currently unloaded. These are kept
     /// separate from configuration disables so loading the plugin again can
     /// make its commands available without overriding server configuration.
-    inactive_plugin_commands: FxHashSet<String>,
+    pub(super) inactive_plugin_commands: FxHashSet<String>,
+
+    /// Names under which plugins laid their command over another one.
+    pub(super) overlays: FxHashMap<String, Overlay>,
+}
+
+/// A command as [`CommandDispatcher::list_commands`] shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandListing {
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub description: String,
 }
 
 impl<S: CommandSource> Default for CommandDispatcher<S> {
@@ -123,10 +135,11 @@ impl<S: CommandSource> CommandDispatcher<S> {
             consumer: Arc::new(ResultDeferrer),
             disabled: FxHashSet::default(),
             inactive_plugin_commands: FxHashSet::default(),
+            overlays: FxHashMap::default(),
         }
     }
 
-    fn normalize_command_name(name: &str) -> String {
+    pub(super) fn normalize_command_name(name: &str) -> String {
         name.to_ascii_lowercase()
     }
 
@@ -139,7 +152,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
     }
 
     /// Makes a plugin command unavailable until it is registered again.
-    fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
+    pub(super) fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
         self.inactive_plugin_commands
             .insert(Self::normalize_command_name(name.as_ref()));
     }
@@ -154,7 +167,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
     }
 
     /// Makes every root command registered by a plugin source unavailable.
+    ///
+    /// Commands that it was laid over come back.
     pub fn deactivate_commands_from_source(&mut self, source: &str) {
+        self.remove_layers(source, None);
         let primary_names = self
             .tree
             .get_root_children()
@@ -165,15 +181,20 @@ impl<S: CommandSource> CommandDispatcher<S> {
             })
             .collect::<Vec<_>>();
 
-        for primary_name in primary_names {
-            self.deactivate_plugin_command_and_aliases(&primary_name);
+        // An alias can outlive the name it was made for, when another plugin took that over.
+        for name in primary_names {
+            for alias in self.tree_alias_names(&name) {
+                self.deactivate_plugin_command(alias);
+            }
+            self.deactivate_plugin_command(name);
         }
     }
 
     /// Returns `true` if a command is disabled or its plugin is inactive.
     #[must_use]
     pub fn is_disabled(&self, name: &str) -> bool {
-        Self::contains_command_name(&self.disabled, name)
+        let built_in_name = name.strip_prefix("minecraft:").unwrap_or(name);
+        Self::contains_command_name(&self.disabled, built_in_name)
             || Self::contains_command_name(&self.inactive_plugin_commands, name)
     }
 
@@ -294,7 +315,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
                     alias = alias.executes_arc(executor.clone());
                 }
                 alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
-                self.tree.add_child_to_root(alias.build());
+                let source = main_node.meta.source.clone();
+                let mut alias = alias.build();
+                alias.meta.source = source;
+                self.tree.add_child_to_root(alias);
             }
         } else if let Some(stripped) = name.strip_prefix('/') {
             let double_slash = format!("//{stripped}");
@@ -308,7 +332,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
                     alias = alias.executes_arc(executor.clone());
                 }
                 alias = alias.redirect(crate::node::Redirection::Local(main_node_id.into()));
-                self.tree.add_child_to_root(alias.build());
+                let source = main_node.meta.source.clone();
+                let mut alias = alias.build();
+                alias.meta.source = source;
+                self.tree.add_child_to_root(alias);
             }
         }
 
@@ -436,6 +463,22 @@ impl<S: CommandSource> CommandDispatcher<S> {
         Err(Self::unknown_command_error(reader))
     }
 
+    /// Whether `input` is a complete command that `source` could run, without running it.
+    pub fn check_input(&self, input: &str, source: &S) -> Result<(), CommandSyntaxError> {
+        if self.is_disabled(Self::command_name(input)) {
+            return Err(Self::unknown_command_error(&StringReader::new(input)));
+        }
+        let parsed = self.parse_input(input, source);
+        if parsed.reader.peek().is_some() {
+            return Err(Self::unparsed_input_error(&parsed));
+        }
+        let context = parsed.context.build(parsed.reader.string());
+        if ContextChain::try_flatten(&context).is_none() {
+            return Err(Self::unknown_command_error(&parsed.reader));
+        }
+        Ok(())
+    }
+
     /// Only parses a given source with the specified source.
     #[must_use]
     pub fn parse_input(&self, command: &str, source: &S) -> ParsingResult<'_, S> {
@@ -548,7 +591,14 @@ impl<S: CommandSource> CommandDispatcher<S> {
     ///
     /// If the input starts with one slash (`/`), it is removed
     /// inside the call itself.
-    pub fn handle_command<'a>(&'a self, source: &S, mut input: &'a str) {
+    pub fn handle_command(&self, source: &S, input: &str) {
+        let _ = self.run_command(source, input);
+    }
+
+    /// Does what [`Self::handle_command`] does and returns the result of the command,
+    /// or `None` if it failed.
+    #[must_use]
+    pub fn run_command<'a>(&'a self, source: &S, mut input: &'a str) -> Option<i32> {
         // If input starts with '/', but the command with that leading slash is NOT
         // registered, while the stripped command IS registered (or if it's an unknown command
         // starting with a single slash, e.g. from console input), strip one leading slash.
@@ -570,13 +620,15 @@ impl<S: CommandSource> CommandDispatcher<S> {
         if self.is_disabled(Self::command_name(input)) {
             let reader = StringReader::new(input);
             Self::send_error_to_source(source, Self::unknown_command_error(&reader), input);
-            return;
+            return None;
         }
 
-        let output = self.execute_input(input, source);
-
-        if let Err(error) = output {
-            Self::send_error_to_source(source, error, input);
+        match self.execute_input(input, source) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                Self::send_error_to_source(source, error, input);
+                None
+            }
         }
     }
 
@@ -760,6 +812,37 @@ impl<S: CommandSource> CommandDispatcher<S> {
             commands.insert(&meta.literal_lowercase, &meta.description);
         }
 
+        commands
+    }
+
+    /// Lists every command that is turned on, sorted by name, or only what `source` may use.
+    #[must_use]
+    pub fn list_commands(&self, source: Option<&S>) -> Vec<CommandListing> {
+        let mut commands: Vec<CommandListing> = self
+            .tree
+            .get_root_children()
+            .into_iter()
+            .filter_map(|command| {
+                let id = NodeId::from(command);
+                let meta = &self.tree[command].meta;
+                let name = &meta.literal_lowercase;
+                if self.primary_command_name(name) != *name
+                    || self.is_disabled(name)
+                    || source.is_some_and(|source| !self.tree.can_use(id, source))
+                {
+                    return None;
+                }
+                let mut aliases = self.tree_alias_names(name);
+                aliases.retain(|alias| !self.is_disabled(alias));
+                aliases.sort();
+                Some(CommandListing {
+                    name: name.clone(),
+                    aliases,
+                    description: meta.description.to_string(),
+                })
+            })
+            .collect();
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
         commands
     }
 
@@ -1020,6 +1103,29 @@ mod test {
         let source = DummySource::dummy();
         let result = dispatcher.execute_input("unknown", &source);
         assert!(result.is_err_and(|error| error.error_type == &DISPATCHER_UNKNOWN_COMMAND));
+    }
+
+    #[test]
+    fn commands_are_listed_once_with_their_other_names() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(CommandArgumentBuilder::new("zebra", "Second").build());
+        dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("apple", "First").build(),
+            &["pear", "fig"],
+        );
+        dispatcher.register(CommandArgumentBuilder::new("off", "Turned off").build());
+        dispatcher.disable_command("off");
+
+        let listed = dispatcher.list_commands(Some(&DummySource::dummy()));
+        let shown: Vec<_> = listed
+            .iter()
+            .map(|command| (command.name.as_str(), command.aliases.join(",")))
+            .collect();
+        assert_eq!(
+            shown,
+            [("apple", "fig,pear".to_string()), ("zebra", String::new())]
+        );
+        assert_eq!(listed[0].description, "First");
     }
 
     #[test]
