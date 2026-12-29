@@ -244,4 +244,132 @@ mod tests {
         server.shutdown().await;
         Ok(())
     }
+
+    /// Everything about an entity and its passengers but who and where they are.
+    fn look(entity: &dyn EntityBase) -> NbtCompound {
+        fn strip(nbt: &mut NbtCompound) {
+            for name in ["UUID", "Pos", "Rotation"] {
+                nbt.child_tags.remove(name);
+            }
+            if let Some(NbtTag::List(passengers)) = nbt.child_tags.get_mut("Passengers") {
+                for passenger in passengers {
+                    if let NbtTag::Compound(passenger) = passenger {
+                        strip(passenger);
+                    }
+                }
+            }
+        }
+        let mut nbt = read(entity);
+        strip(&mut nbt);
+        nbt
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mob_with_passengers_is_the_same_from_each_source()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::block::entities::BlockEntity;
+        use crate::block::entities::mob_spawner::MobSpawnerBlockEntity;
+        use crate::block::entities::spawn_data::SpawnData;
+        use crate::block::entities::trial_spawner::{
+            PlayerDetector, TrialSpawner, TrialSpawnerFullConfig, WeightedSpawnData,
+        };
+        use crate::entity::mob::conversion::{ConversionParams, convert_to};
+        use pumpkin_data::trial_spawner::TrialSpawnerKey;
+        use pumpkin_util::GameMode;
+        use pumpkin_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let block = BlockPos::new(8, 64, 8);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(block.chunk_position(), ChunkData::empty_sync(0, 0));
+        let place = Vector3::new(10.5, 64.0, 8.5);
+        let _player = server
+            .spawn_simulated_player(
+                &world,
+                "Watcher",
+                Vector3::new(3.5, 64.0, 8.5),
+                GameMode::Survival,
+            )
+            .await?;
+
+        let mob = |id: &str, health: f32, tag: &str| {
+            let mut mob = NbtCompound::new();
+            mob.put_string("id", id.to_owned());
+            mob.put_float("Health", health);
+            mob.put_bool("PersistenceRequired", true);
+            mob.put_list("Tags", vec![NbtTag::String(tag.into())]);
+            mob
+        };
+        let mut data = mob("minecraft:zombie", 7.0, "carrier");
+        let mut rider = mob("minecraft:skeleton", 5.0, "rider");
+        let top = mob("minecraft:silverfish", 2.0, "top");
+        rider.put_list("Passengers", vec![top.into()]);
+        data.put_list("Passengers", vec![rider.into()]);
+        let position = vec![place.x.into(), place.y.into(), place.z.into()];
+        data.put_list("Pos", position);
+
+        let summoned =
+            summon(&world, &EntityType::ZOMBIE, place, Some(&data)).map_err(|_| "not summoned")?;
+        let expected = look(summoned.as_ref());
+        let passengers = expected.get_list("Passengers").ok_or("no passengers")?;
+        let passenger = passengers[0].extract_compound().ok_or("no rider")?;
+        assert_eq!(passenger.get_float("Health"), Some(5.0));
+        assert!(passenger.get_list("Passengers").is_some());
+        let clear = || {
+            for entity in world.entities.load().iter() {
+                entity.get_entity().remove();
+            }
+        };
+        clear();
+
+        let mut spawn = NbtCompound::new();
+        let mut rules = NbtCompound::new();
+        rules.put_int("block_light_limit", 0);
+        spawn.put_compound("entity", data);
+        spawn.put_compound("custom_spawn_rules", rules);
+        let mut tag = NbtCompound::new();
+        tag.put_short("Delay", 0);
+        tag.put_short("SpawnCount", 1);
+        tag.put_compound("SpawnData", spawn.clone());
+        MobSpawnerBlockEntity::from_nbt(&tag, block).tick(&world);
+        let entities = world.entities.load_full();
+        let spawned = entities.iter().find(|entity| {
+            let entity = entity.get_entity();
+            entity.entity_type == &EntityType::ZOMBIE && !entity.is_removed()
+        });
+        assert_eq!(look(spawned.ok_or("not spawned")?.as_ref()), expected);
+        clear();
+
+        let mut config = TrialSpawnerFullConfig::from_key(&TrialSpawnerKey::Breeze);
+        config.normal.spawn_potentials = vec![WeightedSpawnData {
+            data: SpawnData::from_nbt(&spawn).ok_or("spawn data")?,
+            weight: 1,
+        }];
+        let mut trial = TrialSpawner::new(config, PlayerDetector::default());
+        let spawned = trial.spawn_mob(&world, block).ok_or("no trial")?.entity;
+        assert_eq!(look(spawned.as_ref()), expected);
+
+        // A mob that becomes another one keeps its rider and stays on what carries it.
+        let boat = from_type(&EntityType::OAK_BOAT, place, &world, Uuid::new_v4());
+        assert!(world.spawn_entity(boat.clone()));
+        let on = boat.get_entity();
+        assert!(on.add_passenger_forced(boat.clone(), spawned.clone()));
+        let params = ConversionParams::single(true, true);
+        let zombie = spawned.get_mob().ok_or("no mob")?;
+        let drowned = convert_to(zombie, &EntityType::DROWNED, params, |_| ());
+        let drowned = look(drowned.ok_or("not converted")?.as_ref());
+        assert_eq!(drowned.get("Passengers"), expected.get("Passengers"));
+        assert_eq!(drowned.get("Tags"), expected.get("Tags"));
+        let boat = look(boat.as_ref());
+        let carried = boat.get_list("Passengers").ok_or("an empty boat")?;
+        let carried: Vec<_> = carried
+            .iter()
+            .filter_map(|tag| tag.extract_compound()?.get_string("id"))
+            .collect();
+        assert_eq!(carried, ["minecraft:drowned"]);
+        server.shutdown().await;
+        Ok(())
+    }
 }

@@ -67,12 +67,34 @@ pub fn convert_to_if(
         return None;
     }
     let leash_holder = from_entity.get_leash_holder();
-    world.spawn_entity(converted.clone());
+    if world.spawn_entity(converted.clone()) {
+        move_riders(from_entity, &converted);
+    }
     if let Some(holder) = leash_holder {
         converted.get_entity().attach_leash(&holder);
     }
     from_entity.remove();
     Some(converted)
+}
+
+/// The first rider and the vehicle stay with the mob, like in vanilla `ConversionType.SINGLE`.
+fn move_riders(from: &Entity, to: &Arc<dyn EntityBase>) {
+    let passengers = from.passengers.lock();
+    let rider = passengers
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .first()
+        .cloned();
+    if let Some(rider) = rider
+        && rider.get_entity().stop_riding()
+    {
+        to.get_entity().add_passenger(to.clone(), rider);
+    }
+    if let Some(vehicle) = from.get_vehicle()
+        && from.stop_riding()
+    {
+        let place = vehicle.get_entity();
+        place.add_passenger_forced(vehicle.clone(), to.clone());
+    }
 }
 
 /// Asks plugins whether a mob may become another one.
