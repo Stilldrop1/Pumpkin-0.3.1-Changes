@@ -26,12 +26,12 @@ use crate::plugin::{BoxFuture, EventPriority, EventRwHandler};
 use crate::server::Server;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-type Listener = fn(&Server, Vec<u8>, &dyn Fn(&[u8]) -> bool) -> (Answer, Vec<u8>);
+pub type Listener = fn(&Server, Vec<u8>, &dyn Fn(&[u8]) -> bool) -> (Answer, Vec<u8>);
 
 const PLACE: BlockPos = BlockPos::new(8, 65, 8);
 
 /// Answers one event with a function that may use the server.
-struct Listening {
+pub struct Listening {
     event: &'static str,
     listener: Listener,
     server: OnceLock<Weak<Server>>,
@@ -39,7 +39,7 @@ struct Listening {
 }
 
 impl Listening {
-    fn new(event: &'static str, listener: Listener) -> Arc<Self> {
+    pub fn new(event: &'static str, listener: Listener) -> Arc<Self> {
         Arc::new(Self {
             event,
             listener,
@@ -85,7 +85,7 @@ impl Mods for Listening {
 }
 
 /// The mana that the mod `kit` keeps with the only player.
-fn mana(server: &Server, new: Option<u8>) -> Option<u8> {
+pub fn mana(server: &Server, new: Option<u8>) -> Option<u8> {
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let id = world.players.load().first()?.gameprofile.id;
     let mut request = vec![3];

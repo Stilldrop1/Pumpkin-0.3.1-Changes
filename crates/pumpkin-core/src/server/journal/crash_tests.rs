@@ -1,17 +1,27 @@
 //! Copies the folder of a running server, which is what is left of it when it is killed, and
 //! starts another one there.
 use super::{LAST, OWNER, last_of};
-use crate::entity::ai::test_support::server;
+use crate::entity::ai::test_support::{java_sound_recipient, server, server_with_mods};
+use crate::entity::item::ItemEntity;
+use crate::entity::{Entity, EntityBase};
+use crate::mods::Answer;
+use crate::mods::player_tests::{Listening, mana};
+use crate::mods::questions::{PICKING_UP, tests::bytes};
 use pumpkin_data::Block;
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_inventory::Inventory;
+use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
+use pumpkin_util::math::vector2::Vector2;
+use pumpkin_util::math::vector3::Vector3;
 use pumpkin_world::chunk::ChunkData;
 use pumpkin_world::level::ChunkSaveHook;
 use pumpkin_world::world::BlockFlags;
 use std::path::Path;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use tempfile::TempDir;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -133,5 +143,110 @@ async fn mods_go_on_while_the_server_saves() -> TestResult<()> {
         assert_eq!(count(left, &places).await?, 40);
     }
     server.shutdown().await;
+    Ok(())
+}
+
+/// How much coal lies on the ground, is with the player and is in its bag, in a server that starts
+/// in this folder.
+async fn count_coal(folder: &TempDir, id: uuid::Uuid) -> TestResult<[i32; 3]> {
+    let server = server(folder).await?;
+    server.journal.recover(&server).await;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let chunk = world.level.load_entity_chunk(Vector2::new(0, 0)).await;
+    let ground = {
+        let chunk = chunk.ok_or("chunk")?;
+        let things = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
+        let stacks = things.iter().filter_map(|thing| thing.get_compound("Item"));
+        stacks.filter_map(|stack| stack.get_int("count")).sum()
+    };
+    let saved = server.player_data_storage.load_data(&id)?;
+    let saved = saved.ok_or("no player")?;
+    let coal = |tag: &NbtTag| {
+        let stack = tag.extract_compound()?;
+        let is_coal = stack.get_string("id") == Some("minecraft:coal");
+        stack.get_int("count").filter(|_| is_coal)
+    };
+    let items = saved.get_list("Inventory").unwrap_or_default();
+    let carried = items.iter().filter_map(coal).sum();
+    let bag = saved.get_compound("data").and_then(|data| {
+        data.get_compound("mod:kit")?
+            .get_compound("mana")?
+            .get("data")
+    });
+    let bag = match bag {
+        Some(NbtTag::ByteArray(bytes)) => i32::from(*bytes.first().ok_or("empty")?),
+        _ => 0,
+    };
+    server.shutdown().await;
+    Ok([ground, carried, bag])
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bag_and_the_rest_of_a_stack_survive_a_crash() -> TestResult<()> {
+    // The bag of a mod takes three pieces, and what is left goes on as usual.
+    let mods = || {
+        Listening::new(PICKING_UP, |server, data, valid| {
+            mana(server, Some(mana(server, None).unwrap_or(0) + 3));
+            let left = bytes(&ItemStack::new(7, &Item::COAL));
+            let mut changed = (0..data.len()).map(|start| [&data[..start], &left].concat());
+            let changed = changed.find(|changed| valid(changed));
+            (Answer::Usual, changed.unwrap_or(data))
+        })
+    };
+    for (full, world_first) in [(false, false), (false, true), (true, false), (true, true)] {
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = Vector2::new(0, 0);
+        let empty = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(chunk, empty);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Collector")?;
+        if full {
+            for slot in 0..36 {
+                let dirt = ItemStack::new(64, &Item::DIRT);
+                player.inventory().set_stack(slot, dirt);
+            }
+        }
+        let ground = Vector3::new(1.5, 64.0, 1.5);
+        let entity = Entity::new(world.clone(), ground, &EntityType::ITEM);
+        let stack = Arc::new(ItemEntity::new(entity, ItemStack::new(10, &Item::COAL)));
+        stack.set_pickup_delay(0);
+        assert!(world.spawn_entity(stack.clone()));
+        let players = &server.player_data_storage;
+        players.extract_data_and_save_player(&player)?;
+        world.save().await?;
+        world.level.flush().await?;
+
+        let id = player.gameprofile.id;
+        let after = if full { [7, 0, 3] } else { [0, 7, 3] };
+        let kill = || -> TestResult<TempDir> {
+            let left = tempfile::tempdir()?;
+            copy(folder.path(), left.path())?;
+            Ok(left)
+        };
+        let before = kill()?;
+        stack.on_player_collision(&player);
+        let during = kill()?;
+        for left in [&before, &during] {
+            assert_eq!(count_coal(left, id).await?, [10, 0, 0]);
+        }
+        server.journal.write(&server);
+        let mut copies = vec![kill()?];
+        for step in 0..2 {
+            if world_first == (step == 0) {
+                world.save().await?;
+                world.level.flush().await?;
+            } else {
+                players.extract_data_and_save_player(&player)?;
+            }
+            copies.push(kill()?);
+        }
+        server.journal.settle(&server).await;
+        copies.push(kill()?);
+        for (moment, left) in copies.iter().enumerate() {
+            assert_eq!(count_coal(left, id).await?, after, "{full} {moment}");
+        }
+        server.shutdown().await;
+    }
     Ok(())
 }
