@@ -1091,6 +1091,15 @@ impl LivingEntity {
         self.apply_and_send_equipment_attribute_modifiers(&equipment);
     }
 
+    /// Tells the player itself all of its attributes, for a client that starts anew.
+    pub fn send_own_attributes(&self, player: &crate::entity::player::Player) {
+        if let crate::net::ClientPlatform::Java(client) = player.client.as_ref() {
+            crate::entity::attributes::send_attributes_to(self, client, &mut |data| {
+                client.try_enqueue_packet(data);
+            });
+        }
+    }
+
     /// The slots that changed since the last call, with the old and the new stack.
     pub(crate) fn take_equipment_news(&self) -> Vec<(EquipmentSlot, ItemStack, ItemStack)> {
         let reported = self

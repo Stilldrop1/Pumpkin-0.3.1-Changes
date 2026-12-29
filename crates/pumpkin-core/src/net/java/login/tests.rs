@@ -226,7 +226,7 @@ async fn current_clients_get_the_key_exchange() -> TestResult {
 }
 
 /// A server that needs mods, and nothing else.
-struct NeedsMods(crate::mods::clients::ClientNeeds);
+pub struct NeedsMods(pub crate::mods::clients::ClientNeeds);
 
 impl crate::mods::Mods for NeedsMods {
     fn data_packs(&self) -> Vec<crate::mods::ModPack> {

@@ -1,11 +1,15 @@
 use crate::entity::living::{LivingEntity, attributes_by_id};
 use crate::mods::fields::Value;
+use crate::net::java::JavaClient;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
-use pumpkin_protocol::java::client::play::CCustomPayload;
+use pumpkin_protocol::codec::var_int::VarInt;
+use pumpkin_protocol::java::client::play::{
+    AttributeModifier, CCustomPayload, CUpdateAttributes, Property,
+};
 use rustc_hash::FxHashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
@@ -264,17 +268,80 @@ fn tell_mod_attributes(living: &LivingEntity, attributes: &[Attributes]) {
         let value = living.get_attribute_value(attribute);
         (attribute.name.to_owned(), value)
     });
-    let values: Vec<_> = values.collect();
-    if values.is_empty() {
-        return;
-    }
-    let world = living.entity.world.load();
-    let server = world.server.upgrade();
-    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
-    if mods.is_some_and(|mods| mods.client_needs().any()) {
-        let mut message = Vec::new();
-        Value::write(&(living.entity.entity_id, values), &mut message);
+    if let Some(message) = mod_attributes_message(living, values.collect()) {
+        let world = living.entity.world.load();
         world.broadcast_packet_all(&CCustomPayload::new(MOD_ATTRIBUTES, &message));
+    }
+}
+
+/// Nothing without values, or if clients do not need mods here.
+fn mod_attributes_message(living: &LivingEntity, values: Vec<(String, f64)>) -> Option<Vec<u8>> {
+    let server = living.entity.world.load().server.upgrade()?;
+    if values.is_empty() || !server.mods.as_ref()?.client_needs().any() {
+        return None;
+    }
+    let mut message = Vec::new();
+    Value::write(&(living.entity.entity_id, values), &mut message);
+    Some(message)
+}
+
+fn java_property(attribute: &Attributes, instance: &AttributeInstance) -> Property {
+    let modifiers = instance.modifiers.iter().map(|modifier| {
+        AttributeModifier::new(
+            modifier.id.clone(),
+            modifier.amount,
+            modifier.operation as i8,
+        )
+    });
+    let id = VarInt(i32::from(attribute.id));
+    Property::new(id, instance.base_value, modifiers.collect())
+}
+
+/// Vanilla `ServerEntity.sendPairingData`: the attributes for a client that did not see this
+/// entity before. Those that are as usual for its kind are left out, because the client has them.
+pub fn send_attributes_to(
+    living: &LivingEntity,
+    client: &JavaClient,
+    send: &mut dyn FnMut(bytes::Bytes),
+) {
+    let mut properties = Vec::new();
+    let mut own = Vec::new();
+    {
+        let attributes = living
+            .attributes
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (id, instance) in attributes.iter() {
+            let Some(attribute) = attributes_by_id(*id).filter(|own| own.client_syncable) else {
+                continue;
+            };
+            if pumpkin_data::mod_attributes::is_vanilla(attribute) {
+                let mut usual = living.entity.entity_type.attributes.iter();
+                let usual = usual.find(|(usual, _)| usual.id == *id);
+                let usual = usual.map_or(attribute.default_value, |(_, base)| *base);
+                if !instance.modifiers.is_empty()
+                    || instance.base_value.to_bits() != usual.to_bits()
+                {
+                    properties.push(java_property(attribute, instance));
+                }
+            } else {
+                let value = instance.sanitized_value(attribute);
+                if value.to_bits() != attribute.default_value.to_bits() {
+                    own.push((attribute.name.to_owned(), value));
+                }
+            }
+        }
+    }
+    if !properties.is_empty() {
+        let packet = CUpdateAttributes::new(living.entity.entity_id.into(), properties);
+        if let Ok(data) = client.serialize_packet(&packet) {
+            send(data);
+        }
+    }
+    if let Some(message) = mod_attributes_message(living, own)
+        && let Ok(data) = client.serialize_packet(&CCustomPayload::new(MOD_ATTRIBUTES, &message))
+    {
+        send(data);
     }
 }
 
@@ -286,13 +353,9 @@ pub fn send_attribute_updates_for_living(
     use pumpkin_protocol::bedrock::client::update_attributes::{
         AttributeData as BeAttribute, CUpdateAttributes as BePacket,
     };
-    use pumpkin_protocol::codec::var_int::VarInt;
     use pumpkin_protocol::codec::var_ulong::VarULong;
-    use pumpkin_protocol::java::client::play::AttributeModifier as JeAttrMod;
-    use pumpkin_protocol::java::client::play::CUpdateAttributes as JePacket;
-    use pumpkin_protocol::java::client::play::Property as JeProperty;
 
-    let mut je_properties: Vec<JeProperty> = Vec::with_capacity(attributes.len());
+    let mut je_properties: Vec<Property> = Vec::with_capacity(attributes.len());
     let mut be_attributes: Vec<BeAttribute> = Vec::with_capacity(attributes.len());
     tell_mod_attributes(living, &attributes);
 
@@ -302,28 +365,13 @@ pub fn send_attribute_updates_for_living(
 
         // A client without mods can't read an attribute it doesn't know.
         if attribute.client_syncable && pumpkin_data::mod_attributes::is_vanilla(&attribute) {
-            // Pull modifiers for this attribute
-            let mut modifiers = Vec::new();
-            if let Some(inst) = living
+            let known = living
                 .attributes
                 .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&attribute.id)
-            {
-                for mod_inst in &inst.modifiers {
-                    modifiers.push(JeAttrMod::new(
-                        mod_inst.id.clone(),
-                        mod_inst.amount,
-                        mod_inst.operation as i8,
-                    ));
-                }
-            }
-
-            // Move modifiers into the property
-            je_properties.push(JeProperty::new(
-                VarInt(i32::from(attribute.id)),
-                base_value,
-                modifiers,
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            je_properties.push(known.get(&attribute.id).map_or_else(
+                || java_property(&attribute, &AttributeInstance::new(base_value)),
+                |instance| java_property(&attribute, instance),
             ));
         }
 
@@ -362,7 +410,7 @@ pub fn send_attribute_updates_for_living(
     match (!je_properties.is_empty(), !be_attributes.is_empty()) {
         (false, false) => {}
         (true, false) => {
-            let je_packet = JePacket::new(living.entity.entity_id.into(), je_properties);
+            let je_packet = CUpdateAttributes::new(living.entity.entity_id.into(), je_properties);
             world.broadcast_packet_all(&je_packet);
         }
         (false, true) => {
@@ -375,7 +423,7 @@ pub fn send_attribute_updates_for_living(
             world.broadcast_bedrock_all(&be_packet);
         }
         (true, true) => {
-            let je_packet = JePacket::new(living.entity.entity_id.into(), je_properties);
+            let je_packet = CUpdateAttributes::new(living.entity.entity_id.into(), je_properties);
             let runtime_id = living.entity.entity_id as u64;
             let be_packet = BePacket {
                 target_runtime_id: VarULong(runtime_id),
@@ -477,6 +525,61 @@ mod tests {
     use super::*;
     use pumpkin_data::attributes::Attributes;
     use pumpkin_data::entity::EntityType;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn who_comes_later_gets_the_attributes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{packets_on_sight, server_with_mods};
+        use crate::mods::{clients::tests::needs, fields::Input};
+        use crate::net::java::login::tests::NeedsMods;
+        use pumpkin_data::{dimension::Dimension, packet::CURRENT_MC_VERSION};
+        use pumpkin_protocol::{MultiVersionJavaPacket, ServerPacket};
+        use pumpkin_util::math::vector3::Vector3;
+
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, std::sync::Arc::new(NeedsMods(needs()))).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let id = uuid::Uuid::new_v4();
+        let mob = crate::entity::r#type::from_type(&EntityType::COW, place, &world, id);
+        assert!(world.add_entity_silent(mob.clone()));
+        let update = CUpdateAttributes::to_id(CURRENT_MC_VERSION);
+        let seen = packets_on_sight(&server, &world, &mob).await?;
+        assert!(seen.iter().all(|packet| packet.id != update));
+
+        let living = mob.get_living_entity().ok_or("a cow is alive")?;
+        living.set_attribute_base(&Attributes::SCALE, 3.0);
+        living.update_attribute(&Attributes::MOVEMENT_SPEED, |speed| {
+            speed.add_or_replace_modifier(Modifier {
+                id: "test:fast".to_owned(),
+                amount: 2.0,
+                operation: ModifierOperation::Add,
+            });
+        });
+        let seen = packets_on_sight(&server, &world, &mob).await?;
+        let updates: Vec<_> = seen.iter().filter(|packet| packet.id == update).collect();
+        assert_eq!(updates.len(), 1);
+        let update =
+            CUpdateAttributes::read(&mut updates[0].payload.as_ref(), &CURRENT_MC_VERSION)?;
+        assert_eq!(update.entity_id.0, living.entity.entity_id);
+        assert_eq!(update.properties.len(), 2);
+        let find = |attribute: &Attributes| {
+            let mut all = update.properties.iter();
+            all.find(|own| own.id.0 == i32::from(attribute.id))
+        };
+        let scale = find(&Attributes::SCALE).ok_or("no size")?;
+        assert!((scale.value - 3.0).abs() < f64::EPSILON);
+        let speed = find(&Attributes::MOVEMENT_SPEED).ok_or("no speed")?;
+        assert_eq!(speed.modifiers[0].id, "test:fast");
+
+        // Those of mods are named, and without any there is no message.
+        assert!(mod_attributes_message(living, Vec::new()).is_none());
+        let own = vec![("pumpkin:gliding".to_owned(), 1.0)];
+        let message = mod_attributes_message(living, own.clone()).ok_or("no message")?;
+        let read = <(i32, Vec<(String, f64)>)>::read(&mut Input(&message));
+        assert_eq!(read, Some((living.entity.entity_id, own)));
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn player_base_attributes() {
