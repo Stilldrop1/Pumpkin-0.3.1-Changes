@@ -1,3 +1,4 @@
+use crate::screen_handler::InventoryPlayer;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -38,6 +39,11 @@ pub trait Inventory: Send + Sync + Clearable {
             self.set_stack(slot, stack);
         }
         changed
+    }
+
+    /// Vanilla `Container.stillValid`: whether `player` may keep a menu of this inventory open.
+    fn still_valid(&self, _player: &dyn InventoryPlayer) -> bool {
+        true
     }
 
     fn on_open(&self) {}

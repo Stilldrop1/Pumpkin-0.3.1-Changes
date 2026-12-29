@@ -11,6 +11,7 @@ use pumpkin_data::data_component_impl::{EnchantmentsImpl, StoredEnchantmentsImpl
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::screen::WindowType;
+use pumpkin_data::tag::{self, Taggable};
 
 use crate::{
     player::player_inventory::PlayerInventory,
@@ -523,6 +524,10 @@ impl ScreenHandler for AnvilScreenHandler {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block.has_tag(&tag::Block::MINECRAFT_ANVIL))
     }
 
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {

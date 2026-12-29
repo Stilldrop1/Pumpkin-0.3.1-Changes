@@ -14,6 +14,7 @@
 //! - Transmute recipes (upgrading items)
 //! - Special recipes (like decorated pots)
 
+use pumpkin_data::Block;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::DataComponentImpl;
 use std::any::Any;
@@ -1301,6 +1302,10 @@ impl ScreenHandler for CraftingTableScreenHandler {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::CRAFTING_TABLE)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }
