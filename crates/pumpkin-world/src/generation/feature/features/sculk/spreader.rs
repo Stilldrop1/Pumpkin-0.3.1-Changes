@@ -169,8 +169,19 @@ impl SculkSpreader {
         self.cursors.clear();
     }
 
-    /// Returns a reference to the active cursors (for testing).
-    #[cfg(test)]
+    /// Takes the active cursors away.
+    pub fn take_cursors(&mut self) -> Vec<ChargeCursor> {
+        std::mem::take(&mut self.cursors)
+    }
+
+    /// Adds cursors, as far as there is room for them.
+    pub fn extend(&mut self, cursors: impl IntoIterator<Item = ChargeCursor>) {
+        for cursor in cursors {
+            self.add_cursor(cursor);
+        }
+    }
+
+    /// Returns the active cursors.
     #[must_use]
     pub fn cursors(&self) -> &[ChargeCursor] {
         &self.cursors
@@ -192,6 +203,8 @@ impl SculkSpreader {
         // Merge map: position -> index into `processed`.
         let mut merge_index: HashMap<BlockPos, usize> = HashMap::with_capacity(self.cursors.len());
 
+        let mut charges: HashMap<BlockPos, i32> = HashMap::with_capacity(self.cursors.len());
+
         let config = self.config();
         for cursor in self.cursors.drain(..) {
             if cursor.pos.0.x.abs_diff(origin_pos.0.x) > MAX_CURSOR_DISTANCE as u32
@@ -205,10 +218,12 @@ impl SculkSpreader {
             cursor.update(level, origin_pos, random, config, spread_veins);
 
             if cursor.charge == 0 {
+                level.sculk_show_charge(cursor.pos, 0);
                 continue;
             }
 
             let pos = cursor.pos;
+            *charges.entry(pos).or_insert(0) += i32::from(cursor.charge);
             // Attempt merge with the existing cursor at the same position.
             if let Some(existing_idx) = merge_index.get(&pos).copied() {
                 let existing_charge = processed[existing_idx].charge;
@@ -241,6 +256,13 @@ impl SculkSpreader {
             }
         }
 
+        for (pos, charge) in charges {
+            let faces = merge_index.get(&pos).and_then(|&at| processed[at].faces);
+            if let Some(faces) = faces {
+                let amount = (f64::from(charge).ln_1p() / f64::from(2.3f32)) as i32 + 1;
+                level.sculk_show_charge(pos, (amount << 6) + i32::from(faces));
+            }
+        }
         self.cursors = processed;
     }
 }
@@ -286,7 +308,7 @@ impl ChargeCursor {
         config: SpreaderConfig,
         spread_veins: bool,
     ) {
-        if self.charge == 0 {
+        if self.charge == 0 || !level.sculk_ticks(self.pos) {
             return;
         }
         if self.update_delay > 0 {

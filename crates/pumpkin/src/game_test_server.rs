@@ -8,7 +8,9 @@ use std::{
 };
 
 use pumpkin::GameTestOptions;
-use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+use pumpkin_config::{
+    AdvancedConfiguration, BasicConfiguration, LoadConfiguration, PumpkinConfig, TelemetryConfig,
+};
 use pumpkin_core::{
     STOP_INTERRUPT,
     data::VanillaData,
@@ -123,7 +125,18 @@ pub async fn run(options: GameTestOptions) -> Result<(), String> {
         default_gamemode: GameMode::Creative,
         ..Default::default()
     };
-    let server = Server::new(
+    let mods = match &options.mods {
+        Some(folder) if !folder.is_dir() => {
+            return Err(format!("There is no folder {}", folder.display()));
+        }
+        Some(folder) => {
+            // The owner allowed the mods there what they need.
+            advanced_config.mods = PumpkinConfig::load(folder).advanced.mods;
+            crate::mods::load(folder, &world_dir, &advanced_config.mods)?
+        }
+        None => None,
+    };
+    let server = Server::with_mods(
         basic_config,
         advanced_config,
         TelemetryConfig {
@@ -132,6 +145,7 @@ pub async fn run(options: GameTestOptions) -> Result<(), String> {
         },
         VanillaData::load(),
         Vec::new(),
+        mods,
     )
     .await
     .map_err(|error| format!("Failed to start GameTest server: {error}"))?;
