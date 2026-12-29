@@ -219,7 +219,7 @@ impl Mob for SnowGolemEntity {
             self.damage(self, 1.0, DamageType::ON_FIRE);
         }
 
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return;
         }
 

@@ -58,16 +58,16 @@ impl FlowingLava {
         })
     }
 
-    fn is_flammable(world: &Arc<World>, pos: &BlockPos) -> bool {
+    fn is_flammable(world: &Arc<World>, pos: &BlockPos, side: BlockDirection) -> bool {
         world
             .get_block_state_if_loaded(pos)
-            .is_some_and(|state| state.id.to_block().burns_from_lava(state))
+            .is_some_and(|state| Block::burns_from_lava(state, side))
     }
 
     fn has_flammable_neighbours(world: &Arc<World>, pos: &BlockPos) -> bool {
         BlockDirection::all()
             .iter()
-            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset())))
+            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset()), dir.opposite()))
     }
 
     fn can_resolve_fire_state_without_loading(world: &Arc<World>, pos: &BlockPos) -> bool {
@@ -232,7 +232,7 @@ impl FluidBehaviour for FlowingLava {
                 };
 
                 let above_pos = test_pos.up();
-                if test_state.burnable()
+                if Block::burns_from_lava(test_state, BlockDirection::Up)
                     && world
                         .get_block_state_if_loaded(&above_pos)
                         .is_some_and(BlockState::is_air)

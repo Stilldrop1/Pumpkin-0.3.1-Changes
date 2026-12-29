@@ -395,8 +395,9 @@ macro_rules! sdk_exports {
     };
     (types server) => {
         pub use $crate::host::server:: { CustomBiomeConfig, OpEntry, BannedPlayerEntry,
-        BannedIpEntry, WhitelistEntry, Difficulty, Dimension, SysInfo, ServerTickInfo,
-        SoundEntry, CommandSender, BanManager, OpManager, Server, WhitelistManager };
+        BannedIpEntry, WhitelistEntry, Difficulty, Dimension, SysInfo, CommandOutput,
+        CommandInfo, ProcessInfo, ServerTickInfo, SoundEntry, CommandSender, BanManager,
+        OpManager, Server, WhitelistManager };
     };
     (server) => {
         sdk_exports!(types server);
@@ -418,24 +419,25 @@ macro_rules! sdk_exports {
         TargetReason, TeleportCause, EnchantmentOffer, EnchantmentValue, PlayerJoinEvent,
         PlayerLeaveEvent, PlayerTransferEvent, PlayerLoginEvent, PlayerChatEvent,
         PlayerCommandSendEvent, PlayerPermissionCheckEvent, PlayerMoveEvent,
-        PlayerTeleportEvent, TeleportDetails, PlayerChangeWorldEvent, PlayerRespawnEvent,
-        PlayerExpChangeEvent, PlayerItemHeldEvent, PlayerChangedMainHandEvent,
-        PlayerGamemodeChangeEvent, PlayerCustomPayloadEvent, PlayerFishEvent,
-        PlayerEggThrowEvent, PlayerInteractUnknownEntityEvent, PlayerInteractEntityEvent,
-        PlayerInteractEvent, PlayerToggleSneakEvent, PlayerToggleFlightEvent,
-        PlayerToggleSprintEvent, InventoryClickEvent, InventoryCloseEvent,
-        BlockRedstoneEvent, BlockBreakEvent, BlockBurnEvent, BlockDestroyEvent,
-        BlockCanBuildEvent, BlockGrowEvent, BlockPlaceEvent, BedrockFormResponseEvent,
-        DialogClickActionEvent, DialogShowEvent, DialogClearEvent, ServerCommandEvent,
-        ServerListPingEvent, ServerLoadEvent, SpawnChangeEvent, ServerBroadcastEvent,
-        ServerTickStartEvent, ServerTickEndEvent, TabCompleteEvent, PluginEnableEvent,
-        PluginDisableEvent, ServiceRegisterEvent, ServiceUnregisterEvent,
-        PacketReceivedEvent, PacketSentEvent, JavaConnectionPacketReceivedEvent,
-        JavaConnectionPacketSentEvent, BedrockConnectionPacketReceivedEvent,
-        BedrockConnectionPacketSentEvent, ChunkLoadEvent, ChunkSaveEvent, ChunkSendEvent,
-        EntityDamageEvent, EntityDeathEvent, PlayerDeathEvent, EntitySpawnEvent,
-        EntityCombustEvent, EntityRegainHealthEvent, EntityAirChangeEvent,
-        EntityBreedEvent, EntityDismountEvent, EntityDyeEvent, EntityEnterLoveModeEvent,
+        PlayerTeleportEvent, TeleportDetails, TeleportWorlds, PlayerChangeWorldEvent,
+        PlayerRespawnEvent, PlayerExpChangeEvent, PlayerItemHeldEvent,
+        PlayerChangedMainHandEvent, PlayerGamemodeChangeEvent, PlayerCustomPayloadEvent,
+        PlayerFishEvent, PlayerEggThrowEvent, PlayerInteractUnknownEntityEvent,
+        PlayerInteractEntityEvent, PlayerInteractEvent, PlayerToggleSneakEvent,
+        PlayerToggleFlightEvent, PlayerToggleSprintEvent, InventoryClickEvent,
+        InventoryCloseEvent, BlockRedstoneEvent, BlockBreakEvent, BlockBurnEvent,
+        BlockDestroyEvent, BlockCanBuildEvent, BlockGrowEvent, BlockPlaceEvent,
+        BedrockFormResponseEvent, DialogClickActionEvent, DialogShowEvent,
+        DialogClearEvent, ServerCommandEvent, ServerListPingEvent, ServerLoadEvent,
+        SpawnChangeEvent, ServerBroadcastEvent, ServerTickStartEvent, ServerTickEndEvent,
+        TabCompleteEvent, PluginEnableEvent, PluginDisableEvent, ServiceRegisterEvent,
+        ServiceUnregisterEvent, PacketReceivedEvent, PacketSentEvent,
+        JavaConnectionPacketReceivedEvent, JavaConnectionPacketSentEvent,
+        BedrockConnectionPacketReceivedEvent, BedrockConnectionPacketSentEvent,
+        ChunkLoadEvent, ChunkSaveEvent, ChunkSendEvent, EntityDamageEvent,
+        EntityDeathEvent, PlayerDeathEvent, EntitySpawnEvent, EntityCombustEvent,
+        EntityRegainHealthEvent, EntityAirChangeEvent, EntityBreedEvent,
+        EntityDismountEvent, EntityDyeEvent, EntityEnterLoveModeEvent,
         EntityExplodeEvent, EntityMountEvent, EntityPickupItemEvent, EntityPortalEvent,
         EntityResurrectEvent, EntityShootBowEvent, EntityTameEvent, EntityTargetEvent,
         EntityTeleportEvent, EntityToggleGlideEvent, EntityTransformEvent,
@@ -509,7 +511,8 @@ macro_rules! sdk_exports {
         sdk_exports!(types event);
     };
     (types context) => {
-        pub use $crate::host::context:: { MarketplaceMetadata, Context };
+        pub use $crate::host::context:: { MarketplaceMetadata, CommandConflict, Context
+        };
     };
     (context) => {
         sdk_exports!(types context);
