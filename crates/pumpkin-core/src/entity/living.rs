@@ -1324,7 +1324,15 @@ impl LivingEntity {
         }
     }
 
+    /// Vanilla `startUsingItem`: a use that is running goes on.
     pub fn set_active_hand(&self, hand: Hand, stack: ItemStack, duration: i32) {
+        let using = *self
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if using.is_some() {
+            return;
+        }
         let is_blocking = stack.get_data_component::<BlocksAttacksImpl>().is_some();
         self.cause_use_vibration(
             &stack,
@@ -6307,6 +6315,7 @@ mod consumable_effect_tests {
         }
         living.set_active_hand(Hand::Left, bread.clone(), 1);
         living.finish_using(player.as_ref(), &bread);
+        living.clear_active_hand();
         assert_eq!((count(Hand::Left), count(Hand::Right)), (1, 2));
 
         // A shield is not used up, and only ends with its own hand.
@@ -7900,6 +7909,23 @@ mod equipment_enchantment_tests {
         player.inventory.set_stack(0, sword);
         assert_eq!(player.apply_mending_from_xp(2), 2);
         assert_eq!(player.inventory.get_stack(0).get_damage(), 4);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_use_does_not_replace_the_first() -> TestResult {
+        use pumpkin_util::Hand;
+        use std::sync::atomic::Ordering;
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "UseTest")?;
+        let living = &player.living_entity;
+        living.set_active_hand(Hand::Right, ItemStack::new(1, &Item::APPLE), 32);
+        living.set_active_hand(Hand::Left, ItemStack::new(1, &Item::SHIELD), 72000);
+        let using = living.item_in_use.lock().map_err(|_| "poisoned")?.clone();
+        assert_eq!(using.ok_or("no use")?.item, &Item::APPLE);
+        assert_eq!(living.item_use_time.load(Ordering::Relaxed), 32);
         Ok(())
     }
 
