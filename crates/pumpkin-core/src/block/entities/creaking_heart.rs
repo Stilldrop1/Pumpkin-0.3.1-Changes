@@ -1438,4 +1438,83 @@ mod tests {
         world.level.shutdown().await;
         Ok(())
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_link_survives_a_restart_and_ends_when_a_mod_replaces_the_heart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::keep_chunk;
+        use crate::world::mod_requests::ModRequest;
+
+        crate::block::mod_block::tests::add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let first = server(&folder).await?;
+        let world = first.get_world_from_dimension(&Dimension::OVERWORLD);
+        let position = BlockPos::new(8, 200, 8);
+        let chunk = position.chunk_position();
+        keep_chunk(&world, chunk).await.ok_or("no chunk")?;
+        load_entities(&world, chunk);
+        let awake = CreakingHeartLikeProperties {
+            creaking_heart_state: CreakingHeartState::Awake,
+            ..CreakingHeartLikeProperties::from_state_id(Block::CREAKING_HEART.default_state.id)
+        };
+        let log = Block::PALE_OAK_LOG.default_state.id;
+        for (place, state) in [
+            (position.up(), log),
+            (position.down(), log),
+            (position, awake.to_state_id(&Block::CREAKING_HEART)),
+        ] {
+            world.set_block_state(&place, state, BlockFlags::NOTIFY_ALL);
+        }
+        let entity = world.get_block_entity(&position).ok_or("missing heart")?;
+        let heart = entity.as_any().downcast_ref::<CreakingHeartBlockEntity>();
+        let place = Vector3::new(10.5, 200.0, 8.5);
+        let creaking =
+            CreakingEntity::new(Entity::new(world.clone(), place, &EntityType::CREAKING));
+        assert!(world.spawn_entity(creaking.clone()));
+        let heart = heart.ok_or("wrong heart")?;
+        heart.finish_spawn_protector(&world, &creaking);
+        let uuid = creaking.get_entity().entity_uuid;
+        assert_eq!(heart.creaking_uuid(), Some(uuid));
+        first.shutdown().await;
+        drop((creaking, entity, world, first));
+
+        let second = server(&folder).await?;
+        let world = second.get_world_from_dimension(&Dimension::OVERWORLD);
+        keep_chunk(&world, chunk).await.ok_or("no chunk")?;
+        let entity = world.get_block_entity(&position).ok_or("missing heart")?;
+        let heart = entity.as_any().downcast_ref::<CreakingHeartBlockEntity>();
+        let heart = heart.ok_or("wrong heart")?;
+        assert_eq!(heart.creaking_uuid(), Some(uuid));
+        // The heart comes back first and waits for the creaking.
+        let find = || {
+            let mut state = heart.lock_state();
+            CreakingHeartBlockEntity::resolve_protector(&world, &mut state)
+        };
+        assert!(find().is_none());
+        let entities = world.level.load_entity_chunk(chunk).await;
+        world.activate_entity_chunk(&entities.ok_or("no entities")?);
+        let found = find().ok_or("the link is lost")?;
+        assert_eq!(found.get_entity().entity_uuid, uuid);
+        let creaking = CreakingHeartBlockEntity::as_creaking(found.as_ref()).ok_or("wrong")?;
+        assert_eq!(creaking.get_home_pos(), Some(position));
+        assert!(heart.can_notify_protector(&world, creaking));
+        assert!(!creaking.is_tearing_down() && !creaking.get_entity().is_removed());
+
+        let lamp = Block::from_name("test:lamp").ok_or("no lamp")?;
+        let request = ModRequest::SetBlock {
+            position,
+            state: lamp.default_state.id,
+        };
+        world.queue_mod_requests("test".to_owned(), vec![request], |_| ());
+        world.run_mod_requests();
+        assert_eq!(world.get_block(&position), lamp);
+        assert!(world.get_block_entity(&position).is_none());
+        assert_eq!(heart.creaking_uuid(), None);
+        assert!(
+            creaking.get_entity().is_removed(),
+            "it must not stay without a heart"
+        );
+        second.shutdown().await;
+        Ok(())
+    }
 }

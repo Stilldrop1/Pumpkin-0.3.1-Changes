@@ -38,7 +38,7 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         configure: impl FnOnce(&mut AdvancedConfiguration),
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        configured_server(folder, configure, None, false).await
+        configured_server(folder.path(), configure, None, false).await
     }
 
     /// [`server`] with mods.
@@ -46,7 +46,7 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         mods: Arc<dyn crate::mods::Mods>,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        configured_server(folder, |_| {}, Some(mods), false).await
+        configured_server(folder.path(), |_| {}, Some(mods), false).await
     }
 
     /// [`server`] that also has a Nether, with or without mods.
@@ -54,11 +54,19 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         mods: Option<Arc<dyn crate::mods::Mods>>,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        configured_server(folder, |_| {}, mods, true).await
+        configured_server(folder.path(), |_| {}, mods, true).await
+    }
+
+    /// [`server`] in a folder that is there for longer than this program.
+    pub async fn server_in(
+        folder: &std::path::Path,
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, |_| {}, mods, false).await
     }
 
     async fn configured_server(
-        folder: &tempfile::TempDir,
+        folder: &std::path::Path,
         configure: impl FnOnce(&mut AdvancedConfiguration),
         mods: Option<Arc<dyn crate::mods::Mods>>,
         allow_nether: bool,
@@ -66,7 +74,7 @@ pub(crate) mod test_support {
         let basic_config = BasicConfiguration {
             // The spawn of a random world could be next to the blocks of a test.
             spawn_protection: 0,
-            default_level_name: folder.path().to_string_lossy().into_owned(),
+            default_level_name: folder.to_string_lossy().into_owned(),
             allow_nether,
             allow_end: false,
             allow_chat_reports: false,
@@ -254,6 +262,13 @@ pub(crate) mod test_support {
         if let Some(chunk) = world.level.get_entity_chunk_sync(&pos) {
             world.activate_entity_chunk(&chunk);
         }
+    }
+
+    /// Loads a chunk as a player would and keeps it loaded, so that a stop of the server saves it.
+    pub async fn keep_chunk(world: &Arc<World>, pos: Vector2<i32>) -> Option<()> {
+        let loading = world.level.chunk_loading.lock();
+        loading.ok()?.add_force_ticket(pos);
+        world.level.try_get_or_fetch_chunk(pos, |_| ()).await
     }
 
     pub fn world(folder: &tempfile::TempDir) -> Arc<World> {
