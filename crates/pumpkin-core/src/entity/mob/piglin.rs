@@ -190,7 +190,7 @@ impl PiglinEntity {
     }
 
     pub fn hold_in_off_hand(&self, item: ItemStack) {
-        let keep_loaded = !PiglinAi::is_barter_currency(&item);
+        let keep_loaded = !PiglinAi::is_barter_currency(&self.get_entity().world.load(), &item);
         self.mob_entity
             .set_item_slot_and_drop_when_killed(&EquipmentSlot::OFF_HAND, item);
         if keep_loaded {

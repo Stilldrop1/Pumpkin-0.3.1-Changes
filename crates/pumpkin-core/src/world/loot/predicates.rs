@@ -641,7 +641,13 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
                         "stored_enchantments" => match_enchantments(tool, requirements, true),
                         "damage" => match_damage(tool, requirements),
                         "custom_data" => match_custom_data(tool, requirements),
-                        "pumpkin:piglin_currency" => PiglinAi::is_barter_currency(tool),
+                        "pumpkin:piglin_currency" => {
+                            PiglinAi::is_usual_currency(tool)
+                                || tool
+                                    .item
+                                    .is_tagged_with("#pumpkin:piglin_currency")
+                                    .unwrap_or(false)
+                        }
                         "pumpkin:item_ability" => requirements
                             .as_str()
                             .and_then(Ability::from_name)
