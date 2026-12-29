@@ -90,6 +90,9 @@ pub mod advancement_data;
 #[cfg(feature = "advancement")]
 pub use advancement::*;
 
+#[cfg(feature = "advancement")]
+pub mod pack_advancements;
+
 #[cfg(feature = "recipes")]
 #[rustfmt::skip]
 #[path = "generated/recipes.rs"]

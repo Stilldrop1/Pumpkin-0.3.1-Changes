@@ -14,7 +14,7 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::player::advancement::{AdvancementAward, PlayerAdvancement};
 use pumpkin_data::advancement_data::AdvancementNode;
-use pumpkin_data::{ADVANCEMENT_TREE, Advancement, translation};
+use pumpkin_data::{ADVANCEMENT_TREE, Advancement, pack_advancements, translation};
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
@@ -586,7 +586,7 @@ impl CommandExecutor for EveryAdvancementExecutor {
             &context.source,
             &EntityArgumentType::get_players(context, ARG_TARGETS)?,
             action,
-            &Advancement::get_advancements_list(),
+            &pack_advancements::all().collect::<Vec<_>>(),
             show_advancement,
         )
     }

@@ -445,6 +445,10 @@ impl DatapackManager {
             .trade_registry
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_trade_registry;
+        // All servers of a process share these, and many tests run in one.
+        if !cfg!(test) {
+            advancement_loader::publish(&all_advancements);
+        }
         *self
             .advancements
             .write()
