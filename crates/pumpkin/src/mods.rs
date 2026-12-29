@@ -243,6 +243,13 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
             _ => {}
         }
     }
+    let blocks = loaded.host.content().iter().filter_map(|declaration| {
+        let Declaration::Content { kind, name, .. } = declaration else {
+            return None;
+        };
+        matches!(kind, ContentKind::Block).then(|| Block::from_name(name))?
+    });
+    needs.add_replaceable(blocks);
     needs
 }
 
