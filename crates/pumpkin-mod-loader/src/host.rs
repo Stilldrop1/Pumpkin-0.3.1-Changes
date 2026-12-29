@@ -41,6 +41,12 @@ const TASK: Phase = Phase {
     replies: false,
 };
 
+const COMMAND: Phase = Phase {
+    export: "on-command",
+    operations: OPERATIONS,
+    replies: true,
+};
+
 /// What mods want to happen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -298,6 +304,35 @@ impl ModHost {
             failed.push(error);
         }
         failed
+    }
+
+    /// Runs the command `name` of a mod. Returns its reply if it did not fail, and the mods that
+    /// failed.
+    pub fn run_command(
+        &self,
+        name: &str,
+        data: &[u8],
+        operations: &Arc<dyn HostOperations>,
+    ) -> (Option<Vec<u8>>, Vec<RunError>) {
+        let mut failed = Vec::new();
+        let owner = name.split_once(':').map_or(name, |(owner, _)| owner);
+        let Some(slot) = self.ids().position(|id| id == owner) else {
+            return (None, failed);
+        };
+        let entry = Entry {
+            slot,
+            name: name.to_owned(),
+            hears_refused: false,
+        };
+        let reply = match self.call(&entry, COMMAND, data, operations, &mut failed) {
+            None => None,
+            Some(Ok(reply)) => Some(reply.unwrap_or_default()),
+            Some(Err(error)) => {
+                failed.push(error);
+                None
+            }
+        };
+        (reply, failed)
     }
 
     /// Asks the listeners of `event` one after another. Each gets the answer so far and the data

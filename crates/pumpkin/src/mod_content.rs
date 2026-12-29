@@ -58,7 +58,8 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::Function { .. }
             | Declaration::Setting { .. }
             | Declaration::List { .. }
-            | Declaration::ListEntry { .. } => {}
+            | Declaration::ListEntry { .. }
+            | Declaration::Command(_) => {}
         }
     }
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();

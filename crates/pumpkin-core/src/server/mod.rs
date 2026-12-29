@@ -274,10 +274,14 @@ impl Server {
             .map_or_else(Vec::new, |mods| mods.data_packs());
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
-        let command_dispatcher = ArcSwap::from_pointee(default_dispatcher(
-            &permission_manager,
-            &advanced_config.commands,
-        ));
+        let mut dispatcher = default_dispatcher(&permission_manager, &advanced_config.commands);
+        if let Some(mods) = &mods {
+            let registry = &permission_manager.registry;
+            for command in mods.commands() {
+                crate::mods::commands::register(&mut dispatcher, registry, &command);
+            }
+        }
+        let command_dispatcher = ArcSwap::from_pointee(dispatcher);
 
         crate::command::set_broadcast_console_to_ops(
             advanced_config.commands.broadcast_console_to_ops,
