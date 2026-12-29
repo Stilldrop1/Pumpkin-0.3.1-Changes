@@ -887,6 +887,62 @@ async fn comparator_callback_updates_and_saves_a_second_chest_in_the_same_flush(
 }
 
 #[tokio::test]
+async fn container_removal_updates_a_comparator_behind_a_solid_block()
+-> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_data::block_properties::{ComparatorLikeProperties, HorizontalFacing};
+    use pumpkin_world::world::BlockFlags;
+
+    let folder = tempfile::tempdir()?;
+    let world = crate::entity::ai::test_support::world(&folder);
+    force_test_chunk(&world);
+    let mut comparator = ComparatorLikeProperties::default(&Block::COMPARATOR);
+    comparator.facing = HorizontalFacing::West;
+    // The signal the container gave before its removal.
+    comparator.powered = true;
+    let comparator = comparator.to_state_id(&Block::COMPARATOR);
+    let setup = BlockFlags::UPDATE_KNOWN_SHAPE | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+
+    let containers = [
+        &Block::FURNACE,
+        &Block::BLAST_FURNACE,
+        &Block::SMOKER,
+        &Block::CHEST,
+        &Block::TRAPPED_CHEST,
+        &Block::COPPER_CHEST,
+        &Block::SHULKER_BOX,
+        &Block::BARREL,
+        &Block::BREWING_STAND,
+        &Block::HOPPER,
+        &Block::DISPENSER,
+        &Block::DROPPER,
+        &Block::CRAFTER,
+    ];
+    for (z, container) in (0..).zip(containers) {
+        let container_pos = BlockPos::new(4, 64, z);
+        let comparator_pos = container_pos.add(2, 0, 0);
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&container_pos, container.default_state.id, setup);
+        world.set_block_state(&container_pos.add(1, 0, 0), stone, setup);
+        world.set_block_state(&comparator_pos.add(0, -1, 0), stone, setup);
+        world.set_block_state(&comparator_pos, comparator, setup);
+        assert!(!world.is_block_tick_scheduled(&comparator_pos, &Block::COMPARATOR));
+
+        world.set_block_state(
+            &container_pos,
+            Block::AIR.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        assert!(
+            world.is_block_tick_scheduled(&comparator_pos, &Block::COMPARATOR),
+            "{}",
+            container.name
+        );
+    }
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn delayed_chest_removal_preserves_the_replacement_inventory()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::block::entities::{BlockEntity, chest::ChestBlockEntity};
