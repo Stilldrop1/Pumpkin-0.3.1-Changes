@@ -109,6 +109,9 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
 /// The name, the color and the effects of each.
 type Potions = Vec<(String, i32, Vec<Effect>)>;
 
+/// The name, the color and the effects of each.
+type Potions = Vec<(String, i32, Vec<Effect>)>;
+
 fn publish_potions(mut potions: Potions, world: &Path) -> Result<(), String> {
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();
     let gone = remember(&world.join("mod_potions.txt"), &names)
@@ -166,14 +169,22 @@ fn remember(file: &Path, names: &BTreeSet<String>) -> io::Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::publish;
     use pumpkin_data::data_component_impl::IdOr;
     use pumpkin_data::{mod_attributes, mod_potions, mod_sounds};
     use pumpkin_mod_loader::declarations::{Declaration, PotionEffect};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// What is published counts for the whole process, so tests that do it take turns.
+    pub fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[test]
     fn declared_things_are_found_and_a_lost_potion_keeps_its_name() {
+        let _turn = turn();
         let world = tempfile::tempdir().unwrap();
         let potion = |effect: &str| Declaration::Potion {
             name: "kit:rush".into(),

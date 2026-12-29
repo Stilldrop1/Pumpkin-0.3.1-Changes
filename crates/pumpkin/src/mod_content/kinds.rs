@@ -92,6 +92,7 @@ mod tests {
 
     #[test]
     fn rarities_and_groups_of_mods_are_found() {
+        let _turn = crate::mod_content::tests::turn();
         let world = tempfile::tempdir().unwrap();
         let content = |kind, name: &str, json: &str| Declaration::Content {
             kind,
