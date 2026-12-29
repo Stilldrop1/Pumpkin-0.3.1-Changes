@@ -494,6 +494,19 @@ impl<'a, R: Fn(&str) -> Option<Value>> Parser<'a, R> {
                     .cloned()
                     .unwrap_or_else(|| serde_json::json!({})),
             ),
+            "entity_scores" => Condition::EntityScores {
+                target: entity_target(value)?,
+                scores: value
+                    .get("scores")?
+                    .as_object()?
+                    .iter()
+                    .map(|(objective, range)| (objective.clone(), range.clone()))
+                    .collect(),
+            },
+            "environment_attribute_check" => Condition::EnvironmentAttributeCheck {
+                attribute: value.get("attribute")?.as_str()?.to_owned(),
+                value: value.get("value")?.clone(),
+            },
             "enchantment_active_check" => Condition::EnchantmentActiveCheck {
                 active: value.get("active").and_then(Value::as_bool)?,
             },

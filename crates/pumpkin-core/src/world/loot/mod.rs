@@ -152,6 +152,7 @@ fn tool_can(params: &LootContextParameters, ability: &str) -> bool {
         .is_some_and(|(ability, tool)| tool.item.can(ability))
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_dynamic_condition(
     cond: &DynamicLootCondition,
     has_silk_touch: bool,
@@ -258,6 +259,12 @@ fn check_dynamic_condition(
         }
         DynamicLootCondition::ValueCheck { value, range } => {
             predicates::matches_value(value, range, params, rng)
+        }
+        DynamicLootCondition::EntityScores { target, scores } => {
+            predicates::matches_scores(*target, scores, params)
+        }
+        DynamicLootCondition::EnvironmentAttributeCheck { attribute, value } => {
+            predicates::matches_environment(attribute, value, params).unwrap_or(false)
         }
         DynamicLootCondition::Reference(name) => evaluate_predicate(name, params),
         DynamicLootCondition::Code { name, json } => {
