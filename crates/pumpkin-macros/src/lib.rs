@@ -476,8 +476,11 @@ pub fn pumpkin_block_from_tag(args: TokenStream, item: TokenStream) -> TokenStre
     let expanded = quote! {
         impl #impl_generics crate::block::BlockMetadata for #name #ty_generics #where_clause {
             fn ids() -> Box<[pumpkin_data::BlockId]> {
-                pumpkin_data::tag::get_tag_ids(pumpkin_data::tag::RegistryKey::Block, #arg_expr)
+                // What a block does comes from its class in vanilla, so data packs do not count.
+                pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Block)
+                    .get(#arg_expr)
                     .unwrap_or_else(|| panic!("Failed to get tag IDs for: {}", #arg_expr))
+                    .1
                     .iter()
                     .copied()
                     .map(pumpkin_data::BlockId::new_or_air)
