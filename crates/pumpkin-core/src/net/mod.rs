@@ -996,8 +996,11 @@ mod tests {
 #[cfg(test)]
 mod login_tests {
     use super::*;
+    use crate::data::banlist_serializer::BannedPlayerEntry;
+    use crate::entity::ai::test_support::java_sound_recipient;
     use crate::plugin::{EventPriority, EventRwHandler};
     use crate::test_support::TestServer;
+    use pumpkin_data::dimension::Dimension;
     use std::pin::Pin;
 
     struct LetIn;
@@ -1040,5 +1043,27 @@ mod login_tests {
         assert!(
             can_not_join(&profile, &address, &server, 0, LoginResult::NotWhitelisted).is_none()
         );
+        server.white_list.store(false, Ordering::Relaxed);
+
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let _first = java_sound_recipient(&server, &world, "First").unwrap();
+        assert!(matches!(
+            can_not_join(&profile, &address, &server, 1, LoginResult::Allowed),
+            Some((LoginResult::ServerFull, _))
+        ));
+        let allowed = verify_login(&profile, &address, &server, 1).await;
+        assert!(matches!(allowed, Ok(LoginResult::ServerFull)));
+        assert!(can_not_join(&profile, &address, &server, 1, LoginResult::ServerFull).is_none());
+
+        let ban = BannedPlayerEntry::new(&profile, "Test".into(), None, "Because".into());
+        let bans = &server.data.banned_player_list;
+        bans.write().unwrap().banned_players.push(ban);
+        assert!(matches!(
+            can_not_join(&profile, &address, &server, 0, LoginResult::Allowed),
+            Some((LoginResult::Banned, _))
+        ));
+        let allowed = verify_login(&profile, &address, &server, 0).await;
+        assert!(matches!(allowed, Ok(LoginResult::Banned)));
+        assert!(can_not_join(&profile, &address, &server, 0, LoginResult::Banned).is_none());
     }
 }

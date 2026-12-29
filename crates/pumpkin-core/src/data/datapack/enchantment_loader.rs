@@ -1129,9 +1129,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn items_keep_the_enchantment_of_a_pack() {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn items_keep_the_enchantment_of_a_pack() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::command::CommandSender;
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
         use pumpkin_data::data_component_impl::{DataComponentImpl, EnchantmentsImpl};
+        use pumpkin_data::dimension::Dimension;
         use pumpkin_data::item::Item;
         use pumpkin_data::item_stack::ItemStack;
 
@@ -1160,6 +1163,29 @@ mod tests {
         let saved = sword.get_data_component::<EnchantmentsImpl>().unwrap();
         let loaded = EnchantmentsImpl::read_data(&saved.write_data()).unwrap();
         assert!(loaded.enchantment.as_ref() == [(own, 2)]);
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Smith")?;
+        let source = CommandSender::Console.into_source(&server);
+        let dispatcher = server.command_dispatcher.load();
+        for (item, level, works) in [
+            (&Item::STICK, 1, false),
+            (&Item::IRON_SWORD, 3, false),
+            (&Item::IRON_SWORD, 2, true),
+        ] {
+            player.inventory().set_held_item(ItemStack::new(1, item));
+            let command = format!("enchant Smith kit:slow {level}");
+            let result = dispatcher.run_command(&source, &command);
+            assert_eq!(result == Some(1), works, "{}", item.registry_key);
+            let held = player.inventory().held_item();
+            let given = held.get_data_component::<EnchantmentsImpl>();
+            let given = given.is_some_and(|all| all.enchantment.as_ref() == [(own, 2)]);
+            assert_eq!(given, works, "{}", item.registry_key);
+        }
+        server.shutdown().await;
+        Ok(())
     }
 
     #[test]

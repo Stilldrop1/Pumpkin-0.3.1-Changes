@@ -1245,4 +1245,63 @@ mod tests {
         server.shutdown().await;
         Ok(())
     }
+
+    /// Gives the player a stick instead of the rod once something is caught.
+    struct SwapRod;
+
+    impl EventRwHandler<PlayerFishEvent> for SwapRod {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut PlayerFishEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if event.state == PlayerFishState::CaughtFish {
+                    let stick = ItemStack::new(1, &Item::STICK);
+                    event.player.inventory.set_stack_in_hand(Hand::Right, stick);
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_item_swapped_during_a_catch_stays() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Fisher")?;
+        player.set_client_loaded(true);
+        let rod = ItemStack::new(1, &Item::FISHING_ROD);
+        player.inventory.set_stack_in_hand(Hand::Right, rod);
+        let client = player.client.java().ok_or("missing Java client")?;
+        let use_rod = |sequence| {
+            client.handle_use_item(
+                &player,
+                &pumpkin_protocol::java::server::play::SUseItem {
+                    hand: pumpkin_protocol::VarInt(0),
+                    sequence: pumpkin_protocol::VarInt(sequence),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+                &server,
+            );
+        };
+        use_rod(1);
+        let id = player.fishing_bobber.load(Ordering::Relaxed);
+        let bobber = world.get_entity_by_id(id).ok_or("no bobber")?;
+        let hook = bobber.cast_any().downcast_ref::<FishingBobberEntity>();
+        let hook = hook.ok_or("not a bobber")?;
+        hook.bite_countdown.store(20, Ordering::Relaxed);
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(SwapRod), EventPriority::Normal, None);
+        use_rod(2);
+
+        assert!(hook.entity.is_removed());
+        let held = player.inventory.get_stack_in_hand(Hand::Right);
+        assert_eq!((held.item, held.get_damage()), (&Item::STICK, 0));
+        player.remove().await;
+        server.shutdown().await;
+        Ok(())
+    }
 }
