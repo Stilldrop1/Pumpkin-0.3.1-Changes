@@ -831,11 +831,13 @@ async fn execute_method(
             Ok(json!({ "pages": pages.len(), "entries": page }))
         }
         "minecraft:server/save" => {
-            let _flush: bool = parse_param(params, "flush")?;
-            server
-                .save_all()
-                .await
-                .map_err(|err| RpcError::internal_error(Some(err)))?;
+            let flush: bool = parse_param(params, "flush")?;
+            let saved = if flush {
+                server.save_all_to_disk().await
+            } else {
+                server.save_all().await
+            };
+            saved.map_err(|err| RpcError::internal_error(Some(err)))?;
             Ok(json!(true))
         }
         "minecraft:server/stop" => {
