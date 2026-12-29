@@ -17,6 +17,11 @@ impl Request {
         self
     }
 
+    pub fn raw(mut self, bytes: &[u8]) -> Self {
+        self.0.extend(bytes);
+        self
+    }
+
     pub fn call(&self, operation: u32) -> Result<Vec<u8>> {
         host::call(operation, &self.0)
     }

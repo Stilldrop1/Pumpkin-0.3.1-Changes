@@ -197,6 +197,8 @@ impl HostOperations for Asked {
         self.0.lock().unwrap().push((operation, request.to_vec()));
         Ok(match operation {
             65 => vec![0, 7],
+            // One step moved something.
+            98 => [&[1, 0, 0, 0, 1][..], &[1; 8]].concat(),
             // Nothing is saved.
             160 => vec![0],
             _ => Vec::new(),
@@ -260,4 +262,28 @@ fn a_task_changes_the_world() {
         .concat(),
     ];
     assert_eq!(*asked.0.lock().unwrap(), [(96, expected.concat())]);
+}
+
+#[test]
+fn a_task_moves_what_things_hold() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let asked = Arc::new(Asked::default());
+    let server: Arc<dyn HostOperations> = asked.clone();
+    let failed = host.run_task("kit", "kit:pump", &[0; 12], &server);
+    assert!(failed.is_empty());
+    let expected = [
+        &[0, 0, 0, 2, 0][..],
+        &text("minecraft:overworld"),
+        // The place and the upper side, and then slot 4 of the first holder.
+        &[&[0; 12][..], &[1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 4]].concat(),
+        // One step from any store of the second holder to nowhere.
+        &[0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+        &text("pumpkin:fluid"),
+        &text("minecraft:water"),
+        &81_000u64.to_be_bytes(),
+        // Exactly this much, and really.
+        &[1, 1],
+    ];
+    assert_eq!(*asked.0.lock().unwrap(), [(98, expected.concat())]);
 }
