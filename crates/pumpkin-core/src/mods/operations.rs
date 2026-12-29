@@ -8,7 +8,7 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockStateId};
+use pumpkin_data::{Block, BlockStateId, Property};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
 use uuid::Uuid;
@@ -23,6 +23,12 @@ const FIND_BLOCKS: u32 = 66;
 const LOOK_AT: u32 = 67;
 /// The id of a player: the last name that this server knows.
 const PLAYER_NAME: u32 = 68;
+
+/// The name of a block and values of its properties: the number of the state. The numbers are only
+/// the same until the server stops.
+const FIND_STATE: u32 = 69;
+/// The number of a state: the name of the block and the values of all its properties.
+const DESCRIBE_STATE: u32 = 70;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
 const CHANGE: u32 = 96;
@@ -146,6 +152,13 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 velocity: value(input)?,
             },
         ),
+        12 => (
+            CHANGE_WORLD,
+            ModRequest::BlockTick {
+                position: value(input)?,
+                delay: value(input)?,
+            },
+        ),
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
     })
 }
@@ -247,6 +260,34 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
                 .unwrap_or_else(PoisonError::into_inner);
             let name = names.get_by_uuid(id).map(|entry| entry.name);
             Value::write(&name, &mut out);
+        }
+        FIND_STATE => {
+            let block: &Block = value(&mut input)?;
+            let values: Vec<(String, String)> = value(&mut input)?;
+            finish(&input)?;
+            let values = values.iter().map(|(key, text)| {
+                let value = Property::from_str_pair(key, text);
+                value.filter(|value| {
+                    let slot = block.property_slot(value.key());
+                    slot.is_some_and(|slot| slot.index_of(*value).is_some())
+                })
+            });
+            let values: Vec<_> = values.collect::<Option<_>>().ok_or(Refusal::Malformed)?;
+            Value::write(
+                &block.apply_properties(block.default_state.id, &values),
+                &mut out,
+            );
+        }
+        DESCRIBE_STATE => {
+            let state: BlockStateId = value(&mut input)?;
+            finish(&input)?;
+            let block = Block::from_state_id(state);
+            let values = block.property_values(state).map(|value| {
+                let key = value.key().to_str().to_owned();
+                (key, value.value_str().to_owned())
+            });
+            Value::write(&block, &mut out);
+            Value::write(&values.collect::<Vec<_>>(), &mut out);
         }
         _ => return Err(Refusal::Unsupported),
     }
@@ -383,8 +424,8 @@ fn offset(middle: BlockPos, x: i32, y: i32, z: i32) -> Option<BlockPos> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHANGE, CHANGE_WORLD, FIND_BLOCKS, READ_BLOCK, READ_ENTITY, Refusal, Value, change,
-        find_blocks, read,
+        CHANGE, CHANGE_WORLD, DESCRIBE_STATE, FIND_BLOCKS, FIND_STATE, Input, READ_BLOCK,
+        READ_ENTITY, Refusal, Value, change, find_blocks, read,
     };
     use crate::test_support::TestServer;
     use pumpkin_data::{Block, dimension::Dimension, entity::EntityType};
@@ -432,6 +473,21 @@ mod tests {
             Value::write(&1u32, out);
         };
         assert_eq!(ask(FIND_BLOCKS, &[&too_far]), Err(Refusal::Limit));
+
+        let values = |half: &str| {
+            let mut request = Vec::new();
+            Value::write(&&Block::OAK_SLAB, &mut request);
+            Value::write(&vec![("type".to_owned(), half.to_owned())], &mut request);
+            read(&server, FIND_STATE, &request)
+        };
+        assert_eq!(values("middle"), Err(Refusal::Malformed));
+        let top = values("top").unwrap();
+        let described = read(&server, DESCRIBE_STATE, &top).unwrap();
+        let mut described = Input(&described);
+        let block: &Block = Value::read(&mut described).unwrap();
+        assert_eq!(block, &Block::OAK_SLAB);
+        let values: Vec<(String, String)> = Value::read(&mut described).unwrap();
+        assert!(values.contains(&("type".to_owned(), "top".to_owned())));
 
         let id = Uuid::new_v4();
         let entity = |out: &mut Vec<u8>| Value::write(&id, out);

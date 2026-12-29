@@ -47,6 +47,8 @@ pub struct Declaration {
 pub struct Rules {
     /// It breaks without a solid block below.
     pub needs_support: bool,
+    /// Which code of the mod runs for it. The game gives the bits their meaning.
+    pub hooks: u32,
     /// How many bookshelves it counts as for an enchanting table.
     pub enchanting_power: Option<f32>,
 }

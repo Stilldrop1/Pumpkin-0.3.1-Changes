@@ -47,6 +47,13 @@ const COMMAND: Phase = Phase {
     replies: true,
 };
 
+/// Code for one block, item or other thing of the mod.
+const HOOK: Phase = Phase {
+    export: "on-hook",
+    operations: OPERATIONS,
+    replies: true,
+};
+
 /// What mods want to happen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -314,6 +321,27 @@ impl ModHost {
         data: &[u8],
         operations: &Arc<dyn HostOperations>,
     ) -> (Option<Vec<u8>>, Vec<RunError>) {
+        self.run_named(COMMAND, name, data, operations)
+    }
+
+    /// Runs the code that a mod has for its block, item or other thing `name`. The data starts
+    /// with what happens to it. Returns the same as [`Self::run_command`].
+    pub fn run_hook(
+        &self,
+        name: &str,
+        data: &[u8],
+        operations: &Arc<dyn HostOperations>,
+    ) -> (Option<Vec<u8>>, Vec<RunError>) {
+        self.run_named(HOOK, name, data, operations)
+    }
+
+    fn run_named(
+        &self,
+        phase: Phase,
+        name: &str,
+        data: &[u8],
+        operations: &Arc<dyn HostOperations>,
+    ) -> (Option<Vec<u8>>, Vec<RunError>) {
         let mut failed = Vec::new();
         let owner = name.split_once(':').map_or(name, |(owner, _)| owner);
         let Some(slot) = self.ids().position(|id| id == owner) else {
@@ -324,7 +352,7 @@ impl ModHost {
             name: name.to_owned(),
             hears_refused: false,
         };
-        let reply = match self.call(&entry, COMMAND, data, operations, &mut failed) {
+        let reply = match self.call(&entry, phase, data, operations, &mut failed) {
             None => None,
             Some(Ok(reply)) => Some(reply.unwrap_or_default()),
             Some(Err(error)) => {

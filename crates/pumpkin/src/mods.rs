@@ -249,6 +249,12 @@ impl Mods for LoadedMods {
         reply
     }
 
+    fn run_hook(&self, name: &str, data: &[u8]) -> Option<Vec<u8>> {
+        let (reply, failed) = self.host.run_hook(name, data, &self.operations);
+        report(&failed);
+        reply
+    }
+
     fn listens(&self, event: &str) -> bool {
         self.host.listens(event)
     }

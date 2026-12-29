@@ -10,6 +10,8 @@ use super::{
     PathComputationType, PlacedArgs, PlayerPlacedArgs, PrepareArgs, RandomTickArgs,
     UseWithItemArgs, can_support_center,
 };
+use crate::mods::hooks::{BlockHook, Call, Use};
+use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
@@ -44,6 +46,23 @@ impl ModBlock {
         }
     }
 
+    /// Runs the code of the mod for this. Nothing comes back if it has none.
+    fn hook(
+        &self,
+        hook: BlockHook,
+        world: &World,
+        state: BlockStateId,
+        position: &BlockPos,
+        more: impl FnOnce(Call) -> Call,
+    ) -> Option<Vec<u8>> {
+        if self.rules.hooks & hook.bit() == 0 {
+            return None;
+        }
+        let call = Call::new(hook.name());
+        let call = more(call.with(world).with(position).with(&state));
+        call.run(world, state.to_block().name)
+    }
+
     fn is_supported(&self, world: &dyn BlockAccessor, position: &BlockPos) -> bool {
         !self.rules.needs_support || can_support_center(world, &position.down(), BlockDirection::Up)
     }
@@ -60,7 +79,16 @@ macro_rules! same_as_like {
 impl BlockBehaviour for ModBlock {
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
         let (block, in_water) = (args.block, args.replacing.water_source());
-        let state = self.like.on_place(args);
+        let hook = BlockHook::Place;
+        let (first, position) = (block.default_state.id, args.position);
+        let own = self.hook(hook, args.world, first, position, |call| {
+            call.with(args.player).with(&args.direction)
+        });
+        let own = own.and_then(|reply| {
+            let number = u16::from_be_bytes(reply.try_into().ok()?);
+            BlockStateId::from_number(number).filter(|state| state.to_block() == block)
+        });
+        let state = own.unwrap_or_else(|| self.like.on_place(args));
         let filled = in_water.then(|| block.set_waterlogged(state, true));
         filled.flatten().unwrap_or(state)
     }
@@ -103,24 +131,126 @@ impl BlockBehaviour for ModBlock {
         own.or_else(|| self.like.get_comparator_output(args))
     }
 
+    fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::Use;
+        let reply = self.hook(hook, args.world, state, args.position, |call| {
+            let call = call.with(args.player).with(args.hit.face);
+            call.with(args.hit.cursor_pos)
+        });
+        match Use::read(&reply.unwrap_or_default()) {
+            Use::Pass => self.like.normal_use(args),
+            Use::Done => BlockActionResult::Success,
+            Use::Refused => BlockActionResult::Consume,
+        }
+    }
+
+    fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::UseItem;
+        let reply = self.hook(hook, args.world, state, args.position, |call| {
+            let call = call.with(args.player).with(args.hit.face);
+            call.with(args.hit.cursor_pos).with(&*args.item_stack)
+        });
+        match Use::read(&reply.unwrap_or_default()) {
+            Use::Pass => self.like.use_with_item(args),
+            Use::Done => BlockActionResult::Success,
+            Use::Refused => BlockActionResult::Consume,
+        }
+    }
+
+    fn placed(&self, args: PlacedArgs<'_>) {
+        let hook = BlockHook::Placed;
+        self.hook(hook, args.world, args.state_id, args.position, |call| {
+            call.with(&args.old_state_id)
+        });
+        self.like.placed(args);
+    }
+
+    fn on_state_placed(&self, args: PlacedArgs<'_>) {
+        if args.old_state_id.to_block() == args.block {
+            self.like.on_state_placed(args);
+        } else {
+            self.placed(args);
+        }
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        if args.world.get_block(args.position) != args.block {
+            let (hook, state) = (BlockHook::Removed, args.old_state_id);
+            self.hook(hook, args.world, state, args.position, |call| call);
+        }
+        self.like.on_state_replaced(args);
+    }
+
+    fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {
+        let state = args.world.get_block_state_id(args.position);
+        let hook = BlockHook::Neighbor;
+        self.hook(hook, args.world, state, args.position, |call| {
+            call.with(&Block::from_id(args.source_block.id))
+        });
+        self.like.on_neighbor_update(args);
+    }
+
+    fn random_tick(&self, args: RandomTickArgs<'_>) {
+        let hook = BlockHook::RandomTick;
+        self.hook(hook, args.world, args.state_id, args.position, |call| call);
+        self.like.random_tick(args);
+    }
+
+    fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
+        let hook = BlockHook::ScheduledTick;
+        self.hook(hook, args.world, args.state_id, args.position, |call| call);
+        self.like.on_scheduled_tick(args);
+    }
+
+    fn attack(&self, args: AttackArgs<'_>) {
+        let hook = BlockHook::Attack;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.player)
+        });
+        self.like.attack(args);
+    }
+
+    fn on_entity_step(&self, args: OnEntityStepArgs<'_>) {
+        let hook = BlockHook::Step;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.entity)
+        });
+        self.like.on_entity_step(args);
+    }
+
+    fn on_entity_collision(&self, args: OnEntityCollisionArgs<'_>) {
+        let hook = BlockHook::Touch;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.entity)
+        });
+        self.like.on_entity_collision(args);
+    }
+
+    fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
+        let hook = BlockHook::Projectile;
+        self.hook(hook, args.world, args.state.id, args.position, |call| {
+            call.with(args.projectile).with(args.hit_pos)
+        });
+        self.like.on_projectile_hit(args);
+    }
+
+    fn explode(&self, args: ExplodeArgs<'_>) {
+        let (hook, state) = (BlockHook::Explode, args.block.default_state.id);
+        self.hook(hook, args.world, state, args.position, |call| call);
+        self.like.explode(args);
+    }
+
     same_as_like! {
         is_valid_bonemeal_target(args: BonemealArgs<'_>) -> bool;
         is_bonemeal_success(args: BonemealArgs<'_>) -> bool;
         perform_bonemeal(args: BonemealArgs<'_>);
-        normal_use(args: NormalUseArgs<'_>) -> BlockActionResult;
         get_screen_handler_factory(args: GetScreenHandlerFactoryArgs<'_>) -> Option<Box<dyn ScreenHandlerFactory>>;
-        use_with_item(args: UseWithItemArgs<'_>) -> BlockActionResult;
-        on_entity_collision(args: OnEntityCollisionArgs<'_>);
-        on_projectile_hit(args: OnProjectileHitArgs<'_>);
-        on_entity_step(args: OnEntityStepArgs<'_>);
         should_drop_items_on_explosion() -> bool;
         remove_on_explosion(args: &ExplodeArgs<'_>, state: BlockStateId) -> ExplosionRemoval;
-        explode(args: ExplodeArgs<'_>);
         on_synced_block_event(args: OnSyncedBlockEventArgs<'_>) -> bool;
-        random_tick(args: RandomTickArgs<'_>);
         can_update_at(args: CanUpdateAtArgs<'_>) -> bool;
-        on_state_placed(args: PlacedArgs<'_>);
-        placed(args: PlacedArgs<'_>);
         player_placed(args: PlayerPlacedArgs<'_>);
         on_landed_upon(args: OnLandedUponArgs<'_>);
         bounce_on(args: BounceOnArgs<'_>);
@@ -128,13 +258,9 @@ impl BlockBehaviour for ModBlock {
         can_stick_to(other: &Block) -> bool;
         launches_entities_when_moved() -> bool;
         is_sticky_for_entities() -> bool;
-        attack(args: AttackArgs<'_>);
         broken(args: BrokenArgs<'_>);
-        on_neighbor_update(args: OnNeighborUpdateArgs<'_>);
         prepare(args: PrepareArgs<'_>);
-        on_scheduled_tick(args: OnScheduledTickArgs<'_>);
         should_changed_state_keep_block_entity(old: &Block) -> bool;
-        on_state_replaced(args: OnStateReplacedArgs<'_>);
         get_strong_redstone_power(args: GetRedstonePowerArgs<'_>) -> u8;
         collect_pick_item_components(state: BlockStateId, stack: &mut ItemStack);
         get_inside_collision_shape(args: GetInsideCollisionShapeArgs<'_>) -> BoundingBox;
@@ -146,15 +272,19 @@ impl BlockBehaviour for ModBlock {
 
 #[cfg(test)]
 pub mod tests {
+    use crate::block::RandomTickArgs;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::test_support::TestWorld;
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
+    use pumpkin_data::dimension::Dimension;
     use pumpkin_data::mod_blocks::{Declaration, Rules, StateChange, publish};
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
-    use std::sync::Once;
+    use std::sync::{Arc, Once};
 
     fn block(name: &str, like: &'static Block) -> Declaration {
         Declaration {
@@ -188,7 +318,9 @@ pub mod tests {
             lamp.rules = Rules {
                 needs_support: true,
                 enchanting_power: Some(2.5),
+                hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
             };
+            lamp.random_ticks = true;
             lamp.flammable = Some(Flammable {
                 spread_chance: 5,
                 burn_chance: 20,
@@ -246,6 +378,53 @@ pub mod tests {
             BlockFlags::NOTIFY_ALL,
         );
         assert!(world.get_block_state(&place).is_air());
+    }
+
+    /// The mod answers a random tick with the next state.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_block_grows_by_random_tick() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let lamp = Block::from_name("test:lamp").ok_or("no lamp")?;
+        let state = lamp.default_state.id;
+        let place = BlockPos::new(3, 70, 3);
+        world.set_block_state(
+            &place,
+            state,
+            BlockFlags::FORCE_STATE | BlockFlags::NOTIFY_ALL,
+        );
+        let expected = |hook: BlockHook| {
+            Call::new(hook.name())
+                .with(&world)
+                .with(&place)
+                .with(&state)
+        };
+        let (name, data) = heard.try_recv()?;
+        assert_eq!(name, "test:lamp");
+        let placed = expected(BlockHook::Placed).with(&Block::AIR.default_state.id);
+        assert_eq!(data, placed.data());
+
+        let behavior = world.block_registry.get_pumpkin_block(lamp.id);
+        behavior.ok_or("no behavior")?.random_tick(RandomTickArgs {
+            world: &world,
+            block: lamp,
+            state_id: state,
+            position: &place,
+        });
+        let (_, data) = heard.try_recv()?;
+        assert_eq!(data, expected(BlockHook::RandomTick).data());
+        assert!(heard.try_recv().is_err());
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
