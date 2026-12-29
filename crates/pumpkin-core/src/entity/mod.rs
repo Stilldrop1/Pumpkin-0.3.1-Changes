@@ -2137,6 +2137,8 @@ pub struct Entity {
     pub custom_data: std::sync::Mutex<NbtCompound>,
     /// What a mob of a mod carries.
     pub carried: Option<ArcSwap<Contents>>,
+    /// The animation of a mod that it repeats.
+    pub repeating_animation: std::sync::Mutex<Option<crate::world::mod_animations::Repeating>>,
 }
 
 /// Overrides for APIs that operate directly on `Entity` or `LivingEntity`.
@@ -2528,6 +2530,7 @@ impl Entity {
             carried: entity_type
                 .stores()
                 .map(|stores| ArcSwap::from_pointee(Contents::new(stores))),
+            repeating_animation: std::sync::Mutex::new(None),
         }
     }
 

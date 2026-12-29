@@ -197,7 +197,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             },
         ),
         kind @ (33 | 35 | 37) => (CHANGE_WORLD, read_effect(kind, input)?),
-        kind @ (36 | 39) => (CHANGE_ENTITIES, read_order(kind, input)?),
+        kind @ (36 | 39 | 40) => (CHANGE_ENTITIES, read_order(kind, input)?),
         5 => (
             CHANGE_ENTITIES,
             ModRequest::Teleport {
@@ -446,11 +446,12 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
 
 /// What a mob should do, or an animation of any entity.
 fn read_order(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
-    if kind == 39 {
+    if kind == 39 || kind == 40 {
         return Ok(ModRequest::Animation(ModAnimation {
             entity: value(input)?,
             name: value(input)?,
             speed: value(input)?,
+            repeats: kind == 40,
         }));
     }
     let mob = value(input)?;

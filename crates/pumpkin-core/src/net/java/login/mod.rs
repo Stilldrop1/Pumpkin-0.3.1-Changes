@@ -44,4 +44,4 @@ pub mod login_start;
 pub mod plugin_response;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
