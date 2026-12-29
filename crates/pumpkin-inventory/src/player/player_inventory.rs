@@ -248,6 +248,9 @@ impl PlayerInventory {
 
         if self_stack.is_empty() {
             *self_stack = stack.copy_with_count(0);
+        } else if !self_stack.are_items_and_components_equal(&stack) {
+            // Something else took the slot since it was chosen.
+            return stack_count as usize;
         }
 
         let count_left = self_stack.get_max_stack_size() - self_stack.item_count;
@@ -342,6 +345,7 @@ impl PlayerInventory {
         }
 
         let mut i;
+        let mut tries = 0;
         let start_count = stack.item_count;
 
         loop {
@@ -352,8 +356,15 @@ impl PlayerInventory {
                 stack.set_count(self.add_stack_to_slot(slot as usize, stack.clone()) as u8);
             }
 
-            if stack.is_empty() || stack.item_count >= i {
+            if stack.is_empty() {
                 break;
+            }
+            if stack.item_count >= i {
+                // Another thread may just have filled the slot this one had chosen.
+                tries += 1;
+                if slot != -1 || tries > Self::MAIN_SIZE || !self.can_hold_any(stack) {
+                    break;
+                }
             }
         }
 
@@ -915,5 +926,38 @@ mod tests {
         assert_eq!(inventory.get_swappable_hotbar_slot(), 0);
         inventory.set_slot(4, ItemStack::new(1, &Item::STICK));
         assert_eq!(inventory.get_swappable_hotbar_slot(), 4);
+    }
+
+    /// Commands, plugins and the tick can all give items to a player at once.
+    #[test]
+    fn items_inserted_at_the_same_time_all_arrive() {
+        let items = [
+            &Item::DIAMOND_SWORD,
+            &Item::GOLDEN_APPLE,
+            &Item::OAK_LOG,
+            &Item::STONE,
+            &Item::DIRT,
+            &Item::ARROW,
+            &Item::BOW,
+            &Item::STICK,
+        ];
+        for _ in 0..200 {
+            let inv = create_test_inventory();
+            std::thread::scope(|scope| {
+                for item in items {
+                    let inv = &inv;
+                    scope.spawn(move || {
+                        let mut stack = ItemStack::new(1, item);
+                        inv.insert_stack_anywhere(&mut stack);
+                        assert!(stack.is_empty());
+                    });
+                }
+            });
+            for item in items {
+                let found = (0..PlayerInventory::MAIN_SIZE).map(|slot| inv.get_slot(slot));
+                let count = found.filter(|stack| stack.item == item && stack.item_count == 1);
+                assert_eq!(count.count(), 1, "{}", item.registry_key);
+            }
+        }
     }
 }
