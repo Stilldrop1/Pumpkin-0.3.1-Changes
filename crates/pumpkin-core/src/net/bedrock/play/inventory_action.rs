@@ -621,8 +621,10 @@ impl BedrockClient {
                                 );
                             }
                         }
-                        // TODO: interaction and statistic listeners may change the hand, this write-back overwrites it
-                        player.inventory().set_held_item(stack);
+                        let current = player.inventory().held_item();
+                        if let Some(stack) = Player::used_hand_stack(&current, &before, &stack) {
+                            player.inventory().set_held_item(stack);
+                        }
                     }
                     ActionType::Attack => player.attack(&event.target),
                 }

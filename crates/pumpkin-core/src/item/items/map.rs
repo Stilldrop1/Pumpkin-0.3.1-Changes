@@ -2,6 +2,7 @@ use crate::block::registry::BlockActionResult;
 use crate::entity::player::Player;
 use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
+use crate::item::items::bucket::create_filled_result;
 use crate::plugin::api::events::server::map_initialize::MapInitializeEvent;
 use crate::server::Server;
 use pumpkin_data::data_component::DataComponent;
@@ -15,9 +16,8 @@ use pumpkin_data::{
     Block, BlockDirection,
     tag::{self, Taggable},
 };
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use pumpkin_util::Hand;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
-use pumpkin_util::{GameMode, Hand};
 use std::any::Any;
 
 pub struct MapItem;
@@ -46,8 +46,8 @@ impl ItemBehaviour for MapItem {
         };
 
         let inventory = player.inventory();
-        let mut hand_stack = inventory.get_stack_in_hand(hand);
-        if hand_stack.is_empty() || hand_stack.item.id != item.id {
+        let before = inventory.get_stack_in_hand(hand);
+        if before.is_empty() || before.item.id != item.id {
             return;
         }
 
@@ -76,26 +76,9 @@ impl ItemBehaviour for MapItem {
             Some(MapIdImpl { id: map_id }.to_dyn()),
         ));
 
-        let slot_index = match hand {
-            Hand::Right => inventory.get_selected_slot() as usize,
-            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
-        };
-        let gamemode = player.gamemode.load();
-        if hand_stack.item_count == 1 && gamemode != GameMode::Creative {
-            inventory.set_stack_in_hand(hand, filled_map.clone());
-            player.sync_hand_slot(slot_index, filled_map);
-        } else {
-            hand_stack.decrement_unless_creative(gamemode, 1);
-            inventory.set_stack_in_hand(hand, hand_stack.clone());
-            player.sync_hand_slot(slot_index, hand_stack);
-            let mut stack_to_give = filled_map;
-            let was_added = inventory.insert_stack_anywhere(&mut stack_to_give);
-            if !was_added && !stack_to_give.is_empty() {
-                player
-                    .world()
-                    .drop_stack(&pos.to_block_pos(), stack_to_give);
-            }
-        }
+        let mut held = before.clone();
+        create_filled_result(&mut held, player, filled_map, false);
+        player.finish_use(hand, &before, &held);
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
     }
 

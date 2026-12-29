@@ -159,7 +159,10 @@ impl JavaClient {
                                     );
                                 }
                             }
-                            player.inventory().set_stack_in_hand(hand, stack);
+                            let current = player.inventory().get_stack_in_hand(hand);
+                            if let Some(stack) = Player::used_hand_stack(&current, &before, &stack) {
+                                player.inventory().set_stack_in_hand(hand, stack);
+                            }
                         }
                     }
                 }

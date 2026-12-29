@@ -1,15 +1,19 @@
 //! What plugins do in the middle of a use, how weapons shoot, and what a stack keeps.
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, PoisonError};
 
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{
-    AttributeModifiersImpl, ChargedProjectilesImpl, CustomDataImpl, DataComponentImpl,
-    EnchantmentsImpl, UseCooldownImpl,
+    AttributeModifiersImpl, BundleContentsImpl, ChargedProjectilesImpl, CustomDataImpl,
+    CustomNameImpl, DataComponentImpl, EnchantmentsImpl, EquipmentSlot, UseCooldownImpl,
 };
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, Enchantment, dimension::Dimension, entity::EntityType, item::Item};
+use pumpkin_data::{
+    Block, BlockDirection, Enchantment, dimension::Dimension, entity::EntityType, item::Item,
+};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use pumpkin_protocol::codec::var_int::VarInt;
+use pumpkin_protocol::java::server::play::{SInteract, SUseItem, SUseItemOn};
 use pumpkin_util::Hand;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
@@ -18,6 +22,7 @@ use tokio::io::DuplexStream;
 use super::ItemBehaviour;
 use super::items::bow::BowItem;
 use super::items::bucket::{EmptyBucketItem, FilledBucketItem};
+use super::items::bundle::BundleItem;
 use super::items::crossbow::CrossbowItem;
 use super::items::trident::TridentItem;
 use crate::entity::EntityBase;
@@ -30,14 +35,27 @@ use crate::mods::questions::{
     FINDING_AMMO,
     tests::{Answers, bytes},
 };
+use crate::plugin::api::events::Payload;
+use crate::plugin::api::events::block::{
+    block_fertilize::BlockFertilizeEvent, block_ignite::BlockIgniteEvent,
+    block_place::BlockPlaceEvent,
+};
 use crate::plugin::api::events::entity::{
-    entity_shoot_bow::EntityShootBowEvent, food_level_change::FoodLevelChangeEvent,
+    entity_enter_love_mode::EntityEnterLoveModeEvent, entity_shoot_bow::EntityShootBowEvent,
+    entity_spawn::EntitySpawnEvent, food_level_change::FoodLevelChangeEvent,
     projectile_hit::ProjectileHitEvent, projectile_launch::ProjectileLaunchEvent,
 };
+use crate::plugin::api::events::hanging::hanging_place::HangingPlaceEvent;
 use crate::plugin::api::events::player::player_bucket::{
     PlayerBucketEmptyEvent, PlayerBucketFillEvent,
 };
 use crate::plugin::api::events::player::player_riptide::PlayerRiptideEvent;
+use crate::plugin::api::events::player::{
+    fish::PlayerFishEvent, player_item_damage::PlayerItemDamageEvent,
+    player_name_entity::PlayerNameEntityEvent,
+    player_statistic_increment::PlayerStatisticIncrementEvent,
+};
+use crate::plugin::api::events::server::map_initialize::MapInitializeEvent;
 use crate::plugin::event_change_tests::change;
 use crate::server::Server;
 use crate::stores::moves::tests::add_test_items;
@@ -333,5 +351,203 @@ async fn a_stack_keeps_its_values_on_the_ground_and_after_a_restart() -> TestRes
     player.apply_use_cooldown(&held);
     assert!(player.is_on_cooldown("test:wand"));
     second.shutdown().await;
+    Ok(())
+}
+
+/// Where a plugin puts emeralds into the hand.
+struct Swaps {
+    player: Arc<Player>,
+    /// The event that does it next.
+    wanted: std::sync::Mutex<&'static str>,
+}
+
+impl Swaps {
+    fn at(&self, event: &str) {
+        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        if *wanted == event {
+            *wanted = "";
+            drop(wanted);
+            let emeralds = ItemStack::new(3, &Item::EMERALD);
+            self.player.inventory.set_held_item(emeralds);
+        }
+    }
+
+    fn listen<E: Payload + Send + Sync + 'static>(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        name: &'static str,
+    ) {
+        let swaps = self.clone();
+        change(server, move |_: &mut E| swaps.at(name));
+    }
+
+    /// Uses `stack` and looks whether the emeralds are still there.
+    fn check(&self, stack: ItemStack, event: &'static str, usage: impl FnOnce()) {
+        let name = stack.item.registry_key;
+        self.player.inventory.set_held_item(stack);
+        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = event;
+        usage();
+        let wanted =
+            std::mem::take(&mut *self.wanted.lock().unwrap_or_else(PoisonError::into_inner));
+        assert_eq!(wanted, "", "{name} never got to its event");
+        let held = self.player.inventory.held_item();
+        assert_eq!((held.item, held.item_count), (&Item::EMERALD, 3), "{name}");
+        self.player.living_entity.clear_active_hand();
+        let world = self.player.world();
+        for entity in world.entities.load().iter() {
+            world.remove_entity(entity.as_ref());
+        }
+    }
+}
+
+/// Every kind of item, used with the packets of a client.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines)]
+async fn an_item_swapped_during_any_kind_of_use_stays() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let (world, player, _peer) = stage(&server)?;
+    let client = player.client.java().ok_or("a Java client")?;
+    let swaps = Arc::new(Swaps {
+        player: player.clone(),
+        wanted: std::sync::Mutex::default(),
+    });
+    swaps.listen::<BlockPlaceEvent>(&server, "place");
+    swaps.listen::<BlockIgniteEvent>(&server, "ignite");
+    swaps.listen::<BlockFertilizeEvent>(&server, "fertilize");
+    swaps.listen::<HangingPlaceEvent>(&server, "hang");
+    swaps.listen::<EntitySpawnEvent>(&server, "spawn");
+    swaps.listen::<ProjectileLaunchEvent>(&server, "launch");
+    swaps.listen::<PlayerItemDamageEvent>(&server, "damage");
+    swaps.listen::<PlayerFishEvent>(&server, "fish");
+    swaps.listen::<MapInitializeEvent>(&server, "map");
+    swaps.listen::<PlayerStatisticIncrementEvent>(&server, "count");
+    swaps.listen::<PlayerNameEntityEvent>(&server, "name");
+    swaps.listen::<EntityEnterLoveModeEvent>(&server, "love");
+    let set = |place: &BlockPos, block: &Block| {
+        world.set_block_state(place, block.default_state.id, BlockFlags::FORCE_STATE);
+    };
+
+    // On a block next to the player.
+    let floor = PLACE.down().east().east();
+    for (item, block, event) in [
+        (&Item::STONE, &Block::STONE, "place"),
+        (&Item::OAK_DOOR, &Block::STONE, "place"),
+        (&Item::FLINT_AND_STEEL, &Block::STONE, "ignite"),
+        (&Item::FIRE_CHARGE, &Block::STONE, "ignite"),
+        (&Item::BONE_MEAL, &Block::GRASS_BLOCK, "fertilize"),
+        (&Item::ITEM_FRAME, &Block::STONE, "hang"),
+        (&Item::ARMOR_STAND, &Block::STONE, "spawn"),
+        (&Item::END_CRYSTAL, &Block::OBSIDIAN, "spawn"),
+        (&Item::MINECART, &Block::RAIL, "spawn"),
+        (&Item::PIG_SPAWN_EGG, &Block::STONE, "spawn"),
+        (&Item::FIREWORK_ROCKET, &Block::STONE, "launch"),
+        (&Item::IRON_HOE, &Block::DIRT, "damage"),
+        (&Item::IRON_SHOVEL, &Block::GRASS_BLOCK, "damage"),
+        (&Item::IRON_AXE, &Block::OAK_LOG, "damage"),
+    ] {
+        for place in [floor.up(), floor.up_height(2)] {
+            set(&place, &Block::AIR);
+        }
+        set(&floor.down(), &Block::STONE);
+        set(&floor, block);
+        let usage = SUseItemOn {
+            hand: VarInt(0),
+            position: floor,
+            face: VarInt(BlockDirection::Up.to_index().into()),
+            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+            inside_block: false,
+            is_against_world_border: false,
+            sequence: VarInt(1),
+        };
+        swaps.check(ItemStack::new(1, item), event, || {
+            let done = client.handle_use_item_on(&player, &usage, &server);
+            assert!(done.is_ok(), "{}", item.registry_key);
+        });
+    }
+
+    // Into the air. The player looks down into water.
+    let water = PLACE.down();
+    set(&water.down(), &Block::STONE);
+    set(&water, &Block::WATER);
+    let look = |pitch| SUseItem {
+        hand: VarInt(0),
+        sequence: VarInt(1),
+        yaw: 0.0,
+        pitch,
+    };
+    let mut bundle = ItemStack::new(1, &Item::BUNDLE);
+    let contents = vec![ItemStack::new(5, &Item::DIRT)];
+    bundle.set_data_component(BundleContentsImpl::new(contents));
+    let one = |item| ItemStack::new(1, item);
+    for (stack, pitch, event) in [
+        (ItemStack::new(2, &Item::SNOWBALL), -90.0, "launch"),
+        (ItemStack::new(2, &Item::EGG), -90.0, "launch"),
+        (ItemStack::new(2, &Item::ENDER_PEARL), -90.0, "launch"),
+        (ItemStack::new(2, &Item::EXPERIENCE_BOTTLE), -90.0, "launch"),
+        (ItemStack::new(2, &Item::WIND_CHARGE), -90.0, "launch"),
+        (one(&Item::SPLASH_POTION), -90.0, "launch"),
+        (one(&Item::LINGERING_POTION), -90.0, "launch"),
+        (one(&Item::FISHING_ROD), -90.0, "fish"),
+        (one(&Item::OAK_BOAT), 90.0, "spawn"),
+        (ItemStack::new(2, &Item::PIG_SPAWN_EGG), 90.0, "spawn"),
+        (ItemStack::new(2, &Item::MAP), -90.0, "map"),
+        (one(&Item::MAP), -90.0, "map"),
+        (bundle, -90.0, "spawn"),
+        (ItemStack::new(2, &Item::GLASS_BOTTLE), 90.0, "count"),
+        (one(&Item::GLASS_BOTTLE), 90.0, "count"),
+    ] {
+        swaps.check(stack.clone(), event, || {
+            let bundle = stack.item == &Item::BUNDLE;
+            client.handle_use_item(&player, &look(pitch), &server);
+            if bundle {
+                // It empties while it is held.
+                BundleItem.on_use_tick(&stack, player.as_ref(), 200);
+            }
+        });
+    }
+
+    // On an entity.
+    let near = PLACE.to_centered_f64().add_raw(1.0, 0.0, 0.0);
+    let mut name = ItemStack::new(2, &Item::NAME_TAG);
+    let text = pumpkin_util::text::TextComponent::text("Bob");
+    name.set_data_component(CustomNameImpl { name: text });
+    for (stack, kind, event) in [
+        (name, &EntityType::COW, "name"),
+        (ItemStack::new(2, &Item::WHEAT), &EntityType::COW, "love"),
+        (one(&Item::SHEARS), &EntityType::SHEEP, "damage"),
+    ] {
+        let target = from_type(kind, near, &world, uuid::Uuid::new_v4());
+        assert!(world.add_entity_silent(target.clone()));
+        let interact = SInteract {
+            entity_id: VarInt(target.get_entity().entity_id),
+            r#type: VarInt(2),
+            target_position: Some(Vector3::new(0.0, 0.5, 0.0)),
+            hand: Some(VarInt(0)),
+            sneaking: false,
+        };
+        swaps.check(stack, event, || {
+            client.handle_interact(&player, &interact, &server);
+        });
+    }
+
+    // While riding.
+    let pig = from_type(&EntityType::PIG, near, &world, uuid::Uuid::new_v4());
+    let living = pig.get_living_entity().ok_or("a pig")?;
+    living
+        .entity_equipment
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .put(&EquipmentSlot::SADDLE, one(&Item::SADDLE));
+    assert!(world.add_entity_silent(pig.clone()));
+    player
+        .inventory
+        .set_held_item(one(&Item::CARROT_ON_A_STICK));
+    let rides = pig.get_entity().add_passenger(pig.clone(), player.clone());
+    assert!(rides);
+    swaps.check(one(&Item::CARROT_ON_A_STICK), "damage", || {
+        client.handle_use_item(&player, &look(0.0), &server);
+    });
+    server.shutdown().await;
     Ok(())
 }
