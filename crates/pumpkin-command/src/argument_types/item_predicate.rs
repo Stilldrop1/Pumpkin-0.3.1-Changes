@@ -1,7 +1,9 @@
+use crate::argument_types::content_names;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
 use pumpkin_data::translation;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::text::TextComponent;
 
 use crate::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
@@ -134,7 +136,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemPredicateArgumentT
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        content_names::suggest_items(builder, true)
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        content_names::item_provider()
     }
 }
 
