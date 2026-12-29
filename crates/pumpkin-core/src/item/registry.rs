@@ -1,3 +1,4 @@
+use crate::block::BlockHitResult;
 use crate::block::registry::BlockActionResult;
 use crate::entity::EntityBase;
 use crate::entity::mob::equipment::equip_on_target;
@@ -6,11 +7,13 @@ use crate::item::items::dye::DyeItem;
 use crate::item::items::glowing_ink_sac::GlowingInkSacItem;
 use crate::item::items::honeycomb::HoneyCombItem;
 use crate::item::items::ink_sac::InkSacItem;
+use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_util::Hand;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -95,7 +98,19 @@ impl ItemRegistry {
             return;
         }
 
-        if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
+        let reply = ask_item(ItemHook::Use, player, stack, |call| call.with(&hand));
+        let mut now = stack.clone();
+        let done = Use::read_with_stack(&reply.unwrap_or_default(), &mut now);
+        if !now.are_equal(stack) {
+            player.inventory().set_stack_in_hand(hand, now);
+        }
+        if done == Use::Refused {
+            return;
+        }
+
+        if done == Use::Done {
+            // The mod did everything.
+        } else if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
             pumpkin_item.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
             .get_data_component::<pumpkin_data::data_component_impl::KineticWeaponImpl>()
@@ -126,6 +141,7 @@ impl ItemRegistry {
     }
 
     pub fn on_stopped_using(&self, stack: &ItemStack, player: &Player) {
+        let _ = ask_item(ItemHook::Release, player, stack, |call| call);
         if let Some(behaviour) = self.get_pumpkin_item(stack.item.id) {
             behaviour.on_stopped_using(stack, player);
         }
@@ -148,6 +164,9 @@ impl ItemRegistry {
         user: &dyn crate::entity::EntityBase,
         remaining_use_ticks: i32,
     ) {
+        let _ = ask_item(ItemHook::UseTick, user, stack, |call| {
+            call.with(&remaining_use_ticks)
+        });
         if let Some(behaviour) = self.get_pumpkin_item(stack.item.id) {
             behaviour.on_use_tick(stack, user, remaining_use_ticks);
         } else if stack
@@ -190,6 +209,33 @@ impl ItemRegistry {
         )
     }
 
+    /// Asks the mod of an item before the clicked block does anything. Nothing means that the click
+    /// goes on.
+    pub(crate) fn use_first(
+        stack: &mut ItemStack,
+        player: &Player,
+        position: &BlockPos,
+        hit: &BlockHitResult<'_>,
+        hand: Hand,
+    ) -> Option<BlockActionResult> {
+        Self::ask_on_block(ItemHook::UseFirst, stack, player, position, hit, hand)
+    }
+
+    fn ask_on_block(
+        hook: ItemHook,
+        stack: &mut ItemStack,
+        player: &Player,
+        position: &BlockPos,
+        hit: &BlockHitResult<'_>,
+        hand: Hand,
+    ) -> Option<BlockActionResult> {
+        let reply = ask_item(hook, player, stack, |call| {
+            let call = call.with(&hand).with(position);
+            call.with(hit.face).with(hit.cursor_pos)
+        })?;
+        Use::read_with_stack(&reply, stack).result()
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn use_on_block_with_hand(
         &self,
@@ -213,26 +259,34 @@ impl ItemRegistry {
         }
 
         let pumpkin_item = self.get_pumpkin_item(stack.item.id);
-        let result = if let Some(pumpkin_item) = pumpkin_item {
-            pumpkin_item.use_on_block_with_hand(
-                stack, player, location, face, cursor_pos, block, server, hand,
-            )
-        } else if let Some(bt) = stack
-            .get_data_component::<pumpkin_data::data_component_impl::BlockTransformerImpl>()
-            .map(|b| b.transformer.clone())
-        {
-            match bt.strip_prefix("minecraft:").unwrap_or(&bt) {
-                "axe" => crate::item::items::axe::AxeItem
-                    .use_on_block(stack, player, location, face, cursor_pos, block, server),
-                "hoe" => crate::item::items::hoe::HoeItem
-                    .use_on_block(stack, player, location, face, cursor_pos, block, server),
-                "shovel" => crate::item::items::shovel::ShovelItem
-                    .use_on_block(stack, player, location, face, cursor_pos, block, server),
-                _ => BlockActionResult::Pass,
-            }
-        } else {
-            BlockActionResult::Pass
+        let hit = BlockHitResult {
+            face: &face,
+            cursor_pos: &cursor_pos,
         };
+        let hook = ItemHook::UseOnBlock;
+        let own = Self::ask_on_block(hook, stack, player, &location, &hit, hand);
+        let result = own.unwrap_or_else(|| {
+            if let Some(pumpkin_item) = pumpkin_item {
+                pumpkin_item.use_on_block_with_hand(
+                    stack, player, location, face, cursor_pos, block, server, hand,
+                )
+            } else if let Some(bt) = stack
+                .get_data_component::<pumpkin_data::data_component_impl::BlockTransformerImpl>()
+                .map(|b| b.transformer.clone())
+            {
+                match bt.strip_prefix("minecraft:").unwrap_or(&bt) {
+                    "axe" => crate::item::items::axe::AxeItem
+                        .use_on_block(stack, player, location, face, cursor_pos, block, server),
+                    "hoe" => crate::item::items::hoe::HoeItem
+                        .use_on_block(stack, player, location, face, cursor_pos, block, server),
+                    "shovel" => crate::item::items::shovel::ShovelItem
+                        .use_on_block(stack, player, location, face, cursor_pos, block, server),
+                    _ => BlockActionResult::Pass,
+                }
+            } else {
+                BlockActionResult::Pass
+            }
+        });
 
         if matches!(
             result,
@@ -257,6 +311,13 @@ impl ItemRegistry {
             return true;
         }
 
+        let reply = ask_item(ItemHook::UseOnEntity, player, stack, |call| {
+            call.with(&entity)
+        });
+        if Use::read_with_stack(&reply.unwrap_or_default(), stack) != Use::Pass {
+            return true;
+        }
+
         let pumpkin_item = self.get_pumpkin_item(stack.item.id);
         if let Some(pumpkin_item) = pumpkin_item {
             return pumpkin_item.use_on_entity(stack, player, entity);
@@ -274,6 +335,8 @@ impl ItemRegistry {
 
     #[must_use]
     pub fn get_pumpkin_item(&self, item: u16) -> Option<&Arc<dyn ItemBehaviour>> {
+        // Items of mods do what their example does.
+        let item = mod_items::example(item).map_or(item, |example| example.id);
         self.items.get(&item)
     }
 }

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
+use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, criteria::ObjectiveCriterion};
 use advancement::PlayerAdvancement;
@@ -1891,10 +1892,22 @@ impl Player {
         };
 
         let inventory = self.inventory();
-        let (item_stack, spin_slot) = match spin_weapon {
+        let (mut item_stack, spin_slot) = match spin_weapon {
             Some((stack, slot)) => (stack, slot),
             None => (inventory.held_item(), None),
         };
+        let reply = ask_item(ItemHook::Hit, self, &item_stack, |call| call.with(victim));
+        if let Some(reply) = reply {
+            let mut now = item_stack.clone();
+            let done = Use::read_with_stack(&reply, &mut now);
+            if !now.are_equal(&item_stack) && !is_spin_attack {
+                inventory.set_held_item(now.clone());
+                item_stack = now;
+            }
+            if done != Use::Pass {
+                return;
+            }
+        }
         if !item_stack.is_empty() && !is_spin_attack {
             self.increment_stat(
                 statistics::StatisticCategory::Used,
@@ -2380,6 +2393,7 @@ impl Player {
         }
 
         let original_item = stack.item;
+        let unbroken = stack.clone();
         let world = self.world();
         let player_context = world
             .server
@@ -2430,6 +2444,9 @@ impl Player {
             {
                 return DamageResult::Untouched;
             }
+        }
+        if result == DamageResult::Broken {
+            let _ = ask_item(ItemHook::Broken, self, &unbroken, |call| call);
         }
         if result == DamageResult::Broken
             && let Some((server, player)) = player_context
@@ -9144,6 +9161,11 @@ impl Player {
 
     /// Swing the hand of the player
     pub fn swing_hand(&self, hand: Hand, all: bool) {
+        let mut stack = self.inventory.get_stack_in_hand(hand);
+        let reply = ask_item(ItemHook::Swing, self, &stack, |call| call.with(&hand));
+        if Use::read_with_stack(&reply.unwrap_or_default(), &mut stack) != Use::Pass {
+            return;
+        }
         let world = self.world();
         let entity_id = self.entity_id();
 

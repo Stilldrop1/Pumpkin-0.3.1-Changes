@@ -35,6 +35,7 @@ use crate::entity::combat::{CombatRules, CombatTracker, FallLocation, knockback_
 use crate::entity::mob::neutral::find_by_uuid;
 use crate::entity::mob::{Mob, equipment::DEFAULT_EQUIPMENT_DROP_CHANCE};
 use crate::entity::player::statistics::{CustomStatistic, StatisticCategory};
+use crate::mods::hooks::finish_item;
 use crate::server::Server;
 use crate::world::loot::LootContextParameters;
 use crossbeam::atomic::AtomicCell;
@@ -5454,7 +5455,7 @@ impl EntityBase for LivingEntity {
 
                     // Vanilla `ItemStack.finishUsingItem`: consume one, then apply `use_remainder`.
                     let finish_using = |stack: ItemStack| {
-                        Self::apply_use_remainder(
+                        let mut left = Self::apply_use_remainder(
                             item,
                             stack,
                             player.gamemode.load() == GameMode::Creative,
@@ -5465,7 +5466,9 @@ impl EntityBase for LivingEntity {
                                     player.drop_item(extra);
                                 }
                             },
-                        )
+                        );
+                        finish_item(player, item, &mut left);
+                        left
                     };
 
                     // Prefer modifying the exact stack that matches the consumed item:
