@@ -1022,10 +1022,7 @@ impl LivingEntity {
         &self,
         equipment: &[(EquipmentSlot, ItemStack)],
     ) {
-        let mut touched = Vec::new();
-        for (slot, stack) in equipment {
-            self.apply_equipment_slot_attribute_modifiers(slot, stack, &mut touched);
-        }
+        let touched = self.replace_equipment_attribute_modifiers(equipment);
         if !touched.is_empty() {
             crate::entity::attributes::send_attribute_updates_for_living(self, touched);
         }
@@ -1033,11 +1030,7 @@ impl LivingEntity {
 
     /// Re-applies modifiers from every currently equipped stack without notifying clients.
     pub fn apply_current_equipment_attribute_modifiers(&self) {
-        let equipment = self.snapshot_equipped_stacks();
-        let mut touched = Vec::new();
-        for (slot, stack) in &equipment {
-            self.apply_equipment_slot_attribute_modifiers(slot, stack, &mut touched);
-        }
+        self.replace_equipment_attribute_modifiers(&self.snapshot_equipped_stacks());
     }
 
     /// Re-applies modifiers from every currently equipped stack and sends updates.
@@ -1089,10 +1082,25 @@ impl LivingEntity {
             .collect()
     }
 
-    fn apply_equipment_slot_attribute_modifiers(
+    /// Vanilla `collectEquipmentChanges`: every old modifier goes before a new one comes,
+    /// so an item that moved to another slot keeps a modifier that counts in both.
+    fn replace_equipment_attribute_modifiers(
+        &self,
+        equipment: &[(EquipmentSlot, ItemStack)],
+    ) -> Vec<Attributes> {
+        let mut touched = Vec::new();
+        for (slot, _) in equipment {
+            self.remove_equipment_slot_attribute_modifiers(slot, &mut touched);
+        }
+        for (slot, stack) in equipment {
+            self.add_equipment_slot_attribute_modifiers(slot, stack, &mut touched);
+        }
+        touched
+    }
+
+    fn remove_equipment_slot_attribute_modifiers(
         &self,
         slot: &EquipmentSlot,
-        stack: &ItemStack,
         touched: &mut Vec<Attributes>,
     ) {
         let previous = {
@@ -1108,7 +1116,14 @@ impl LivingEntity {
                 push_unique_attribute(touched, attr);
             }
         }
+    }
 
+    fn add_equipment_slot_attribute_modifiers(
+        &self,
+        slot: &EquipmentSlot,
+        stack: &ItemStack,
+        touched: &mut Vec<Attributes>,
+    ) {
         if stack.is_empty() || stack.is_broken() {
             return;
         }
@@ -7727,8 +7742,14 @@ mod player_wall_tests {
 #[cfg(test)]
 mod equipment_enchantment_tests {
     use pumpkin_data::{
-        Enchantment, attributes::Attributes, data_component_impl::EquipmentSlot,
-        dimension::Dimension, item::Item, item_stack::ItemStack,
+        AttributeModifierSlot, Enchantment,
+        attributes::Attributes,
+        data_component_impl::{
+            AttributeModifiersImpl, EquipmentSlot, Modifier, ModifierDisplay, Operation,
+        },
+        dimension::Dimension,
+        item::Item,
+        item_stack::ItemStack,
     };
 
     use super::{EnchantmentHelper, LootContextParameters};
@@ -7774,6 +7795,49 @@ mod equipment_enchantment_tests {
         player.inventory.set_stack(slot, ItemStack::EMPTY.clone());
         living.report_equipment_changes(&player);
         assert!((living.get_attribute_value(&Attributes::BURNING_TIME) - 1.0).abs() < 1.0e-6);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bonus_for_either_hand_survives_a_move_between_hands() -> TestResult {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "HandSwapTest")?;
+        let living = &player.living_entity;
+        let main_hand = usize::from(player.inventory.get_selected_slot());
+        let off_hand = player
+            .inventory
+            .equipment_slot_index(&EquipmentSlot::OFF_HAND)
+            .ok_or("no off hand slot")?;
+
+        let mut charm = ItemStack::new(1, &Item::STICK);
+        charm.set_data_component(AttributeModifiersImpl {
+            attribute_modifiers: vec![Modifier {
+                r#type: &Attributes::MAX_HEALTH,
+                id: "test:charm".into(),
+                amount: 4.0,
+                operation: Operation::AddValue,
+                slot: AttributeModifierSlot::Hand,
+                display: ModifierDisplay::Default,
+            }]
+            .into(),
+        });
+
+        let mut previous = off_hand;
+        for hand in [main_hand, off_hand, main_hand] {
+            player
+                .inventory
+                .set_stack(previous, ItemStack::EMPTY.clone());
+            player.inventory.set_stack(hand, charm.clone());
+            living.report_equipment_changes(&player);
+            assert!((living.get_attribute_value(&Attributes::MAX_HEALTH) - 24.0).abs() < 1.0e-6);
+            previous = hand;
+        }
+        player
+            .inventory
+            .set_stack(main_hand, ItemStack::EMPTY.clone());
+        living.report_equipment_changes(&player);
+        assert!((living.get_attribute_value(&Attributes::MAX_HEALTH) - 20.0).abs() < 1.0e-6);
         Ok(())
     }
 
