@@ -14,8 +14,10 @@ use std::sync::Arc;
 pub mod blocks;
 pub mod entities;
 pub mod fluid;
+pub mod mod_block;
 pub mod placement;
 pub mod registry;
+mod soil;
 pub mod viewer;
 
 use crate::block::registry::BlockActionResult;
@@ -121,6 +123,17 @@ pub trait BlockBehaviour: Send + Sync {
         if args.old_state_id.to_block() != args.block {
             self.placed(args);
         }
+    }
+
+    /// The other half that [`Self::placed`] adds to a two block tall or long block.
+    fn second_part(
+        &self,
+        _world: &World,
+        _block: &Block,
+        _state_id: BlockStateId,
+        _position: &BlockPos,
+    ) -> Option<(BlockPos, BlockStateId)> {
+        None
     }
 
     /// Called when a different block replaces the previous one.
@@ -547,19 +560,14 @@ pub fn collect_loot(
     pos: &BlockPos,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
-    finish_loot(
-        world,
-        block,
-        pos,
-        params.tool.as_ref(),
-        roll_loot(world, block, params),
-    )
+    fire_block_drop_event(world, pos, roll_loot(world, block, pos, params))
 }
 
 /// Evaluate predicates against the live block without firing drop callbacks.
 pub(crate) fn roll_loot(
     world: &Arc<World>,
     block: &Block,
+    pos: &BlockPos,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
     let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) else {
@@ -575,43 +583,15 @@ pub(crate) fn roll_loot(
                 .clone()
                 .unwrap_or_else(|| ItemStack::EMPTY.clone()),
         ),
+        block_entity: params.block_entity.clone().or_else(|| {
+            block
+                .has_block_entity()
+                .then(|| world.get_block_entity(pos))
+                .flatten()
+        }),
         ..params.clone()
     };
     crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
-}
-
-pub(crate) fn finish_loot(
-    world: &Arc<World>,
-    block: &Block,
-    pos: &BlockPos,
-    tool: Option<&ItemStack>,
-    items: Vec<ItemStack>,
-) -> Vec<ItemStack> {
-    if items.is_empty() {
-        return items;
-    }
-    // A drop listener can replace the block entity at this position.
-    let block_entity = world.get_block_entity(pos);
-    finish_loot_with_entity(world, block, pos, tool, items, block_entity.as_deref())
-}
-
-pub(crate) fn finish_loot_with_entity(
-    world: &Arc<World>,
-    block: &Block,
-    pos: &BlockPos,
-    tool: Option<&ItemStack>,
-    items: Vec<ItemStack>,
-    block_entity: Option<&dyn entities::BlockEntity>,
-) -> Vec<ItemStack> {
-    let mut items = fire_block_drop_event(world, pos, items);
-    if let Some(block_entity) = block_entity {
-        for stack in &mut items {
-            if block_entity.is_loot_item(block, stack) {
-                block_entity.collect_loot_components(stack, tool);
-            }
-        }
-    }
-    items
 }
 
 pub(crate) fn fire_block_drop_event(
@@ -643,7 +623,7 @@ pub fn drop_loot(
     experience: bool,
     params: &LootContextParameters,
 ) {
-    let items = roll_loot(world, block, params);
+    let items = roll_loot(world, block, pos, params);
     drop_rolled_loot(world, block, pos, experience, params, items);
 }
 
@@ -655,7 +635,7 @@ pub(crate) fn drop_rolled_loot(
     params: &LootContextParameters,
     items: Vec<ItemStack>,
 ) {
-    for stack in finish_loot(world, block, pos, params.tool.as_ref(), items) {
+    for stack in fire_block_drop_event(world, pos, items) {
         world.drop_stack(pos, stack);
     }
 
@@ -669,13 +649,36 @@ pub(crate) fn drop_rolled_loot(
             .is_some_and(|e| tool.get_enchantment_level(e) > 0)
     });
 
-    if experience
-        && !has_silk_touch
-        && let Some(experience) = &block.experience
-    {
+    if experience && !has_silk_touch {
+        drop_experience(world, block, pos, params.tool.as_ref());
+    }
+}
+
+pub(crate) fn drop_experience(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    tool: Option<&ItemStack>,
+) {
+    if let Some(experience) = &block.experience {
+        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
+        let mut amount = experience.experience.get(&mut random);
+        if let Some(tool) = tool {
+            amount = crate::enchantment::EnchantmentHelper::modify_block_experience(tool, amount);
+        }
+        pop_experience(world, pos, pos.to_f64(), amount);
+    }
+}
+
+/// Vanilla `Block.tryDropExperience` for a block that an explosion broke, so without a tool.
+pub(crate) fn drop_explosion_experience(world: &Arc<World>, block: &Block, pos: &BlockPos) {
+    let Some(experience) = &block.experience else {
+        return;
+    };
+    if world.level_info.load().game_rules.block_drops {
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
         let amount = experience.experience.get(&mut random);
-        pop_experience(world, pos, pos.to_f64(), amount);
+        pop_experience(world, pos, pos.to_centered_f64(), amount);
     }
 }
 
@@ -761,10 +764,9 @@ pub fn can_support_center(
 /// entity's own inventory as a comparator would.
 #[must_use]
 pub fn container_comparator_output(args: &GetComparatorOutputArgs<'_>) -> Option<u8> {
-    let inventory = args
-        .world
-        .get_block_entity(args.position)?
-        .get_inventory()?;
+    let entity = args.world.get_block_entity(args.position)?;
+    blocks::chests::unpack_loot_table(args.world, &entity, None);
+    let inventory = entity.get_inventory()?;
     Some(calculate_comparator_output(inventory.as_ref()))
 }
 

@@ -7,9 +7,8 @@ use crate::world::World;
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::CampfireLikeProperties;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use pumpkin_data::recipes::CookingRecipeKind;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
@@ -116,12 +115,12 @@ impl BlockEntity for CampfireBlockEntity {
             }
 
             let Some(recipe) =
-                get_cooking_recipe_with_ingredient(stack.item, CookingRecipeKind::CampfireCooking)
+                world.find_cooking_recipe(stack.item, CookingRecipeKind::CampfireCooking)
             else {
                 continue;
             };
 
-            let Some(total) = self.cooking_total_time(world, slot, &stack, recipe.cookingtime)
+            let Some(total) = self.cooking_total_time(world, slot, &stack, recipe.cooking_time)
             else {
                 continue;
             };
@@ -139,16 +138,12 @@ impl BlockEntity for CampfireBlockEntity {
                 continue;
             }
 
-            let Some(result_item) = Item::from_registry_key(recipe.result.id) else {
-                continue;
-            };
-
-            let mut result = ItemStack::new(recipe.result.count, result_item);
+            let mut result = recipe.result;
             if let Some(server) = world.server.upgrade() {
                 let mut event = crate::plugin::api::events::block::block_cook::BlockCookEvent::new(
                     self.position,
                     world.clone(),
-                    stack.clone(),
+                    stack,
                     result.clone(),
                 );
                 event = server.plugin_manager.fire_blocking(&server, event);
@@ -382,6 +377,7 @@ pub fn build_campfire_actor(position: BlockPos, items: &[ItemStack; 4]) -> NbtCo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pumpkin_data::item::Item;
 
     #[test]
     fn campfire_actor_builder() {

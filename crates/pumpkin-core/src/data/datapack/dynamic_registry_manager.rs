@@ -213,8 +213,7 @@ impl DynamicRegistryManager {
             pumpkin_world::biome::custom::replace(biomes.entries.iter().enumerate().filter_map(
                 |(index, entry)| {
                     let id = u8::try_from(index).ok()?;
-                    pumpkin_data::biome::Biome::from_id(id)
-                        .is_none()
+                    (index >= pumpkin_data::biome::Biome::ALL.len())
                         .then_some((id, entry.entry_id.as_str()))
                 },
             ));
@@ -223,6 +222,13 @@ impl DynamicRegistryManager {
         *order_guard = order;
         publish(custom_registries);
         Ok(())
+    }
+
+    /// The entry without the changes of data packs.
+    pub(super) fn vanilla_data(&self, registry_id: &str, entry_id: &str) -> Option<&[u8]> {
+        self.base_registries
+            .get(registry_id)?
+            .get_entry_data(entry_id)
     }
 
     /// Registers or updates a single entry in a synced dynamic registry (e.g.

@@ -405,7 +405,7 @@ impl EntityBase for AreaEffectCloudEntity {
 
         let color = stack
             .get_data_component::<PotionContentsImpl>()
-            .and_then(|pc| pc.custom_color)
+            .and_then(PotionContentsImpl::own_colour)
             .unwrap_or_else(|| Self::effect_color(&effects))
             | (0xFFi32 << 24);
 

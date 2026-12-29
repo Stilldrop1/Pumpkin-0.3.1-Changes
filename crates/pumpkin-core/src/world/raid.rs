@@ -1,3 +1,4 @@
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -18,6 +19,10 @@ use crate::entity::EntityBase;
 use crate::entity::mob::raider::create_ominous_banner;
 use crate::entity::player::Player;
 use crate::entity::r#type::from_type;
+use crate::plugin::api::events::raid::{
+    raid_finish::RaidFinishEvent, raid_spawn_wave::RaidSpawnWaveEvent, raid_stop::RaidStopEvent,
+    raid_trigger::RaidTriggerEvent,
+};
 use crate::world::World;
 use crate::world::bossbar::{Bossbar, BossbarColor, BossbarDivisions};
 
@@ -92,6 +97,33 @@ impl RaiderType {
         }
     }
 }
+
+/// What the data map `pumpkin:raid_counts` of entities says about how many come in each wave. It
+/// is a list of eight numbers, and the first is not used.
+fn own_counts(kind: &EntityType) -> Option<[i32; 8]> {
+    let own = data_maps::value(RegistryKey::EntityType, RAID_COUNTS, kind.id)?;
+    let counts: [i32; 8] = serde_json::from_value(own).ok()?;
+    Some(counts.map(|count| count.clamp(0, 50)))
+}
+
+/// Those that packs add to the vanilla raiders.
+fn added_raiders() -> Vec<(&'static EntityType, [i32; 8])> {
+    let ids = data_maps::with(RegistryKey::EntityType, RAID_COUNTS, |values| {
+        values.keys().copied().collect::<Vec<_>>()
+    });
+    let kinds = ids.unwrap_or_default().into_iter();
+    let kinds = kinds.filter_map(EntityType::from_raw);
+    kinds
+        .filter(|kind| {
+            !RaiderType::VALUES
+                .iter()
+                .any(|own| own.entity_type() == *kind)
+        })
+        .filter_map(|kind| Some((kind, own_counts(kind)?)))
+        .collect()
+}
+
+const RAID_COUNTS: &str = "pumpkin:raid_counts";
 
 pub struct Raid {
     pub id: i32,
@@ -332,6 +364,15 @@ impl Raid {
         self.remove_all_players(world);
     }
 
+    /// Asks plugins whether the raid may stop, and stops it.
+    fn stop_because(&mut self, world: &World, reason: &str) -> bool {
+        let stops = !world.cancelled_by_plugin(|| RaidStopEvent::new(reason.to_owned()));
+        if stops {
+            self.stop(world);
+        }
+        stops
+    }
+
     pub fn remove_all_players(&mut self, world: &World) {
         let players = world.players.load();
         for player in players.iter() {
@@ -412,13 +453,18 @@ impl Raid {
         }
     }
 
-    const fn get_default_num_spawns(
+    fn get_default_num_spawns(
         &self,
         raider_type: RaiderType,
         wave: i32,
         is_bonus_wave: bool,
     ) -> i32 {
-        let spawns = raider_type.spawns_per_wave();
+        let own = own_counts(raider_type.entity_type());
+        let spawns = own.as_ref().unwrap_or(raider_type.spawns_per_wave());
+        self.count_in_wave(spawns, wave, is_bonus_wave)
+    }
+
+    const fn count_in_wave(&self, spawns: &[i32; 8], wave: i32, is_bonus_wave: bool) -> i32 {
         if is_bonus_wave {
             spawns[self.num_groups as usize]
         } else {
@@ -453,6 +499,15 @@ impl Raid {
         } else {
             0
         }
+    }
+
+    /// Counts a wave that a plugin refused as beaten, and waits for the next one.
+    fn skip_group(&mut self, world: &World) {
+        self.started = true;
+        self.wave_spawn_pos = None;
+        self.groups_spawned += 1;
+        self.raid_cooldown_ticks = 300;
+        self.update_bossbar(world);
     }
 
     pub fn spawn_group(&mut self, world: &Arc<World>, pos: BlockPos) {
@@ -528,6 +583,18 @@ impl Raid {
                             .add_passenger(entity_base.clone(), rider_base);
                     }
                 }
+            }
+        }
+
+        for (kind, counts) in added_raiders() {
+            for _ in 0..self.count_in_wave(&counts, group_number, is_bonus_group) {
+                let uuid = Uuid::new_v4();
+                let raider = from_type(kind, pos.up().to_f64(), world, uuid);
+                if let Some(own) = raider.get_mob().and_then(|mob| mob.as_raider()) {
+                    own.apply_raid_buffs(self, group_number, false);
+                }
+                self.join_raid(group_number, uuid, &raider);
+                world.spawn_entity_non_save(raider);
             }
         }
 
@@ -746,8 +813,9 @@ impl Raid {
         if self.status == RaidStatus::Ongoing {
             let was_active = self.active;
             self.active = self.are_raid_entity_chunks_loaded(world);
-            if world.level_info.load().difficulty == Difficulty::Peaceful {
-                self.stop(world);
+            if world.level_info.load().difficulty == Difficulty::Peaceful
+                && self.stop_because(world, "peaceful")
+            {
                 return;
             }
             if was_active && !self.active {
@@ -764,8 +832,7 @@ impl Raid {
             }
 
             self.ticks_active += 1;
-            if self.ticks_active >= 48000 {
-                self.stop(world);
+            if self.ticks_active >= 48000 && self.stop_because(world, "timeout") {
                 return;
             }
 
@@ -812,6 +879,11 @@ impl Raid {
                     .or_else(|| self.find_random_spawn_pos(20))
                     .unwrap_or(self.center);
 
+                let wave = u32::try_from(self.groups_spawned + 1).unwrap_or(0);
+                if world.cancelled_by_plugin(|| RaidSpawnWaveEvent::new(wave, spawn_pos)) {
+                    self.skip_group(world);
+                    continue;
+                }
                 self.started = true;
                 self.spawn_group(world, spawn_pos);
                 self.play_sound(world, spawn_pos);
@@ -821,6 +893,8 @@ impl Raid {
             if self.is_started() && !self.has_more_waves() && raiders_alive == 0 {
                 if self.post_raid_ticks < 40 {
                     self.post_raid_ticks += 1;
+                } else if world.cancelled_by_plugin(|| RaidFinishEvent::new(true)) {
+                    self.post_raid_ticks = 0;
                 } else {
                     self.status = RaidStatus::Victory;
                     let effect = Effect {
@@ -850,8 +924,7 @@ impl Raid {
             }
         } else if self.is_over() {
             self.celebration_ticks += 1;
-            if self.celebration_ticks >= 600 {
-                self.stop(world);
+            if self.celebration_ticks >= 600 && self.stop_because(world, "finished") {
                 return;
             }
 
@@ -868,6 +941,32 @@ impl Raid {
                 self.update_bossbar(world);
             }
         }
+    }
+}
+
+impl World {
+    fn raids_are_possible(&self, player: &Player, pos: &BlockPos) -> bool {
+        !player.is_spectator()
+            && self.level_info.load().game_rules.raids
+            && self
+                .environment_attributes()
+                .get_value_bool(EnvironmentAttribute::GameplayCanStartRaid, pos)
+    }
+
+    /// Asks plugins whether a raid may start here. They are not asked about a raid that is already
+    /// going on. Call this before taking the lock of the raids.
+    #[must_use]
+    pub fn may_start_raid(&self, player: &Player, pos: BlockPos) -> bool {
+        let goes_on = || {
+            let raids = self
+                .raids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            raids.active_raid_near(pos).is_some()
+        };
+        !self.raids_are_possible(player, &pos)
+            || goes_on()
+            || !self.cancelled_by_plugin(|| RaidTriggerEvent::new(pos))
     }
 }
 
@@ -961,25 +1060,12 @@ impl Raids {
         world: &Arc<World>,
         omen_amplifier: Option<u8>,
     ) -> Option<(i32, bool)> {
-        if player.is_spectator()
-            || !world.level_info.load().game_rules.raids
-            || !world
-                .environment_attributes()
-                .get_value_bool(EnvironmentAttribute::GameplayCanStartRaid, &raid_position)
-        {
+        if !world.raids_are_possible(player, &raid_position) {
             return None;
         }
         let raid_center_pos = raid_position;
+        let existing_id = self.active_raid_near(raid_position);
 
-        let existing_id = self.raid_map.iter().find_map(|(&id, r)| {
-            let dist = r
-                .center
-                .to_f64()
-                .squared_distance_to_vec(&raid_center_pos.to_f64());
-            (r.is_active() && dist <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
-        });
-
-        // TODO: fire the cancellable `RaidTriggerEvent` before the callers take the raids lock.
         let id = existing_id.unwrap_or_else(|| {
             self.next_id += 1;
             let id = self.next_id;
@@ -995,14 +1081,22 @@ impl Raids {
         Some((id, triggered))
     }
 
+    fn active_raid_near(&self, pos: BlockPos) -> Option<i32> {
+        self.raid_map.iter().find_map(|(&id, raid)| {
+            let center = raid.center.to_f64();
+            let distance = center.squared_distance_to_vec(&pos.to_f64());
+            (raid.is_active() && distance <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
+        })
+    }
+
     pub fn tick(&mut self, world: &Arc<World>) {
         self.tick_counter += 1;
 
         let raids_enabled = world.level_info.load().game_rules.raids;
         let mut stopped_ids = Vec::new();
         for (&id, raid) in &mut self.raid_map {
-            if !raids_enabled {
-                raid.stop(world);
+            if !raids_enabled && !raid.is_stopped() {
+                raid.stop_because(world, "game_rule");
             }
             // Like vanilla, a raid that stops during its tick is removed on the next one.
             if raid.is_stopped() {
@@ -1017,5 +1111,33 @@ impl Raids {
                 raid.remove_all_players(world);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_who_comes_in_a_raid() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": {
+            "illusioner": [0, 1, 1, 1, 1, 1, 1, 1], "witch": [0, 0, 0, 0, 0, 0, 0, 0]
+        } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/entity_type/raid_counts.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert_eq!(own_counts(&EntityType::WITCH), Some([0; 8]));
+        assert_eq!(own_counts(&EntityType::PILLAGER), None);
+        let added = [(&EntityType::ILLUSIONER, [0, 1, 1, 1, 1, 1, 1, 1])];
+        assert_eq!(added_raiders(), added);
+        server.shutdown().await;
+        Ok(())
     }
 }
