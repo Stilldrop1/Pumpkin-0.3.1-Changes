@@ -31,7 +31,6 @@ use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig}
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::sound::Sound;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
-use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionLvl;
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
@@ -1207,6 +1206,10 @@ impl Server {
 
         let enabled_packs = self.level_info.load().data_packs.enabled.clone();
         let world_path = self.basic_config.get_world_path();
+        let had_maps = pumpkin_data::data_maps::all()
+            .iter()
+            .any(|map| map.for_clients);
+        self.datapack_manager.check_mods()?;
         let problems = crate::data::datapack::find_enabled_problems(&world_path, &enabled_packs);
         if !problems.is_empty() {
             for problem in &problems {
@@ -1215,10 +1218,6 @@ impl Server {
             error!("Failed to reload data packs, keeping the old data");
             return Err(problems.join("\n"));
         }
-        let had_maps = pumpkin_data::data_maps::all()
-            .iter()
-            .any(|map| map.for_clients);
-        self.datapack_manager.check_mods()?;
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
         self.datapack_manager.log_wrong_commands(server);
@@ -1263,13 +1262,18 @@ impl Server {
         }
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes();
         let hidden = self.recipe_manager.hidden_recipes();
-        let book = RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
         for player in self.get_all_players() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
                 && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
-                && let Ok(data) = java_client.serialize_packet(&book)
             {
-                java_client.try_enqueue_packet(data);
+                let book = player
+                    .recipe_book
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .encode(&dynamic_recipes, &hidden, java_client);
+                if let Some(data) = book {
+                    java_client.try_enqueue_packet(data);
+                }
             }
         }
     }

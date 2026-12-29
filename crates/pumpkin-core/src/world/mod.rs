@@ -132,9 +132,7 @@ use pumpkin_protocol::bedrock::client::start_game::{
 use pumpkin_protocol::java::client::play::{
     CBlockUpdate, CRespawn, CSetBlockDestroyStage, CWorldEvent, PlayerSpawnData,
 };
-use pumpkin_protocol::java::client::play::{
-    CPlayerSpawnPosition, CRecipeBookAdd, CSystemChatMessage, RecipeBookContents,
-};
+use pumpkin_protocol::java::client::play::{CPlayerSpawnPosition, CSystemChatMessage};
 use pumpkin_protocol::java::client::play::{CSetEntityMetadata, Metadata};
 use pumpkin_protocol::{
     bedrock::client::{
@@ -3726,9 +3724,12 @@ impl World {
             }
             let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
             let hidden = server.recipe_manager.hidden_recipes();
-            let add_packet =
-                RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
-            if let Ok(data) = java_client.serialize_packet(&add_packet) {
+            let add_packet = player
+                .recipe_book
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .encode(&dynamic_recipes, &hidden, java_client);
+            if let Some(data) = add_packet {
                 java_client.send_packet_now(data).await;
             }
         }
