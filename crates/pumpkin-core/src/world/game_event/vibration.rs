@@ -2,6 +2,8 @@ use super::GameEventContext;
 use crate::entity::{EntityBase, player::advancement::trigger::AdvancementTrigger};
 use crate::net::ClientPlatform;
 use crate::world::World;
+use pumpkin_data::data_maps;
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{
     BlockDirection,
     game_event::GameEvent,
@@ -18,6 +20,22 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
+
+/// The strength of a sensor's signal for an event. Packs can change it with the data map
+/// `pumpkin:vibration_frequencies` of game events. A number that is not in 1..=15 is not heard.
+pub fn frequency(event: GameEvent) -> u8 {
+    let map = "pumpkin:vibration_frequencies";
+    let own = event
+        .id()
+        .and_then(|id| data_maps::value(RegistryKey::GameEvent, map, id));
+    own.map_or_else(
+        || event.vibration_frequency(),
+        |own| {
+            let own = own.as_u64().and_then(|own| u8::try_from(own).ok());
+            own.filter(|own| *own <= 15).unwrap_or(0)
+        },
+    )
+}
 
 pub const PARTICLE_SEND_DISTANCE: f64 = 32.0;
 
@@ -122,7 +140,7 @@ impl VibrationData {
             *tick == time
                 && (info.distance < previous.distance
                     || (info.distance == previous.distance
-                        && info.event.vibration_frequency() > previous.event.vibration_frequency()))
+                        && frequency(info.event) > frequency(previous.event)))
         }) {
             self.candidate = Some((info, time));
         }
@@ -218,7 +236,8 @@ pub fn is_valid_vibration(
     listenable: &tag::Tag,
     can_trigger_avoid_vibration: bool,
 ) -> bool {
-    if !listenable.0.contains(&event.name()) {
+    let name = event.like().name();
+    if !listenable.0.contains(&name) {
         return false;
     }
     if let Some(source) = context.source_entity {
@@ -228,7 +247,7 @@ pub fn is_valid_vibration(
         if source.is_stepping_carefully()
             && tag::GameEvent::MINECRAFT_IGNORE_VIBRATIONS_SNEAKING
                 .0
-                .contains(&event.name())
+                .contains(&name)
         {
             if can_trigger_avoid_vibration && let Some(player) = source.get_player() {
                 player.trigger_advancement(AdvancementTrigger::AvoidVibration);
@@ -479,5 +498,24 @@ mod tests {
         assert!(pending.tick(3, target, || true, &mut send));
         assert_eq!(visible, [(origin, 0)]);
         assert_eq!(pending.current.unwrap().event, GameEvent::Step);
+    }
+
+    #[tokio::test]
+    async fn packs_change_the_strength_of_vibrations() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let load = |strength: u8| {
+            let map = "pumpkin/data_maps/game_event/vibration_frequencies.json";
+            let values = serde_json::json!({ "values": { "elytra_glide": strength } });
+            crate::entity::ai::test_support::load_pack(&server, &[(map, values)])
+        };
+        for (strength, heard) in [(9, 9), (3, 3), (99, 0)] {
+            load(strength)?;
+            assert_eq!(frequency(GameEvent::ElytraGlide), heard);
+        }
+        let step = GameEvent::Step;
+        assert_eq!(frequency(step), step.vibration_frequency());
+        server.shutdown().await;
+        Ok(())
     }
 }

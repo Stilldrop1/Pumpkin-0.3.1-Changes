@@ -59,10 +59,17 @@ pub enum StructureKeys {
     AbandonedCampTaiga,
     AbandonedCampWindsweptForest,
     AbandonedCampWoodedBadlands,
+    #[doc = r" The number of a structure of a data pack or mod."]
+    Pack(u16),
 }
 impl StructureKeys {
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        Self::vanilla(name).or_else(|| crate::pack_structures::by_name(name))
+    }
+    #[doc = r" A structure of vanilla by its name without a namespace."]
+    #[must_use]
+    pub fn vanilla(name: &str) -> Option<Self> {
         match name {
             "abandoned_camp_bamboo_jungle" => Some(Self::AbandonedCampBambooJungle),
             "abandoned_camp_birch_forest" => Some(Self::AbandonedCampBirchForest),
@@ -123,8 +130,9 @@ impl StructureKeys {
             _ => None,
         }
     }
+    #[doc = r" The name, which has no namespace if the structure is one of vanilla."]
     #[must_use]
-    pub const fn to_name(&self) -> &'static str {
+    pub fn to_name(&self) -> &'static str {
         match self {
             Self::AbandonedCampBambooJungle => "abandoned_camp_bamboo_jungle",
             Self::AbandonedCampBirchForest => "abandoned_camp_birch_forest",
@@ -178,8 +186,10 @@ impl StructureKeys {
             Self::VillageSavanna => "village_savanna",
             Self::VillageSnowy => "village_snowy",
             Self::VillageTaiga => "village_taiga",
+            Self::Pack(index) => crate::pack_structures::name(*index),
         }
     }
+    #[doc = r" The names of the structures of vanilla."]
     #[must_use]
     pub const fn all_names() -> &'static [&'static str] {
         &[
@@ -238,19 +248,22 @@ impl StructureKeys {
         ]
     }
 }
+#[derive(Debug)]
 pub struct StructureSet {
     pub placement: StructurePlacement,
     pub structures: &'static [WeightedEntry],
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct WeightedEntry {
     pub structure: StructureKeys,
     pub weight: u32,
 }
+#[derive(Debug)]
 pub struct ExclusionZone {
     pub other_set: &'static str,
     pub chunk_count: i32,
 }
+#[derive(Debug)]
 pub struct StructurePlacement {
     pub frequency_reduction_method: Option<FrequencyReductionMethod>,
     pub frequency: Option<f32>,
@@ -258,29 +271,32 @@ pub struct StructurePlacement {
     pub exclusion_zone: Option<ExclusionZone>,
     pub placement_type: StructurePlacementType,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum FrequencyReductionMethod {
     Default,
     LegacyType1,
     LegacyType2,
     LegacyType3,
 }
+#[derive(Debug)]
 pub enum StructurePlacementType {
     RandomSpread(RandomSpreadStructurePlacement),
     ConcentricRings(ConcentricRingsStructurePlacement),
 }
+#[derive(Debug)]
 pub struct RandomSpreadStructurePlacement {
     pub spacing: i32,
     pub separation: i32,
     pub spread_type: Option<SpreadType>,
 }
+#[derive(Debug)]
 pub struct ConcentricRingsStructurePlacement {
     pub spread: i32,
     pub distance: i32,
     pub count: i32,
     pub preferred_biomes: &'static str,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum SpreadType {
     Linear,
     Triangular,
@@ -436,6 +452,7 @@ pub struct WeightedPoolAliasGroup {
     pub bindings: &'static [PoolAliasBinding],
     pub weight: u32,
 }
+#[derive(Debug)]
 pub struct Structure {
     pub biomes: &'static str,
     pub step: GenerationStep,
@@ -1969,8 +1986,36 @@ impl Structure {
         large_probability: None,
         structure_type: StructureType::Jigsaw,
     };
+    #[doc = r" A structure that is nowhere."]
+    const NONE: Self = Self {
+        biomes: "",
+        step: GenerationStep::SurfaceStructures,
+        start_pool: None,
+        start_jigsaw_name: None,
+        size: None,
+        terrain_adaptation: TerrainAdaptation::None,
+        start_height: None,
+        project_start_to_heightmap: None,
+        max_distance_from_center: None,
+        liquid_settings: None,
+        dimension_padding: None,
+        use_expansion_hack: None,
+        pool_aliases: &[],
+        spawn_overrides: &[],
+        is_beached: None,
+        mineshaft_type: None,
+        biome_temp: None,
+        cluster_probability: None,
+        large_probability: None,
+        structure_type: StructureType::Unknown,
+    };
+    #[doc = r" The structure as data packs and mods say, or else as in vanilla."]
     #[must_use]
-    pub const fn get(key: &StructureKeys) -> &'static Self {
+    pub fn get(key: &StructureKeys) -> &'static Self {
+        crate::pack_structures::get(key).map_or_else(|| Self::vanilla(key), |own| &own.structure)
+    }
+    #[must_use]
+    pub const fn vanilla(key: &StructureKeys) -> &'static Self {
         match *key {
             StructureKeys::AbandonedCampBambooJungle => &Self::ABANDONED_CAMP_BAMBOO_JUNGLE,
             StructureKeys::AbandonedCampBirchForest => &Self::ABANDONED_CAMP_BIRCH_FOREST,
@@ -2030,6 +2075,7 @@ impl Structure {
             StructureKeys::VillageSavanna => &Self::VILLAGE_SAVANNA,
             StructureKeys::VillageSnowy => &Self::VILLAGE_SNOWY,
             StructureKeys::VillageTaiga => &Self::VILLAGE_TAIGA,
+            StructureKeys::Pack(_) => &Self::NONE,
         }
     }
 }

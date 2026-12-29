@@ -5,6 +5,7 @@ use crate::item::ItemMetadata;
 use crate::server::Server;
 use pumpkin_data::Block;
 use pumpkin_data::BlockDirection;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_util::math::position::BlockPos;
@@ -33,6 +34,9 @@ impl ItemBehaviour for FlintAndSteelItem {
         block: &Block,
         _server: &Server,
     ) -> BlockActionResult {
+        if item.item.lacks(Ability::FirestarterLight) {
+            return BlockActionResult::Pass;
+        }
         let world = player.world();
         let server_ref = world.server.upgrade();
         if let Some(server_ref) = server_ref {

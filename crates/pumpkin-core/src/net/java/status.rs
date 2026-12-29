@@ -63,6 +63,10 @@ impl PendingConnection {
             });
         }
 
+        if let Some(mods) = &server.mods {
+            status_response.mods = mods.client_needs().versions();
+        }
+
         let status_json = serde_json::to_string(&status_response).unwrap_or_default();
         self.send_packet_now(&CStatusResponse::new(status_json))
             .await;
