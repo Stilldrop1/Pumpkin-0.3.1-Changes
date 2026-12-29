@@ -1199,13 +1199,22 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    /// If a file of a mod is broken, everything stays as it is and the error names the file.
+    /// Loads the enabled data packs again. If a file cannot be loaded, the old data stays and the
+    /// error names every such file.
     pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
         use crate::mods::clients::{DATA_MAPS, data_map_messages};
         use pumpkin_protocol::java::client::play::CCustomPayload;
 
         let enabled_packs = self.level_info.load().data_packs.enabled.clone();
         let world_path = self.basic_config.get_world_path();
+        let problems = crate::data::datapack::find_enabled_problems(&world_path, &enabled_packs);
+        if !problems.is_empty() {
+            for problem in &problems {
+                error!("Failed to load data pack file {problem}");
+            }
+            error!("Failed to reload data packs, keeping the old data");
+            return Err(problems.join("\n"));
+        }
         let had_maps = pumpkin_data::data_maps::all()
             .iter()
             .any(|map| map.for_clients);
