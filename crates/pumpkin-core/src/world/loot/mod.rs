@@ -19,6 +19,7 @@ mod by_mods;
 mod components;
 mod functions;
 mod generation;
+mod modifiers;
 mod predicates;
 
 #[derive(Default, Clone)]
