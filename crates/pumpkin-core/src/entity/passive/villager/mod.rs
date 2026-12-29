@@ -45,6 +45,8 @@ pub mod breeding;
 pub mod data;
 pub mod golem;
 pub mod gossip;
+#[cfg(test)]
+mod mod_job_tests;
 pub mod reputation;
 pub mod sleep;
 pub use data::{
@@ -117,7 +119,8 @@ fn enchant_trade_item(
     let bonus = (rng.random::<f32>() + rng.random::<f32>() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * bonus).round() as i32).max(1);
 
-    let mut available = EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT
+    let offered = &EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT;
+    let mut available = pumpkin_data::pack_tags::current(offered)
         .1
         .iter()
         .filter_map(|id| Enchantment::from_id(*id as u8))
@@ -966,6 +969,15 @@ impl VillagerEntity {
             .profession_enum();
         if let Some(sound) = profession.work_sound() {
             self.get_entity().play_sound(sound);
+        } else if let VillagerProfession::Own(number) = profession
+            && let Some(sound) = pumpkin_data::mod_jobs::sound(number)
+        {
+            let entity = self.get_entity();
+            if !entity.is_silent() {
+                let (category, position) = (self.sound_source(), entity.pos.load());
+                let world = entity.world.load();
+                world.play_any_sound(&sound, category, &position, 1.0, 1.0);
+            }
         }
     }
 

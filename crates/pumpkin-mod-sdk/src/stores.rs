@@ -13,6 +13,7 @@ const READ_STORES: u32 = 74;
 const MOVE: u32 = 98;
 const CHANGE: u32 = 96;
 const OPEN_STORES: u8 = 24;
+const OPEN_MOB: u8 = 34;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -229,9 +230,11 @@ pub enum Owner {
     Block(Pos),
     /// The item in this slot of the player.
     Slot(u32),
+    /// A mob of a mod.
+    Mob(Id),
 }
 
-/// A screen that shows the stores of a block or of an item. Everyone who opens it sees the same.
+/// A screen that shows the stores of a block, a mob or an item. Everyone who opens it sees the same.
 #[derive(Clone, Copy, Debug)]
 pub struct Screen<'a> {
     /// The hooks get this name, so it starts with the id of the mod.
@@ -256,6 +259,7 @@ pub fn open(world: &str, player: Id, screen: &Screen<'_>) -> Result {
     match screen.owner {
         Owner::Block(position) => (true, position).write(&mut list),
         Owner::Slot(slot) => (false, slot).write(&mut list),
+        Owner::Mob(id) => id.write(&mut list),
     }
     write_text(screen.window, &mut list);
     (screen.slots.len() as u32).write(&mut list);
@@ -268,6 +272,10 @@ pub fn open(world: &str, player: Id, screen: &Screen<'_>) -> Result {
         write_text(store, &mut list);
         full.write(&mut list);
     }
-    let request = Request::default().text(world).with(&(1u32, OPEN_STORES));
+    let kind = match screen.owner {
+        Owner::Block(_) | Owner::Slot(_) => OPEN_STORES,
+        Owner::Mob(_) => OPEN_MOB,
+    };
+    let request = Request::default().text(world).with(&(1u32, kind));
     request.raw(&list).call(CHANGE).map(drop)
 }

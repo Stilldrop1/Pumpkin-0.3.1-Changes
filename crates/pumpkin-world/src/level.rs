@@ -25,6 +25,7 @@ use dashmap::{DashMap, Entry};
 use pumpkin_config::{chunk::ChunkConfig, lighting::LightingEngineConfig, world::LevelConfig};
 use pumpkin_data::biome::Biome;
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::structures::StructureKeys;
 use pumpkin_data::{Block, BlockStateId, block_properties::has_random_ticks, fluid::Fluid};
 use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
 use pumpkin_util::world_seed::Seed;
@@ -57,15 +58,22 @@ pub type SyncEntityChunk = Arc<ChunkEntityData>;
 /// Flushes world-owned chunk state (such as live block entities) into `chunk`
 /// immediately before it is persisted or unloaded.
 pub trait ChunkSaveHook: Send + Sync {
-    fn before_chunk_save(&self, chunk: &ChunkData, unloading: bool);
+    fn before_chunk_save(&self, chunk: &SyncChunk, unloading: bool);
     fn before_world_save(&self) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadedChunkChange {
     Loaded(Vector2<i32>),
+    /// The chunk was just made. This comes right after `Loaded`.
+    Generated(Vector2<i32>),
     Unloaded(Vector2<i32>),
+    /// The old and the new level, see [`Level::watch_levels`].
+    Level(Vector2<i32>, Option<i8>, Option<i8>),
 }
+
+/// The structures of chunks that the generator finished, and where they start.
+pub type NewStructures = SegQueue<(StructureKeys, BlockPos)>;
 
 pub type ChunkSaver = LevelFileIO<ChunkData>;
 
@@ -96,8 +104,10 @@ pub struct Level {
     // Chunks that are paired with chunk watchers. When a chunk is no longer watched, it is removed
     // from the loaded chunks map and sent to the underlying ChunkIO
     pub loaded_chunks: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
+    pub new_structures: Arc<NewStructures>,
     pub(crate) io_lock: crate::chunk_system::IOLock,
     pub(crate) loaded_chunk_changes: Arc<SegQueue<LoadedChunkChange>>,
+    pub(crate) levels_watched: Arc<AtomicBool>,
     pub(crate) finishing_veins: Mutex<FxHashSet<Vector2<i32>>>,
     /// How many scheduled tick dispatches are running. Collecting a tick takes it out of its
     /// chunk, so no chunk may unload until the tick ran. Vanilla unloads only between ticks.
@@ -139,6 +149,8 @@ pub struct Level {
     pub save_enabled: AtomicBool,
     /// Number of ticks between autosave checks. If 0, autosave is disabled.
     pub autosave_ticks: u64,
+    /// Whether ladders hold everything that touches them.
+    pub full_box_ladders: bool,
 
     pending_entity_generations: Arc<DashMap<Vector2<i32>, Vec<oneshot::Sender<SyncEntityChunk>>>>,
 
@@ -451,8 +463,10 @@ impl Level {
             schedule_tick_counts: AtomicU64::new(0),
             tick_clock: AtomicI64::new(0),
             loaded_chunks: Arc::default(),
+            new_structures: Arc::default(),
             io_lock: Arc::default(),
             loaded_chunk_changes: Arc::new(SegQueue::new()),
+            levels_watched: Arc::default(),
             finishing_veins: Mutex::default(),
             tick_dispatches: Mutex::default(),
             loaded_entity_chunks: Arc::default(),
@@ -471,6 +485,7 @@ impl Level {
             should_unload: AtomicBool::new(false),
             save_enabled: AtomicBool::new(true),
             autosave_ticks: level_config.autosave_ticks,
+            full_box_ladders: level_config.full_box_ladders,
             pending_entity_generations,
             level_channel: level_channel.clone(),
             thread_tracker,
@@ -520,6 +535,7 @@ impl Level {
                     data: std::sync::Mutex::new(Vec::new()),
                     live: AtomicBool::new(false),
                     dirty: AtomicBool::new(false),
+                    last_move: 0.into(),
                 })
             })
             .clone();
@@ -1115,6 +1131,12 @@ impl Level {
         chunk_deleted || entity_deleted
     }
 
+    /// Whether `loaded_chunk_changes` also tells about levels. Most servers have no use for that.
+    pub fn watch_levels(&self, watched: bool) {
+        self.levels_watched
+            .store(watched, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Drains load and unload notices. A loaded chunk with saved ticks joins the scheduled
     /// chunks, like vanilla `LevelTicks.addContainer`; nothing else would run them.
     pub fn loaded_chunk_changes(&self) -> impl Iterator<Item = LoadedChunkChange> + '_ {
@@ -1131,6 +1153,22 @@ impl Level {
             }
             Some(change)
         })
+    }
+
+    /// Makes a chunk, or loads it, and lets it go again. Returns whether that worked.
+    pub async fn generate_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> bool {
+        let is_loaded = async {
+            // Loaded chunks are not announced again.
+            if !self.loaded_chunks.contains_key(&pos) {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            // First, so that a chunk that loads in between is not missed.
+            biased;
+            chunk = self.fetch_chunk(pos) => chunk.is_some(),
+            () = is_loaded => true,
+        }
     }
 
     async fn fetch_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> Option<SyncChunk> {
@@ -1266,6 +1304,7 @@ impl Level {
                 data: std::sync::Mutex::new(Vec::new()),
                 live: AtomicBool::new(false),
                 dirty: AtomicBool::new(false),
+                last_move: 0.into(),
             })
         })
     }
@@ -1308,6 +1347,7 @@ impl Level {
                             data: std::sync::Mutex::new(Vec::new()),
                             live: AtomicBool::new(false),
                             dirty: AtomicBool::new(false),
+                            last_move: 0.into(),
                         }),
                     )
                 })
@@ -1919,6 +1959,7 @@ mod tests {
                     data: std::sync::Mutex::new(Vec::new()),
                     live: AtomicBool::new(false),
                     dirty: AtomicBool::new(false),
+                    last_move: 0.into(),
                 })
             })
             .clone();

@@ -686,7 +686,7 @@ impl Mob for HappyGhastEntity {
             return true;
         }
 
-        if pumpkin_data::entity::entity_from_egg(item_stack.item.id).is_some() {
+        if crate::item::items::spawn_egg::is_spawn_egg(item_stack.item) {
             return false;
         }
 

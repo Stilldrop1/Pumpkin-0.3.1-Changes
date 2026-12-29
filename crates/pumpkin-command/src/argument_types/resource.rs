@@ -91,6 +91,7 @@ static ERROR_NOT_SUMMONABLE_ENTITY: CommandErrorType<1> = CommandErrorType::new(
 pub static ENTITY_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(ENTITY_TYPE_REGISTRY, &|id: Identifier| {
         EntityType::from_name(&id.to_string())
+            .filter(|kind| kind.is_enabled())
             .map(|value| value as &'static (dyn Any + Send + Sync))
     });
 

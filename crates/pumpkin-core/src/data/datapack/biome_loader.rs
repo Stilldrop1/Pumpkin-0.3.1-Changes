@@ -80,6 +80,8 @@ impl WorldgenFiles {
         let features = &mut self.features;
         let placed = path.join("worldgen/placed_feature");
         load(namespace, &placed, &mut features.placed);
+        let providers = path.join("worldgen/block_state_provider");
+        load(namespace, &providers, &mut features.providers);
         for folder in ["worldgen/configured_feature", "worldgen/feature"] {
             load(namespace, &path.join(folder), &mut features.configured);
         }
@@ -859,6 +861,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn the_files_of_vanilla_give_the_built_in_biomes() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/datapack/data/minecraft/worldgen/biome");
