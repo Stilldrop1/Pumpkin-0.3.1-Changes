@@ -1,3 +1,6 @@
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, PICKING_UP_EXPERIENCE};
 use core::f32;
 use std::sync::{
     Arc,
@@ -325,7 +328,7 @@ impl EntityBase for ExperienceOrbEntity {
         if on_ground {
             let pos = entity.get_on_pos_with_offset(0.999_999);
             let block = entity.world.load().get_block(&pos);
-            friction *= block.slipperiness;
+            friction *= block.get_slipperiness();
         }
         let mut velocity = entity.velocity.load() * f64::from(friction);
         if on_ground && velo.y < -self.get_gravity() {
@@ -408,9 +411,15 @@ impl EntityBase for ExperienceOrbEntity {
             false
         };
         if can_pickup {
+            let usual = i32::try_from(self.amount).unwrap_or(i32::MAX);
+            let data = |data: Call| data.with(player.as_ref()).with(self as &dyn EntityBase);
+            let (answer, amount) =
+                questions::ask(&player.world(), PICKING_UP_EXPERIENCE, data, usual);
+            if answer == Answer::No {
+                return;
+            }
             player.living_entity.pickup(&self.entity, 1);
             self.entity.remove();
-            let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
             let remaining = player.apply_mending_from_xp(amount);
             if remaining > 0 {
                 player.add_experience_points(remaining);

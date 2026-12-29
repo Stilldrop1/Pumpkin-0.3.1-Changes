@@ -156,7 +156,7 @@ impl ItemStack {
                     .map(|component| get::<T>(component.as_ref()));
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if id == to_get_id {
                 return Some(get::<T>(*component));
             }
@@ -174,7 +174,7 @@ impl ItemStack {
                 return component.as_deref();
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 return Some(*component);
             }
@@ -208,7 +208,7 @@ impl ItemStack {
 
         // If not in patch, clone from item to patch and return mut
         let mut cloned = None;
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 cloned = Some((*id, Some(component.clone_dyn())));
                 break;
@@ -233,7 +233,7 @@ impl ItemStack {
                 return component.is_some();
             }
         }
-        for (id, _) in self.item.components {
+        for (id, _) in self.item.defaults() {
             if *id == to_get_id {
                 return true;
             }
@@ -286,7 +286,7 @@ impl ItemStack {
         let to_set_id = T::get_enum();
         if self
             .item
-            .components
+            .defaults()
             .iter()
             .any(|(id, default_val)| *id == to_set_id && component.equal(*default_val))
         {
@@ -335,8 +335,11 @@ impl ItemStack {
 
     #[must_use]
     pub fn get_max_stack_size(&self) -> u8 {
-        self.get_data_component::<MaxStackSizeImpl>()
-            .map_or(1, |value| value.size)
+        let size = self
+            .get_data_component::<MaxStackSizeImpl>()
+            .map_or(1, |value| value.size);
+        let limit = mod_items::rules(self.item).and_then(|rules| rules.stack_limit(self));
+        limit.map_or(size, |limit| limit.min(size))
     }
 
     /// The stack returned to the crafting input after one item is consumed.
@@ -592,6 +595,15 @@ impl ItemStack {
         self.get_max_stack_size() > 1 // TODO: && (!this.isDamageable() || !this.isDamaged());
     }
 
+    /// Whether it may go into bundles and shulker boxes.
+    #[must_use]
+    pub fn fits_into_items(&self) -> bool {
+        !self
+            .item
+            .has_tag(&crate::tag::Item::MINECRAFT_SHULKER_BOXES)
+            && self.item.is_tagged_with("#pumpkin:stays_out_of_items") != Some(true)
+    }
+
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.item_count == 0 || self.item.id == Item::AIR.id
@@ -714,7 +726,7 @@ impl ItemStack {
         match base {
             Rarity::Common | Rarity::Uncommon => Rarity::Rare,
             Rarity::Rare => Rarity::Epic,
-            Rarity::Epic => Rarity::Epic,
+            Rarity::Epic | Rarity::Own(_) => base,
         }
     }
 

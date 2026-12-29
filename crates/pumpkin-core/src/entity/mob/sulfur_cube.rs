@@ -498,7 +498,7 @@ impl SulfurCubeEntity {
 
         let world = entity.world.load();
         if world.level_info.load().game_rules.tnt_explodes {
-            let interaction = if world.level_info.load().game_rules.mob_griefing {
+            let interaction = if world.may_grief(entity) {
                 ExplosionInteraction::Tnt
             } else {
                 ExplosionInteraction::None

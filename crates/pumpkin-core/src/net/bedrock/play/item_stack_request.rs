@@ -81,6 +81,10 @@ impl BedrockClient {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+            let _click_locks = pumpkin_inventory::click_lock::lock_inventories(
+                &screen_handler.get_behaviour().slots,
+            );
+
             let mut responses = Vec::with_capacity(packet.requests.len());
 
             for mut request in packet.requests {

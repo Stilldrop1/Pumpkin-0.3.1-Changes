@@ -30,6 +30,15 @@ pub fn parse_condition(value: &Value) -> Option<Condition> {
     parse_condition_with_predicates(value, &|_| None)
 }
 
+/// Parses the functions of an item modifier, which is one function or a list of them.
+pub fn parse_item_modifier(
+    value: &Value,
+    predicates: &impl Fn(&str) -> Option<Value>,
+) -> Vec<Function> {
+    let value = serde_json::json!({ "functions": value });
+    Parser { predicates }.functions(&value)
+}
+
 /// Parses a loot table with a resolver for named predicate definitions.
 pub fn parse_loot_table_with_predicates(
     json: &str,

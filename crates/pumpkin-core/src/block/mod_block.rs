@@ -12,14 +12,16 @@ use super::{
 };
 use crate::block::blocks::weathering_copper;
 use crate::block::entities::mod_stores::StoresBlockEntity;
+use crate::entity::EntityBase;
 use crate::mods::hooks::{BlockHook, Call, Use};
 use crate::stores::hand;
 use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_blocks::{Rules, rules, signal, stores};
+use pumpkin_data::mod_blocks::{Rules, content, rules, signal, stores, with_content};
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
+use pumpkin_data::{damage::DamageType, data_maps, tag::RegistryKey};
 use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
@@ -31,6 +33,37 @@ pub struct ModBlock {
     like: Arc<dyn BlockBehaviour>,
     rules: Rules,
     gives_power: bool,
+}
+
+/// What the data map `pumpkin:contact` says a block does to those who touch it.
+#[derive(serde::Deserialize)]
+struct Contact {
+    #[serde(default)]
+    damage: f32,
+    /// Such as `minecraft:hot_floor`.
+    #[serde(default)]
+    damage_type: Option<String>,
+    #[serde(default)]
+    fire_seconds: f32,
+}
+
+impl Contact {
+    fn of(block: &Block) -> Option<Self> {
+        let id = block.id.as_u16();
+        serde_json::from_value(data_maps::value(RegistryKey::Block, "pumpkin:contact", id)?).ok()
+    }
+
+    fn apply(&self, entity: &dyn EntityBase) {
+        if self.fire_seconds > 0.0 {
+            entity.set_on_fire_for(self.fire_seconds);
+        }
+        if self.damage > 0.0 {
+            let own = self.damage_type.as_deref();
+            let own = own.map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+            let kind = own.and_then(DamageType::from_name);
+            entity.damage(entity, self.damage, kind.unwrap_or(DamageType::GENERIC));
+        }
+    }
 }
 
 /// Does nothing.
@@ -71,6 +104,20 @@ impl ModBlock {
     }
 }
 
+/// Tells the mod of a block that a structure turned it, so that the mod can turn its data.
+pub fn tell_turned(world: &World, position: &BlockPos, turned: &str) {
+    let state = world.get_block_state_id(position);
+    let block = state.to_block();
+    let hook = BlockHook::Structure;
+    let wants = rules(block.id).is_some_and(|rules| rules.hooks & hook.bit() != 0);
+    if wants && let Some((rotation, mirror)) = turned.split_once(' ') {
+        let call = Call::new(hook.name()).with(world).with(position);
+        let call = call.with(&state).with(&rotation.to_owned());
+        // There is no reply.
+        drop(call.with(&mirror.to_owned()).run(world, block.name));
+    }
+}
+
 macro_rules! same_as_like {
     ($($name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {$(
         fn $name(&self, $($arg: $kind),*) $(-> $out)? {
@@ -92,7 +139,10 @@ impl BlockBehaviour for ModBlock {
             BlockStateId::from_number(number).filter(|state| state.to_block() == block)
         });
         let state = own.unwrap_or_else(|| self.like.on_place(args));
-        let filled = in_water.then(|| block.set_waterlogged(state, true));
+        let filled = in_water.then(|| {
+            let filled = block.set_waterlogged(state, true);
+            filled.or_else(|| with_content(state, Some(&Fluid::WATER)))
+        });
         filled.flatten().unwrap_or(state)
     }
 
@@ -111,6 +161,11 @@ impl BlockBehaviour for ModBlock {
                 Fluid::WATER.flow.tick_delay,
                 TickPriority::Normal,
             );
+        }
+        if let Some(fluid) = content(args.state_id) {
+            let delay = fluid.flow.tick_delay;
+            args.world
+                .schedule_fluid_tick(fluid, *args.position, delay, TickPriority::Normal);
         }
         if args.direction == BlockDirection::Down
             && !self.is_supported(args.world.as_ref(), args.position)
@@ -191,6 +246,13 @@ impl BlockBehaviour for ModBlock {
     }
 
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        // What it held can lie on the ground now.
+        if stores(args.block.id).is_some()
+            && let Some(server) = args.world.server.upgrade()
+        {
+            server.journal.block(args.world, *args.position);
+            server.journal.keep_spawned(args.world);
+        }
         if args.world.get_block(args.position) != args.block {
             let (hook, state) = (BlockHook::Removed, args.old_state_id);
             self.hook(hook, args.world, state, args.position, |call| call);
@@ -244,6 +306,9 @@ impl BlockBehaviour for ModBlock {
         self.hook(hook, args.world, args.state.id, args.position, |call| {
             call.with(args.entity)
         });
+        if let Some(contact) = Contact::of(args.block) {
+            contact.apply(args.entity);
+        }
         self.like.on_entity_collision(args);
     }
 
@@ -291,26 +356,36 @@ impl BlockBehaviour for ModBlock {
 
 #[cfg(test)]
 pub mod tests {
+    use super::{Contact, RegistryKey, data_maps};
     use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::{Entity, ai::test_support::server, living::LivingEntity};
+    use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
+    use crate::world::block_placer::WorldBlockPlacer;
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
+    use pumpkin_data::block_rotation::{Mirror, Rotation};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::fluid::{Fluid, FluidFlow};
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, publish};
     use pumpkin_data::mod_fluids;
     use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::boundingbox::BoundingBox;
+    use pumpkin_util::math::vector3::Vector3;
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::generation::structure::template::{BlockPlacer, mark_turned};
     use pumpkin_world::world::BlockFlags;
+    use std::sync::atomic::Ordering::Relaxed;
     use std::sync::{Arc, Once};
 
     fn block(name: &str, like: &'static Block) -> Declaration {
@@ -334,6 +409,24 @@ pub mod tests {
         }
     }
 
+    /// It takes water and oil.
+    fn basin() -> Declaration {
+        let mut basin = block("test:basin", &Block::STONE);
+        basin.properties = vec![
+            vec![Property::Lit(false), Property::Lit(true)],
+            (0..=2).map(Property::Level).collect(),
+        ];
+        let filled = |level, fluid: &str| StateChange {
+            when: vec![Property::Level(level)],
+            light: None,
+            power: None,
+            comparator: None,
+            shape: None,
+            fluid: Some(fluid.to_owned()),
+        };
+        basin.states = vec![filled(1, "water"), filled(2, "test:oil")];
+        basin
+    }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
     /// making a world.
     pub fn add_test_blocks() {
@@ -346,6 +439,7 @@ pub mod tests {
             ];
             lamp.rules = Rules {
                 needs_support: true,
+                scaffolding: false,
                 blast: None,
                 path_type: Some(PathType::DamageOther.number()),
                 adjacent_path_type: Some(PathType::DangerOther.number()),
@@ -359,15 +453,18 @@ pub mod tests {
                 burn_chance: 20,
             });
             lamp.states = vec![StateChange {
+                sounds: Some(quiet()),
                 when: vec![Property::Lit(true)],
                 light: Some(15),
                 power: Some(9),
                 comparator: Some(4),
                 shape: None,
+                fluid: None,
             }];
             let mut door = block("test:door", &Block::OAK_DOOR);
             door.inherits = true;
             let mut press = block("test:press", &Block::STONE);
+            press.rules.hooks = BlockHook::Structure.bit();
             let access = |puts, takes| Access { puts, takes };
             let store = |name: &str, holds, sides| Store {
                 name: name.to_owned(),
@@ -393,6 +490,7 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.rules.moves_with_stores = true;
+            press.rules.scaffolding = true;
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;
@@ -404,6 +502,10 @@ pub mod tests {
             cauldron.properties = vec![(1..=3).map(Property::Level).collect()];
             let mut oil = block("test:oil", &Block::WATER);
             oil.inherits = true;
+            oil.rules.hooks = BlockHook::Placed.bit()
+                | BlockHook::Neighbor.bit()
+                | BlockHook::ScheduledTick.bit();
+            oil.states = glowing();
             oil.fluid = Some(mod_fluids::Rules {
                 flow: Some(FluidFlow {
                     drop_off: 3,
@@ -424,8 +526,74 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            publish(vec![oil, cauldron, bomb, lamp, door, press]).unwrap();
+            blocks.extend(families());
+            publish(blocks).unwrap();
         });
+    }
+
+    /// Only a source gives light.
+    fn glowing() -> Vec<StateChange> {
+        vec![StateChange {
+            sounds: None,
+            when: vec![Property::Level(0)],
+            light: Some(7),
+            power: None,
+            comparator: None,
+            shape: None,
+        }]
+    }
+
+    fn quiet() -> pumpkin_data::block_state::SoundType {
+        pumpkin_data::block_state::SoundType {
+            volume: 0.25,
+            ..pumpkin_data::block_state::SoundType::EMPTY
+        }
+    }
+
+    #[test]
+    fn states_have_the_sounds_of_the_mod() {
+        add_test_blocks();
+        let lamp = Block::from_name("test:lamp").unwrap();
+        let quiet = quiet();
+        assert!(
+            lamp.states
+                .iter()
+                .any(|state| *state.get_sound_type() == quiet)
+        );
+        let press = Block::from_name("test:press").unwrap();
+        assert!(
+            press
+                .states
+                .iter()
+                .all(|state| *state.get_sound_type() != quiet)
+        );
+    }
+
+    /// One block for each kind that mods often need, with all behavior of its example.
+    fn families() -> Vec<Declaration> {
+        let kinds = [
+            ("test:stairs", &Block::OAK_STAIRS),
+            ("test:slab", &Block::OAK_SLAB),
+            ("test:fence", &Block::OAK_FENCE),
+            ("test:wall", &Block::COBBLESTONE_WALL),
+            ("test:pane", &Block::GLASS_PANE),
+            ("test:trapdoor", &Block::OAK_TRAPDOOR),
+            ("test:gate", &Block::OAK_FENCE_GATE),
+            ("test:button", &Block::OAK_BUTTON),
+            ("test:plate", &Block::OAK_PRESSURE_PLATE),
+            ("test:barrel", &Block::BARREL),
+            ("test:hopper", &Block::HOPPER),
+            ("test:furnace", &Block::FURNACE),
+            ("test:chest", &Block::CHEST),
+            ("test:rye", &Block::WHEAT),
+            ("test:sign", &Block::OAK_SIGN),
+            ("test:skull", &Block::SKELETON_SKULL),
+        ];
+        let own = |(name, like)| Declaration {
+            inherits: true,
+            ..block(name, like)
+        };
+        kinds.map(own).into()
     }
 
     #[test]
@@ -450,6 +618,146 @@ pub mod tests {
         assert_eq!(saved.get_numeric_float("explosion_power"), Some(6.0));
         let state = saved.get_compound("block_state").unwrap();
         assert_eq!(state.get_string("Name"), Some("test:bomb"));
+    }
+
+    #[tokio::test]
+    async fn blocks_of_mods_connect_and_open() {
+        let world = world();
+        let place = BlockPos::new(8, 70, 8);
+        let own = |name: &str| Block::from_name(name).unwrap();
+        for name in ["test:fence", "test:wall", "test:pane"] {
+            let block = own(name);
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let alone = world.get_block_state_id(&place);
+            let stone = Block::STONE.default_state.id;
+            world.set_block_state(&place.east(), stone, BlockFlags::NOTIFY_ALL);
+            let connected = world.get_block_state_id(&place);
+            assert_ne!(alone, connected, "{name}");
+            assert_eq!(connected.to_block_id(), block.id, "{name}");
+            let air = Block::AIR.default_state.id;
+            world.set_block_state(&place.east(), air, BlockFlags::NOTIFY_ALL);
+            assert_eq!(world.get_block_state_id(&place), alone, "{name}");
+        }
+        for name in ["test:trapdoor", "test:gate"] {
+            let block = own(name);
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let power = Block::REDSTONE_BLOCK.default_state.id;
+            world.set_block_state(&place.east(), power, BlockFlags::NOTIFY_ALL);
+            let state = world.get_block_state_id(&place);
+            assert_eq!(state.to_block_id(), block.id, "{name}");
+            assert_ne!(state, block.default_state.id, "{name}");
+            let air = Block::AIR.default_state.id;
+            world.set_block_state(&place.east(), air, BlockFlags::NOTIFY_ALL);
+        }
+    }
+
+    #[tokio::test]
+    async fn containers_of_mods_hold_items() {
+        let world = world();
+        let place = BlockPos::new(5, 75, 5);
+        for name in ["test:barrel", "test:hopper", "test:furnace", "test:chest"] {
+            let block = Block::from_name(name).unwrap();
+            world.set_block_state(&place, block.default_state.id, BlockFlags::NOTIFY_ALL);
+            let holder = world.get_block_entity(&place).expect(name);
+            let inventory = holder.get_inventory().expect(name);
+            let stick =
+                pumpkin_data::item_stack::ItemStack::new(3, &pumpkin_data::item::Item::STICK);
+            inventory.set_stack(0, stick);
+            assert_eq!(inventory.get_stack(0).item_count, 3, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn signs_and_skulls_of_mods_keep_their_data() {
+        let world = world();
+        let place = BlockPos::new(5, 85, 5);
+        for (name, like) in [
+            ("test:sign", &Block::OAK_SIGN),
+            ("test:skull", &Block::SKELETON_SKULL),
+        ] {
+            let block = Block::from_name(name).unwrap();
+            let expected = {
+                let state = like.default_state.id;
+                crate::block::entities::create_block_entity_for_state(state, place).unwrap()
+            };
+            world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            let holder = world.get_block_entity(&place).expect(name);
+            assert_eq!(holder.resource_location(), expected.resource_location());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fluid_has_code_and_light() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let oil = Block::from_name("test:oil").ok_or("no oil")?;
+        assert_eq!((oil.states[0].luminance, oil.states[1].luminance), (7, 0));
+        let (place, state) = (BlockPos::new(6, 90, 6), oil.states[0].id);
+        world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+        let behavior = world.block_registry.get_pumpkin_block(oil.id);
+        behavior
+            .ok_or("no behavior")?
+            .on_scheduled_tick(crate::block::OnScheduledTickArgs {
+                world: &world,
+                block: oil,
+                state_id: state,
+                position: &place,
+            });
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&place.east(), stone, BlockFlags::NOTIFY_ALL);
+        let own: Vec<_> = heard
+            .try_iter()
+            .filter(|(name, _)| name == "test:oil")
+            .collect();
+        for hook in [
+            BlockHook::Placed,
+            BlockHook::ScheduledTick,
+            BlockHook::Neighbor,
+        ] {
+            let start = Call::new(hook.name())
+                .with(&world)
+                .with(&place)
+                .with(&state);
+            let start = start.data();
+            assert!(
+                own.iter().any(|(_, data)| data.starts_with(start)),
+                "{}",
+                hook.name()
+            );
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn crops_of_mods_grow() {
+        let world = world();
+        let rye = Block::from_name("test:rye").unwrap();
+        let place = BlockPos::new(3, 80, 3);
+        let first = rye.default_state.id;
+        world.set_block_state(&place, first, BlockFlags::FORCE_STATE);
+        world.set_sky_light_level(&place, 15);
+        let behavior = world.block_registry.get_pumpkin_block(rye.id).unwrap();
+        for _ in 0..5000 {
+            behavior.random_tick(RandomTickArgs {
+                world: &world,
+                block: rye,
+                state_id: world.get_block_state_id(&place),
+                position: &place,
+            });
+        }
+        let ripe = world.get_block_state_id(&place);
+        assert_eq!(ripe.to_block_id(), rye.id);
+        assert_eq!(ripe.as_u16() - first.as_u16(), 7);
     }
 
     fn world() -> TestWorld {
@@ -541,6 +849,68 @@ pub mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_hears_how_a_structure_turned_its_block() -> Result<(), Box<dyn std::error::Error>>
+    {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let press = Block::from_name("test:press").ok_or("no press")?;
+        let place = |x, rotation| {
+            let position = Vector3::new(x, 70, 3);
+            let mut placer = WorldBlockPlacer::new(&world);
+            placer.set_block_state(&position, press.default_state);
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "pumpkin:stores".to_owned());
+            nbt.put_int("x", x);
+            nbt.put_int("y", 70);
+            nbt.put_int("z", 3);
+            mark_turned(&mut nbt, press, rotation, Mirror::LeftRight);
+            nbt
+        };
+        let mut placer = WorldBlockPlacer::new(&world);
+        placer.add_block_entity(place(3, Rotation::Clockwise90));
+        placer.finalize();
+        let expected = |x| {
+            let call = Call::new("structure").with(&world);
+            let call = call.with(&BlockPos::new(x, 70, 3));
+            let call = call.with(&press.default_state.id);
+            call.with(&"clockwise_90".to_owned())
+                .with(&"left_right".to_owned())
+        };
+        let (name, data) = heard.try_recv()?;
+        assert_eq!(
+            (name.as_str(), &data[..]),
+            ("test:press", expected(3).data())
+        );
+
+        // In a generated chunk, the note waits until the chunk is used.
+        let nbt = place(4, Rotation::Clockwise90);
+        let position = BlockPos::new(4, 70, 3);
+        world.level.read_chunk_sync(&Vector2::new(0, 0), |chunk| {
+            chunk
+                .pending_block_entities
+                .lock()
+                .unwrap()
+                .insert(position, nbt.clone());
+        });
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        assert_eq!(heard.try_recv()?.1, expected(4).data());
+        assert!(heard.try_recv().is_err());
+        assert!(world.get_block_entity(&position).is_some());
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn an_inheriting_block_does_what_its_example_does() {
         let world = world();
@@ -568,5 +938,91 @@ pub mod tests {
             BlockFlags::NOTIFY_ALL,
         );
         assert!(world.get_block_state(&place).is_air());
+    }
+
+    #[tokio::test]
+    async fn one_moves_in_a_mod_block_like_in_scaffolding() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let cow = Entity::new(world.clone(), place.to_f64(), &EntityType::COW);
+        let cow = LivingEntity::new(cow);
+        for (name, like_scaffolding) in [("test:lamp", false), ("test:press", true)] {
+            let state = Block::from_name(name).unwrap().default_state.id;
+            world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+            cow.entity.set_sneaking(false);
+            assert_eq!(cow.on_climbable(), like_scaffolding);
+            assert!(!cow.should_prevent_fall_damage());
+            cow.entity.set_sneaking(true);
+            assert_eq!(cow.should_prevent_fall_damage(), like_scaffolding);
+        }
+    }
+
+    #[tokio::test]
+    async fn buckets_fill_and_empty_a_block_with_the_fluids_it_takes() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let basin = Block::from_name("test:basin").unwrap();
+        let lit = basin
+            .with_property(basin.default_state.id, Property::Lit(true))
+            .unwrap();
+        world.set_block_state(&place, lit, BlockFlags::FORCE_STATE);
+        let pour = |item: &'static Item| {
+            let bucket = ItemStack::new(1, item);
+            dispense_filled_bucket_at(&world, place.up(), BlockDirection::Down, &bucket)
+        };
+        let oil = Item::from_registry_key("test:oil_bucket").unwrap();
+        for (bucket, level, fluid) in [(&Item::WATER_BUCKET, 1, "water"), (oil, 2, "test:oil")] {
+            assert!(pour(bucket));
+            let wanted = basin.with_property(lit, Property::Level(level));
+            assert_eq!(Some(world.get_block_state_id(&place)), wanted);
+            assert_eq!(world.get_fluid(&place).name, fluid);
+            assert!(world.get_fluid_and_fluid_state(&place).1.is_source);
+            // It is full.
+            assert!(!pour(&Item::WATER_BUCKET));
+            assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket));
+            assert_eq!(world.get_block_state_id(&place), lit);
+        }
+        assert!(!pour(&Item::LAVA_BUCKET));
+        assert_eq!(world.get_block_state_id(&place), lit);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_block_of_a_mod_burns_those_who_touch_it() {
+        add_test_blocks();
+        let folder = tempfile::tempdir().unwrap();
+        let server = server(&folder).await.unwrap();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let lamp = Block::from_name("test:lamp").unwrap();
+        let value = serde_json::json!({ "damage": 2, "fire_seconds": 3 });
+        let values = [(lamp.id.as_u16(), ("test:lamp".to_owned(), value))];
+        data_maps::add(vec![data_maps::DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:contact".to_owned(),
+            for_clients: false,
+            values: values.into(),
+        }]);
+        let cow = Entity::new(
+            world.clone(),
+            Vector3::new(3.0, 80.0, 3.0),
+            &EntityType::COW,
+        );
+        let cow = LivingEntity::new(cow);
+        let health = cow.health.load();
+        Contact::of(lamp).unwrap().apply(&cow);
+        assert!(cow.health.load() < health);
+        assert_eq!(cow.entity.fire_ticks.load(Relaxed), 60);
+        server.shutdown().await;
     }
 }
