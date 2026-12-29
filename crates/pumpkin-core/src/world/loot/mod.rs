@@ -22,6 +22,7 @@ mod generation;
 mod modifiers;
 mod numbers;
 mod predicates;
+mod rolled_functions;
 
 #[derive(Default, Clone)]
 pub struct LootContextParameters<'a> {

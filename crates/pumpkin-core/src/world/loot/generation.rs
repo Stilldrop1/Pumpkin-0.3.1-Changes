@@ -210,7 +210,7 @@ struct Candidate<'a> {
 }
 pub(super) struct Stack {
     item: &'static Item,
-    count: i32,
+    pub(super) count: i32,
     patch: Vec<(DataComponent, Option<Box<dyn DataComponentImpl>>)>,
 }
 
@@ -285,7 +285,7 @@ pub(super) fn tool_flags(params: &LootContextParameters<'_>) -> (bool, bool) {
     params.tool.as_ref().map_or((false, false), |tool| {
         (
             tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0,
-            tool.item == &Item::SHEARS,
+            tool.item.can(Ability::ShearsDig),
         )
     })
 }
@@ -349,7 +349,7 @@ fn generator<'a, 'b, R: RandomImpl>(
 
 pub(super) struct Generator<'a, 'b, R> {
     pub(super) params: &'a LootContextParameters<'b>,
-    rng: &'a mut R,
+    pub(super) rng: &'a mut R,
     luck: f32,
     visited: HashSet<*const ()>,
     /// The named item modifiers that are running, to stop loops.
@@ -653,6 +653,11 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         if super::modifiers::steers_functions(&function) =>
                     {
                         self.steer(&function, stack);
+                    }
+                    LootFunctionKind::Data(function)
+                        if super::rolled_functions::needs_roll(&function) =>
+                    {
+                        self.set_rolled(&function, stack);
                     }
                     LootFunctionKind::Data(function) => {
                         if !stack.is_empty() {
