@@ -4,11 +4,10 @@ use super::remember;
 use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::mod_entities::{self, Code, Declaration, Part, Size, Spawn};
-use pumpkin_data::mod_groups;
-use pumpkin_data::mod_sounds;
+use pumpkin_data::mod_entities::{self, Code, Declaration, Goal, GoalKind, Part, Size, Spawn};
 use pumpkin_data::mod_stores::Stores;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
+use pumpkin_data::{mod_groups, mod_sounds};
 use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +31,9 @@ struct MobForm {
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     #[serde(default)]
     without: Vec<String>,
+    /// Parts of the behavior that it has on top.
+    #[serde(default)]
+    goals: Vec<GoalForm>,
     #[serde(default)]
     spawns: Vec<SpawnForm>,
     /// What each one carries, by name. The sides mean nothing here.
@@ -70,6 +72,31 @@ struct PartForm {
 
 const fn whole() -> f32 {
     1.0
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoalForm {
+    /// Such as `melee_attack`.
+    goal: String,
+    /// Lower ones go first.
+    priority: u8,
+    /// Compared to how fast the mob usually is.
+    #[serde(default = "usual_speed")]
+    speed: f64,
+    /// How many blocks it looks for its target.
+    #[serde(default = "usual_range")]
+    range: f32,
+    /// The kind of entity it is about. Without one these are players.
+    target: Option<String>,
+}
+
+const fn usual_speed() -> f64 {
+    1.0
+}
+
+const fn usual_range() -> f32 {
+    8.0
 }
 
 /// In blocks.
@@ -115,6 +142,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         death_sound: None,
         ambient_sound: None,
         without: Vec::new(),
+        goals: Vec::new(),
         spawns: Vec::new(),
         stores: Stores::default(),
         code: Code::default(),
@@ -166,6 +194,7 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         death_sound: sound(form.death_sound)?,
         ambient_sound: sound(form.ambient_sound)?,
         without: form.without,
+        goals: form.goals.iter().map(goal).collect::<Result<_, _>>()?,
         spawns: form.spawns.iter().map(spawn).collect::<Result<_, _>>()?,
         stores: stores(&form.stores)?,
         code: Code {
@@ -207,6 +236,25 @@ fn parts(forms: Vec<PartForm>) -> Result<Vec<Part>, String> {
         })
     });
     parts.collect()
+}
+
+fn goal(form: &GoalForm) -> Result<Goal, String> {
+    let kind = GoalKind::from_name(&form.goal);
+    let kind = kind.ok_or_else(|| format!("there is no goal {}", form.goal))?;
+    let good = (0.0..=10.0).contains(&form.speed) && (0.0..=128.0).contains(&form.range);
+    if !good {
+        return Err(format!(
+            "the numbers of its goal {} make no sense",
+            form.goal
+        ));
+    }
+    Ok(Goal {
+        kind,
+        priority: form.priority,
+        speed: form.speed,
+        range: form.range,
+        target: form.target.clone(),
+    })
 }
 
 fn spawn(form: &SpawnForm) -> Result<Spawn, String> {
@@ -261,6 +309,8 @@ mod tests {
         let part = refused(&format!(r#"{{"like": "pig", "parts": [{part}]}}"#));
         assert!(part.contains("the part head"));
         assert!(refused(r#"{"like": "pig", "group": "kit:no"}"#).contains("no group kit:no"));
+        let goal = r#"{"like": "pig", "goals": [{"goal": "dance", "priority": 1}]}"#;
+        assert!(refused(goal).contains("no goal dance"));
         let nowhere = r##"{"like": "pig", "spawns": [{"biomes": ["#a:b"], "weight": 1, "min": 1, "max": 1}]}"##;
         assert!(refused(nowhere).contains("a:b"));
 
@@ -274,6 +324,7 @@ mod tests {
             "hooks": ["mob_tick"],
             "every": 20,
             "parts": [{"name": "head", "offset": [0, 0.5, 1], "width": 0.5, "height": 0.5, "damage": 2}],
+            "goals": [{"goal": "hunt", "priority": 2, "target": "cow"}],
             "stores": {"cheeks": {"items": 2}},
             "spawns": [{"biomes": ["forest", "#minecraft:is_forest"], "weight": 8, "min": 1, "max": 2}]
         }"##;
@@ -286,6 +337,7 @@ mod tests {
             (mole.code().hooks, mole.code().every),
             (MobHook::Tick.bit(), 20)
         );
+        assert_eq!(mole.goals()[0].target.as_deref(), Some("cow"));
         assert!(EntityType::from_name("kit:lost").unwrap().is_retired());
         assert_eq!(mole.category, &MobCategory::AMBIENT);
         let forest = spawners(&Biome::FOREST, &MobCategory::AMBIENT);
