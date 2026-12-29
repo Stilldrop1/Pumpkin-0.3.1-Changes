@@ -1,3 +1,5 @@
+use crate::entity::shearable::shearing_table;
+use pumpkin_data::abilities::Ability;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -249,7 +251,9 @@ impl Shearable for MooshroomEntity {
                     1,
                     Particle::Explosion,
                 );
-                let Some(table) = world.get_loot_table(SHEAR_MOOSHROOM_LOOT_TABLE) else {
+                let Some(table) =
+                    world.get_loot_table(&shearing_table(entity, SHEAR_MOOSHROOM_LOOT_TABLE))
+                else {
                     return;
                 };
                 let params = LootContextParameters {
@@ -434,7 +438,7 @@ impl Mob for MooshroomEntity {
             return true;
         }
 
-        if item == &Item::SHEARS && self.ready_for_shearing() {
+        if item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return shear_by_player(self, player, item_stack);
         }
 

@@ -1,8 +1,10 @@
+use crate::argument_types::content_names;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{DataComponentImpl, read_data};
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::translation;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::text::TextComponent;
 
@@ -113,14 +115,16 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
             }
         }
         let raw_id = &reader.string()[start..reader.cursor()];
-        let item = Item::from_registry_key(raw_id).ok_or_else(|| {
-            let full_name = if raw_id.contains(':') {
-                raw_id.to_string()
-            } else {
-                format!("minecraft:{raw_id}")
-            };
-            ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
-        })?;
+        let item = Item::from_registry_key(raw_id)
+            .filter(|item| item.is_enabled())
+            .ok_or_else(|| {
+                let full_name = if raw_id.contains(':') {
+                    raw_id.to_string()
+                } else {
+                    format!("minecraft:{raw_id}")
+                };
+                ERROR_UNKNOWN_ITEM.create(reader, TextComponent::text(full_name))
+            })?;
 
         let mut stack = ItemStack::new(1, item);
 
@@ -140,7 +144,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        content_names::suggest_items(builder, false)
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        content_names::item_provider()
     }
 }
 

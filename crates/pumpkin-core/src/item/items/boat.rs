@@ -1,3 +1,4 @@
+use pumpkin_data::mod_items;
 use std::sync::Arc;
 
 use crate::entity::Entity;
@@ -19,7 +20,10 @@ pub struct BoatItem;
 impl BoatItem {
     /// Maps boat item to corresponding entity type
     pub(crate) fn item_to_entity(item: &Item) -> &'static EntityType {
-        match item.id {
+        if let Some(own) = mod_items::places(item) {
+            return own;
+        }
+        match mod_items::example(item.id).map_or(item.id, |example| example.id) {
             val if val == Item::OAK_BOAT.id => &EntityType::OAK_BOAT,
             val if val == Item::OAK_CHEST_BOAT.id => &EntityType::OAK_CHEST_BOAT,
             val if val == Item::SPRUCE_BOAT.id => &EntityType::SPRUCE_BOAT,

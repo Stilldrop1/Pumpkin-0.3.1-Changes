@@ -1,6 +1,6 @@
 use crate::{
     entity::{NBTStorage, player::Player},
-    server::Server,
+    server::{Server, journal},
 };
 use crossbeam::atomic::AtomicCell;
 use pumpkin_inventory::screen_handler::ScreenHandler;
@@ -167,6 +167,28 @@ impl ServerPlayerData {
                 Ok(None)
             }
         }
+    }
+
+    /// The last entry of the journal that the saved data of a player contains.
+    fn last_move(&self, id: &uuid::Uuid) -> i64 {
+        let Ok((true, saved)) = self.storage.load_player_data(id) else {
+            return 0;
+        };
+        // This is where entities keep their custom data.
+        let own = saved
+            .get_compound("data")
+            .and_then(|custom| custom.get_compound(journal::OWNER));
+        journal::last_of(own.and_then(|own| own.get(journal::LAST)))
+    }
+
+    /// Whether the entry `number` is saved, or never will be.
+    pub(crate) fn contains_move(&self, id: &uuid::Uuid, number: i64) -> bool {
+        !self.storage.is_save_enabled() || self.last_move(id) >= number
+    }
+
+    /// Replaces the saved data of a player with `data` if it is older than the entry `number`.
+    pub(crate) fn restore(&self, id: &uuid::Uuid, number: i64, data: NbtCompound) -> bool {
+        !self.contains_move(id, number) && self.storage.save_player_data(id, data).is_ok()
     }
 
     /// Extracts and saves data from a player.

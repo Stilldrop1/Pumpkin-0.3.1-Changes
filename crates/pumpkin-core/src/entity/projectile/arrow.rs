@@ -152,15 +152,6 @@ impl ArrowEntity {
         let mut owner_pos = shooter.pos.load();
         owner_pos.y = owner_pos.y + f64::from(shooter.entity_dimension.load().eye_height) - 0.1;
         entity.set_pos(owner_pos);
-        let launch_event =
-            crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                entity.entity_id,
-                Some(shooter.entity_id),
-            );
-        if let Some(server) = entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, launch_event);
-        }
-
         Self::new_with_item(entity, Some(shooter), item_stack, pickup)
     }
 
@@ -174,7 +165,8 @@ impl ArrowEntity {
         let arrow = Self::new_shot(entity, shooter, item_stack, pickup);
         if !weapon.is_empty() {
             let clean_weapon = weapon.copy_with_count(1);
-            let pierce = EnchantmentHelper::process_projectile_piercing(&clean_weapon, 0);
+            let pierce =
+                EnchantmentHelper::process_projectile_piercing(&clean_weapon, item_stack, 0);
             if pierce > 0 {
                 arrow.set_pierce_level(pierce);
             }
@@ -310,7 +302,7 @@ impl ArrowEntity {
             return Self::NO_EFFECT_COLOR;
         }
         if let Some(pc) = item_stack.get_data_component::<PotionContentsImpl>()
-            && let Some(color) = pc.custom_color
+            && let Some(color) = pc.own_colour()
         {
             return color;
         }
@@ -696,23 +688,6 @@ impl EntityBase for ArrowEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (hit_pos, hit_entity) = match hit {
-            ProjectileHit::Block { hit_pos, .. } => (hit_pos, None),
-            ProjectileHit::Entity {
-                ref entity,
-                hit_pos,
-                ..
-            } => (hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-            self.entity.entity_id,
-            hit_pos,
-            hit_entity,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, hit_event);
-        }
-
         match hit {
             ProjectileHit::Block {
                 pos,
@@ -919,7 +894,15 @@ impl ArrowEntity {
         let mut arrow_damage = self.get_base_damage();
         let weapon = self.get_weapon_item();
         if let Some(weapon) = weapon.as_ref() {
-            arrow_damage = EnchantmentHelper::modify_damage(weapon, arrow_damage);
+            let owner = self.owner.get(&world);
+            let hit = EnchantmentHelper::hit_context(
+                &world,
+                target.as_ref(),
+                Some(owner.as_deref().unwrap_or(self)),
+                Some(self),
+                DamageType::ARROW,
+            );
+            arrow_damage = EnchantmentHelper::modify_damage(weapon, arrow_damage, &hit);
         }
         let mut damage = (pow * arrow_damage).clamp(0.0, f64::from(i32::MAX)).ceil() as i32;
 
@@ -1029,8 +1012,17 @@ impl ArrowEntity {
 
     /// Knockback from the firing weapon (e.g. Punch), reduced by target knockback resistance.
     fn do_knockback(&self, target: &dyn EntityBase, living: &LivingEntity) {
+        let world = self.entity.world.load_full();
+        let owner = self.owner.get(&world);
+        let hit = EnchantmentHelper::hit_context(
+            &world,
+            target,
+            Some(owner.as_deref().unwrap_or(self)),
+            Some(self),
+            DamageType::ARROW,
+        );
         let knockback = f64::from(self.get_weapon_item().map_or(0.0, |weapon| {
-            EnchantmentHelper::modify_knockback(&weapon, 0.0)
+            EnchantmentHelper::modify_knockback(&weapon, 0.0, &hit)
         }));
         if knockback <= 0.0 {
             return;
