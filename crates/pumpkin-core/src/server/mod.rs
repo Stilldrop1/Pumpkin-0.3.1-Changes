@@ -346,6 +346,8 @@ impl Server {
                 );
                 let mut default_data =
                     LevelData::from_world_generator(basic_config.seed, &overworld_gen);
+                default_data.world_gen_settings =
+                    crate::data::datapack::new_world_type(&world_path, &mod_packs, &basic_config)?;
                 if basic_config.hardcore {
                     default_data.enable_hardcore();
                 }

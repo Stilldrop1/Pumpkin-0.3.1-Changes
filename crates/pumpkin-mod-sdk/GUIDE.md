@@ -62,6 +62,7 @@ A mod can always read the game, answer events and use its own blocks and data. I
 | `pumpkin:change_players` | The same for players, and their screens, experience and texts |
 | `pumpkin:hold_areas` | Keeping chunks loaded |
 | `pumpkin:explode` | Explosions |
+| `pumpkin:run_commands` | Commands, with the rights of a data pack function |
 
 The server asks its owner for each of them in the console, and asks again when the files of the mod changed. The owner can also allow them in the configuration, which is needed for a server without a console. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
 
@@ -69,6 +70,10 @@ The server asks its owner for each of them in the console, and asks again when t
 [mods.permissions]
 lamps = ["pumpkin:change_world"]
 ```
+
+## Mods and plugins together
+
+Both can run on one server. A plugin calls a mod with a command that the mod declared, and a mod calls a plugin with `Changes::command`. Both hear the events of plugins: plugins decide first, then mods.
 
 ## The code
 
@@ -174,6 +179,16 @@ A file can have conditions. The server leaves the file out if one of them does n
     }
 }
 ```
+
+### World types
+
+`data/<namespace>/worldgen/world_preset/<name>.json` adds a type for new worlds, in the form of the game. The owner chooses it with `initial_world_type` in `pumpkin.toml`. A list named `pumpkin:settings` in the file offers settings, which the owner gives in `initial_world_settings`, such as `["height=8"]`:
+
+```json
+{"name": "height", "place": "/dimensions/minecraft:overworld/generator/settings/layers/0/height", "min": 1, "max": 64}
+```
+
+`place` is the JSON pointer to the value in the file, which is also the usual value. `min`, `max` and `choices` are optional. Worlds that exist keep their type.
 
 ## Tests
 

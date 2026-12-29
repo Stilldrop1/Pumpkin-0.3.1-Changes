@@ -1,7 +1,7 @@
 //! What mods change in the game.
 //!
 //! This needs permissions, which `mod.toml` lists and the owner of the server gives: `pumpkin:change_world`, `pumpkin:change_entities`, `pumpkin:change_players`,
-//! `pumpkin:hold_areas` and `pumpkin:explode`.
+//! `pumpkin:hold_areas`, `pumpkin:explode` and `pumpkin:run_commands`.
 use crate::data::write_text;
 use crate::request::path;
 use crate::types::{Id, Pos, Stack, State, Text, Vec3};
@@ -325,6 +325,15 @@ impl Changes {
             write_text(table, out);
             (position, tool).write(out);
             (luck, entity).write(out);
+        })
+    }
+
+    /// Runs a command at a place, with the rights of a data pack function. Commands of plugins work
+    /// too, so this is how a mod calls a plugin.
+    pub fn command(&mut self, command: &str, position: Vec3) -> &mut Self {
+        self.add(38, |out| {
+            write_text(command, out);
+            position.write(out);
         })
     }
 

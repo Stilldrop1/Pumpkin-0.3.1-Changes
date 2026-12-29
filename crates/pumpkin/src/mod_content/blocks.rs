@@ -7,8 +7,10 @@ use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::data_component::DataComponent;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
+use pumpkin_data::mod_items::Launcher;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
 use pumpkin_data::sound::Sound;
 use pumpkin_data::{
@@ -207,6 +209,8 @@ struct ItemForm {
     /// What it can do as a tool, such as `axe_strip`. Without a list it can do what `like` can.
     abilities: Option<Vec<String>>,
     mending: Option<f32>,
+    /// How it shoots, if it is like a bow.
+    launcher: Option<LauncherForm>,
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
     combine: bool,
@@ -229,6 +233,81 @@ struct ItemForm {
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+}
+
+/// Everything that is not said is as with a bow.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LauncherForm {
+    /// The names of what it shoots, or tags with a `#`.
+    ammunition: Vec<String>,
+    /// More of that, which only counts in the other hand.
+    #[serde(default)]
+    held_ammunition: Vec<String>,
+    /// The ticks until it is drawn completely.
+    draw_time: Option<f32>,
+    /// The speed of a complete draw, in blocks per tick.
+    velocity: Option<f32>,
+    spread: Option<f32>,
+    /// What flies instead of an arrow, such as `snowball`.
+    projectile: Option<String>,
+    /// What it shoots in creative mode without ammunition.
+    creative_ammunition: Option<String>,
+}
+
+/// What a launcher can shoot besides arrows. Everything else needs more than a direction.
+const PROJECTILES: [&EntityType; 9] = [
+    &EntityType::SNOWBALL,
+    &EntityType::EGG,
+    &EntityType::ENDER_PEARL,
+    &EntityType::EXPERIENCE_BOTTLE,
+    &EntityType::FIREBALL,
+    &EntityType::SMALL_FIREBALL,
+    &EntityType::WITHER_SKULL,
+    &EntityType::DRAGON_FIREBALL,
+    &EntityType::WIND_CHARGE,
+];
+
+fn launcher(form: Option<LauncherForm>, like: &str) -> Result<Option<Launcher>, String> {
+    let Some(form) = form else {
+        return Ok(None);
+    };
+    if Item::from_registry_key(like) != Some(&Item::BOW) {
+        return Err("only an item that is like a bow can be a launcher".to_owned());
+    }
+    let find = |name: &str| {
+        let item = Item::from_registry_key(name.strip_prefix("minecraft:").unwrap_or(name));
+        item.ok_or_else(|| format!("there is no item {name}"))
+    };
+    let names = |names: Vec<String>| {
+        let names = names.into_iter().map(|name| {
+            if name.starts_with('#') || (name.contains(':') && !name.starts_with("minecraft:")) {
+                // Tags and the items of mods are only known later.
+                return Ok(name);
+            }
+            find(&name).map(Item::key)
+        });
+        names.collect::<Result<Vec<_>, String>>()
+    };
+    let projectile = form.projectile.map(|name| {
+        let kind = EntityType::from_name(&name).filter(|kind| PROJECTILES.contains(kind));
+        kind.ok_or_else(|| format!("a launcher can not shoot {name}"))
+    });
+    let creative = form.creative_ammunition.as_deref().map(find).transpose()?;
+    let (draw_time, velocity) = (form.draw_time.unwrap_or(20.0), form.velocity.unwrap_or(3.0));
+    let spread = form.spread.unwrap_or(1.0);
+    if !(draw_time > 0.0 && (0.0..=100.0).contains(&velocity) && spread >= 0.0) {
+        return Err("the numbers of the launcher make no sense".to_owned());
+    }
+    Ok(Some(Launcher {
+        ammunition: names(form.ammunition)?,
+        held_ammunition: names(form.held_ammunition)?,
+        draw_time,
+        velocity,
+        spread,
+        projectile: projectile.transpose()?,
+        creative_ammunition: creative.unwrap_or(&Item::ARROW),
+    }))
 }
 
 const fn yes() -> bool {
@@ -426,6 +505,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         hooks,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
+        launcher: launcher(form.launcher, &form.like)?,
         no_combining: !form.combine,
         no_grindstone: !form.grindstone,
         enchantments: levels(&form.enchantments)?,
