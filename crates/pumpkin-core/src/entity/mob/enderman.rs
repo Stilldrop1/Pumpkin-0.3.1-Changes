@@ -1,3 +1,5 @@
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, STARING};
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -356,6 +358,13 @@ impl EndermanEntity {
     }
 
     pub fn is_player_staring(&self, player: &Player) -> bool {
+        let usual = self.is_looked_at(player);
+        let entity = self.get_entity();
+        let data = |data: Call| data.with(&entity.entity_uuid).with(player);
+        questions::decide(&entity.world.load(), STARING, data, usual)
+    }
+
+    fn is_looked_at(&self, player: &Player) -> bool {
         let equipment = player.living_entity.entity_equipment.try_lock();
         if let Ok(equipment) = equipment
             && let Some(head_stack) = equipment.equipment.get(&EquipmentSlot::HEAD)

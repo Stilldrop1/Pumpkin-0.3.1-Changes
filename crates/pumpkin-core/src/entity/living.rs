@@ -1,3 +1,6 @@
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::particle::Particle;
@@ -3009,6 +3012,7 @@ impl LivingEntity {
             return;
         }
         self.jump_from_ground(mob.map_or(1.0, crate::entity::mob::Mob::jump_power_multiplier));
+        questions::tell(&self.entity.world.load(), JUMPED, |data| data.with(caller));
         if let Some(mob) = mob {
             mob.on_jump_from_ground();
         }
@@ -3121,6 +3125,15 @@ impl LivingEntity {
         damage_modifier: f32,
         damage_type: DamageType,
     ) -> bool {
+        let (answer, (fall_distance, damage_modifier)) = questions::ask(
+            &self.entity.world.load(),
+            FALLING,
+            |data| data.with(caller),
+            (fall_distance, damage_modifier),
+        );
+        if answer == Answer::No {
+            return false;
+        }
         caller.get_mob().map_or_else(
             || self.cause_fall_damage(caller, fall_distance, damage_modifier, damage_type),
             |mob| {
@@ -4324,14 +4337,17 @@ impl LivingEntity {
         let water_breathing = self.has_effect(&StatusEffect::WATER_BREATHING)
             || self.has_effect(&StatusEffect::CONDUIT_POWER);
         let nautilus_breathing = self.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
-        if entity.is_submerged_in_water()
-            && entity
-                .world
-                .load()
-                .get_block(&entity.get_eye_pos().to_block_pos())
-                != &Block::BUBBLE_COLUMN
-        {
-            if !caller.can_breathe_underwater() && !water_breathing && !nautilus_breathing {
+        let world = entity.world.load_full();
+        let under_water = entity.is_submerged_in_water()
+            && world.get_block(&entity.get_eye_pos().to_block_pos()) != &Block::BUBBLE_COLUMN;
+        let breathes = !under_water
+            || caller.can_breathe_underwater()
+            || water_breathing
+            || nautilus_breathing;
+        let data = |data: Call| data.with(&entity.entity_uuid);
+        let breathes = questions::decide(&world, BREATHING, data, breathes);
+        if under_water || !breathes {
+            if !breathes {
                 entity.set_air_supply(caller.mob_decrease_air_supply(current));
                 if self.should_take_drowning_damage() {
                     entity.set_air_supply(0);
@@ -6079,7 +6095,10 @@ impl LivingEntity {
                 }
             }
         }
-        percent.clamp(0.0, 10.0)
+        drop(equipment);
+        let data = |data: Call| data.with(&self.entity.entity_uuid);
+        let usual = percent.clamp(0.0, 10.0);
+        questions::ask(&self.entity.world.load(), VISIBILITY, data, usual).1
     }
 }
 

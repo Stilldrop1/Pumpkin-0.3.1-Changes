@@ -1,3 +1,6 @@
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, SWEEPING};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -290,7 +293,8 @@ pub fn spawn_sweep_particle(attacker_entity: &Entity, world: &World) {
 
 const SWEEP_KNOCKBACK: f64 = 0.4;
 const SWEEP_RANGE_SQUARED: f64 = 9.0;
-const SWEEP_INFLATION: (f64, f64, f64) = (1.0, 0.25, 1.0);
+/// To the sides and up.
+const SWEEP_INFLATION: (f64, f64) = (1.0, 0.25);
 
 pub fn sweep_attack(
     attacker: &Player,
@@ -302,6 +306,11 @@ pub fn sweep_attack(
     player_knockback: bool,
 ) {
     let attacker_entity = attacker.get_entity();
+    let data = |data: Call| data.with(attacker).with(victim);
+    let (answer, (sides, up)) = questions::ask(&attacker.world(), SWEEPING, data, SWEEP_INFLATION);
+    if answer == Answer::No {
+        return;
+    }
     spawn_sweep_particle(attacker_entity, &attacker.world());
 
     let sweep_damage = attacker
@@ -309,11 +318,10 @@ pub fn sweep_attack(
         .get_attribute_value(&Attributes::SWEEPING_DAMAGE_RATIO)
         .mul_add(base_damage, 1.0);
     let attacker_pos = attacker_entity.pos.load();
-    let search_box = victim.get_entity().bounding_box.load().expand(
-        SWEEP_INFLATION.0,
-        SWEEP_INFLATION.1,
-        SWEEP_INFLATION.2,
-    );
+    let search_box = victim.get_entity().bounding_box.load();
+    let search_box = search_box.expand(sides, up, sides);
+    // Further than in vanilla only if a mod wants it.
+    let range = SWEEP_RANGE_SQUARED * (sides / SWEEP_INFLATION.0).powi(2).max(1.0);
     let yaw = attacker_entity.yaw.load().to_radians();
     let (knockback_x, knockback_z) = (
         f64::from(pumpkin_util::math::sin(yaw)),
@@ -333,8 +341,7 @@ pub fn sweep_attack(
                 .cast_any()
                 .downcast_ref::<ArmorStandEntity>()
                 .is_some_and(ArmorStandEntity::is_marker)
-            || attacker_pos.squared_distance_to_vec(&nearby_entity.pos.load())
-                >= SWEEP_RANGE_SQUARED
+            || attacker_pos.squared_distance_to_vec(&nearby_entity.pos.load()) >= range
         {
             continue;
         }
