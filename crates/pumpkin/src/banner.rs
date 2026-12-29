@@ -68,15 +68,11 @@ impl Span {
 /// Prints the banner if the console can show it, and returns whether it did.
 pub fn try_print(config: &LoggingConfig) -> bool {
     let width = terminal_size().map_or(INFO_WIDTH + 1, |(Width(width), _)| width.into());
-    // The art is unreadable without colors or when its lines wrap.
-    let show = config.enabled
-        && config.banner
-        && config.color
+    let show = is_wanted(config, width)
         && enabled!(Level::INFO)
-        && colored::control::SHOULD_COLORIZE.should_colorize()
-        && width >= ART_WIDTH;
+        && colored::control::SHOULD_COLORIZE.should_colorize();
     if show {
-        print(width);
+        print(&mut io::stdout().lock(), width);
         for spans in info_lines().iter().filter(|spans| !spans.is_empty()) {
             let text = plain_text(spans);
             if text == DEVELOPMENT_NOTICE {
@@ -89,8 +85,12 @@ pub fn try_print(config: &LoggingConfig) -> bool {
     show
 }
 
-fn print(width: usize) {
-    let mut stdout = io::stdout().lock();
+/// The art is unreadable without colors or when its lines wrap.
+const fn is_wanted(config: &LoggingConfig, width: usize) -> bool {
+    config.enabled && config.banner && config.color && width >= ART_WIDTH
+}
+
+fn print(stdout: &mut impl Write, width: usize) {
     let _ = writeln!(stdout);
     if width >= ART_WIDTH + MIN_GAP + MIN_INFO_WIDTH {
         let gap = width
@@ -241,7 +241,66 @@ fn info_lines() -> [Vec<Span>; 10] {
 
 #[cfg(test)]
 mod tests {
-    use super::{INFO_WIDTH, MIN_INFO_WIDTH, info_lines, plain_text, wrap};
+    use super::{
+        ART, ART_WIDTH, INFO_WIDTH, MIN_GAP, MIN_INFO_WIDTH, info_lines, is_wanted, plain_text,
+        print, wrap,
+    };
+    use pumpkin_config::logging::LoggingConfig;
+
+    /// What someone sees: the text without colors and links.
+    fn visible(text: &str) -> String {
+        let mut seen = String::new();
+        let mut rest = text;
+        while let Some((before, code)) = rest.split_once('\u{1b}') {
+            seen.push_str(before);
+            // A color ends with a letter, and a link with a bell or a backslash.
+            let end = if code.starts_with(']') {
+                code.find(['\u{7}', '\\'])
+            } else {
+                code.find(|letter: char| letter.is_ascii_alphabetic())
+            };
+            rest = end.map_or("", |end| &code[end + 1..]);
+        }
+        seen + rest
+    }
+
+    #[test]
+    fn the_banner_fits_wide_and_narrow_windows() -> Result<(), Box<dyn std::error::Error>> {
+        let side_by_side = ART_WIDTH + MIN_GAP + MIN_INFO_WIDTH;
+        for width in ART_WIDTH..=200 {
+            let mut out = Vec::new();
+            print(&mut out, width);
+            let text = visible(&String::from_utf8(out)?);
+            let lines: Vec<&str> = text.lines().collect();
+            for line in &lines {
+                assert!(line.chars().count() <= width, "{width}: {line}");
+            }
+            let first = lines.iter().position(|line| line.contains("Pumpkin"));
+            let first = first.ok_or("no info")?;
+            // Next to the art, or below it.
+            let art = ART.lines().count();
+            assert_eq!(first > art, width < side_by_side, "{width}: {first}");
+            for word in ["Java", "Bedrock", "Issues", "Discord", "Donate"] {
+                assert!(text.contains(word), "{width}: {word}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_banner_can_be_switched_off() {
+        let on = LoggingConfig::default();
+        assert!(is_wanted(&on, 120) && is_wanted(&on, ART_WIDTH));
+        assert!(!is_wanted(&on, ART_WIDTH - 1));
+        let off = |change: fn(&mut LoggingConfig)| {
+            let mut config = LoggingConfig::default();
+            change(&mut config);
+            !is_wanted(&config, 120)
+        };
+        assert!(off(|config| config.banner = false));
+        assert!(off(|config| config.color = false));
+        assert!(off(|config| config.enabled = false));
+    }
 
     #[test]
     fn wrapped_info_fits_and_keeps_all_text() {
