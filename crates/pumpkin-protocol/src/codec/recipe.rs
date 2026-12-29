@@ -127,14 +127,33 @@ pub struct OwnedSpecialCraftingRecipe {
     pub category: RecipeCategoryTypes,
 }
 
+/// An ingredient that code of a mod can have a say in.
+#[derive(Clone, Debug)]
+pub struct OwnIngredient {
+    /// Any item is fine without this.
+    pub items: Option<OwnedRecipeIngredient>,
+    /// The name of a test that a stack also has to pass, and the JSON of the ingredient.
+    pub test: Option<(String, String)>,
+}
+
+impl OwnIngredient {
+    /// Whether the item is right. A test can still refuse the stack.
+    #[must_use]
+    pub fn match_item(&self, item: &Item) -> bool {
+        self.items
+            .as_ref()
+            .is_none_or(|items| items.match_item(item))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum OwnRecipeShape {
     /// Row by row, with nothing where no item can be. Empty rows and columns around it are cut.
     Shaped {
         width: usize,
-        places: Vec<Option<OwnedRecipeIngredient>>,
+        places: Vec<Option<OwnIngredient>>,
     },
-    Shapeless(Vec<OwnedRecipeIngredient>),
+    Shapeless(Vec<OwnIngredient>),
     /// The file has neither a pattern nor ingredients, so any items fit.
     Free,
 }
@@ -147,6 +166,8 @@ pub struct OwnRecipe {
     pub kind: String,
     pub shape: OwnRecipeShape,
     pub result: Option<OwnedRecipeResult>,
+    /// Whether a mod works out the result.
+    pub computed: bool,
     /// The whole file, for what else the mod wants to know.
     pub json: String,
 }

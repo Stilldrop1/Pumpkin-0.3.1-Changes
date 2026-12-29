@@ -1,7 +1,7 @@
 //! Recipes of types that mods made up, for their own machines and for crafting tables.
 use super::recipe_provider::{RecipeProvider, result_stack};
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnRecipe, OwnRecipeShape};
+use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnIngredient, OwnRecipe, OwnRecipeShape};
 
 /// The type of the recipes that work in crafting tables and crafters.
 pub const CRAFTING: &str = "pumpkin:crafting";
@@ -53,6 +53,9 @@ impl<'a> Grid<'a> {
 pub struct OwnMatch {
     pub id: String,
     pub result: ItemStack,
+    /// What stays in each place of the grid, if this is not as usual. An empty stack means that
+    /// nothing does.
+    pub leftovers: Vec<Option<ItemStack>>,
 }
 
 /// Whether every need can get a thing of its own.
@@ -79,7 +82,14 @@ fn all_served(needs: usize, things: usize, fits: impl Fn(usize, usize) -> bool) 
     (0..needs).all(|need| serve(need, &fits, &mut users, &mut vec![false; things]))
 }
 
-fn fits_grid(recipe: &OwnRecipe, grid: Grid<'_>) -> bool {
+/// With a provider, mods are asked for their tests.
+fn fits_grid(recipe: &OwnRecipe, grid: Grid<'_>, provider: Option<&dyn RecipeProvider>) -> bool {
+    let fits = |need: &OwnIngredient, stack: &ItemStack| {
+        need.match_item(stack.item)
+            && need.test.as_ref().is_none_or(|(test, data)| {
+                provider.is_none_or(|provider| provider.passes(test, data, stack))
+            })
+    };
     let Some([left, top, width, height]) = grid.filled() else {
         return false;
     };
@@ -94,36 +104,49 @@ fn fits_grid(recipe: &OwnRecipe, grid: Grid<'_>) -> bool {
                     let (x, y) = (place % width, place / width);
                     let x = if mirrored { width - 1 - x } else { x };
                     let stack = grid.at(left + x, top + y);
-                    need.as_ref()
-                        .map_or(stack.is_empty(), |need| need.match_item(stack.item))
+                    need.as_ref().map_or(stack.is_empty(), |need| {
+                        !stack.is_empty() && fits(need, stack)
+                    })
                 })
             })
         }
         OwnRecipeShape::Shapeless(needs) => {
             let filled = grid.items.iter().filter(|stack| !stack.is_empty());
             let filled: Vec<_> = filled.collect();
-            let fits = |need: usize, thing: usize| needs[need].match_item(filled[thing].item);
+            if needs.len() != filled.len() {
+                return false;
+            }
             // Each pair is only looked at once.
-            let pairs: Vec<Vec<bool>> = (0..needs.len())
-                .map(|need| (0..filled.len()).map(|thing| fits(need, thing)).collect())
+            let pairs: Vec<Vec<bool>> = needs
+                .iter()
+                .map(|need| filled.iter().map(|stack| fits(need, stack)).collect())
                 .collect();
-            needs.len() == filled.len()
-                && all_served(needs.len(), filled.len(), |need, thing| pairs[need][thing])
+            all_served(needs.len(), filled.len(), |need, thing| pairs[need][thing])
         }
     }
 }
 
-/// What a recipe makes of a grid. Nothing comes back if it does not fit.
+/// What a recipe makes of a grid. Nothing comes back if it does not fit. Without a provider, the
+/// tests of mods and the results that they work out are left to the caller.
 #[must_use]
-pub fn match_own(recipe: &OwnRecipe, grid: Grid<'_>) -> Option<OwnMatch> {
-    fits_grid(recipe, grid).then(|| OwnMatch {
+pub fn match_own(
+    recipe: &OwnRecipe,
+    grid: Grid<'_>,
+    provider: Option<&dyn RecipeProvider>,
+) -> Option<OwnMatch> {
+    if !fits_grid(recipe, grid, provider) {
+        return None;
+    }
+    let result = recipe.result.as_ref().and_then(result_stack);
+    let found = OwnMatch {
         id: recipe.recipe_id.clone(),
-        result: recipe
-            .result
-            .as_ref()
-            .and_then(result_stack)
-            .unwrap_or_else(|| ItemStack::EMPTY.clone()),
-    })
+        result: result.unwrap_or_else(|| ItemStack::EMPTY.clone()),
+        leftovers: Vec::new(),
+    };
+    match provider.filter(|_| recipe.computed) {
+        Some(provider) => provider.compute(recipe, grid, found),
+        None => Some(found),
+    }
 }
 
 /// The recipe of a type that fits a grid.
@@ -135,7 +158,9 @@ pub fn find_own_recipe(
 ) -> Option<OwnMatch> {
     let recipes = provider.get_dynamic_recipes();
     recipes.iter().find_map(|recipe| match recipe {
-        DynamicRecipe::Own(recipe) if recipe.kind == kind => match_own(recipe, grid),
+        DynamicRecipe::Own(recipe) if recipe.kind == kind => {
+            match_own(recipe, grid, Some(provider))
+        }
         _ => None,
     })
 }
