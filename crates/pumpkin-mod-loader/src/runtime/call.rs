@@ -250,7 +250,7 @@ impl Call {
 
     fn begin(&mut self, operation: Option<u32>, length: u32, limit: usize) -> Status {
         let length = length as usize;
-        if self.stream.is_some() || self.reply.is_some() || length == 0 {
+        if self.stream.is_some() || self.reply.is_some() {
             return self.fail(Status::Malformed);
         }
         if length > limit {
@@ -406,5 +406,13 @@ mod tests {
         assert_eq!(open.begin_reply(2), Status::Accepted);
         assert_eq!(open.finish(0), Err(Status::Malformed));
         assert_eq!(call(CallLimits::default()).finish(1), Err(Status::Denied));
+
+        // An empty answer is one. No answer is not.
+        let mut empty = call(CallLimits::default());
+        assert_eq!(empty.begin_reply(0), Status::Accepted);
+        assert_eq!(empty.end_reply(), Status::Accepted);
+        assert_eq!(empty.finish(0), Ok(Some(Vec::new())));
+        let none = call(CallLimits::default());
+        assert_eq!(none.finish(0), Err(Status::Malformed));
     }
 }
