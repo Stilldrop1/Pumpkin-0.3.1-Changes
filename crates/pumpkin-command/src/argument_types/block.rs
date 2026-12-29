@@ -206,7 +206,7 @@ fn parse_block_input_inner(
     let id_start = reader.cursor();
     let id = Identifier::from_reader(reader)?;
     let id_str = id.to_string();
-    let Some(block) = Block::from_name(&id_str) else {
+    let Some(block) = Block::from_name(&id_str).filter(|block| block.is_enabled()) else {
         reader.set_cursor(id_start);
         return Err(INVALID_BLOCK_ERROR_TYPE.create(reader, TextComponent::text(id_str)));
     };

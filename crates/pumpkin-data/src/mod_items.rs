@@ -158,6 +158,8 @@ pub struct Rules {
     /// The kind of entity that it places. How it does this is up to the example, such as a boat or a
     /// spawn egg.
     pub places: Option<String>,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
     /// Grindstones do not take it.
     pub no_grindstone: bool,
     /// How many fit in a stack that has the component, if that is less than usual.
@@ -245,6 +247,20 @@ fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
     };
     components.retain(|(other, _)| *other != DataComponent::ItemName);
     components.push((DataComponent::ItemName, &*Box::leak(name.to_dyn())));
+    if let Some(durability) = &declared.rules.durability {
+        // A new one has none of the value.
+        let most = durability.most.max(1);
+        let most_worn = DamageImpl { damage: most - 1 };
+        let max_damage = MaxDamageImpl { max_damage: most };
+        let single = MaxStackSizeImpl { size: 1 };
+        let own: [Component; 3] = [
+            (DataComponent::Damage, &*Box::leak(most_worn.to_dyn())),
+            (DataComponent::MaxDamage, &*Box::leak(max_damage.to_dyn())),
+            (DataComponent::MaxStackSize, &*Box::leak(single.to_dyn())),
+        ];
+        components.retain(|(id, _)| own.iter().all(|(other, _)| other != id));
+        components.extend(own);
+    }
     change_components(&declared.name, &mut components, &declared.components)?;
     Ok(Box::leak(components.into_boxed_slice()))
 }
@@ -282,11 +298,13 @@ pub(crate) fn by_id(id: u16) -> Option<&'static Item> {
     all().get(usize::from(id.checked_sub(Item::COUNT)?))
 }
 
-/// The names of those whose mod is still there.
+/// The names of those whose mod is still there and whose flag is on.
 pub fn names() -> impl Iterator<Item = &'static str> {
     let table = TABLE.get().into_iter();
     let all = table.flat_map(|table| table.items.iter().zip(&table.retired));
-    all.filter_map(|(entry, retired)| (!retired).then_some(entry.registry_key))
+    all.filter_map(|(entry, retired)| {
+        (!retired && entry.is_enabled()).then_some(entry.registry_key)
+    })
 }
 
 pub(crate) fn by_name(name: &str) -> Option<&'static Item> {

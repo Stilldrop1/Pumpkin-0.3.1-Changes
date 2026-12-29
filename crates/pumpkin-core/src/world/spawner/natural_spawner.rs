@@ -1108,7 +1108,10 @@ fn choose_spawner<'a, R: rand::Rng + ?Sized>(
     spawners: &'a [Spawner],
     rng: &mut R,
 ) -> Option<&'a Spawner> {
-    spawners.choose_weighted(rng, |s| s.weight).ok()
+    let chosen = spawners.choose_weighted(rng, |s| s.weight).ok()?;
+    let name = chosen.r#type;
+    let kind = EntityType::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+    kind.is_none_or(EntityType::is_enabled).then_some(chosen)
 }
 
 #[must_use]

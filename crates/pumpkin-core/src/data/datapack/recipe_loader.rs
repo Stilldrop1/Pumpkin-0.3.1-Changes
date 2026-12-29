@@ -1,3 +1,4 @@
+use pumpkin_data::item::Item;
 use pumpkin_data::recipes::RecipeCategoryTypes;
 use pumpkin_inventory::crafting::own_recipes;
 use pumpkin_protocol::codec::recipe::{
@@ -47,6 +48,24 @@ pub fn parse_recipe(namespace: &str, name: &str, json_str: &str) -> Option<Dynam
         own if own.contains(':') => parse_own(recipe_id, own, &value).map(DynamicRecipe::Own),
         _ => None,
     }
+}
+
+/// Whether the world has the flag of what the recipe makes.
+pub fn is_enabled(recipe: &DynamicRecipe) -> bool {
+    let made = match recipe {
+        DynamicRecipe::Crafting(
+            OwnedCraftingRecipe::Shaped { result, .. }
+            | OwnedCraftingRecipe::Shapeless { result, .. },
+        ) => Some(&result.item_id),
+        DynamicRecipe::Cooking(cooking) => Some(&cooking.recipe().result.item_id),
+        DynamicRecipe::Stonecutting(recipe) => Some(&recipe.result.item_id),
+        DynamicRecipe::SmithingTransform(recipe) => Some(&recipe.result.item_id),
+        DynamicRecipe::Brewing(recipe) => Some(&recipe.output_item),
+        DynamicRecipe::Own(recipe) => recipe.result.as_ref().map(|result| &result.item_id),
+        _ => None,
+    };
+    let item = made.and_then(|name| Item::from_registry_key(name));
+    item.is_none_or(Item::is_enabled)
 }
 
 fn normalize_id(id: &str) -> String {
@@ -663,6 +682,18 @@ mod tests {
             assert_eq!(brewing.output_potion.as_deref(), Some("minecraft:awkward"));
         } else {
             panic!("Expected brewing recipe");
+        }
+    }
+
+    #[test]
+    fn a_recipe_for_a_hidden_item_is_left_out() {
+        crate::stores::moves::tests::add_test_items();
+        for (made, expected) in [("test:hidden", false), ("test:bag", true)] {
+            let json = format!(
+                r#"{{"type": "crafting_shapeless", "ingredients": ["stick"], "result": "{made}"}}"#
+            );
+            let recipe = parse_recipe("test", "one", &json).unwrap();
+            assert_eq!(is_enabled(&recipe), expected);
         }
     }
 }

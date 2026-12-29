@@ -5,9 +5,10 @@ use pumpkin_core::mods::hooks::MobHook;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::mod_entities::{self, Code, Declaration, Goal, GoalKind, Part, Size, Spawn};
+use pumpkin_data::mod_groups;
+use pumpkin_data::mod_sounds;
 use pumpkin_data::mod_stores::Stores;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
-use pumpkin_data::{mod_groups, mod_sounds};
 use pumpkin_util::math::vector3::Vector3;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +37,9 @@ struct MobForm {
     goals: Vec<GoalForm>,
     #[serde(default)]
     spawns: Vec<SpawnForm>,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     /// What each one carries, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
@@ -148,6 +152,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         code: Code::default(),
         parts: Vec::new(),
         retired: true,
+        flag: None,
     }));
     if all.is_empty() {
         return Ok(());
@@ -205,6 +210,26 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         },
         parts: parts(form.parts)?,
         retired: false,
+        flag: super::blocks::flag(form.flag)?,
+    })
+}
+
+fn goal(form: &GoalForm) -> Result<Goal, String> {
+    let kind = GoalKind::from_name(&form.goal);
+    let kind = kind.ok_or_else(|| format!("there is no goal {}", form.goal))?;
+    let good = (0.0..=10.0).contains(&form.speed) && (0.0..=128.0).contains(&form.range);
+    if !good {
+        return Err(format!(
+            "the numbers of its goal {} make no sense",
+            form.goal
+        ));
+    }
+    Ok(Goal {
+        kind,
+        priority: form.priority,
+        speed: form.speed,
+        range: form.range,
+        target: form.target.clone(),
     })
 }
 
@@ -236,25 +261,6 @@ fn parts(forms: Vec<PartForm>) -> Result<Vec<Part>, String> {
         })
     });
     parts.collect()
-}
-
-fn goal(form: &GoalForm) -> Result<Goal, String> {
-    let kind = GoalKind::from_name(&form.goal);
-    let kind = kind.ok_or_else(|| format!("there is no goal {}", form.goal))?;
-    let good = (0.0..=10.0).contains(&form.speed) && (0.0..=128.0).contains(&form.range);
-    if !good {
-        return Err(format!(
-            "the numbers of its goal {} make no sense",
-            form.goal
-        ));
-    }
-    Ok(Goal {
-        kind,
-        priority: form.priority,
-        speed: form.speed,
-        range: form.range,
-        target: form.target.clone(),
-    })
 }
 
 fn spawn(form: &SpawnForm) -> Result<Spawn, String> {

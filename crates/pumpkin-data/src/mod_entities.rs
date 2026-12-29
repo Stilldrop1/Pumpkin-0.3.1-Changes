@@ -40,6 +40,8 @@ pub struct Declaration {
     pub parts: Vec<Part>,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
 }
 
 /// What its mod has code for.
@@ -159,6 +161,7 @@ struct Table {
     without: Vec<Vec<String>>,
     goals: Vec<Vec<Goal>>,
     retired: Vec<bool>,
+    flags: Vec<Option<&'static str>>,
     stores: Vec<Stores>,
     code: Vec<Code>,
     parts: Vec<Vec<Part>>,
@@ -200,6 +203,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         without: Vec::new(),
         goals: Vec::new(),
         retired: Vec::new(),
+        flags: Vec::new(),
         stores: Vec::new(),
         code: Vec::new(),
         parts: Vec::new(),
@@ -230,6 +234,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.without.push(declared.without);
         table.goals.push(declared.goals);
         table.retired.push(declared.retired);
+        table.flags.push(declared.flag);
         table.stores.push(declared.stores);
         table.code.push(declared.code);
         table.parts.push(declared.parts);
@@ -404,6 +409,10 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    pub(crate) fn flag(&self) -> Option<&'static str> {
+        *TABLE.get()?.flags.get(self.mod_index()?)?
+    }
+
     /// What each mob of this type carries.
     #[must_use]
     pub fn stores(&self) -> Option<&'static Stores> {
@@ -516,6 +525,7 @@ mod tests {
             code: Code::default(),
             parts: Vec::new(),
             retired: false,
+            flag: None,
         }
     }
 

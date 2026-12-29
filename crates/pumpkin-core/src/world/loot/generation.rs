@@ -231,6 +231,9 @@ pub(super) fn generate_with_random(
     generator.table(table, &[], &mut stacks);
     let mut result = Vec::new();
     for stack in stacks {
+        if !stack.item.is_enabled() {
+            continue;
+        }
         let max_count = i32::from(ItemStack::new(1, stack.item).get_max_stack_size());
         let mut count = stack.count;
         while count > 0 {
