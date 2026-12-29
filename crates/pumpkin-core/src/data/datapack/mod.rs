@@ -2,6 +2,7 @@ pub mod advancement_loader;
 mod biome_loader;
 pub mod context_provider_loader;
 pub mod damage_type_loader;
+mod data_map_loader;
 mod dimension_loader;
 mod dimension_type;
 pub mod dynamic_registry_loader;
@@ -19,6 +20,7 @@ pub mod test_loader;
 pub mod trade_loader;
 
 use biome_loader::WorldgenFiles;
+use data_map_loader::DataMapFiles;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
@@ -293,6 +295,7 @@ impl DatapackManager {
         let mut all_loot_tables: HashMap<String, Arc<DynamicLootTable>> = HashMap::new();
         let mut all_enchantments: HashMap<String, serde_json::Value> = HashMap::new();
         let mut worldgen_files = WorldgenFiles::default();
+        let mut data_maps = DataMapFiles::default();
 
         // Embedded test instances are compile-time constants and always load,
         // so on-disk packs can override them by id.
@@ -342,6 +345,7 @@ impl DatapackManager {
             loot_tables: &mut all_loot_tables,
             enchantments: &mut all_enchantments,
             worldgen: &mut worldgen_files,
+            data_maps: &mut data_maps,
             dynamic_registries: &mut all_dynamic_registries,
             dimension_definitions,
             trade_registry: &mut all_trade_registry,
@@ -455,6 +459,13 @@ impl DatapackManager {
                 let biomes = self.numbers_of("minecraft:worldgen/biome");
                 worldgen_files.publish(&all_tags, &biomes);
             }
+        }
+        let data_maps = data_maps.maps(&all_tags);
+        // Those tests keep the maps of each other.
+        if cfg!(test) {
+            pumpkin_data::data_maps::add(data_maps);
+        } else {
+            pumpkin_data::data_maps::replace(data_maps);
         }
         *self
             .tags
@@ -2010,6 +2021,7 @@ struct PackContentAccumulators<'a> {
     /// The files of enchantments, by name.
     enchantments: &'a mut HashMap<String, serde_json::Value>,
     worldgen: &'a mut WorldgenFiles,
+    data_maps: &'a mut DataMapFiles,
     dimension_definitions: Option<&'a mut HashMap<String, serde_json::Value>>,
     trade_registry: &'a mut TradeRegistry,
     advancements: &'a mut HashMap<String, advancement_loader::DynamicAdvancementDefinition>,
@@ -2395,6 +2407,7 @@ fn load_pack_contents(
             }
 
             acc.worldgen.load(&namespace, &ns_path);
+            acc.data_maps.load(&namespace, &ns_path);
 
             // Load trade sets
             for ts_sub in ["trade_set", "trade_sets"] {
@@ -3556,6 +3569,7 @@ mod tests {
             loot_tables: &mut loot_tables,
             enchantments: &mut std::collections::HashMap::new(),
             worldgen: &mut super::WorldgenFiles::default(),
+            data_maps: &mut super::DataMapFiles::default(),
             dynamic_registries: &mut dynamic_registries,
             dimension_definitions: Some(&mut dimensions),
             trade_registry: &mut trade_registry,
@@ -3685,6 +3699,7 @@ mod tests {
             loot_tables: &mut loot_tables,
             enchantments: &mut std::collections::HashMap::new(),
             worldgen: &mut super::WorldgenFiles::default(),
+            data_maps: &mut super::DataMapFiles::default(),
             dynamic_registries: &mut dynamic_registries,
             dimension_definitions: None,
             trade_registry: &mut trade_registry,
@@ -3772,6 +3787,7 @@ mod tests {
                 loot_tables: &mut loot_tables,
                 enchantments: &mut std::collections::HashMap::new(),
                 worldgen: &mut super::WorldgenFiles::default(),
+                data_maps: &mut super::DataMapFiles::default(),
                 dynamic_registries: &mut dynamic_registries,
                 dimension_definitions: None,
                 trade_registry: &mut trade_registry,

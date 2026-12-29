@@ -11,6 +11,7 @@ use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
@@ -32,6 +33,8 @@ const PLAYER_NAME: u32 = 68;
 const FIND_STATE: u32 = 69;
 /// The number of a state: the name of the block and the values of all its properties.
 const DESCRIBE_STATE: u32 = 70;
+/// A registry, a data map and an entry, all by name: the value as JSON, if it has one.
+const READ_DATA_MAP: u32 = 71;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
 const CHANGE: u32 = 96;
@@ -316,6 +319,19 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
+fn read_data_map(input: &mut Input<'_>) -> Result<Option<String>, Refusal> {
+    let registry: String = value(input)?;
+    let name: String = value(input)?;
+    let entry: String = value(input)?;
+    let registry = RegistryKey::from_string(&registry).ok_or(Refusal::Malformed)?;
+    let maps = pumpkin_data::data_maps::all();
+    let mut maps = maps.iter();
+    let map = maps.find(|own| own.registry == registry && own.name == name);
+    let entry = entry.strip_prefix("minecraft:").unwrap_or(&entry);
+    let found = map.and_then(|map| map.values.values().find(|(name, _)| name == entry));
+    Ok(found.map(|(_, value)| value.to_string()))
+}
+
 /// Answers what a mod wants to know.
 pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut input = Input(request);
@@ -408,6 +424,11 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
             });
             Value::write(&block, &mut out);
             Value::write(&values.collect::<Vec<_>>(), &mut out);
+        }
+        READ_DATA_MAP => {
+            let found = read_data_map(&mut input)?;
+            finish(&input)?;
+            Value::write(&found, &mut out);
         }
         _ => return Err(Refusal::Unsupported),
     }
@@ -545,10 +566,12 @@ fn offset(middle: BlockPos, x: i32, y: i32, z: i32) -> Option<BlockPos> {
 mod tests {
     use super::{
         CHANGE, CHANGE_WORLD, DESCRIBE_STATE, FIND_BLOCKS, FIND_STATE, Input, READ_BLOCK,
-        READ_ENTITY, Refusal, Value, change, find_blocks, read,
+        READ_DATA_MAP, READ_ENTITY, Refusal, Value, change, find_blocks, read,
     };
     use crate::test_support::TestServer;
-    use pumpkin_data::{Block, dimension::Dimension, entity::EntityType};
+    use pumpkin_data::data_maps::DataMap;
+    use pumpkin_data::tag::RegistryKey;
+    use pumpkin_data::{Block, dimension::Dimension, entity::EntityType, item::Item};
     use pumpkin_util::math::position::BlockPos;
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
@@ -617,6 +640,34 @@ mod tests {
         let cow = ask(READ_ENTITY, &[&entity]).unwrap();
         assert_eq!(&cow[..7], b"\0\0\0\x03cow");
         assert_eq!(cow[7..15], place.to_f64().x.to_be_bytes());
+    }
+
+    #[test]
+    fn a_mod_reads_data_maps() {
+        let server = TestServer::new();
+        let weight = ("stick".to_owned(), serde_json::json!({"grams": 7}));
+        let map = DataMap {
+            registry: RegistryKey::Item,
+            name: "kit:weights".into(),
+            for_clients: false,
+            values: [(Item::STICK.id, weight)].into(),
+        };
+        pumpkin_data::data_maps::add(vec![map]);
+        let ask = |registry: &str, entry: &str| {
+            let mut request = Vec::new();
+            for text in [registry, "kit:weights", entry] {
+                Value::write(&text.to_owned(), &mut request);
+            }
+            let answer = read(&server, READ_DATA_MAP, &request)?;
+            Ok(Value::read(&mut Input(&answer)).unwrap())
+        };
+        let grams = Some(r#"{"grams":7}"#.to_owned());
+        assert_eq!(ask("item", "minecraft:stick"), Ok(grams));
+        assert_eq!(ask("item", "minecraft:stone"), Ok(None));
+        assert_eq!(ask("block", "minecraft:stick"), Ok(None));
+        assert_eq!(ask("tools", "minecraft:stick"), Err(Refusal::Malformed));
+        let read = pumpkin_data::data_maps::value(RegistryKey::Item, "kit:weights", Item::STICK.id);
+        assert_eq!(read.unwrap()["grams"], 7);
     }
 
     #[tokio::test]

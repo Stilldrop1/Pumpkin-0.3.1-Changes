@@ -353,6 +353,8 @@ const EXCLUDED_REGISTRY_DIRS: &[&str] = &[
     "damage_type",
     "damage_types",
     "datapacks",
+    "data_maps",
+    "data_map_types",
     // Not a registry, and clients do not need it.
     "pumpkin",
 ];

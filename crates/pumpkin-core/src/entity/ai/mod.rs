@@ -83,15 +83,26 @@ pub(crate) mod test_support {
         tag: &str,
         values: &[&str],
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let values = serde_json::json!({ "values": values });
+        load_pack(server, &[(&format!("minecraft/tags/{tag}.json"), values)])
+    }
+
+    /// Loads a data pack with these files, by their paths in its `data` folder.
+    pub fn load_pack(
+        server: &Server,
+        files: &[(&str, serde_json::Value)],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let packs = tempfile::tempdir()?;
         let pack = packs.path().join("datapacks/tags");
-        let file = pack.join(format!("data/minecraft/tags/{tag}.json"));
-        std::fs::create_dir_all(file.parent().ok_or("tag without a folder")?)?;
+        for (path, json) in files {
+            let file = pack.join("data").join(path);
+            std::fs::create_dir_all(file.parent().ok_or("file without a folder")?)?;
+            std::fs::write(file, json.to_string())?;
+        }
         std::fs::write(
             pack.join("pack.mcmeta"),
             r#"{"pack": {"description": "", "pack_format": 100}}"#,
         )?;
-        std::fs::write(file, serde_json::json!({ "values": values }).to_string())?;
         server.datapack_manager.load_all(
             packs.path(),
             &["file/tags".to_owned()],
