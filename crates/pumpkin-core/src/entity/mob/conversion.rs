@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_transform::EntityTransformEvent;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI32};
@@ -45,6 +46,9 @@ pub fn convert_to(
         uuid::Uuid::new_v4(),
     );
     let to = converted.get_mob()?;
+    if !may_transform(from_entity, converted.get_entity()) {
+        return None;
+    }
     convert_single(from, to, params);
     after_conversion(to);
     let leash_holder = from_entity.get_leash_holder();
@@ -54,6 +58,22 @@ pub fn convert_to(
     }
     from_entity.remove();
     Some(converted)
+}
+
+/// Asks plugins whether a mob may become another one.
+fn may_transform(from: &Entity, to: &Entity) -> bool {
+    let reason = match to.entity_type {
+        kind if kind == from.entity_type => "split",
+        kind if kind == &EntityType::ZOMBIE_VILLAGER => "infection",
+        kind if kind == &EntityType::VILLAGER => "cured",
+        kind if kind == &EntityType::ZOMBIFIED_PIGLIN || kind == &EntityType::ZOGLIN => "zombified",
+        kind if kind == &EntityType::ZOMBIE || kind == &EntityType::DROWNED => "drowned",
+        kind if kind == &EntityType::STRAY => "frozen",
+        _ => "unknown",
+    };
+    !from.world.load().cancelled_by_plugin(|| {
+        EntityTransformEvent::new(from.entity_id, to.entity_id, reason.to_owned())
+    })
 }
 
 /// Spawns one split-off child of a dying mob, run while the parent is removed.
@@ -74,6 +94,9 @@ pub fn split_on_death(
     let Some(to) = converted.get_mob() else {
         return;
     };
+    if !may_transform(from_entity, converted.get_entity()) {
+        return;
+    }
     convert_common(from, to, ConversionParams::single(false, false));
     after_conversion(to);
     if world.spawn_entity(converted.clone())
@@ -95,6 +118,16 @@ fn convert_single(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
     let to_living = &to_mob.living_entity;
     let from_entity = &from_living.entity;
     let to_entity = &to_living.entity;
+
+    // What plugins and mods keep in the mob stays with it.
+    let own_data = from_entity.custom_data.lock();
+    let own_data = own_data
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    *to_entity
+        .custom_data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = own_data;
 
     to_entity.set_rotation(from_entity.yaw.load(), from_entity.pitch.load());
     to_entity.velocity.store(from_entity.velocity.load());
@@ -350,5 +383,31 @@ impl ConversionTracker {
             NOT_CONVERTING => self.set_converting(entity, false),
             time => self.start_conversion(entity, time),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConversionParams, convert_to};
+    use crate::entity::{Entity, EntityBase, mob::zombie::zombie::ZombieEntity};
+    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use pumpkin_nbt::tag::NbtTag;
+    use pumpkin_util::math::vector3::Vector3;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_converted_mob_keeps_the_data_of_mods() -> Result<(), Box<dyn std::error::Error>> {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.5, 80.0, 0.5);
+        let zombie = ZombieEntity::new(Entity::new(world, place, &EntityType::ZOMBIE));
+        zombie
+            .get_entity()
+            .set_custom_data("kit", "owner", NbtTag::Int(7));
+        let params = ConversionParams::single(true, true);
+        let drowned = convert_to(zombie.as_ref(), &EntityType::DROWNED, params, |_| {});
+        let drowned = drowned.ok_or("not converted")?;
+        let kept = drowned.get_entity().get_custom_data("kit", "owner");
+        assert_eq!(kept, Some(NbtTag::Int(7)));
+        Ok(())
     }
 }
