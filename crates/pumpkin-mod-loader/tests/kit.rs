@@ -16,7 +16,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn code() -> &'static [u8] {
@@ -186,4 +186,48 @@ fn commands_and_hooks_get_replies() {
     // Nothing to say is not a failure.
     let (reply, failed) = hook("removed", &[]);
     assert_eq!((reply, failed.len()), (Some(Vec::new()), 0));
+}
+
+/// Answers that every block has the state 7, and keeps what it was asked.
+#[derive(Default)]
+struct Asked(Mutex<Vec<(u32, Vec<u8>)>>);
+
+impl HostOperations for Asked {
+    fn call(&self, operation: u32, request: &[u8], _: usize) -> Result<Vec<u8>, Status> {
+        self.0.lock().unwrap().push((operation, request.to_vec()));
+        Ok(match operation {
+            65 => vec![0, 7],
+            // Nothing is saved.
+            160 => vec![0],
+            _ => Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn a_mod_asks_the_server() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let asked = Arc::new(Asked::default());
+    let server: Arc<dyn HostOperations> = asked.clone();
+    let world = text("minecraft:overworld");
+    let place = [0, 0, 0, 1, 0, 0, 0, 64, 0, 0, 0, 2];
+    // The form, the name, no entity, the world, where it was used, and the argument.
+    let start = [&[0, 0, 0, 2][..], &text("Ann"), &[0, 1], &world, &[0; 24]].concat();
+    let data = [&start[..], &place].concat();
+    let (reply, failed) = host.run_command("kit:lamp", &data, &server);
+    assert_eq!((reply, failed.len()), (Some(vec![1, 0, 0, 0, 7, 0]), 0));
+    let saved = [&[0][..], &world, &text("clicks")].concat();
+    let clicks = [&saved[..], &[1, 0, 0, 0, 0, 1], &text("Ann")].concat();
+    let expected = [
+        (65, [&world[..], &place].concat()),
+        // In 3 ticks, and only once.
+        (
+            128,
+            [&text("kit:later")[..], &[0, 0, 0, 3, 0, 0, 0, 0], &place].concat(),
+        ),
+        (160, saved),
+        (161, clicks),
+    ];
+    assert_eq!(*asked.0.lock().unwrap(), expected);
 }
