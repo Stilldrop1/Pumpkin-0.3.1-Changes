@@ -6,7 +6,6 @@ BlockReceiveGameEvent
 EnderDragonChangePhaseEvent
 EntityCombustByBlockEvent
 EntityCombustByEntityEvent
-EntityPortalEnterEvent
 EntityPortalExitEvent
 EntitySpellCastEvent
 EntityTargetBlockEvent
