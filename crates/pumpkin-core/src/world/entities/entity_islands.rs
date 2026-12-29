@@ -1245,6 +1245,7 @@ mod tests {
             chunk,
             pumpkin_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y),
         );
+        crate::test_support::load_around(world, chunk);
         world
             .forced_chunks
             .lock()
