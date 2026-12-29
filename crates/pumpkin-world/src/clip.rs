@@ -289,6 +289,7 @@ fn clip_block_shapes(
 }
 
 fn clip_fluid(
+    accessor: &(impl BlockAccessor + ?Sized),
     state: &BlockState,
     block_pos: &BlockPos,
     from: Vector3<f64>,
@@ -310,8 +311,16 @@ fn clip_fluid(
         return None;
     }
 
+    // The surface is lower than the block, unless there is more of the fluid above.
+    let (fluid, own) = Fluid::fluid_state_of(state.id);
+    let above = Fluid::of_block_state(accessor.get_block_state_id(&block_pos.up()));
+    let height = if fluid.matches_type(above) {
+        1.0
+    } else {
+        f64::from(own.height)
+    };
     let world_min = block_pos.0.to_f64();
-    let world_max = world_min.add_raw(1.0, 1.0, 1.0);
+    let world_max = world_min.add_raw(1.0, height, 1.0);
     intersects_aabb_with_hit(from, to, world_min, world_max)
 }
 
@@ -394,7 +403,7 @@ fn check_block(
         }
     };
 
-    let fluid_hit = clip_fluid(state, block_pos, from, to, context.fluid);
+    let fluid_hit = clip_fluid(accessor, state, block_pos, from, to, context.fluid);
 
     match (block_hit, fluid_hit) {
         (Some((bt, bdir, bpos, binside)), Some((ft, fdir, fpos, finside))) => {
@@ -667,6 +676,28 @@ mod tests {
         ));
         assert!(hit_any.is_hit());
         assert_eq!(hit_any.block_pos, BlockPos::new(3, 0, 0));
+    }
+
+    #[test]
+    fn ray_hits_the_surface_of_a_fluid() {
+        let mut world = TestWorld::new();
+        world.set_block(BlockPos::new(0, 0, 0), &Block::WATER);
+        let look = |world: &TestWorld, from: Vector3<f64>, to: Vector3<f64>| {
+            world.clip(&ClipContext::new(
+                from,
+                to,
+                ClipBlock::Outline,
+                ClipFluid::Any,
+            ))
+        };
+        let above = Vector3::new(0.5, 3.0, 0.5);
+        let down = look(&world, above, Vector3::new(0.5, 0.0, 0.5));
+        assert!((down.location.y - 8.0 / 9.0).abs() < 1e-6);
+        // One can look over the water, but not where it goes on above.
+        let (from, to) = (Vector3::new(-1.0, 0.95, 0.5), Vector3::new(2.0, 0.95, 0.5));
+        assert!(look(&world, from, to).is_miss());
+        world.set_block(BlockPos::new(0, 1, 0), &Block::WATER);
+        assert!(look(&world, from, to).is_hit());
     }
 
     #[test]
