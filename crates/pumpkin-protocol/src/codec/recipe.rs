@@ -233,4 +233,17 @@ impl DynamicRecipe {
             Self::Own(r) => Some(&r.recipe_id),
         }
     }
+
+    /// The recipe's name in the recipe book and in commands. A crafting recipe that was
+    /// added without an id goes by its result.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.recipe_id().unwrap_or_else(|| match self {
+            Self::Crafting(
+                OwnedCraftingRecipe::Shaped { result, .. }
+                | OwnedCraftingRecipe::Shapeless { result, .. },
+            ) => &result.item_id,
+            _ => "",
+        })
+    }
 }
