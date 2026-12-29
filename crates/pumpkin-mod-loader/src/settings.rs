@@ -67,6 +67,14 @@ impl Settings {
         Ok((Self(values), problems))
     }
 
+    /// Every setting of the mod `id` with its value, as [`Self::get`] returns it.
+    pub fn of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+        let own = move |name: &str| name.split_once(':').is_some_and(|(owner, _)| owner == id);
+        let all = self.0.iter();
+        all.filter(move |(name, _)| own(name))
+            .map(|(name, value)| (name.as_str(), value.as_slice()))
+    }
+
     /// The value of `mod:key`: a byte for a flag, eight for a number, and the text of a choice.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&[u8]> {

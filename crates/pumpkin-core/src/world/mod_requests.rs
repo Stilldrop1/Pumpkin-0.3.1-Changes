@@ -2,8 +2,10 @@
 use super::World;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
+use bytes::Bytes;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
+use pumpkin_protocol::java::client::play::CCustomPayload;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::text::TextComponent;
 use pumpkin_world::tick::TickPriority;
@@ -79,6 +81,12 @@ pub enum ModRequest {
         player: Uuid,
         header: TextComponent,
         footer: TextComponent,
+    },
+    /// For the half of the mod on the client.
+    Message {
+        player: Uuid,
+        channel: String,
+        data: Bytes,
     },
     Kick {
         player: Uuid,
@@ -161,6 +169,7 @@ enum PlayerChange {
     ListName(Option<TextComponent>),
     ListTexts(TextComponent, TextComponent),
     Kick(TextComponent),
+    Message(String, Bytes),
 }
 
 impl World {
@@ -341,6 +350,11 @@ impl World {
                 header,
                 footer,
             } => Checked::Player(player(id)?, PlayerChange::ListTexts(header, footer)),
+            ModRequest::Message {
+                player: id,
+                channel,
+                data,
+            } => Checked::Player(player(id)?, PlayerChange::Message(channel, data)),
             ModRequest::Kick { player: id, reason } => {
                 Checked::Player(player(id)?, PlayerChange::Kick(reason))
             }
@@ -417,6 +431,9 @@ impl PlayerChange {
             Self::Levels(levels) => player.add_experience_levels(levels),
             Self::ListName(name) => player.set_tab_list_name(name),
             Self::ListTexts(header, footer) => player.set_tab_list_header_footer(&header, &footer),
+            Self::Message(channel, data) => {
+                player.try_send_client_packet(&CCustomPayload::new(&channel, &data));
+            }
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }

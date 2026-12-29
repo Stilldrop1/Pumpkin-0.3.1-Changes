@@ -8,7 +8,11 @@ use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
 use pumpkin_core::server::Server;
-use pumpkin_mod_loader::declarations::{ArgumentKind, Command, CommandPart, Declaration, Shape};
+use pumpkin_data::Block;
+use pumpkin_data::item::Item;
+use pumpkin_mod_loader::declarations::{
+    ArgumentKind, Command, CommandPart, ContentKind, Declaration, Shape,
+};
 use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
@@ -165,13 +169,41 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
         version: needed.version.to_string(),
         files: needed.files.as_ref().map(hexadecimal),
     });
-    let content = loaded.host.content().iter();
-    ClientNeeds {
-        content: content
-            .into_iter()
-            .any(|declaration| matches!(declaration, Declaration::Content { .. })),
+    let mut needs = ClientNeeds {
         mods: mods.collect(),
+        ..ClientNeeds::default()
+    };
+    for needed in &loaded.for_clients {
+        for (name, value) in loaded.host.settings().of(&needed.id) {
+            needs.add_setting(name, value);
+        }
     }
+    for declaration in loaded.host.content() {
+        match declaration {
+            Declaration::Channel { name, joining } => {
+                needs.channels.insert(name.clone(), *joining);
+            }
+            Declaration::Content {
+                kind,
+                name,
+                description,
+            } => {
+                let (kind, number, state) = match kind {
+                    ContentKind::Block => {
+                        let block = Block::from_name(name).unwrap_or(&Block::AIR);
+                        ("block", block.id.as_u16(), block.states[0].id.as_u16())
+                    }
+                    ContentKind::Item => {
+                        let item = Item::from_registry_key(name).unwrap_or(&Item::AIR);
+                        ("item", item.id, 0)
+                    }
+                };
+                needs.add_content(kind, name, number, state, description);
+            }
+            _ => {}
+        }
+    }
+    needs
 }
 
 fn read_key(digits: &str) -> Option<[u8; 32]> {
