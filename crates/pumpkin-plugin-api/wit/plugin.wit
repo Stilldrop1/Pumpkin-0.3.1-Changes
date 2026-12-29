@@ -5217,6 +5217,13 @@ interface event {
         cause: teleport-cause
     }
 
+    record teleport-worlds {
+        /// The world the player leaves. Changing it does nothing.
+        from-world: %world,
+        /// The world the player ends up in. Changing it does nothing.
+        to-world: %world
+    }
+
     /// An event that occurs when a player gets teleported to another world.
     ///
     /// `new_world` and the position/yaw/pitch fields are mutable; when not
@@ -8369,6 +8376,9 @@ interface event {
         /// Separate from the original record so older handlers can still read and update it.
         teleport-details: func() -> result<teleport-details>;
         set-teleport-details: func(data: teleport-details) -> result;
+        /// Separate from the original record so older handlers can still read and update it.
+        teleport-worlds: func() -> result<teleport-worlds>;
+        set-teleport-worlds: func(data: teleport-worlds) -> result;
 
         get-player-change-world: func() -> result<player-change-world-event>;
         set-player-change-world: func(data: player-change-world-event) -> result;
