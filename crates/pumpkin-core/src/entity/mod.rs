@@ -4625,30 +4625,6 @@ impl Entity {
         !cancelled
     }
 
-    /// Asks plugins whether the entity travels. They may change where it arrives.
-    fn approve_portal(&self, world: &World, destination: &mut Vector3<f64>) -> bool {
-        let Some(player) = world.get_player_by_id(self.entity_id) else {
-            return true;
-        };
-        let from_pos = self.block_pos.load();
-        let to_pos = Some(BlockPos::floored_v(*destination));
-        let answer = world
-            .plugin_event(|| PlayerPortalEvent {
-                player,
-                from_pos,
-                to_pos,
-                cancelled: false,
-            })
-            .map(|event| (event.cancelled, event.to_pos));
-        let Some((cancelled, chosen)) = answer else {
-            return true;
-        };
-        if let Some(chosen) = chosen.filter(|chosen| Some(*chosen) != to_pos) {
-            *destination = chosen.to_f64();
-        }
-        !cancelled
-    }
-
     /// Moves the passengers of a vehicle that teleported within its world from
     /// `old_position` to `position`. Each one stays mounted and keeps its offset and
     /// its rotation relative to the vehicle (vanilla `calculatePassengerTransition`).
@@ -9272,6 +9248,60 @@ mod portal_event_tests {
         enter_portal(&world, &cow, Vector3::new(30.5, 64.0, 0.5));
         assert_eq!(cow.get_entity().pos.load(), Vector3::new(40.5, 70.0, 0.5));
     }
+
+    /// Keeps the entity with this id out of the portal.
+    struct Barrier(i32);
+
+    impl EventRwHandler<EntityPortalEnterEvent> for Barrier {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntityPortalEnterEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.location == PORTAL && event.entity_id == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_keep_an_entity_out_of_a_portal() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let cow = || {
+            let pos = PORTAL.to_centered_f64();
+            from_type(&EntityType::COW, pos, &world, uuid::Uuid::new_v4())
+        };
+        let (kept_out, other) = (cow(), cow());
+        server.plugin_manager.register_blocking(
+            Arc::new(Barrier(kept_out.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        for (cow, enters) in [(&kept_out, false), (&other, true)] {
+            let entity = cow.get_entity();
+            let entered =
+                entity.try_use_portal(cow.as_ref(), world.clone(), PORTAL, PortalType::Nether);
+            assert_eq!(entered, enters);
+            let manager = entity
+                .portal_manager
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(manager.is_some(), enters);
+        }
+    }
+}
+
+#[cfg(test)]
+mod joined_tests1 {
+    use super::*;
+    use crate::{
+        entity::r#type::from_type,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        test_support::TestServer,
+    };
+
+    const PORTAL: BlockPos = BlockPos::new(8, 64, 8);
 
     /// Keeps the entity with this id out of the portal.
     struct Barrier(i32);
