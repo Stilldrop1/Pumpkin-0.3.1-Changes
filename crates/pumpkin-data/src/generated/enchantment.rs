@@ -881,6 +881,19 @@ pub struct EnchantmentEffects {
     pub attributes: &'static [EnchantmentAttributeEffect],
     pub prevent_armor_change: bool,
     pub prevent_equipment_drop: bool,
+    #[doc = r" Damage that does nothing while the requirements are met."]
+    pub damage_immunity: &'static [ConditionalEffect<()>],
+    #[doc = r" One sound for each level."]
+    pub trident_sound: &'static [crate::sound::Sound],
+    #[doc = r" The sounds for each level."]
+    pub crossbow_charging_sounds: &'static [ChargingSounds],
+}
+#[doc = r" What a crossbow plays while it is loaded."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChargingSounds {
+    pub start: Option<crate::sound::Sound>,
+    pub mid: Option<crate::sound::Sound>,
+    pub end: Option<crate::sound::Sound>,
 }
 #[doc = r" Vanilla `EnchantmentAttributeEffect`: a modifier whose amount depends on the level."]
 #[derive(Clone, Debug)]
@@ -1062,6 +1075,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const BANE_OF_ARTHROPODS: Self = Self {
@@ -1139,6 +1155,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const BINDING_CURSE: Self = Self {
@@ -1190,6 +1209,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: true,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const BLAST_PROTECTION: Self = Self {
@@ -1255,6 +1277,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const BREACH: Self = Self {
@@ -1312,6 +1337,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const CHANNELING: Self = Self {
@@ -1417,6 +1445,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const DENSITY: Self = Self {
@@ -1474,6 +1505,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const DEPTH_STRIDER: Self = Self {
@@ -1533,6 +1567,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const EFFICIENCY: Self = Self {
@@ -1589,6 +1626,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FEATHER_FALLING: Self = Self {
@@ -1646,6 +1686,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FIRE_ASPECT: Self = Self {
@@ -1707,6 +1750,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FIRE_PROTECTION: Self = Self {
@@ -1772,6 +1818,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FLAME: Self = Self {
@@ -1828,6 +1877,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FORTUNE: Self = Self {
@@ -1879,6 +1931,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const FROST_WALKER: Self = Self {
@@ -1973,6 +2028,21 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[ConditionalEffect {
+                effect: (),
+                requirements: Some(LootCondition::AllOf(&[
+                    LootCondition::DamageSourceTag {
+                        tag: "minecraft:burn_from_stepping",
+                        expected: true,
+                    },
+                    LootCondition::DamageSourceTag {
+                        tag: "minecraft:bypasses_invulnerability",
+                        expected: false,
+                    },
+                ])),
+            }],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const IMPALING: Self = Self {
@@ -2030,6 +2100,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const INFINITY: Self = Self {
@@ -2084,6 +2157,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const KNOCKBACK: Self = Self {
@@ -2141,6 +2217,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const LOOTING: Self = Self {
@@ -2203,6 +2282,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const LOYALTY: Self = Self {
@@ -2260,6 +2342,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const LUCK_OF_THE_SEA: Self = Self {
@@ -2317,6 +2402,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const LUNGE: Self = Self {
@@ -2427,6 +2515,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const LURE: Self = Self {
@@ -2484,6 +2575,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const MENDING: Self = Self {
@@ -2538,6 +2632,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const MULTISHOT: Self = Self {
@@ -2601,6 +2698,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const PIERCING: Self = Self {
@@ -2658,6 +2758,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const POWER: Self = Self {
@@ -2715,6 +2818,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const PROJECTILE_PROTECTION: Self = Self {
@@ -2772,6 +2878,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const PROTECTION: Self = Self {
@@ -2829,6 +2938,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const PUNCH: Self = Self {
@@ -2886,6 +2998,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const QUICK_CHARGE: Self = Self {
@@ -2943,6 +3058,25 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[
+                ChargingSounds {
+                    start: Some(crate::sound::Sound::ItemCrossbowQuickCharge1),
+                    mid: None,
+                    end: Some(crate::sound::Sound::ItemCrossbowLoadingEnd),
+                },
+                ChargingSounds {
+                    start: Some(crate::sound::Sound::ItemCrossbowQuickCharge2),
+                    mid: None,
+                    end: Some(crate::sound::Sound::ItemCrossbowLoadingEnd),
+                },
+                ChargingSounds {
+                    start: Some(crate::sound::Sound::ItemCrossbowQuickCharge3),
+                    mid: None,
+                    end: Some(crate::sound::Sound::ItemCrossbowLoadingEnd),
+                },
+            ],
         },
     };
     pub const RESPIRATION: Self = Self {
@@ -3002,6 +3136,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const RIPTIDE: Self = Self {
@@ -3058,6 +3195,13 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[
+                crate::sound::Sound::ItemTridentRiptide1,
+                crate::sound::Sound::ItemTridentRiptide2,
+                crate::sound::Sound::ItemTridentRiptide3,
+            ],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SHARPNESS: Self = Self {
@@ -3115,6 +3259,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SILK_TOUCH: Self = Self {
@@ -3169,6 +3316,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SMITE: Self = Self {
@@ -3226,6 +3376,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SOUL_SPEED: Self = Self {
@@ -3395,6 +3548,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SWEEPING_EDGE: Self = Self {
@@ -3460,6 +3616,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const SWIFT_SNEAK: Self = Self {
@@ -3519,6 +3678,9 @@ impl Enchantment {
             }],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const THORNS: Self = Self {
@@ -3587,6 +3749,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const UNBREAKING: Self = Self {
@@ -3665,6 +3830,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const VANISHING_CURSE: Self = Self {
@@ -3716,6 +3884,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: true,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub const WIND_BURST: Self = Self {
@@ -3795,6 +3966,9 @@ impl Enchantment {
             attributes: &[],
             prevent_armor_change: false,
             prevent_equipment_drop: false,
+            damage_immunity: &[],
+            trident_sound: &[],
+            crossbow_charging_sounds: &[],
         },
     };
     pub fn from_name(name: &str) -> Option<&'static Self> {
