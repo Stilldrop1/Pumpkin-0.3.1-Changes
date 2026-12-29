@@ -1,12 +1,15 @@
+use std::sync::Arc;
+
 use pumpkin_data::configured_feature::ConfiguredFeature as FeatureKey;
 use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::{Block, BlockId};
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use pumpkin_world::generation::feature::configured_features::CONFIGURED_FEATURES;
 use pumpkin_world::generation::height_limit::HeightLimitView;
 
 use crate::block::{BlockBehaviour, BlockMetadata, BonemealArgs};
-use crate::world::generation_cache::WorldGenerationCache;
+use crate::world::{World, generation_cache::WorldGenerationCache};
 
 /// Moss and pale moss: bone meal places their vegetation patch feature on the block above.
 pub struct BonemealableFeaturePlacerBlock;
@@ -36,26 +39,34 @@ impl BlockBehaviour for BonemealableFeaturePlacerBlock {
                 PlacedFeature::LushCavesVegetation,
             )
         };
-        let Some(feature) = CONFIGURED_FEATURES.get(&key) else {
-            return;
-        };
-        let portal = args.world.level.world_portal.load_full();
-        let Some(portal) = portal.as_ref() else {
-            return;
-        };
-        let origin = args.position.up();
-        let mut cache = WorldGenerationCache::new(args.world.clone(), &origin);
-        let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random()));
-        let (min_y, height) = (cache.bottom_y(), cache.height());
-        feature.generate(
-            &mut cache,
-            &**portal,
-            min_y,
-            height,
-            placed,
-            &mut random,
-            origin,
-        );
-        cache.apply();
+        place_feature(args.world, args.position.up(), key, placed);
     }
+}
+
+pub(super) fn place_feature(
+    world: &Arc<World>,
+    origin: BlockPos,
+    key: FeatureKey,
+    placed: PlacedFeature,
+) {
+    let Some(feature) = CONFIGURED_FEATURES.get(&key) else {
+        return;
+    };
+    let portal = world.level.world_portal.load_full();
+    let Some(portal) = portal.as_ref() else {
+        return;
+    };
+    let mut cache = WorldGenerationCache::new(world.clone(), &origin);
+    let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random()));
+    let (min_y, height) = (cache.bottom_y(), cache.height());
+    feature.generate(
+        &mut cache,
+        &**portal,
+        min_y,
+        height,
+        placed,
+        &mut random,
+        origin,
+    );
+    cache.apply();
 }

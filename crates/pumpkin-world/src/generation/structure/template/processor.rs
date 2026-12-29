@@ -1,3 +1,5 @@
+use pumpkin_data::pack_tags;
+use pumpkin_data::tag::{RegistryKey, Tag, get_latest_map};
 use pumpkin_data::{
     Block, BlockId, BlockState, Property,
     processor_list::{
@@ -18,6 +20,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+use super::own_step::{self, OwnUse};
 use super::{BlockPlacer, BlockStateResolver, PaletteEntry};
 
 /// Structure processors are used to dynamically transform blocks in structure templates
@@ -54,39 +57,31 @@ pub enum StructureProcessor {
     },
     /// No-op processor that leaves blocks unchanged.
     Nop,
+    /// The code of a mod decides.
+    Own(OwnUse),
 }
 
 #[derive(Clone, Debug)]
 pub enum BlockTagFilter {
-    Static(&'static [u16]),
+    Static(&'static Tag),
     Dynamic(String),
 }
 
 impl BlockTagFilter {
     #[must_use]
     pub fn from_tag_str(tag: &str) -> Self {
-        let raw_tag = tag.strip_prefix('#').unwrap_or(tag);
-        if let Some(ids) =
-            pumpkin_data::tag::get_tag_ids(pumpkin_data::tag::RegistryKey::Block, raw_tag)
-        {
-            return Self::Static(ids);
-        }
-        if !raw_tag.contains(':') {
-            let with_namespace = format!("minecraft:{raw_tag}");
-            if let Some(ids) = pumpkin_data::tag::get_tag_ids(
-                pumpkin_data::tag::RegistryKey::Block,
-                &with_namespace,
-            ) {
-                return Self::Static(ids);
-            }
-        }
-        Self::Dynamic(tag.to_string())
+        let name = tag.strip_prefix('#').unwrap_or(tag);
+        let built_in = get_latest_map(RegistryKey::Block);
+        let found = built_in
+            .get(name)
+            .or_else(|| built_in.get(&format!("minecraft:{name}")));
+        found.map_or_else(|| Self::Dynamic(tag.to_owned()), |tag| Self::Static(tag))
     }
 
     #[must_use]
     pub fn matches(&self, block_id: BlockId) -> bool {
         match self {
-            Self::Static(ids) => ids.binary_search(&block_id.as_u16()).is_ok(),
+            Self::Static(tag) => pack_tags::contains(tag, block_id.as_u16()),
             Self::Dynamic(tag) => check_block_has_tag(block_id, tag),
         }
     }
@@ -476,6 +471,10 @@ impl StructureProcessor {
             }
             // Gravity moves the block instead of changing it, see `place_template_with_options`.
             Self::Gravity { .. } | Self::Nop => Some(state),
+            Self::Own(own) => {
+                let place = BlockState::from_id(placer.get_block_state(&world_pos));
+                own.process(world_pos, state, place, rng.next_i64())
+            }
             Self::ProtectedBlocks(tag) => {
                 let world_state_id = placer.get_block_state(&world_pos);
                 if tag.matches(world_state_id.to_block_id()) {
@@ -715,6 +714,14 @@ enum RawProcessor {
     },
     #[serde(rename = "minecraft:nop", alias = "nop")]
     Nop,
+    #[serde(untagged)]
+    Own {
+        processor_type: String,
+        #[serde(default)]
+        blocks: Vec<RawOutputState>,
+        #[serde(default)]
+        config: i32,
+    },
 }
 
 fn default_gravity_heightmap() -> String {
@@ -763,7 +770,7 @@ enum RawOutputStateRepr {
 
 #[derive(Deserialize, Debug)]
 #[serde(from = "RawOutputStateRepr")]
-struct RawOutputState {
+pub(super) struct RawOutputState {
     name: String,
     properties: HashMap<String, String>,
 }
@@ -865,7 +872,7 @@ enum RawBlockEntityModifier {
     Passthrough,
 }
 
-fn resolve_output_state(raw: &RawOutputState) -> Option<&'static BlockState> {
+pub(super) fn resolve_output_state(raw: &RawOutputState) -> Option<&'static BlockState> {
     let name = raw.name.strip_prefix("minecraft:").unwrap_or(&raw.name);
     let block = Block::from_name(name).or_else(|| Block::from_registry_key(name))?;
     if raw.properties.is_empty() {
@@ -1165,25 +1172,45 @@ fn convert_raw_processor(raw: RawProcessor) -> Option<StructureProcessor> {
             })
         }
         RawProcessor::Nop => Some(StructureProcessor::Nop),
+        RawProcessor::Own {
+            processor_type,
+            blocks,
+            config,
+        } => own_step::read(&processor_type, &blocks, config),
     }
 }
 
 static DYNAMIC_PROCESSORS: LazyLock<dashmap::DashMap<String, Arc<[StructureProcessor]>>> =
     LazyLock::new(dashmap::DashMap::new);
 
+/// Reads the processors of a file or of a template pool.
+pub(crate) fn read_processor_list(
+    json: serde_json::Value,
+) -> Result<Arc<[StructureProcessor]>, serde_json::Error> {
+    let raw_list: Vec<RawProcessor> = match serde_json::from_value(json)? {
+        RawProcessorListWrapper::Object { processors }
+        | RawProcessorListWrapper::Array(processors) => processors,
+    };
+    let processors = raw_list.into_iter().filter_map(|raw| {
+        let own = match &raw {
+            RawProcessor::Own { processor_type, .. } => Some(processor_type.clone()),
+            _ => None,
+        };
+        let made = convert_raw_processor(raw).map(Ok);
+        made.or_else(|| {
+            let error = format!("{} is unknown, or its fields are wrong", own?);
+            Some(Err(serde::de::Error::custom(error)))
+        })
+    });
+    processors.collect()
+}
+
 /// Registers a dynamically-loaded processor list from a runtime datapack.
 pub fn register_dynamic_processor_list(
     name: &str,
     json: &str,
 ) -> Result<Arc<[StructureProcessor]>, serde_json::Error> {
-    let raw_list: Vec<RawProcessor> = match serde_json::from_str::<RawProcessorListWrapper>(json)? {
-        RawProcessorListWrapper::Object { processors }
-        | RawProcessorListWrapper::Array(processors) => processors,
-    };
-    let processors = raw_list
-        .into_iter()
-        .filter_map(convert_raw_processor)
-        .collect::<Arc<[_]>>();
+    let processors = read_processor_list(serde_json::from_str(json)?)?;
     let name_key = name.strip_prefix("minecraft:").unwrap_or(name);
     DYNAMIC_PROCESSORS.insert(name_key.to_string(), Arc::clone(&processors));
     DYNAMIC_PROCESSORS.insert(format!("minecraft:{name_key}"), Arc::clone(&processors));
@@ -1221,7 +1248,7 @@ fn convert_static_rule_test(rule: &StaticRuleTest) -> RuleTest {
             },
             probability: *probability,
         },
-        StaticRuleTest::TagMatch(tag) => RuleTest::TagMatch(BlockTagFilter::Static(tag.1)),
+        StaticRuleTest::TagMatch(tag) => RuleTest::TagMatch(BlockTagFilter::Static(tag)),
     }
 }
 
@@ -1306,9 +1333,7 @@ impl StructureProcessor {
             } => Self::BlockRot {
                 integrity: *integrity,
                 rottable_blocks: rottable_blocks.as_ref().map(|r| match r {
-                    StaticRottableBlocks::Tag(t) => {
-                        RottableBlocks::Tag(BlockTagFilter::Static(t.1))
-                    }
+                    StaticRottableBlocks::Tag(t) => RottableBlocks::Tag(BlockTagFilter::Static(t)),
                     StaticRottableBlocks::Block(b) => RottableBlocks::Block(*b),
                     StaticRottableBlocks::List(l) => RottableBlocks::List(l.to_vec()),
                 }),
@@ -1339,7 +1364,7 @@ impl StructureProcessor {
                 offset: *offset,
             },
             StaticProcessor::ProtectedBlocks(tag) => {
-                Self::ProtectedBlocks(BlockTagFilter::Static(tag.1))
+                Self::ProtectedBlocks(BlockTagFilter::Static(tag))
             }
             StaticProcessor::BlackstoneReplace => Self::BlackstoneReplace,
             StaticProcessor::JigsawReplacement => Self::JigsawReplacement,
@@ -1426,5 +1451,30 @@ mod tests {
                 rottable_blocks: None,
             }] if (*integrity - 0.05).abs() < f32::EPSILON
         ));
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use pumpkin_data::pack_tags::{ChangedTag, replace};
+    use pumpkin_data::{Block, tag::RegistryKey};
+
+    use super::BlockTagFilter;
+
+    #[test]
+    fn a_step_follows_a_tag_that_packs_change() {
+        let own = |blocks: [&Block; 2]| ChangedTag {
+            registry: RegistryKey::Block,
+            name: "minecraft:coral_plants".to_owned(),
+            values: blocks.map(|block| block.name.to_owned()).to_vec(),
+            ids: blocks.map(|block| block.id.as_u16()).to_vec(),
+        };
+        let step = BlockTagFilter::from_tag_str("#coral_plants");
+        assert!(!step.matches(Block::SPONGE.id));
+        // The numbers of a pack are in the order of its file.
+        replace(vec![own([&Block::SPONGE, &Block::STONE])]);
+        assert!(step.matches(Block::SPONGE.id) && step.matches(Block::STONE.id));
+        replace(Vec::new());
+        assert!(!step.matches(Block::SPONGE.id));
     }
 }
