@@ -254,6 +254,7 @@ mod move_tests {
                 data: Mutex::new(vec![nbt]),
                 live: AtomicBool::new(false),
                 dirty: AtomicBool::new(false),
+                last_move: 0.into(),
             });
             let entities = world.activate_entity_chunk(&chunk).ok_or("not live")?;
             assert_eq!(entities.len(), expected);
