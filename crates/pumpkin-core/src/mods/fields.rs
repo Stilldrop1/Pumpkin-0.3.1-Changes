@@ -44,18 +44,22 @@ pub trait EventField {
 
     /// Nothing if this can not become what the mod sent.
     fn accepts(&self, input: &mut Input<'_>) -> Option<()> {
-        same(self, input)
+        self.same(input)
     }
 
     fn change(&mut self, input: &mut Input<'_>) -> Option<()> {
-        same(self, input)
+        self.same(input)
+    }
+
+    /// Takes the field from the input, where it has to be as it was.
+    fn same(&self, input: &mut Input<'_>) -> Option<()> {
+        let mut own = Vec::new();
+        self.write(&mut own);
+        same_bytes(&own, input)
     }
 }
 
-/// Takes the field from the input, where it has to be as it was.
-pub fn same<T: EventField + ?Sized>(field: &T, input: &mut Input<'_>) -> Option<()> {
-    let mut own = Vec::new();
-    field.write(&mut own);
+fn same_bytes(own: &[u8], input: &mut Input<'_>) -> Option<()> {
     (input.take(own.len())? == own).then_some(())
 }
 
@@ -63,6 +67,13 @@ pub fn same<T: EventField + ?Sized>(field: &T, input: &mut Input<'_>) -> Option<
 pub trait Value: Sized {
     fn write(&self, out: &mut Vec<u8>);
     fn read(input: &mut Input<'_>) -> Option<Self>;
+
+    /// Takes the value from the input, where it has to be as it was.
+    fn same(&self, input: &mut Input<'_>) -> Option<()> {
+        let mut own = Vec::new();
+        Value::write(self, &mut own);
+        same_bytes(&own, input)
+    }
 }
 
 impl<T: Value> EventField for T {
@@ -77,6 +88,10 @@ impl<T: Value> EventField for T {
     fn change(&mut self, input: &mut Input<'_>) -> Option<()> {
         *self = T::read(input)?;
         Some(())
+    }
+
+    fn same(&self, input: &mut Input<'_>) -> Option<()> {
+        Value::same(self, input)
     }
 }
 
@@ -261,6 +276,10 @@ impl Value for ItemStack {
             pumpkin_nbt::deserializer::NbtReadHelperJava::new(std::io::Cursor::new(nbt));
         let nbt = pumpkin_nbt::Nbt::read_unnamed(&mut reader).ok()?;
         Self::read_item_stack(&nbt.root_tag)
+    }
+    /// The parts of the NBT are in another order each time.
+    fn same(&self, input: &mut Input<'_>) -> Option<()> {
+        <Self as Value>::read(input)?.are_equal(self).then_some(())
     }
 }
 
@@ -448,5 +467,11 @@ mod tests {
         let mut stack = ItemStack::EMPTY.clone();
         assert_eq!(stack.change(&mut Input(&data)), Some(()));
         assert_eq!((stack.item_count, stack.item.id), (3, Item::STICK.id));
+        for _ in 0..32 {
+            data.clear();
+            EventField::write(&stack, &mut data);
+            assert_eq!(EventField::same(&stack, &mut Input(&data)), Some(()));
+        }
+        assert_eq!(EventField::same(ItemStack::EMPTY, &mut Input(&data)), None);
     }
 }
