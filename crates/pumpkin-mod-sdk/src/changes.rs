@@ -181,6 +181,11 @@ impl Changes {
         })
     }
 
+    /// Says whether a mob stays when no player is near, like one with a name tag.
+    pub fn keep_mob(&mut self, target: Id, stays: bool) -> &mut Self {
+        self.add(26, |out| (target, stays).write(out))
+    }
+
     /// Gives a player experience points, or takes them away.
     pub fn experience(&mut self, player: Id, points: i32) -> &mut Self {
         self.add(7, |out| (player, points).write(out))
