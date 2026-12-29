@@ -136,6 +136,16 @@ impl Changes {
         self.add(7, |out| (player, points).write(out))
     }
 
+    /// Meets the criteria of advancements that have this trigger, such as `lamps:lit`. `fields` is a
+    /// JSON object, which needs all conditions of the criterion with the same values.
+    pub fn trigger(&mut self, player: Id, name: &str, fields: &str) -> &mut Self {
+        self.add(27, |out| {
+            player.write(out);
+            write_text(name, out);
+            write_text(fields, out);
+        })
+    }
+
     /// Gives a player levels, or takes them away.
     pub fn levels(&mut self, player: Id, levels: i32) -> &mut Self {
         self.add(8, |out| (player, levels).write(out))
