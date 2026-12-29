@@ -49,6 +49,7 @@ pub mod events;
 pub mod gametest;
 pub mod generated_packets;
 mod goal_budget;
+mod goal_times;
 pub mod item_stack;
 pub mod living_entity;
 pub use pumpkin_plugin_host::logging;
