@@ -104,6 +104,13 @@ pub enum ModRequest {
         player: Uuid,
         reason: TextComponent,
     },
+    /// The items of a group can not be used for some ticks. Without a group of their own, the
+    /// name of the item is the group.
+    Cooldown {
+        player: Uuid,
+        group: String,
+        ticks: i32,
+    },
     Action(ModAction),
 }
 
@@ -187,6 +194,7 @@ enum PlayerChange {
     ListName(Option<TextComponent>),
     ListTexts(TextComponent, TextComponent),
     Kick(TextComponent),
+    Cooldown(String, i32),
     Message(String, Bytes),
 }
 
@@ -393,6 +401,14 @@ impl World {
             ModRequest::Kick { player: id, reason } => {
                 Checked::Player(player(id)?, PlayerChange::Kick(reason))
             }
+            ModRequest::Cooldown { ticks, .. } if ticks < 0 => {
+                return Err(RequestRefusal::BadNumber);
+            }
+            ModRequest::Cooldown {
+                player: id,
+                group,
+                ticks,
+            } => Checked::Player(player(id)?, PlayerChange::Cooldown(group, ticks)),
         })
     }
 
@@ -480,6 +496,7 @@ impl PlayerChange {
             Self::Message(channel, data) => {
                 player.try_send_client_packet(&CCustomPayload::new(&channel, &data));
             }
+            Self::Cooldown(group, ticks) => player.start_cooldown(group, ticks),
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }

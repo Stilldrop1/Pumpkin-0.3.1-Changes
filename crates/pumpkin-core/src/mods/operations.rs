@@ -364,6 +364,11 @@ fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Ref
             player,
             reason: value(input)?,
         },
+        25 => ModRequest::Cooldown {
+            player,
+            group: value(input)?,
+            ticks: value(input)?,
+        },
         _ => return Err(Refusal::Malformed),
     })
 }
