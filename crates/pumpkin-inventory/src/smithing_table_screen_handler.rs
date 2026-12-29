@@ -277,12 +277,7 @@ impl SmithingTableScreenHandler {
                 && recipe.base.match_item(base.item)
                 && recipe.addition.match_item(addition.item)
             {
-                let pattern = template
-                    .item
-                    .registry_key
-                    .strip_suffix("_armor_trim_smithing_template")
-                    .unwrap_or(template.item.registry_key);
-                Some(pattern.to_string())
+                Some(recipe.pattern.clone())
             } else {
                 None
             }
