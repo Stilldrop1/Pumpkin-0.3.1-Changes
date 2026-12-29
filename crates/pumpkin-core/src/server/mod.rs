@@ -82,6 +82,7 @@ pub mod journal;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
+pub mod saved_tasks;
 pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
@@ -221,6 +222,8 @@ pub struct Server {
     pub player_idle_timeout: AtomicI32,
     /// Manages scheduled tasks (e.g. from plugins)
     /// Manages scheduled datapack functions (`/schedule`)
+    /// Plugin tasks that are saved with the world
+    pub saved_tasks: saved_tasks::SavedTasks,
     pub scheduled_functions: Arc<crate::server::scheduler::ScheduledFunctionQueue>,
     tasks: TaskTracker,
     pub runtime: tokio::runtime::Handle,
@@ -540,6 +543,7 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
+            saved_tasks: saved_tasks::SavedTasks::read(&world_path),
             scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::read(
                 &world_path,
             )),
@@ -2304,6 +2308,7 @@ impl Server {
             .datapack_manager
             .execute_function(self, &source, "#minecraft:tick");
 
+        self.saved_tasks.tick();
         self.plugin_manager.tick_loaders(self);
         if let Some(mods) = &self.mods
             && let Some(time) = self.overworld_time()
