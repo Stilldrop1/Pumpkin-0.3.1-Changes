@@ -2,6 +2,7 @@ use super::BlockEntity;
 use crate::block::blocks::redstone::dispenser::DispenserBlock;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::plugin::api::events::block::block_dispense_loot::BlockDispenseLootEvent;
 use crate::plugin::api::events::block::vault_display_item::VaultDisplayItemEvent;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
@@ -432,7 +433,11 @@ impl VaultBlockEntity {
             ..Default::default()
         };
         let items = self.loot(world, props.ominous, false, &params);
-        if items.is_empty() {
+        if items.is_empty()
+            || world.cancelled_by_plugin(|| {
+                BlockDispenseLootEvent::new(self.position, world.clone(), items.clone())
+            })
+        {
             return true;
         }
         player.increment_stat(StatisticCategory::Used, i32::from(stack.item.id), 1);

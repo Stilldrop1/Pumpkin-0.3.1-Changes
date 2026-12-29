@@ -80,7 +80,7 @@ impl TNTBlock {
     }
 
     /// Gamerule and plugin events; `None` when priming is denied.
-    fn prepare(
+    pub(crate) fn prepare(
         world: &Arc<World>,
         location: &BlockPos,
         state: BlockStateId,
@@ -116,6 +116,7 @@ impl TNTBlock {
             return None;
         }
         tnt.set_power(prime_event.radius);
+        tnt.set_lights_fires(prime_event.fire);
 
         Some(tnt)
     }
