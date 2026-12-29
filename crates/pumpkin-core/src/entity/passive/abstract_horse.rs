@@ -1,3 +1,4 @@
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI8, AtomicI32, Ordering::Relaxed},
@@ -446,23 +447,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
 
     fn handle_eating(&self, player: &Arc<Player>, stack: &ItemStack) -> bool {
         let item = stack.item;
-        let (heal, age_up, temper, breeds) = if item == &Item::WHEAT {
-            (2.0, 20, 3, false)
-        } else if item == &Item::SUGAR {
-            (1.0, 30, 3, false)
-        } else if item == &Item::HAY_BLOCK {
-            (20.0, 180, 0, false)
-        } else if item == &Item::APPLE || item == &Item::CARROT {
-            (3.0, 60, 3, false)
-        } else if item == &Item::RED_MUSHROOM {
-            (3.0, 0, 3, false)
-        } else if item == &Item::GOLDEN_CARROT {
-            (4.0, 60, 5, true)
-        } else if item == &Item::GOLDEN_APPLE || item == &Item::ENCHANTED_GOLDEN_APPLE {
-            (10.0, 240, 10, true)
-        } else {
-            (0.0, 0, 0, false)
-        };
+        let (heal, age_up, temper, breeds) = pack_food(item).unwrap_or_else(|| vanilla_food(item));
         let mut item_used = false;
         if breeds && self.is_tamed() && self.get_age() == 0 && !self.get_mob_entity().is_in_love() {
             item_used = true;
@@ -1435,4 +1420,85 @@ pub(crate) fn try_equip_dispenser_chest(entity: &dyn EntityBase) -> Option<Sound
                 .and_then(equip_if_eligible)
         })
         .or_else(|| crate::entity::passive::llama::as_llama(entity).and_then(equip_if_eligible))
+}
+
+/// How much it heals, how many seconds a foal grows, the temper, and whether it breeds.
+fn vanilla_food(item: &Item) -> (f32, i32, i32, bool) {
+    if item == &Item::WHEAT {
+        (2.0, 20, 3, false)
+    } else if item == &Item::SUGAR {
+        (1.0, 30, 3, false)
+    } else if item == &Item::HAY_BLOCK {
+        (20.0, 180, 0, false)
+    } else if item == &Item::APPLE || item == &Item::CARROT {
+        (3.0, 60, 3, false)
+    } else if item == &Item::RED_MUSHROOM {
+        (3.0, 0, 3, false)
+    } else if item == &Item::GOLDEN_CARROT {
+        (4.0, 60, 5, true)
+    } else if item == &Item::GOLDEN_APPLE || item == &Item::ENCHANTED_GOLDEN_APPLE {
+        (10.0, 240, 10, true)
+    } else {
+        (0.0, 0, 0, false)
+    }
+}
+
+/// What a data pack says about the food of horses, with the data map `pumpkin:horse_food`. The item
+/// also has to be in the tag of what the horse eats.
+fn pack_food(item: &Item) -> Option<(f32, i32, i32, bool)> {
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    struct Food {
+        heal: f32,
+        /// How many seconds a foal grows.
+        grow: i32,
+        temper: i32,
+        breeds: bool,
+    }
+    impl Default for Food {
+        fn default() -> Self {
+            Self {
+                heal: 0.0,
+                grow: 0,
+                temper: 0,
+                breeds: false,
+            }
+        }
+    }
+    let food = data_maps::value(RegistryKey::Item, "pumpkin:horse_food", item.id)?;
+    let Food {
+        heal,
+        grow,
+        temper,
+        breeds,
+    } = serde_json::from_value(food).ok()?;
+    let sensible = (0.0..=1024.0).contains(&heal) && (0..=72_000).contains(&grow);
+    (sensible && (0..=100).contains(&temper)).then_some((heal, grow, temper, breeds))
+}
+
+#[cfg(test)]
+mod food_tests {
+    use super::*;
+    use pumpkin_data::data_maps::DataMap;
+
+    #[test]
+    fn packs_decide_what_food_does() {
+        let value = |item: &Item, json: &str| {
+            let value = serde_json::from_str(json).unwrap_or_default();
+            (item.id, (item.registry_key.to_owned(), value))
+        };
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::Item,
+            name: "pumpkin:horse_food".to_owned(),
+            for_clients: false,
+            values: [
+                value(&Item::PRISMARINE_SHARD, r#"{"heal": 5, "breeds": true}"#),
+                value(&Item::PRISMARINE_CRYSTALS, r#"{"temper": -4}"#),
+            ]
+            .into(),
+        }]);
+        assert_eq!(pack_food(&Item::PRISMARINE_SHARD), Some((5.0, 0, 0, true)));
+        assert_eq!(pack_food(&Item::PRISMARINE_CRYSTALS), None);
+        assert_eq!(pack_food(&Item::SUGAR), None);
+    }
 }
