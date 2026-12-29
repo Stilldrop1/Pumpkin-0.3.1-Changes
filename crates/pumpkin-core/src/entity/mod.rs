@@ -4625,6 +4625,30 @@ impl Entity {
         !cancelled
     }
 
+    /// Asks plugins whether the entity travels. They may change where it arrives.
+    fn approve_portal(&self, world: &World, destination: &mut Vector3<f64>) -> bool {
+        let Some(player) = world.get_player_by_id(self.entity_id) else {
+            return true;
+        };
+        let from_pos = self.block_pos.load();
+        let to_pos = Some(BlockPos::floored_v(*destination));
+        let answer = world
+            .plugin_event(|| PlayerPortalEvent {
+                player,
+                from_pos,
+                to_pos,
+                cancelled: false,
+            })
+            .map(|event| (event.cancelled, event.to_pos));
+        let Some((cancelled, chosen)) = answer else {
+            return true;
+        };
+        if let Some(chosen) = chosen.filter(|chosen| Some(*chosen) != to_pos) {
+            *destination = chosen.to_f64();
+        }
+        !cancelled
+    }
+
     /// Moves the passengers of a vehicle that teleported within its world from
     /// `old_position` to `position`. Each one stays mounted and keeps its offset and
     /// its rotation relative to the vehicle (vanilla `calculatePassengerTransition`).

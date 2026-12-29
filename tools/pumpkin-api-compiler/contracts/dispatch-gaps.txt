@@ -21,6 +21,7 @@ PlayerHideEntityEvent
 PlayerExpCooldownChangeEvent
 PlayerNameEntityEvent
 PlayerPortalEvent
+PlayerPreLoginEvent
 PlayerShowEntityEvent
 PlayerPreLoginEvent
 SculkBloomEvent
