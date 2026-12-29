@@ -165,6 +165,17 @@ pub trait InventoryPlayer: Send + Sync {
     /// Adds or removes experience levels.
     fn add_experience_levels(&self, levels: i32);
 
+    /// What a click with the second stack on the first one makes of both. Nothing means that the
+    /// game goes on as usual.
+    fn combine_stacks(
+        &self,
+        _in_slot: &ItemStack,
+        _held: &ItemStack,
+        _right_click: bool,
+    ) -> Option<(ItemStack, ItemStack)> {
+        None
+    }
+
     /// Gets the player's enchantment seed.
     fn enchantment_seed(&self) -> i32;
 
@@ -237,6 +248,45 @@ pub trait InventoryPlayer: Send + Sync {
         false
     }
 
+    /// Whether an enchantment can go on an item, in the enchanting table or in an anvil.
+    fn accepts_enchantment(
+        &self,
+        _item: &ItemStack,
+        _enchantment: &'static Enchantment,
+        _in_table: bool,
+        usual: bool,
+    ) -> bool {
+        usual
+    }
+
+    /// What the enchanting table gives back for an item that it enchanted.
+    fn finish_enchanting(&self, stack: ItemStack) -> ItemStack {
+        stack
+    }
+
+    /// Called when the player takes what a station made: `crafting`, `smelting`, `smithing`,
+    /// `stonecutting`, `brewing`, `anvil` or `grindstone`.
+    fn on_result_taken(&self, _station: &'static str, _stack: &ItemStack) {}
+
+    /// Changes what an anvil makes of the items in its two slots.
+    fn change_anvil_work(
+        &self,
+        _inputs: [&ItemStack; 2],
+        _name: Option<&str>,
+        _work: &mut AnvilWork,
+    ) {
+    }
+
+    /// Changes what a grindstone makes of the items in its two slots.
+    fn change_grindstone_result(&self, _inputs: [&ItemStack; 2], result: ItemStack) -> ItemStack {
+        result
+    }
+
+    /// How much experience a grindstone gives for the items in its two slots.
+    fn grindstone_experience(&self, _inputs: [&ItemStack; 2], usual: i32) -> i32 {
+        usual
+    }
+
     /// Closes the player's current handled screen.
     fn close_screen_handler(&self) {}
 
@@ -266,6 +316,16 @@ pub trait InventoryPlayer: Send + Sync {
     fn map_state(&self, _map_id: i32) -> Option<(bool, i8)> {
         None
     }
+}
+
+/// What an anvil is about to do.
+#[derive(Clone)]
+pub struct AnvilWork {
+    pub result: ItemStack,
+    /// In levels. The result can only be taken if this is above 0.
+    pub cost: i32,
+    /// How many items of the second slot are used. With 0, all of them are.
+    pub materials: i32,
 }
 
 /// Gives a stack to the player or drops it if inventory is full.
@@ -795,6 +855,36 @@ pub trait ScreenHandler: Send + Sync {
         false
     }
 
+    /// Whether something else than the usual happened to the stack in the slot and the held one.
+    fn combine_with_cursor(
+        &self,
+        player: &dyn InventoryPlayer,
+        slot: &dyn Slot,
+        in_slot: &ItemStack,
+        click: &MouseClick,
+    ) -> bool {
+        let cursor = &self.get_behaviour().cursor_stack;
+        let lock = || {
+            cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let held = lock().clone();
+        if in_slot.is_empty() && held.is_empty() {
+            return false;
+        }
+        let right_click = *click == MouseClick::Right;
+        let Some((stack, new_held)) = player.combine_stacks(in_slot, &held, right_click) else {
+            return false;
+        };
+        if stack.is_empty() || slot.can_insert(&stack) {
+            slot.set_stack(stack);
+            slot.mark_dirty();
+            *lock() = new_held;
+        }
+        true
+    }
+
     /// Cancels any client-side changes and resynchronizes the state.
     fn cancel(&mut self) {
         self.sync_state();
@@ -1075,6 +1165,13 @@ pub trait ScreenHandler: Send + Sync {
                 let slot_stack = slot.get_cloned_stack();
                 let can_put = self.get_behaviour().can_put_in_slot(slot_index as usize);
                 let can_grab = self.get_behaviour().can_grab_from_slot(slot_index as usize);
+                if can_put
+                    && can_grab
+                    && slot.allow_modification(player)
+                    && self.combine_with_cursor(player, slot.as_ref(), &slot_stack, &click_type)
+                {
+                    return;
+                }
                 let mut cursor_stack = self
                     .get_behaviour()
                     .cursor_stack

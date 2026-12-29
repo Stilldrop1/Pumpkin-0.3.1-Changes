@@ -40,6 +40,12 @@ impl LANBroadcast {
         Self { port, motd }
     }
 
+    /// The announcement for a listener, or `None` if only this computer can reach it.
+    fn advertisement(&self, bound_addr: SocketAddr) -> Option<String> {
+        (!bound_addr.ip().is_loopback())
+            .then(|| format!("[MOTD]{}[/MOTD][AD]{}[/AD]", self.motd, bound_addr.port()))
+    }
+
     /// Starts the UDP broadcast loop. This should be spawned in a separate task
     ///
     /// The loop sends a packet every 1.5 seconds containing the MOTD and the
@@ -53,6 +59,10 @@ impl LANBroadcast {
     /// # Panics
     /// Panics if the UDP socket cannot be bound or if broadcast permissions are denied
     pub async fn start(self, server: Arc<Server>, bound_addr: SocketAddr) {
+        let Some(advertisement) = self.advertisement(bound_addr) else {
+            warn!("LAN broadcast not started: only this computer can reach {bound_addr}");
+            return;
+        };
         let Ok(socket) = UdpSocket::bind(format!("0.0.0.0:{}", self.port)).await else {
             error!("Unable to bind LAN broadcast UDP socket");
             return;
@@ -64,8 +74,6 @@ impl LANBroadcast {
         }
 
         let mut interval = time::interval(Duration::from_millis(1500));
-
-        let advertisement = format!("[MOTD]{}[/MOTD][AD]{}[/AD]", self.motd, bound_addr.port());
 
         if let Ok(local_addr) = socket.local_addr() {
             info!("LAN broadcast running on {local_addr}");
@@ -87,6 +95,30 @@ impl LANBroadcast {
             let _ = socket
                 .send_to(advertisement.as_bytes(), BROADCAST_ADDRESS)
                 .await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_world_open_only_to_this_computer_is_not_announced() {
+        let broadcast = LANBroadcast {
+            port: 0,
+            motd: "World".into(),
+        };
+        for ip in ["127.0.0.1", "::1"] {
+            let addr = ip.parse().map(|ip| SocketAddr::new(ip, 25565));
+            assert_eq!(addr.map(|addr| broadcast.advertisement(addr)), Ok(None));
+        }
+        for ip in ["0.0.0.0", "192.168.1.5"] {
+            let addr = ip.parse().map(|ip| SocketAddr::new(ip, 40000));
+            assert_eq!(
+                addr.map(|addr| broadcast.advertisement(addr)),
+                Ok(Some("[MOTD]World[/MOTD][AD]40000[/AD]".to_owned()))
+            );
         }
     }
 }

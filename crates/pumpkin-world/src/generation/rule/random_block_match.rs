@@ -1,6 +1,7 @@
 use pumpkin_data::{BlockId, BlockStateId};
 use pumpkin_util::random::{RandomGenerator, RandomImpl};
 
+#[derive(Debug)]
 pub struct RandomBlockMatchRuleTest {
     pub block: BlockId,
     pub probability: f32,
@@ -8,6 +9,6 @@ pub struct RandomBlockMatchRuleTest {
 
 impl RandomBlockMatchRuleTest {
     pub fn test(&self, state: BlockStateId, random: &mut RandomGenerator) -> bool {
-        self.block.as_u16() == state.as_u16() && random.next_f32() < self.probability
+        self.block == state.to_block_id() && random.next_f32() < self.probability
     }
 }

@@ -1,4 +1,5 @@
 use crate::entity::EntityBase;
+use crate::plugin::api::events::world::weather_change::{ThunderChangeEvent, WeatherChangeEvent};
 use crate::world::World;
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::poi_type::PoiType;
@@ -129,6 +130,24 @@ impl Weather {
 
     pub(in crate::world) fn should_advance_cycle(&self, world: &World) -> bool {
         self.weather_cycle_enabled && world.level_info.load().game_rules.advance_weather
+    }
+
+    /// Whether the rain and the thunder change by themselves in the next tick.
+    fn changes_next(&self, world: &World) -> (bool, bool) {
+        let runs = world.can_have_weather()
+            && self.should_advance_cycle(world)
+            && self.clear_weather_time <= 0;
+        (runs && self.rain_time == 1, runs && self.thunder_time == 1)
+    }
+
+    /// Keeps the rain and the thunder as they are until a new random time is over.
+    pub(in crate::world) const fn keep(&mut self, (rain, thunder): (bool, bool)) {
+        if rain {
+            self.rain_time = 0;
+        }
+        if thunder {
+            self.thunder_time = 0;
+        }
     }
 
     fn advance_weather_cycle(&mut self) {
@@ -523,7 +542,7 @@ impl World {
         true
     }
 
-    pub fn set_raining(&self, raining: bool) {
+    pub fn set_raining(&self, mut raining: bool) {
         if let Some(server) = self.server.upgrade() {
             let world_arc = server.get_world_from_dimension(&self.dimension);
             let mut event =
@@ -534,6 +553,7 @@ impl World {
             if event.cancelled {
                 return;
             }
+            raining = event.to_weather_state;
         }
         let mut weather = self
             .weather
@@ -543,6 +563,57 @@ impl World {
             let thunder = weather.thundering;
             weather.set_weather_parameters(self, 0, 0, raining, thunder);
         }
+    }
+
+    /// Asks plugins whether the weather may become this. They hear only of what changes.
+    #[must_use]
+    pub fn may_change_weather(&self, raining: bool, thundering: bool) -> bool {
+        let (rains, thunders) = {
+            let weather = self
+                .weather
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (weather.raining, weather.thundering)
+        };
+        (rains == raining || self.may_rain(raining))
+            && (thunders == thundering || self.may_thunder(thundering))
+    }
+
+    fn may_rain(&self, raining: bool) -> bool {
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+        let world = server.get_world_from_dimension(&self.dimension);
+        let event = WeatherChangeEvent::new(world, raining);
+        let event = server.plugin_manager.fire_blocking(&server, event);
+        !event.cancelled && event.to_weather_state == raining
+    }
+
+    fn may_thunder(&self, thundering: bool) -> bool {
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+        let world = server.get_world_from_dimension(&self.dimension);
+        let event = ThunderChangeEvent::new(world, thundering);
+        let event = server.plugin_manager.fire_blocking(&server, event);
+        !event.cancelled && event.to_thunder_state == thundering
+    }
+
+    /// Asks plugins about the changes that the next tick brings by itself. Returns whether they
+    /// keep the rain and whether they keep the thunder.
+    pub(crate) fn weather_kept_by_plugins(&self) -> (bool, bool) {
+        let ((rain, thunder), raining, thundering) = {
+            let weather = self
+                .weather
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let changes = weather.changes_next(self);
+            (changes, weather.raining, weather.thundering)
+        };
+        (
+            rain && !self.may_rain(!raining),
+            thunder && !self.may_thunder(!thundering),
+        )
     }
 
     pub fn is_thundering(&self) -> bool {
@@ -563,7 +634,7 @@ impl World {
         self.can_have_weather() && self.is_raining() && self.is_thundering()
     }
 
-    pub fn set_thundering(&self, thundering: bool) {
+    pub fn set_thundering(&self, mut thundering: bool) {
         if let Some(server) = self.server.upgrade() {
             let world_arc = server.get_world_from_dimension(&self.dimension);
             let mut event =
@@ -574,6 +645,7 @@ impl World {
             if event.cancelled {
                 return;
             }
+            thundering = event.to_thunder_state;
         }
         let mut weather = self
             .weather
