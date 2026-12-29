@@ -1,6 +1,7 @@
 //! Features of data packs and mods, which use vanilla's file format.
 //!
-//! These can place ores and single blocks, and every feature of vanilla in other places.
+//! These can place ores, trees, plants, single blocks and choices between them, and every feature
+//! of vanilla in other places.
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZero;
 use std::sync::OnceLock;
@@ -40,7 +41,6 @@ use crate::generation::block_predicate::{
     MatchingFluidsBlockPredicate, NotBlockPredicate, OffsetBlocksBlockPredicate,
     ReplaceableBlockPredicate, SolidBlockPredicate, WouldSurviveBlockPredicate,
 };
-use crate::generation::block_state_provider::{BlockStateProvider, SimpleStateProvider};
 use crate::generation::height_provider::{
     HeightProvider, TrapezoidHeightProvider, UniformHeightProvider,
     VeryBiasedToBottomHeightProvider,
@@ -51,7 +51,7 @@ use crate::generation::rule::{
     random_block_state_match::RandomBlockStateMatchRuleTest, tag_match::TagMatchRuleTest,
 };
 
-type Read<T> = Result<T, String>;
+pub(super) type Read<T> = Result<T, String>;
 
 #[derive(Default)]
 struct Own {
@@ -80,6 +80,45 @@ pub fn configured(name: &FeatureName) -> Option<&'static ConfiguredFeature> {
 pub struct Files {
     pub placed: BTreeMap<String, Value>,
     pub configured: BTreeMap<String, Value>,
+    /// What chooses blocks.
+    pub providers: BTreeMap<String, Value>,
+}
+
+/// The files that a feature can name.
+#[derive(Clone, Copy)]
+pub(super) struct Packs<'a> {
+    files: &'a Files,
+    depth: u8,
+}
+
+fn named<'a>(files: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a Value> {
+    let own = files.get(name);
+    own.or_else(|| files.get(&format!("minecraft:{}", plain(name))))
+}
+
+impl<'a> Packs<'a> {
+    const fn new(files: &'a Files) -> Self {
+        Self { files, depth: 0 }
+    }
+
+    /// For what is inside of a feature. A feature that has itself inside would never end.
+    pub fn deeper(self) -> Read<Self> {
+        if self.depth >= 32 {
+            return Err("too many features are inside of each other".into());
+        }
+        Ok(Self {
+            depth: self.depth + 1,
+            ..self
+        })
+    }
+
+    pub fn placed(self, name: &str) -> Option<&'a Value> {
+        named(&self.files.placed, name)
+    }
+
+    pub fn provider(self, name: &str) -> Option<&'a Value> {
+        named(&self.files.providers, name)
+    }
 }
 
 /// Uses these features from now on. This works once.
@@ -91,7 +130,7 @@ pub fn publish(files: &Files) -> Vec<String> {
     for (name, json) in &files.configured {
         // The others are read by what places them.
         if let Some(key) = FeatureName::from_name(plain(name)) {
-            match read_configured(json) {
+            match read_configured(json, Packs::new(files)) {
                 Ok(feature) => _ = own.configured.insert(key, feature),
                 Err(error) => errors.push(format!("{name}: {error}")),
             }
@@ -99,7 +138,7 @@ pub fn publish(files: &Files) -> Vec<String> {
     }
     let mut placed = Vec::new();
     for (name, json) in &files.placed {
-        match read_placed(json, &files.configured) {
+        match read_placed(json, Packs::new(files)) {
             Ok(feature) => placed.push((name.clone(), feature)),
             Err(error) => errors.push(format!("{name}: {error}")),
         }
@@ -120,12 +159,12 @@ pub fn publish(files: &Files) -> Vec<String> {
     errors
 }
 
-fn plain(name: &str) -> &str {
+pub(super) fn plain(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
 /// Reads a form whose `kind` says which one it is, with or without a namespace.
-fn form<T: DeserializeOwned>(json: &Value, kind: &str) -> Read<T> {
+pub(super) fn form<T: DeserializeOwned>(json: &Value, kind: &str) -> Read<T> {
     let mut json = json.clone();
     if let Some(Value::String(name)) = json.get_mut(kind) {
         *name = plain(name).to_owned();
@@ -152,7 +191,7 @@ fn block_tag(name: &str) -> Read<Tag> {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum StateForm {
+pub(super) enum StateForm {
     Name(String),
     State {
         #[serde(alias = "Name")]
@@ -163,7 +202,7 @@ enum StateForm {
 }
 
 impl StateForm {
-    fn read(self) -> Read<BlockStateCodec> {
+    pub fn read(self) -> Read<BlockStateCodec> {
         let (id, properties) = match self {
             Self::Name(id) => (id, HashMap::new()),
             Self::State { id, properties } => (id, properties),
@@ -222,13 +261,16 @@ impl OreForm {
     }
 }
 
-fn read_configured(json: &Value) -> Read<ConfiguredFeature> {
+fn read_configured(json: &Value, packs: Packs<'_>) -> Read<ConfiguredFeature> {
     // Older packs have the settings in `config`.
     let mut json = json.clone();
     if let Some(Value::Object(config)) = json.get_mut("config").map(Value::take)
         && let Value::Object(own) = &mut json
     {
         own.extend(config);
+    }
+    if let Some(plant) = super::pack_plants::read(&json, packs)? {
+        return Ok(plant);
     }
     Ok(match form(&json, "type")? {
         FeatureForm::NoOp => ConfiguredFeature::NoOp,
@@ -247,16 +289,10 @@ fn read_configured(json: &Value) -> Read<ConfiguredFeature> {
         FeatureForm::SimpleBlock {
             to_place,
             schedule_tick,
-        } => {
-            let state = to_place.get("state").unwrap_or(&to_place);
-            let state: StateForm = serde_json::from_value(state.clone())
-                .map_err(|_| "a simple block can only place one block state")?;
-            let state = state.read()?.get_state();
-            ConfiguredFeature::SimpleBlock(SimpleBlockFeature {
-                to_place: BlockStateProvider::Simple(SimpleStateProvider { state }),
-                schedule_tick,
-            })
-        }
+        } => ConfiguredFeature::SimpleBlock(SimpleBlockFeature {
+            to_place: super::pack_plants::read_provider(&to_place, packs)?,
+            schedule_tick,
+        }),
     })
 }
 
@@ -267,19 +303,19 @@ struct PlacedForm {
     placement: Vec<Value>,
 }
 
-fn read_placed(json: &Value, own: &BTreeMap<String, Value>) -> Read<PlacedFeature> {
+pub(super) fn read_placed(json: &Value, packs: Packs<'_>) -> Read<PlacedFeature> {
     let form: PlacedForm = form(json, "type")?;
     let feature = match &form.feature {
         Value::String(name) => {
             if let Some(name) = FeatureName::from_name(plain(name)) {
                 Feature::Named(name)
             } else {
-                let json = own.get(name);
+                let json = packs.files.configured.get(name);
                 let json = json.ok_or_else(|| format!("there is no feature {name}"))?;
-                Feature::Inlined(Box::new(read_configured(json)?))
+                Feature::Inlined(Box::new(read_configured(json, packs.deeper()?)?))
             }
         }
-        inline => Feature::Inlined(Box::new(read_configured(inline)?)),
+        inline => Feature::Inlined(Box::new(read_configured(inline, packs.deeper()?)?)),
     };
     let placement = form.placement.iter().map(read_modifier);
     Ok(PlacedFeature {
@@ -571,7 +607,7 @@ fn offset(offset: Option<[i32; 3]>) -> OffsetBlocksBlockPredicate {
     }
 }
 
-fn read_predicate(json: &Value) -> Read<BlockPredicate> {
+pub(super) fn read_predicate(json: &Value) -> Read<BlockPredicate> {
     use BlockPredicate as Predicate;
 
     if let Some(tag) = json.as_str().and_then(|name| name.strip_prefix('#')) {
@@ -758,7 +794,7 @@ mod tests {
             if !json["feature"].is_string() {
                 continue;
             }
-            let read = read_placed(&json, &BTreeMap::new());
+            let read = read_placed(&json, Packs::new(&Files::default()));
             let read = read.unwrap_or_else(|error| panic!("{name}: {error}"));
             let built_in = &PLACED_FEATURES[&PlacedName::from_name(&name).unwrap()];
             let (read, built_in) = (&read.placement, &built_in.placement);
@@ -778,7 +814,7 @@ mod tests {
                 continue;
             }
             let built_in = &CONFIGURED_FEATURES[&FeatureName::from_name(&name).unwrap()];
-            let read = read_configured(&json).unwrap();
+            let read = read_configured(&json, Packs::new(&Files::default())).unwrap();
             let summary = |feature: &ConfiguredFeature| match feature {
                 ConfiguredFeature::Ore(ore) => format!(
                     "{} {} {:?}",
@@ -797,6 +833,95 @@ mod tests {
     }
 
     #[test]
+    fn the_trees_of_vanilla_are_like_the_built_in_ones() {
+        let files = Files {
+            providers: vanilla("block_state_provider"),
+            ..Files::default()
+        };
+        let mut compared = 0;
+        for (name, json) in vanilla("feature") {
+            let text = json.to_string();
+            // Roots, and what the server does not have yet.
+            let others = ["root_placer", "upwards_branching", "shelf_mushroom"];
+            if plain(json["type"].as_str().unwrap_or_default()) != "tree"
+                || others.iter().any(|other| text.contains(other))
+            {
+                continue;
+            }
+            let read = read_configured(&json, Packs::new(&files));
+            let read = read.unwrap_or_else(|error| panic!("{name}: {error}"));
+            let built_in = &CONFIGURED_FEATURES[&FeatureName::from_name(&name).unwrap()];
+            let summary = |feature: &ConfiguredFeature| {
+                let ConfiguredFeature::Tree(tree) = feature else {
+                    return String::new();
+                };
+                let (trunk, leaves) = (&tree.trunk_placer, &tree.foliage_placer);
+                let decorators = tree.decorators.iter().map(std::mem::discriminant);
+                format!(
+                    "{:?} {:?} {:?} {:?} {:?} {:?} {}",
+                    (trunk.base_height, trunk.height_rand_a, trunk.height_rand_b),
+                    std::mem::discriminant(&trunk.r#type),
+                    (&leaves.radius, &leaves.offset),
+                    std::mem::discriminant(&leaves.r#type),
+                    decorators.collect::<Vec<_>>(),
+                    (0..9)
+                        .map(|y| tree.minimum_size.r#type.get_radius(9, y))
+                        .collect::<Vec<_>>(),
+                    tree.ignore_vines,
+                )
+            };
+            assert_eq!(summary(&read), summary(built_in), "{name}");
+            assert!(!summary(&read).is_empty());
+            compared += 1;
+        }
+        assert!(compared > 25, "{compared}");
+    }
+
+    #[test]
+    fn features_of_packs_can_be_chosen() {
+        let choose = |feature: &str| {
+            serde_json::json!({
+                "type": "random_selector",
+                "features": [{"chance": 0.5, "feature": feature}],
+                "default": "minecraft:oak"
+            })
+        };
+        let pile = serde_json::json!({
+            "type": "block_pile",
+            "state_provider": {"type": "weighted", "entries": [
+                {"data": "minecraft:stone", "weight": 1},
+                {"data": {"id": "minecraft:dirt"}, "weight": 2}
+            ]}
+        });
+        let files = Files {
+            placed: BTreeMap::from([
+                ("kit:pile".into(), serde_json::json!({"feature": pile})),
+                (
+                    "kit:loop".into(),
+                    serde_json::json!({"feature": choose("kit:loop")}),
+                ),
+            ]),
+            ..Files::default()
+        };
+        let read = |feature: &str| read_configured(&choose(feature), Packs::new(&files));
+        let Ok(ConfiguredFeature::RandomSelector(selector)) = read("kit:pile") else {
+            panic!("not read");
+        };
+        let pile = selector.features[0].feature.get().unwrap();
+        let Feature::Inlined(pile) = &pile.feature else {
+            panic!("not the one of the pack");
+        };
+        assert!(matches!(&**pile, ConfiguredFeature::BlockPile(_)));
+        assert!(
+            read("kit:loop")
+                .err()
+                .unwrap()
+                .contains("inside of each other")
+        );
+        assert!(read("kit:none").err().unwrap().contains("kit:none"));
+    }
+
+    #[test]
     fn a_wrong_file_says_what_is_wrong() {
         let read = |feature: &str| {
             let json = serde_json::json!({"feature": feature, "placement": []});
@@ -810,7 +935,12 @@ mod tests {
                     serde_json::json!({"type": "simple_block", "to_place": "kit:none"}),
                 ),
             ]);
-            read_placed(&json, &configured).err().unwrap_or_default()
+            let files = Files {
+                configured,
+                ..Files::default()
+            };
+            let read = read_placed(&json, Packs::new(&files));
+            read.err().unwrap_or_default()
         };
         assert!(read("kit:none").contains("there is no feature kit:none"));
         assert!(read("kit:unknown_kind").contains("kit:kind"));

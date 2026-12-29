@@ -73,6 +73,8 @@ impl WorldgenFiles {
         let features = &mut self.features;
         let placed = path.join("worldgen/placed_feature");
         load(namespace, &placed, &mut features.placed);
+        let providers = path.join("worldgen/block_state_provider");
+        load(namespace, &providers, &mut features.providers);
         for folder in ["worldgen/configured_feature", "worldgen/feature"] {
             load(namespace, &path.join(folder), &mut features.configured);
         }
