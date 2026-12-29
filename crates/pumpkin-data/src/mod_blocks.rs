@@ -2,7 +2,7 @@
 //!
 //! They get the numbers after vanilla's, once, before a world is opened. Worlds save names, so
 //! the numbers may be different after a restart.
-use crate::block_properties::{BlockProperties, COLLISION_SHAPES, Property};
+use crate::block_properties::{BLOCK_ENTITY_TYPES, BlockProperties, COLLISION_SHAPES, Property};
 use crate::block_state::PistonBehavior;
 use crate::block_state::{
     CAN_OCCLUDE, DOWN_CENTER_SOLID, HAS_ANALOG_OUTPUT_SIGNAL, HAS_RANDOM_TICKS, IS_FULL_CUBE,
@@ -10,10 +10,14 @@ use crate::block_state::{
     USE_SHAPE_FOR_LIGHT_OCCLUSION,
 };
 use crate::blocks::{Flammable, PropertySlot};
+use crate::mod_stores::Stores;
 use crate::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use std::collections::HashSet;
 use std::sync::OnceLock;
+
+/// The type of the block entity of blocks with stores. Clients do not know it.
+pub const STORES_BLOCK_ENTITY: u16 = BLOCK_ENTITY_TYPES.len() as u16;
 
 /// More than any vanilla block has.
 const MAX_STATES: usize = 4096;
@@ -34,6 +38,8 @@ pub struct Declaration {
     pub flammable: Option<Flammable>,
     pub piston_behavior: Option<PistonBehavior>,
     pub rules: Rules,
+    /// What it holds. Those that inherit can not have any.
+    pub stores: Stores,
     pub random_ticks: bool,
     /// The number of the item that places it, or 0.
     pub item_id: u16,
@@ -78,7 +84,7 @@ pub enum Refusal {
     BadName(String),
     NameTwice(String),
     BadProperties(String),
-    /// Air and fluids are no good example for a block.
+    /// Air and fluids are no good example for a block. One with stores can not inherit.
     BadExample(String),
 }
 
@@ -92,6 +98,7 @@ struct Table {
     retired: Vec<bool>,
     inherits: Vec<bool>,
     rules: Vec<Rules>,
+    stores: Vec<Stores>,
     /// Of each state.
     signals: Vec<Signal>,
     shapes: Vec<BoundingBox>,
@@ -121,6 +128,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         retired: Vec::new(),
         inherits: Vec::new(),
         rules: Vec::new(),
+        stores: Vec::new(),
         signals: Vec::new(),
         shapes: Vec::new(),
     };
@@ -134,7 +142,11 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         if !names.insert(name.clone()) {
             return Err(Refusal::NameTwice(name));
         }
-        if declared.like.is_air() || declared.like.default_state.is_liquid() {
+        let holds = !declared.stores.list().is_empty();
+        if (holds && declared.inherits)
+            || declared.like.is_air()
+            || declared.like.default_state.is_liquid()
+        {
             return Err(Refusal::BadExample(name));
         }
         table.add(declared)?;
@@ -193,7 +205,7 @@ impl Table {
                     }
                 }
             }
-            if signal.comparator.is_some() {
+            if signal.comparator.is_some() || !declared.stores.list().is_empty() {
                 state.state_flags |= HAS_ANALOG_OUTPUT_SIGNAL;
             }
             signals.push(signal);
@@ -211,8 +223,10 @@ impl Table {
             let first = like.states[0].id.as_u16();
             let default = like.default_state.id.as_u16() - first;
             (usize::from(default), like.block_entity_type)
-        } else {
+        } else if declared.stores.list().is_empty() {
             (0, u16::MAX)
+        } else {
+            (0, STORES_BLOCK_ENTITY)
         };
         self.blocks.push(Block {
             id,
@@ -234,6 +248,7 @@ impl Table {
         self.retired.push(declared.retired);
         self.inherits.push(declared.inherits);
         self.rules.push(declared.rules);
+        self.stores.push(declared.stores);
         Ok(())
     }
 
@@ -413,6 +428,17 @@ pub(crate) fn kind(id: BlockId) -> BlockId {
     }
 }
 
+/// What a mod block holds.
+#[must_use]
+pub fn stores(id: BlockId) -> Option<&'static Stores> {
+    let place = index(id.as_u16(), BlockId::COUNT);
+    TABLE
+        .get()?
+        .stores
+        .get(place)
+        .filter(|stores| !stores.list().is_empty())
+}
+
 /// Nothing if this is not a mod block.
 #[must_use]
 pub fn rules(id: BlockId) -> Option<Rules> {
@@ -527,6 +553,7 @@ mod tests {
             flammable: None,
             piston_behavior: Some(PistonBehavior::Destroy),
             rules: Rules::default(),
+            stores: Stores::default(),
             random_ticks: true,
             item_id: 0,
             retired: name == "lamps:gone",
