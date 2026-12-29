@@ -174,6 +174,7 @@ use crate::block::blocks::walls::WallBlock;
 use crate::block::blocks::wither_skull::WitherSkeletonSkullBlock;
 use crate::block::fluid::lava::FlowingLava;
 use crate::block::fluid::water::FlowingWater;
+use crate::block::soil;
 use crate::block::{
     BlockBehaviour, BlockHitResult, BlockMetadata, BlockPlaceContext, BonemealArgs, BounceOnArgs,
     FluidMetadata, GetInsideCollisionShapeArgs, GetScreenHandlerFactoryArgs, OnEntityCollisionArgs,
@@ -837,6 +838,9 @@ impl BlockRegistry {
         direction: Option<BlockDirection>,
         place_context: Option<&BlockPlaceContext>,
     ) -> bool {
+        if let Some(answer) = soil::carries(block_accessor, block, position) {
+            return answer;
+        }
         let pumpkin_block = self.get_pumpkin_block(block.id);
         if let Some(pumpkin_block) = pumpkin_block {
             return pumpkin_block.can_place_at(CanPlaceAtArgs {
@@ -1118,9 +1122,13 @@ impl BlockRegistry {
         neighbor_location: &BlockPos,
         neighbor_state_id: BlockStateId,
     ) -> BlockStateId {
+        let soil = soil::carries(world.as_ref(), block, position);
+        if soil == Some(false) {
+            return BlockStateId::AIR;
+        }
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
+        let new = pumpkin_block.map_or(state_id, |pumpkin_block| {
+            pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
                 world,
                 block,
                 state_id,
@@ -1128,9 +1136,13 @@ impl BlockRegistry {
                 direction,
                 neighbor_position: neighbor_location,
                 neighbor_state_id,
-            });
+            })
+        });
+        // The plant does not know that this soil is fine. Its other half can still be gone.
+        if new == BlockStateId::AIR && soil == Some(true) && direction != BlockDirection::Up {
+            return state_id;
         }
-        state_id
+        new
     }
 
     pub fn update_neighbors(&self, world: &Arc<World>, position: &BlockPos, flags: BlockFlags) {

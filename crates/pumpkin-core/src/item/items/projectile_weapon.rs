@@ -2,11 +2,14 @@ use std::sync::Arc;
 
 use crate::enchantment::EnchantmentHelper;
 use crate::entity::projectile::arrow::{ArrowEntity, ArrowPickup};
-use crate::entity::{Entity, EntityBase};
+use crate::entity::{Entity, EntityBase, r#type::from_type};
 use crate::world::World;
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_data::sound::Sound;
+use uuid::Uuid;
 
 /// Abstraction for projectile-firing weapons (Bow, Crossbow), matching vanilla `ProjectileWeaponItem`.
 pub struct ProjectileWeaponItem;
@@ -113,6 +116,21 @@ impl ProjectileWeaponItem {
         copy
     }
 
+    /// What the launcher of a mod shoots instead of an arrow.
+    fn own_projectile(
+        world: &Arc<World>,
+        shooter: &Entity,
+        kind: &'static EntityType,
+    ) -> Arc<dyn EntityBase> {
+        let mut position = shooter.pos.load();
+        position.y = shooter.get_eye_y() - 0.1;
+        let shot = from_type(kind, position, world, Uuid::new_v4());
+        if let Some(owner) = shot.get_projectile_owner() {
+            owner.set_uuid(Some(shooter.entity_uuid));
+        }
+        shot
+    }
+
     /// Shoots projectiles matching vanilla `ProjectileWeaponItem::shoot`.
     #[allow(clippy::too_many_arguments)]
     pub fn shoot_projectiles(
@@ -151,7 +169,13 @@ impl ProjectileWeaponItem {
             direction = -direction;
             let (shot_pitch, shot_yaw) = shot_rotation(pitch, yaw, angle);
 
-            if projectile.item.id == Item::FIREWORK_ROCKET.id {
+            let own = mod_items::launcher(weapon.item).and_then(|launcher| launcher.projectile);
+            if let Some(kind) = own {
+                let shot = Self::own_projectile(world, shooter, kind);
+                shot.get_entity()
+                    .set_velocity_from(shot_pitch, shot_yaw, 0.0, power, uncertainty);
+                world.spawn_entity(shot);
+            } else if projectile.item.id == Item::FIREWORK_ROCKET.id {
                 let shooter_pos = shooter.pos.load();
                 let eye_y = shooter.get_eye_y();
                 let entity = Entity::new(

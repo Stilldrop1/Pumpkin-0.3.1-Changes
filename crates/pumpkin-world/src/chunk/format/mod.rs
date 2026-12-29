@@ -38,6 +38,20 @@ pub mod pump;
 mod zstd;
 
 const PUMP_CHUNK_VERSION_NAMED_BIOMES: u8 = 3;
+
+/// The Anvil chunk inside a `.pump` payload of the modded builds made from 0.3.0.
+///
+/// Those have the version 2 or 3 as well, but then a checksum of 32 bytes and a whole Anvil chunk.
+/// Where they have the checksum, the others have the data version.
+fn anvil_in_pump(chunk_data: &[u8]) -> Option<&[u8]> {
+    const START: usize = 4 + 1 + 32;
+    let wrapped = chunk_data.starts_with(&pump::PUMP_CHUNK_MAGIC)
+        && matches!(chunk_data.get(4), Some(2 | 3))
+        && chunk_data.get(START) == Some(&pumpkin_nbt::COMPOUND_ID);
+    let number = chunk_data.get(5..9)?.try_into().ok()?;
+    let other = check_chunk_data_version(i32::from_be_bytes(number)).is_ok();
+    chunk_data.get(START..).filter(|_| wrapped && !other)
+}
 const BIOME_ID_COUNT: usize = u8::MAX as usize + 1;
 pub(super) type PumpBiomeIds = [u8; BIOME_ID_COUNT];
 
@@ -901,6 +915,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(root_tag.get_long("InhabitedTime").unwrap_or(0) as u64),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_root_tags(&root_tag)),
@@ -926,6 +941,8 @@ impl ChunkData {
             }
         }
 
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self
             .light_populated
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -1134,7 +1151,8 @@ impl ChunkData {
         // Same lock as the copy below, so a late quadrant flag can't slip in between.
         crate::lighting::SkyLightHeightMigration::persist_locked(self, &mut custom_data);
         if !custom_data.is_empty() {
-            root_compound.put_compound("PumpkinCustomData", custom_data.clone());
+            let custom_data = custom_data_of(&custom_data, last);
+            root_compound.put_compound("PumpkinCustomData", custom_data);
         }
 
         let nbt = pumpkin_nbt::Nbt::from(root_compound);
@@ -1150,6 +1168,8 @@ impl ChunkData {
         &self,
         custom_biome_name: impl Fn(u8) -> Option<Box<str>>,
     ) -> Result<Bytes, ChunkSerializingError> {
+        // This comes first, as the contents can change while they are read.
+        let last = self.get_custom_data(OWNER, LAST);
         let is_light_correct = self.light_populated.load(Ordering::Relaxed);
         let block_entities_nbt = {
             let entities_guard = self
@@ -1374,7 +1394,7 @@ impl ChunkData {
         out.put_u32(block_entities_nbt.len() as u32);
         for compound in block_entities_nbt
             .into_iter()
-            .chain(has_custom.then(|| custom_data.clone()))
+            .chain(has_custom.then(|| custom_data_of(&custom_data, last)))
             .chain(has_preserved.then(|| preserved_tags.clone()))
         {
             let bytes = pumpkin_nbt::Nbt::from(compound).try_write_unnamed()?;
@@ -1399,6 +1419,9 @@ impl ChunkData {
         chunk_data: &[u8],
         position: Vector2<i32>,
     ) -> Result<Bytes, ChunkConversionError> {
+        if let Some(anvil) = anvil_in_pump(chunk_data) {
+            return Ok(Bytes::copy_from_slice(anvil));
+        }
         let mut names = std::collections::HashMap::new();
         let chunk = Self::decode_pump(chunk_data, position, |id, name| {
             names.insert(id, Box::<str>::from(name));
@@ -1436,6 +1459,13 @@ impl ChunkData {
         const HEADER_MIN_LEN: usize = 4 + 1 + 4 + 4 + 4 + 4 + 1 + 1 + 8;
         const MAX_SECTIONS: usize = 256;
         const MAX_BLOCK_ENTITIES: usize = 65_536;
+
+        if let Some(anvil) = anvil_in_pump(chunk_data) {
+            let chunk = Self::internal_from_bytes(anvil, position)?;
+            // It is saved in the current format.
+            chunk.dirty.store(true, Ordering::Relaxed);
+            return Ok(chunk);
+        }
 
         if chunk_data.len() < HEADER_MIN_LEN || chunk_data[..4] != pump::PUMP_CHUNK_MAGIC {
             return Err(ChunkParsingError::ErrorDeserializingChunk(
@@ -1866,6 +1896,7 @@ impl ChunkData {
             status,
             blending_data: None,
             inhabited_time: AtomicU64::new(inhabited_time),
+            own_light: super::own_light::OwnLight::read(&custom_data),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(preserved_tags),
@@ -1954,6 +1985,25 @@ impl ChunkData {
         self.get_custom_data(namespace, key).is_some()
     }
 }
+
+/// Where a chunk and a player remember the last entry of the journal for mods that they contain.
+pub const OWNER: &str = "pumpkin";
+pub const LAST: &str = "last_move";
+
+/// The custom data for contents that were read when `last` was the last entry.
+fn custom_data_of(now: &NbtCompound, last: Option<pumpkin_nbt::tag::NbtTag>) -> NbtCompound {
+    let mut data = now.clone();
+    if let Some(mut own) = data.get_compound(OWNER).cloned() {
+        own.child_tags.remove(LAST);
+        if let Some(last) = last {
+            own.put(LAST, last);
+        }
+        data.put_compound(OWNER, own);
+    }
+    data
+}
+
+const LAST_MOVE: &str = "pumpkin:last_move";
 
 impl PathFromLevelFolder for ChunkEntityData {
     #[inline]
@@ -2066,6 +2116,7 @@ impl ChunkEntityData {
             data: std::sync::Mutex::new(entities),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(upgraded),
+            last_move: root_tag.get_long(LAST_MOVE).unwrap_or(0).into(),
         })
     }
 
@@ -2084,6 +2135,10 @@ impl ChunkEntityData {
             .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
         root.put_list("Entities", entities_tag);
+        let last_move = self.last_move.load(Ordering::Relaxed);
+        if last_move != 0 {
+            root.put_long(LAST_MOVE, last_move);
+        }
 
         let nbt = pumpkin_nbt::Nbt::from(root);
         nbt.try_write().map_err(Into::into)
@@ -2423,6 +2478,30 @@ mod tests {
             reloaded.section.get_rough_biome_absolute_y(0, -64, 0),
             Some(41)
         );
+    }
+
+    #[test]
+    fn an_anvil_chunk_inside_a_pump_payload_is_read() {
+        let position = Vector2::new(2, -3);
+        let chunk = ChunkData::empty_sync(2, -3);
+        let stone = pumpkin_data::Block::STONE.default_state.id;
+        chunk.section.set_block_absolute_y(4, 70, 5, stone);
+        let anvil = chunk.internal_to_bytes().expect("chunk saves");
+        for version in [2, 3] {
+            let mut old = b"PCHK".to_vec();
+            old.push(version);
+            old.extend([0xAB; 32]);
+            old.extend_from_slice(&anvil);
+
+            let read = ChunkData::internal_from_pump_bytes(&old, position).expect("chunk loads");
+            let block = read.section.get_block_absolute_y(4, 70, 5);
+            assert_eq!(block, Some(stone));
+            assert!(read.dirty.load(Ordering::Relaxed));
+            let converted = ChunkData::pump_to_anvil_bytes(&old, position).expect("it converts");
+            assert_eq!(converted, anvil);
+            let saved = read.internal_to_pump_bytes().expect("chunk saves");
+            assert_eq!(saved[4], PUMP_CHUNK_VERSION);
+        }
     }
 
     #[test]
@@ -2840,6 +2919,7 @@ mod tests {
             data: vec![entity].into(),
             live: false.into(),
             dirty: true.into(),
+            last_move: 0.into(),
         };
         for result in [chunk.to_bytes(), chunk.to_pump_bytes(), entities.to_bytes()] {
             assert!(matches!(

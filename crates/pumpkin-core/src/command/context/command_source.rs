@@ -384,12 +384,9 @@ impl CommandSource {
             return;
         };
         if server.level_info.load().game_rules.send_command_feedback {
-            let output_player = match &self.output {
-                CommandSender::Player(sender) => Some(sender),
-                _ => None,
-            };
+            let output_player = self.output.as_player();
             for player in server.get_all_players() {
-                if output_player != Some(&player)
+                if output_player.as_ref() != Some(&player)
                     && player.permission_lvl.load() >= server.basic_config.op_permission_level
                 {
                     player.send_system_message(&text);
@@ -401,13 +398,10 @@ impl CommandSource {
     /// Sends feedback to this source.
     pub fn send_feedback(&self, message: TextComponent, broadcast_to_ops: bool) {
         if !self.silent {
-            let should_send_to_output = self.output.should_receive_feedback();
             let should_send_to_ops =
                 broadcast_to_ops && self.output.should_broadcast_console_to_ops();
 
-            if should_send_to_output {
-                self.output.send_message(message.clone());
-            }
+            self.output.send_feedback(message.clone());
             if should_send_to_ops {
                 self.send_to_ops(message);
             }

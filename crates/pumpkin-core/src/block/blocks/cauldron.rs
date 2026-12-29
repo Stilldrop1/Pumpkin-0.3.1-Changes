@@ -67,17 +67,21 @@ fn change_cauldron(
     if world.get_block_state_id(&pos) != state_id {
         return false;
     }
-    // TODO: `new_level` is writable by listeners but ignored; apply it to `new_state_id`.
     let event =
         CauldronLevelChangeEvent::new(pos, world.clone(), old_level, new_level, reason, entity);
+    let Some(event) = world.fire_block_event(&pos, Block::from_state_id(state_id), event) else {
+        return false;
+    };
+    let new_state_id = if event.new_level == new_level {
+        new_state_id
+    } else {
+        with_level(new_state_id, event.new_level)
+    };
     world
-        .fire_block_event(&pos, Block::from_state_id(state_id), event)
+        .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
+            id == state_id
+        })
         .is_some()
-        && world
-            .set_block_state_if(&pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
-                id == state_id
-            })
-            .is_some()
 }
 
 /// The state of the same cauldron with the closest level that is not higher.
@@ -247,7 +251,7 @@ pub(crate) fn remove_cauldron_dye(stack: &mut ItemStack) -> bool {
     }
     if stack
         .item
-        .components
+        .defaults()
         .iter()
         .any(|(id, _)| *id == DataComponent::DyedColor)
     {
@@ -885,7 +889,7 @@ impl BlockBehaviour for CauldronBlock {
             BlockId::WATER_CAULDRON | BlockId::POWDER_SNOW_CAULDRON => {
                 if args.entity.is_on_fire() {
                     let may_interact = args.entity.get_player().is_some()
-                        || args.world.level_info.load().game_rules.mob_griefing;
+                        || args.world.may_grief(args.entity.get_entity());
                     if may_interact {
                         let level = WaterCauldronLikeProperties::from_state_id(args.state.id).level;
                         let entity_arc = args

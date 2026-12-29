@@ -1117,6 +1117,18 @@ pub fn roll_halloween_head(mob: &MobEntity, rng: &mut impl rand::Rng) {
     }
 }
 
+/// Whether mobs shoot with it as with a bow. Packs add bows with the tag `pumpkin:mob_bows`.
+#[must_use]
+pub fn is_bow(item: &Item) -> bool {
+    item == &Item::BOW || item.is_tagged_with("#pumpkin:mob_bows") == Some(true)
+}
+
+/// The same for crossbows and the tag `pumpkin:mob_crossbows`.
+#[must_use]
+pub fn is_crossbow(item: &Item) -> bool {
+    item == &Item::CROSSBOW || item.is_tagged_with("#pumpkin:mob_crossbows") == Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::moon_brightness;
@@ -1188,5 +1200,15 @@ mod tests {
         let mut stack5 = ItemStack::new(1, &Item::IRON_AXE);
         super::apply_vindicator_weapon_enchantments(&mut stack5, Some(5));
         assert_eq!(stack5.get_enchantment_level(&Enchantment::SHARPNESS), 2);
+    }
+
+    #[test]
+    fn mobs_tell_bows_and_crossbows_apart() {
+        use super::{is_bow, is_crossbow};
+        use pumpkin_data::item::Item;
+
+        assert!(is_bow(&Item::BOW) && is_crossbow(&Item::CROSSBOW));
+        assert!(!is_bow(&Item::CROSSBOW) && !is_crossbow(&Item::BOW));
+        assert!(!is_bow(&Item::STICK) && !is_crossbow(&Item::STICK));
     }
 }
