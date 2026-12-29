@@ -6,7 +6,6 @@ use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::{EntityStatus, EntityType};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{BlockDirection, BlockState, BlockStateId};
 use pumpkin_protocol::bedrock::server::actor_event::ActorEventID;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
@@ -127,7 +126,11 @@ impl Mob for SilverfishEntity {
 
     fn on_damage_attempt(&self, damage_type: DamageType, cause: Option<&dyn EntityBase>) {
         if cause.is_some()
-            || damage_type.has_tag(&tag::DamageType::MINECRAFT_ALWAYS_TRIGGERS_SILVERFISH)
+            || self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(&damage_type, "minecraft:always_triggers_silverfish")
         {
             let _ =
                 self.wake_up_friends_ticks

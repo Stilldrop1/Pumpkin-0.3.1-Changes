@@ -448,7 +448,7 @@ impl AbstractMinecart {
     fn destroy(&self, damage_type: &DamageType, source: Option<&dyn EntityBase>) {
         let entity = &self.vehicle.entity;
         if let MinecartKind::Tnt(minecart) = &self.kind
-            && (tnt::damage_source_ignites_tnt(damage_type, source)
+            && (tnt::damage_source_ignites_tnt(&entity.world.load(), damage_type, source)
                 || entity.velocity.load().horizontal_length_squared() >= tnt::IGNITE_SPEED_SQUARED)
         {
             if !minecart.is_primed() {
@@ -778,7 +778,7 @@ impl EntityBase for AbstractMinecart {
 
         // `MinecartTNT.shouldSourceDestroy`
         let should_source_destroy = matches!(self.kind, MinecartKind::Tnt(_))
-            && tnt::damage_source_ignites_tnt(&damage_type, source);
+            && tnt::damage_source_ignites_tnt(&entity.world.load(), &damage_type, source);
         if self.vehicle.hurt(amount, cause, should_source_destroy) {
             self.destroy(&damage_type, source);
         } else if creative_attacker(cause) && self.vehicle.destroy_event_allows(source) {
