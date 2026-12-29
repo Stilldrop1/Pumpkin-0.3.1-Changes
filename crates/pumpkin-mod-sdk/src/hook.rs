@@ -59,6 +59,11 @@ kinds! {
         "touch" => Touch { entity: Id },
         "projectile" => Projectile { projectile: Id, place: Vec3 },
         "explode" => Explode,
+        /// It came with a structure that is turned. Its state is turned already, and this is the
+        /// time to turn the data that the mod saved with it. The rotation is `none`,
+        /// `clockwise_90`, `180` or `counterclockwise_90`, and the mirror is `none`, `left_right`
+        /// or `front_back`.
+        "structure" => Structure { rotation: String, mirror: String },
     }
 }
 

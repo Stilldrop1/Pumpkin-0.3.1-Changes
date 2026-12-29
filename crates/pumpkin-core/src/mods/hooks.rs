@@ -71,6 +71,9 @@ hooks! {
         Projectile: "projectile",
         /// An explosion takes it away.
         Explode: "explode",
+        /// It came with a structure that is turned, and its data is there. More data: the
+        /// rotation and the mirror, by the names of vanilla.
+        Structure: "structure",
     }
 }
 
