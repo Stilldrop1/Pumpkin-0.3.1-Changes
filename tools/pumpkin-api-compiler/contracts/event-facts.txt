@@ -19,8 +19,6 @@ BlockFromToEvent: from_pos to_pos world
 BlockGrowEvent: block_pos new_block new_state_id old_block old_state_id world
 BlockIgniteEvent: block_pos
 BlockPhysicsEvent: block_pos changed_pos world
-BlockPistonExtendEvent: block_pos blocks direction world
-BlockPistonRetractEvent: block_pos blocks direction world
 BlockPlaceEvent: block_placed block_placed_against block_position player
 BlockRedstoneEvent: block_pos block_state_id old_current world
 BrewEvent: block_pos fuel_level
@@ -46,12 +44,10 @@ EntityDismountEvent: dismounted_id entity_id
 EntityDyeEvent: entity_id player
 EntityEnterLoveModeEvent: entity_id human_entity_id
 EntityExplodeEvent: entity_id position world
-EntityKnockbackByEntityEvent: force
 EntityMountEvent: entity_id mount_id
 EntityPickupItemEvent: count entity_id item_name
 EntityPortalEvent: entity_id portal_pos
 EntityPortalExitEvent: cancelled to_pos
-EntityPoseChangeEvent: pose
 EntityRegainHealthEvent: entity_id
 EntityRemoveEvent: cause
 EntityResurrectEvent: entity_id
@@ -82,7 +78,7 @@ InventoryOpenEvent: block_pos player window_type world
 InventoryPickupItemEvent: block_pos item_entity_id item_id
 LootGenerateEvent: entity_id loot_table position
 MapInitializeEvent: map_id
-NotePlayEvent: block_pos instrument note
+NotePlayEvent: block_pos
 PacketSentEvent: extra_packets packet_id payload
 PlayerAdvancementDoneEvent: cancelled
 PlayerBedEnterEvent: bed_pos player
@@ -94,14 +90,13 @@ PlayerChangedMainHandEvent: main_hand player
 PlayerChangedWorldEvent: cancelled
 PlayerChannelEvent: cancelled
 PlayerChatEvent: player recipients signature
-PlayerCustomPayloadEvent: channel data player
+PlayerCustomPayloadEvent: player
 PlayerDeathEvent: player
 PlayerDropItemEvent: item_name player
 PlayerEggThrowEvent: egg_uuid player
 PlayerExpChangeEvent: player
 PlayerFishEvent: caught_type caught_uuid exp_to_drop hand hook_uuid player state
 PlayerGamemodeChangeEvent: player
-PlayerInputEvent: input
 PlayerInteractEntityEvent: sneaking
 PlayerInteractEvent: action block clicked_face clicked_pos hand player
 PlayerInteractUnknownEntityEvent: entity_id player
@@ -110,7 +105,6 @@ PlayerItemConsumeEvent: item_name player
 PlayerItemDamageEvent: item_name player
 PlayerItemHeldEvent: player previous_slot
 PlayerJoinEvent: player
-PlayerKickEvent: reason
 PlayerLeaveEvent: player
 PlayerLevelChangeEvent: old_level player
 PlayerLocaleChangeEvent: cancelled
@@ -119,11 +113,8 @@ PlayerMoveEvent: from player
 PlayerNameEntityEvent: cancelled name
 PlayerPermissionCheckEvent: permission player
 PlayerPortalEvent: cancelled to_pos
-PlayerRecipeBookSettingsChangeEvent: book_type cancelled is_filtering is_open
-PlayerRecipeDiscoverEvent: cancelled recipe_id
-PlayerRegisterChannelEvent: cancelled channel
-PlayerResourcePackStatusEvent: cancelled status
-PlayerRespawnEvent: alive pitch place player position previous_world respawned_world yaw
+PlayerResourcePackStatusEvent: status
+PlayerRespawnEvent: alive place player previous_world respawned_world
 PlayerSpawnLocationEvent: cancelled
 PlayerTeleportEvent: cause from from_world player to_world
 PlayerToggleFlightEvent: player

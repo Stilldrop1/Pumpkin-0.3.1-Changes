@@ -587,9 +587,9 @@ record! {
     /// An event that occurs when a piston extends.
     pub struct BlockPistonExtend {
         pub world: Fixed<String>,
-        pub block_pos: Pos,
-        pub direction: String,
-        pub blocks: Vec<Pos>,
+        pub block_pos: Fixed<Pos>,
+        pub direction: Fixed<String>,
+        pub blocks: Fixed<Vec<Pos>>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -603,9 +603,9 @@ record! {
     /// An event that occurs when a piston retracts.
     pub struct BlockPistonRetract {
         pub world: Fixed<String>,
-        pub block_pos: Pos,
-        pub direction: String,
-        pub blocks: Vec<Pos>,
+        pub block_pos: Fixed<Pos>,
+        pub direction: Fixed<String>,
+        pub blocks: Fixed<Vec<Pos>>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
