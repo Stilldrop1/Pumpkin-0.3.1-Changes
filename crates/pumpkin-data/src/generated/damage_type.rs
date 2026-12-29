@@ -493,7 +493,7 @@ impl DamageType {
             "wind_charge" => Some(Self::WIND_CHARGE),
             "wither" => Some(Self::WITHER),
             "wither_skull" => Some(Self::WITHER_SKULL),
-            _ => None,
+            _ => crate::pack_damage::by_name(name).map(|own| own.kind),
         }
     }
     #[doc = r" Try to parse a damage type from a numeric registry id."]

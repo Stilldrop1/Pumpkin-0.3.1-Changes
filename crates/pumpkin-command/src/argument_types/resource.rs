@@ -128,16 +128,14 @@ pub static DAMAGE_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(DAMAGE_TYPE_REGISTRY, &|id: Identifier| {
         if let Ok(guard) = DYNAMIC_DAMAGE_TYPE_RESOLVER.read()
             && let Some(resolver) = guard.as_ref()
+            && let Some(dt) = resolver(&id.to_string())
         {
-            let id_str = id.to_string();
-            let path_str = id.path();
-            if let Some(dt) = resolver(&id_str).or_else(|| resolver(path_str)) {
-                return Some(dt as &'static (dyn Any + Send + Sync));
-            }
+            return Some(dt as &'static (dyn Any + Send + Sync));
         }
 
-        let dt = pumpkin_data::damage::DamageType::from_name(id.path())
-            .or_else(|| pumpkin_data::damage::DamageType::from_name(&id.to_string()))?;
+        // A name of a pack never means the vanilla type with the same path.
+        let vanilla = id.is_vanilla().then(|| id.path());
+        let dt = pumpkin_data::damage::DamageType::from_name(vanilla?)?;
         let idx = dt.id as usize;
         DAMAGE_TYPES
             .get(idx)
@@ -193,7 +191,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
         } else if self.0 == DAMAGE_TYPE_REGISTRY {
             let types = DAMAGE_TYPES
                 .iter()
-                .map(|dt| format!("minecraft:{}", dt.message_id));
+                .map(pumpkin_data::data_component_impl::IDSetContent::to_string);
             let extra = DYNAMIC_DAMAGE_TYPE_NAMES
                 .read()
                 .map(|g| g.clone())

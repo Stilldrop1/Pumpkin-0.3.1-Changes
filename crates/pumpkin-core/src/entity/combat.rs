@@ -866,18 +866,27 @@ impl CombatTracker {
     ) -> pumpkin_util::text::TextComponent {
         let damage_type = killing_blow.damage_type;
         let msg_id = damage_type.message_id;
+        let rules = pumpkin_data::pack_damage::rules(&damage_type);
 
         if let Some(attacker_name) = &killing_blow.attacker_name {
             if let Some(item_name) = &killing_blow.attacker_item_name {
+                let message = rules
+                    .and_then(|rules| rules.message_with_item.as_ref())
+                    .map_or_else(
+                        || format!("death.attack.{msg_id}.item"),
+                        |own| format!("death.attack.{own}"),
+                    );
                 pumpkin_util::text::TextComponent::translate_cross(
-                    format!("death.attack.{msg_id}.item"),
-                    format!("death.attack.{msg_id}.item"),
+                    message.clone(),
+                    message,
                     [victim_name, attacker_name.clone(), item_name.clone()],
                 )
             } else {
+                let own = rules.and_then(|rules| rules.message_by_entity.as_deref());
+                let message = format!("death.attack.{}", own.unwrap_or(msg_id));
                 pumpkin_util::text::TextComponent::translate_cross(
-                    format!("death.attack.{msg_id}"),
-                    format!("death.attack.{msg_id}"),
+                    message.clone(),
+                    message,
                     [victim_name, attacker_name.clone()],
                 )
             }
@@ -944,5 +953,42 @@ mod tests {
         // Stacked armour modifiers can push resistance above 1.0; the result is
         // negative and callers guard on `strength > 0.0`.
         assert!(knockback_after_resistance(0.4, 1.2) < 0.0);
+    }
+
+    #[test]
+    fn a_death_message_can_name_who_is_to_blame() {
+        use pumpkin_data::pack_damage::{FIRST_ID, PackDamage, Rules, publish};
+
+        let kind = DamageType {
+            id: FIRST_ID,
+            message_id: "acid",
+            ..DamageType::GENERIC
+        };
+        publish(vec![PackDamage {
+            name: "kit:acid".into(),
+            kind,
+            rules: Rules {
+                message_by_entity: Some("acid.thrown".into()),
+                ..Rules::default()
+            },
+        }]);
+        let world = crate::test_support::TestWorld::new();
+        let position = pumpkin_util::math::vector3::Vector3::default();
+        let id = uuid::Uuid::new_v4();
+        let pig = crate::entity::r#type::from_type(
+            &pumpkin_data::entity::EntityType::PIG,
+            position,
+            &world,
+            id,
+        );
+        let message = |cause: Option<&dyn EntityBase>| {
+            let mut tracker = CombatTracker::default();
+            let location = FallLocation::Generic;
+            tracker.record_damage(1, true, 0.0, location, kind, 1.0, None, cause);
+            let victim = pumpkin_util::text::TextComponent::text("Steve");
+            format!("{:?}", tracker.get_death_message(victim, None))
+        };
+        assert!(message(None).contains("death.attack.acid\""));
+        assert!(message(Some(pig.as_ref())).contains("death.attack.acid.thrown\""));
     }
 }

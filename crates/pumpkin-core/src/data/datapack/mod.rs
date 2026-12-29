@@ -393,6 +393,10 @@ impl DatapackManager {
             all_dynamic_registries,
             |registries| {
                 register_command_damage_types(&damage_type_registry);
+                // All servers of a process share these, and many tests run in one.
+                if !cfg!(test) {
+                    publish_damage_types(&damage_type_registry);
+                }
                 *self
                     .damage_types
                     .write()
@@ -1867,7 +1871,7 @@ fn build_damage_type_registry(
     mut all_damage_type_defs: HashMap<String, DamageTypeDefinition>,
 ) -> DamageTypeRegistry {
     let mut damage_type_registry: DamageTypeRegistry = HashMap::new();
-    let mut next_custom_id = 51u8;
+    let mut next_custom_id = Some(pumpkin_data::pack_damage::FIRST_ID);
 
     let mut sorted_ids: Vec<String> = all_damage_type_defs.keys().cloned().collect();
     sorted_ids.sort();
@@ -1876,17 +1880,19 @@ fn build_damage_type_registry(
         let Some(def) = all_damage_type_defs.remove(&id) else {
             continue;
         };
-        let path = id.split_once(':').map_or(id.as_str(), |(_, p)| p);
-        let numeric_id = pumpkin_data::damage::DamageType::from_name(path)
-            .or_else(|| pumpkin_data::damage::DamageType::from_name(&id))
-            .map_or_else(
-                || {
-                    let nid = next_custom_id;
-                    next_custom_id = next_custom_id.saturating_add(1);
-                    nid
-                },
-                |vanilla_dt| vanilla_dt.id,
-            );
+        // Only a name of vanilla changes the vanilla type.
+        let vanilla = id
+            .strip_prefix("minecraft:")
+            .and_then(pumpkin_data::damage::DamageType::from_name);
+        let numeric_id = vanilla.map(|vanilla| vanilla.id).or_else(|| {
+            let own = next_custom_id;
+            next_custom_id = own.and_then(|own| own.checked_add(1));
+            own
+        });
+        let Some(numeric_id) = numeric_id else {
+            tracing::error!("There are too many damage types, so {id} is left out");
+            continue;
+        };
 
         let dt = damage_type_loader::to_damage_type(numeric_id, &def);
         let nbt_data = damage_type_loader::to_registry_nbt_bytes(&def);
@@ -1906,15 +1912,25 @@ fn build_damage_type_registry(
     damage_type_registry
 }
 
+fn publish_damage_types(registry: &DamageTypeRegistry) {
+    let own = registry
+        .values()
+        .filter(|entry| entry.numeric_id >= pumpkin_data::pack_damage::FIRST_ID);
+    let own = own.map(|entry| pumpkin_data::pack_damage::PackDamage {
+        name: entry.id.clone().into(),
+        kind: entry.damage_type,
+        rules: entry.definition.rules.read(&entry.id),
+    });
+    pumpkin_data::pack_damage::publish(own.collect());
+}
+
 fn register_command_damage_types(registry: &DamageTypeRegistry) {
     let mut names: Vec<_> = registry.keys().cloned().collect();
     names.sort();
     let mut static_map: HashMap<String, &'static DamageType> = HashMap::new();
     for id in &names {
-        let path = id.split_once(':').map_or(id.as_str(), |(_, p)| p);
         let damage_type = Box::leak(Box::new(registry[id].damage_type));
         static_map.insert(id.clone(), damage_type);
-        static_map.insert(path.to_string(), damage_type);
     }
 
     pumpkin_command::argument_types::resource::register_dynamic_damage_types(

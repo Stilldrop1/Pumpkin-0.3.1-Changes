@@ -4446,6 +4446,9 @@ impl LivingEntity {
     }
 
     fn hurt_sound(&self, entity: &dyn EntityBase, damage_type: DamageType) -> Sound {
+        if let Some(sound) = pumpkin_data::pack_damage::rules(&damage_type).and_then(|r| r.sound) {
+            return sound;
+        }
         if let Some(sound_source) = entity.get_mob().and_then(|x| x.as_custom_sound())
             && let Some(audio) = sound_source.hurt_sound_for_damage(damage_type)
         {
