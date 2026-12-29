@@ -1,8 +1,9 @@
-//! Screens for the stores of a block or of an item in the inventory of a player. Everyone who opens
-//! the same block sees and changes the same things.
+//! Screens for the stores of a block, a mob or an item in the inventory of a player. Everyone who
+//! opens the same block sees and changes the same things.
 use super::Contents;
+use super::carried::Carried;
 use crate::block::entities::{BlockEntity, mod_stores::StoresBlockEntity};
-use crate::entity::player::Player;
+use crate::entity::{EntityBase, player::Player};
 use crate::plugin::api::gui::PluginGui;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_items;
@@ -99,6 +100,8 @@ impl Layout {
 #[derive(Clone)]
 pub enum Shown {
     Block(Arc<dyn BlockEntity>),
+    /// A mob of a mod.
+    Mob(Arc<dyn EntityBase>),
     Held(Arc<Held>),
 }
 
@@ -108,6 +111,10 @@ impl Shown {
             Self::Block(entity) => {
                 let entity = entity.as_any().downcast_ref::<StoresBlockEntity>()?;
                 Some(get(&entity.contents))
+            }
+            Self::Mob(mob) => {
+                let carried = mob.get_entity().carried.as_ref()?;
+                Some(get(&carried.load()))
             }
             Self::Held(held) => held.contents().map(|contents| get(&contents)),
         }
@@ -125,6 +132,10 @@ impl Shown {
                 let inventory = entity.clone().get_inventory();
                 inventory.unwrap_or_else(|| Arc::new(SimpleInventory::new(0)))
             }
+            Self::Mob(mob) => match &mob.get_entity().carried {
+                Some(carried) => Arc::new(Carried(carried.load_full())),
+                None => Arc::new(SimpleInventory::new(0)),
+            },
             Self::Held(held) => held.clone(),
         }
     }
@@ -134,6 +145,11 @@ impl Shown {
             Self::Block(entity) => {
                 let player = player.as_any().downcast_ref::<Player>();
                 player.is_some_and(|player| entity.still_valid_for(player))
+            }
+            Self::Mob(mob) => {
+                let player = player.as_any().downcast_ref::<Player>();
+                mob.get_entity().is_alive()
+                    && player.is_some_and(|player| player.can_interact_with_entity(&**mob, 4.0))
             }
             Self::Held(held) => held.contents().is_some(),
         }
@@ -388,7 +404,7 @@ pub fn held(player: &Player, slot: usize) -> Option<Shown> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::block::mod_block::tests::add_test_blocks;
     use crate::entity::ai::test_support::{java_sound_recipient, server};
@@ -398,6 +414,38 @@ mod tests {
     use pumpkin_util::math::position::BlockPos;
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
+
+    /// The mobs of the tests must be there already.
+    pub fn look_into_a_bag(
+        server: &std::sync::Arc<crate::server::Server>,
+        world: &std::sync::Arc<crate::world::World>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::EntityBase;
+        use crate::entity::r#type::from_type;
+        use pumpkin_data::entity::EntityType;
+        let (player, _peer) = java_sound_recipient(server, world, "Rider")?;
+        let kind = EntityType::from_name("caves:brute").ok_or("no brute")?;
+        let place = player.get_entity().pos.load();
+        let brute = from_type(kind, place, world, uuid::Uuid::new_v4());
+        let shown = Shown::Mob(brute.clone());
+        let layout = Layout {
+            window: "generic_9x1".to_owned(),
+            slots: vec![("sack".to_owned(), (0, true))],
+            bars: Vec::new(),
+        };
+        let plan = layout.plan(shown.stores().ok_or("no stores")?);
+        let plan = plan.ok_or("no plan")?;
+        let mut screen = StoreScreenHandler::new(1, player.inventory(), &shown, plan);
+        let sticks = ItemStack::new(20, &Item::STICK);
+        player.inventory().set_stack(9, sticks);
+        // The first slot of the player comes after the nine of the window.
+        screen.quick_move(player.as_ref(), 9);
+        assert_eq!(shown.inventory().get_stack(0).item_count, 20);
+        assert!(screen.can_use(player.as_ref()));
+        brute.get_entity().remove();
+        assert!(!screen.can_use(player.as_ref()));
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn two_players_see_the_same_and_a_bag_stays_closed()

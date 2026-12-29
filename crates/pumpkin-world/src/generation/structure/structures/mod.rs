@@ -1,3 +1,4 @@
+use pumpkin_data::structures::TerrainAdaptation;
 use std::sync::{Arc, Mutex};
 
 use pumpkin_data::{Block, BlockId, BlockState};
@@ -56,6 +57,11 @@ pub trait StructurePieceBase: Send + Sync {
 
     fn translate(&mut self, x: i32, y: i32, z: i32) {
         self.get_structure_piece_mut().translate(x, y, z);
+    }
+
+    /// How the land fits to this piece, if that is not as the structure says.
+    fn terrain_adaptation(&self) -> Option<TerrainAdaptation> {
+        None
     }
 
     /// Places the blocks for this piece into the chunk.
@@ -837,11 +843,23 @@ impl StructurePiecesCollector {
     ) -> BlockBox {
         let bb = self.get_bounding_box();
         let structure = pumpkin_data::structures::Structure::get(key);
-        if structure.terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
-            bb
-        } else {
+        if self.changes_land(structure.terrain_adaptation) {
             bb.expand(12, 12, 12)
+        } else {
+            bb
         }
+    }
+
+    /// Whether the land fits to a piece. `usual` is what the structure says.
+    #[must_use]
+    pub fn changes_land(&self, usual: TerrainAdaptation) -> bool {
+        let mut pieces = self.pieces.iter();
+        usual != TerrainAdaptation::None
+            || pieces.any(|piece| {
+                piece
+                    .terrain_adaptation()
+                    .is_some_and(|own| own != TerrainAdaptation::None)
+            })
     }
 
     #[must_use]

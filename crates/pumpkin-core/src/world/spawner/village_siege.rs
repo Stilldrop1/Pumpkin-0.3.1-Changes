@@ -119,6 +119,7 @@ fn try_to_setup_siege(world: &Arc<World>, siege: &mut Siege) -> bool {
             || world
                 .get_biome(&center)
                 .has_tag(&tag::WorldgenBiome::MINECRAFT_WITHOUT_ZOMBIE_SIEGES)
+            || !super::may_run(world, "village_siege", center)
         {
             continue;
         }

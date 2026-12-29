@@ -1,6 +1,6 @@
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::player::statistics::StatisticCategory;
-use crate::mods::hooks::{ItemHook, change_item};
+use crate::mods::hooks::{ItemHook, change_item, destroy_item};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -114,7 +114,7 @@ impl ItemEntity {
             rand::random::<f64>().mul_add(0.2, -0.1),
         ));
         entity.yaw.store(rand::random::<f32>() * 360.0);
-        Self::update_fire_immune(&entity, &item_stack);
+        Self::apply_item_rules(&entity, &item_stack);
 
         Self {
             entity,
@@ -136,7 +136,7 @@ impl ItemEntity {
         entity.velocity.store(velocity);
         // TODO: vanilla rolls yaw from the entity `random`; same odds, not seed-reproducible.
         entity.yaw.store(rand::random::<f32>() * 360.0);
-        Self::update_fire_immune(&entity, &item_stack);
+        Self::apply_item_rules(&entity, &item_stack);
 
         Self {
             entity,
@@ -230,12 +230,20 @@ impl ItemEntity {
         }
     }
 
-    /// Vanilla `ItemEntity.fireImmune`, cached since the item only changes on load.
-    fn update_fire_immune(entity: &Entity, stack: &ItemStack) {
+    /// Vanilla `ItemEntity.fireImmune`, cached since the item only changes on load, and what data
+    /// packs say about the item on the ground.
+    fn apply_item_rules(entity: &Entity, stack: &ItemStack) {
         entity.fire_immune.store(
             !stack.can_be_hurt_by(DamageType::IN_FIRE),
             Ordering::Relaxed,
         );
+        let world = entity.world.load();
+        if world.has_live_tag(stack.item, "#pumpkin:floats_when_dropped") {
+            entity.set_has_no_gravity(true);
+        }
+        if world.has_live_tag(stack.item, "#pumpkin:glows_when_dropped") {
+            entity.set_glowing(true);
+        }
     }
 
     /// Vanilla `ItemEntity.areMergable`.
@@ -256,6 +264,24 @@ impl ItemEntity {
         from.item_count = (i16::from(from.item_count) - delta).clamp(0, i16::from(u8::MAX)) as u8;
     }
 
+    /// Writes the item for the last time and takes the stack out, so nobody can pick up what the
+    /// chunk now has. Returns whether there was anything left to save.
+    pub(crate) fn write_and_empty(&self, nbt: &mut NbtCompound) -> bool {
+        let mut stack = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = std::mem::replace(&mut *stack, ItemStack::EMPTY.clone());
+        drop(stack);
+        if last.is_empty() {
+            return false;
+        }
+        self.write_nbt(nbt);
+        if let Some(item) = last.to_nbt() {
+            nbt.put_compound("Item", item);
+        }
+        true
+    }
     /// Vanilla `ItemEntity.isMergable`.
     fn is_mergeable(&self) -> bool {
         let age = self.item_age.load(Ordering::Relaxed);
@@ -421,7 +447,13 @@ impl ItemEntity {
     /// Vanilla `Item.onDestroyed`: containers (`BlockItem`, e.g. shulker boxes and bundles
     /// spill their contents where the item died, whatever the damage type was).
     fn on_destroyed(&self, world: &Arc<World>) {
-        let contents = {
+        let destroyed = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let stays = destroy_item(self, &destroyed);
+        let mut contents = {
             let mut stack = self
                 .item_stack
                 .lock()
@@ -447,6 +479,8 @@ impl ItemEntity {
             }
             contents
         };
+
+        contents.extend(stays);
 
         // no pickup delay.
         let pos = self.entity.pos.load();
@@ -561,7 +595,7 @@ impl ItemEntity {
         let mut velo = entity.velocity.load();
         if on_ground {
             let block_affecting_velo = entity.get_block_with_y_offset(0.999_999).1;
-            friction *= f64::from(block_affecting_velo.slipperiness);
+            friction *= f64::from(block_affecting_velo.get_slipperiness());
         }
 
         velo = velo.multiply(friction, air_drag, friction);
@@ -797,8 +831,8 @@ impl EntityBase for ItemEntity {
             return false;
         }
         let world = entity.world.load_full();
-        if !world.level_info.load().game_rules.mob_griefing
-            && cause.is_some_and(|cause| cause.get_mob().is_some())
+        if cause
+            .is_some_and(|cause| cause.get_mob().is_some() && !world.may_grief(cause.get_entity()))
         {
             return false;
         }
@@ -916,6 +950,15 @@ impl EntityBase for ItemEntity {
             let amount_picked_up = count_before - count_after;
 
             if amount_picked_up > 0 {
+                let world = self.entity.world.load_full();
+                if let Some(server) = world
+                    .server
+                    .upgrade()
+                    .filter(|server| server.mods.is_some())
+                    && let Some(entity) = world.get_entity_by_id(self.entity.entity_id)
+                {
+                    server.journal.picked(player, &world, entity);
+                }
                 if inserted
                     && let Some(thrower) = self
                         .thrower
@@ -1001,7 +1044,7 @@ impl EntityBase for ItemEntity {
             && let Some(stack) = ItemStack::read_item_stack(item_compound)
         {
             // `new_empty` had no item yet to derive this from.
-            Self::update_fire_immune(&self.entity, &stack);
+            Self::apply_item_rules(&self.entity, &stack);
             *self
                 .item_stack
                 .lock()
@@ -1132,6 +1175,42 @@ mod tests {
         Ok(())
     }
 
+    /// A mod leaves a stick of an item that burns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_saves_a_part_of_a_destroyed_item() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Arc, Entity, EntityType, Vector3};
+        use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+        use crate::mods::hooks::{destroy_item, tests::HookMods, wear_item};
+        use crate::mods::questions::tests::bytes;
+
+        crate::stores::moves::tests::add_test_items();
+        let ice = Item::from_registry_key("test:ice").ok_or("no ice")?;
+        let mods = HookMods(Box::new(|name, _| match name {
+            "test:ice" => bytes(&vec![ItemStack::new(1, &Item::STICK)]),
+            _ => Vec::new(),
+        }));
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let entity = Entity::new(world.clone(), place, &EntityType::ITEM);
+        let mut stack = ItemStack::new(2, ice);
+        let item = ItemEntity::new(entity, stack.clone());
+        let stays = destroy_item(&item, &stack);
+        assert_eq!(stays.len(), 1);
+        assert_eq!(stays[0].item, &Item::STICK);
+        // The same reply starts with the number 1, which is what is left to wear.
+        let (player, _peer) = java_sound_recipient(&server, &world, "worker")?;
+        assert_eq!(wear_item(&player, &mut stack, 5), 1);
+        assert_eq!(stack.item, ice);
+        assert_eq!(
+            wear_item(&player, &mut ItemStack::new(1, &Item::STICK), 5),
+            5
+        );
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_mod_chooses_how_long_its_item_lies() -> Result<(), Box<dyn std::error::Error>> {
         use super::{Entity, EntityType, Vector3};
@@ -1201,5 +1280,29 @@ mod tests {
         let star = ItemStack::new(1, &Item::NETHER_STAR);
         assert!(!star.can_be_hurt_by(DamageType::EXPLOSION));
         assert!(star.can_be_hurt_by(DamageType::LAVA));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_glows_on_the_ground() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Entity, EntityType, Ordering, Vector3};
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": ["diamond"] });
+        load_pack(
+            &server,
+            &[("pumpkin/tags/item/glows_when_dropped.json", values)],
+        )?;
+        let glows = |item| {
+            let place = Vector3::new(0.0, 80.0, 0.0);
+            let entity = Entity::new(world.clone(), place, &EntityType::ITEM);
+            let item = ItemEntity::new(entity, ItemStack::new(1, item));
+            item.entity.glowing.load(Ordering::Relaxed)
+        };
+        assert!(glows(&Item::DIAMOND) && !glows(&Item::STICK));
+        server.shutdown().await;
+        Ok(())
     }
 }

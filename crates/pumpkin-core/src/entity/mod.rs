@@ -1,6 +1,8 @@
 use crate::block::blocks::bubble_column;
 use crate::block::entities::piston;
-use crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent;
+use crate::plugin::api::events::entity::{
+    entity_remove::EntityRemoveEvent, entity_teleport::EntityTeleportEvent,
+};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::Contents;
 use crate::{
@@ -28,6 +30,7 @@ use pumpkin_data::biome::Biome;
 use pumpkin_data::block_properties::blocks_movement;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::data_component_impl::EquipmentSlot;
+use pumpkin_data::data_maps;
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityAttachments, EntityStatus};
@@ -35,6 +38,7 @@ use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_data::{Block, BlockDirection};
@@ -87,6 +91,7 @@ pub mod ageable;
 pub mod ai;
 pub mod area_effect_cloud;
 pub mod attributes;
+mod block_sounds;
 pub mod boss;
 pub mod bouncy;
 pub mod breath;
@@ -98,6 +103,7 @@ pub mod dismount_helper;
 pub mod effect;
 pub mod experience_orb;
 pub mod falling;
+mod hit_changes;
 pub mod hunger;
 pub mod interaction;
 pub mod item;
@@ -107,12 +113,17 @@ pub mod living;
 pub mod marker;
 pub mod missing;
 pub mod mob;
+#[cfg(test)]
+mod mob_bases_test;
+pub(crate) mod mob_parts;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
+pub mod own_mobs;
 pub mod passive;
 pub mod player;
 pub mod projectile;
 pub mod projectile_deflection;
+pub mod saved_data;
 pub mod shearable;
 pub mod spawn_util;
 pub mod synched_entity_data;
@@ -121,6 +132,7 @@ pub mod r#type;
 pub mod vehicle;
 pub mod velocity_transfer;
 pub mod weak_slot;
+mod worn;
 
 pub use lightning::LightningBoltEntity;
 
@@ -287,7 +299,7 @@ fn read_legacy_direction(nbt: &NbtCompound, key: &str) -> Option<BlockDirection>
 
 /// Maps Java entity types to Bedrock runtime entity identifiers where the naming differs.
 #[must_use]
-pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'static str {
+pub fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'static str {
     if entity_type.id == EntityType::EXPERIENCE_ORB.id {
         "minecraft:xp_orb"
     } else if entity_type.id == EntityType::FISHING_BOBBER.id {
@@ -854,6 +866,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         use pumpkin_data::item::Item;
 
         let kind = self.get_entity().entity_type;
+        if let Some(own) = kind.placed_by(|example| entity_from_egg(example.id).is_some()) {
+            return Some(ItemStack::new(1, own));
+        }
         spawn_egg_ids()
             .iter()
             .copied()
@@ -1046,6 +1061,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     /// The base `Entity.playStepSound`: the step sound of the block walked on.
     fn play_block_step_sound(&self, state: &BlockState) {
+        if block_sounds::play(self, state, &["step"], 0.15, 1.0) {
+            return;
+        }
         let sound_type = state.get_sound_type();
         if let Some(step_sound) = sound_type.step_sound {
             self.play_entity_sound(step_sound, sound_type.volume * 0.15, sound_type.pitch);
@@ -1260,6 +1278,18 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         interact_with_shears(self, player, item_stack, hand)
     }
 
+    /// Like [`Self::interact_with_hand`], with the spot that was clicked, seen from the
+    /// entity's position.
+    fn interact_at(
+        &self,
+        player: &Arc<Player>,
+        item_stack: &mut ItemStack,
+        hand: pumpkin_util::Hand,
+        _location: Option<Vector3<f64>>,
+    ) -> Option<bool> {
+        self.interact_with_hand(player, item_stack, hand)
+    }
+
     fn set_on_fire_for(&self, seconds: f32) {
         let entity = self.get_entity();
         // Exclude fire-immune entities (ex. certain items) from burn damage
@@ -1291,8 +1321,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
                 return;
             }
         }
-        if entity.fire_ticks.load(Ordering::Relaxed) < ticks as i32 {
-            entity.fire_ticks.store(ticks as i32, Ordering::Relaxed);
+        let ticks = (event.duration_secs * 20.0).round() as i32;
+        if entity.fire_ticks.load(Ordering::Relaxed) < ticks {
+            entity.fire_ticks.store(ticks, Ordering::Relaxed);
         }
         // TODO: defrost
     }
@@ -1629,6 +1660,17 @@ pub enum RemovalReason {
 
 impl RemovalReason {
     #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Killed => "killed",
+            Self::Discarded => "discarded",
+            Self::UnloadedToChunk => "unloaded_to_chunk",
+            Self::UnloadedWithPlayer => "unloaded_with_player",
+            Self::ChangedDimension => "changed_dimension",
+        }
+    }
+
+    #[must_use]
     pub const fn should_destroy(&self) -> bool {
         match self {
             Self::Killed | Self::Discarded => true,
@@ -1893,6 +1935,8 @@ pub struct Entity {
     on_ground_no_blocks: AtomicBool,
     /// The chunk coordinates of the entity's current position
     pub chunk_pos: AtomicCell<Vector2<i32>>,
+    /// The chunk that it was last saved in or loaded from.
+    pub saved_chunk: AtomicCell<Option<Vector2<i32>>>,
     /// Indicates whether the entity is sneaking
     pub sneaking: AtomicBool,
     /// Indicates whether the entity is sprinting
@@ -1907,6 +1951,8 @@ pub struct Entity {
     pub glowing_from_effect: AtomicBool,
     /// Indicates whether the entity is flying due to a fall
     pub fall_flying: AtomicBool,
+    /// For how many ticks a mod holds the entity still.
+    pub(crate) held_ticks: AtomicI32,
     /// The entity's current velocity vector, aka knockback
     pub velocity: EntityVelocity,
     /// Tracks a horizontal collision
@@ -1975,6 +2021,8 @@ pub struct Entity {
     /// Spin a taut leash gives the leashed entity, applied to its yaw each tick.
     leash_angular_momentum: AtomicCell<f64>,
     leash_release_cancelled: AtomicBool,
+    /// The item that this entity was tied with, which it drops when it gets free.
+    lead: AtomicCell<&'static pumpkin_data::item::Item>,
     /// Cooldown before entity can mount again after dismounting
     pub riding_cooldown: AtomicI32,
     /// Vanilla `fallDistance`.
@@ -1992,6 +2040,8 @@ pub struct Entity {
 
     pub current_biome: ArcSwap<&'static Biome>,
     pub last_biome_update_pos: AtomicCell<BlockPos>,
+    /// The section that mods know of.
+    pub(crate) told_section: AtomicCell<Option<Vector3<i32>>>,
 
     pub portal_cooldown: AtomicU32,
 
@@ -2190,6 +2240,48 @@ impl Collision {
     }
 }
 
+/// What the map `pumpkin:sizes` of data packs says about a kind of entity in a pose.
+fn own_dimensions(
+    entity_type: &EntityType,
+    pose: EntityPose,
+    baby: bool,
+) -> Option<EntityDimensions> {
+    let own = data_maps::value(RegistryKey::EntityType, "pumpkin:sizes", entity_type.id)?;
+    let own = if baby { own.get("baby")? } else { &own };
+    let size = own.get(pose_name(pose))?;
+    let number = |name| {
+        let number = size.get(name)?.as_f64()? as f32;
+        (number.is_finite() && number > 0.0).then_some(number)
+    };
+    let (width, height) = (number("width")?, number("height")?);
+    // Like in vanilla, if the pack does not say it.
+    let eye_height = number("eye_height").unwrap_or(height * 0.85);
+    Some(EntityDimensions::new(width, height, eye_height))
+}
+
+const fn pose_name(pose: EntityPose) -> &'static str {
+    match pose {
+        EntityPose::Standing => "standing",
+        EntityPose::FallFlying => "fall_flying",
+        EntityPose::Sleeping => "sleeping",
+        EntityPose::Swimming => "swimming",
+        EntityPose::SpinAttack => "spin_attack",
+        EntityPose::Crouching => "crouching",
+        EntityPose::LongJumping => "long_jumping",
+        EntityPose::Dying => "dying",
+        EntityPose::Croaking => "croaking",
+        EntityPose::UsingTongue => "using_tongue",
+        EntityPose::Sitting => "sitting",
+        EntityPose::Roaring => "roaring",
+        EntityPose::Sniffing => "sniffing",
+        EntityPose::Emerging => "emerging",
+        EntityPose::Digging => "digging",
+        EntityPose::Sliding => "sliding",
+        EntityPose::Shooting => "shooting",
+        EntityPose::Inhaling => "inhaling",
+    }
+}
+
 impl Entity {
     #[must_use]
     pub fn get_server(&self) -> Option<std::sync::Arc<Server>> {
@@ -2305,6 +2397,7 @@ impl Entity {
             block_pos: AtomicCell::new(BlockPos(Vector3::new(floor_x, floor_y, floor_z))),
             supporting_block_pos: AtomicCell::new(None),
             on_ground_no_blocks: AtomicBool::new(false),
+            saved_chunk: AtomicCell::new(None),
             chunk_pos: AtomicCell::new(Vector2::new(
                 get_section_cord(floor_x),
                 get_section_cord(floor_z),
@@ -2318,6 +2411,7 @@ impl Entity {
             world: ArcSwap::new(world),
             sprinting: AtomicBool::new(false),
             fall_flying: AtomicBool::new(false),
+            held_ticks: AtomicI32::new(0),
             yaw: AtomicCell::new(0.0),
             head_yaw: AtomicCell::new(0.0),
             body_yaw: AtomicCell::new(0.0),
@@ -2353,6 +2447,7 @@ impl Entity {
             saved_leash_holder: std::sync::Mutex::new(None),
             delayed_leash: std::sync::Mutex::new(None),
             leash_angular_momentum: AtomicCell::new(0.0),
+            lead: AtomicCell::new(&pumpkin_data::item::Item::LEAD),
             leash_release_cancelled: AtomicBool::new(false),
 
             riding_cooldown: AtomicI32::new(0),
@@ -2366,6 +2461,7 @@ impl Entity {
             tick_count: AtomicI32::new(0),
             current_biome: ArcSwap::new(Arc::new(current_biome)),
             last_biome_update_pos: AtomicCell::new(BlockPos::new(floor_x, floor_y, floor_z)),
+            told_section: AtomicCell::new(None),
             portal_cooldown: AtomicU32::new(0),
             portal_manager: std::sync::Mutex::new(None),
             custom_name: ArcSwap::new(Arc::new(None)),
@@ -2742,6 +2838,9 @@ impl Entity {
     #[must_use]
     pub fn get_dimensions(&self, pose: EntityPose) -> EntityDimensions {
         let baby = self.age.load(Relaxed) < 0;
+        if let Some(own) = own_dimensions(self.entity_type, pose, baby) {
+            return own.scale(self.scale.load());
+        }
         if let Some(pose_dimensions) = self.entity_type.pose_dimensions(pose, baby) {
             // Vanilla `SLEEPING_DIMENSIONS` is fixed, so it ignores the scale
             if pose == EntityPose::Sleeping {
@@ -3819,12 +3918,12 @@ impl Entity {
             .world
             .load()
             .get_block(&self.block_pos.load())
-            .jump_velocity_multiplier;
+            .get_jump_velocity_multiplier();
 
         let g = self
             .get_block_with_y_offset(BELOW_AFFECTING_MOVEMENT_OFFSET)
             .1
-            .jump_velocity_multiplier;
+            .get_jump_velocity_multiplier();
 
         if f == 1f32 { g } else { f }
     }
@@ -3835,6 +3934,21 @@ impl Entity {
 
     /// Vanilla `move(MoverType.SELF, motion)`. Does not send movement; that must be done
     /// separately.
+    /// Tells the player who steers this vehicle where it really is.
+    pub(crate) fn send_vehicle_position_to_driver(&self) {
+        let driver = self
+            .passengers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned();
+        if let Some(player) = driver.as_ref().and_then(|driver| driver.get_player())
+            && let crate::net::ClientPlatform::Java(client) = player.client.as_ref()
+        {
+            client.send_vehicle_position(self);
+        }
+    }
+
     pub fn move_entity(&self, caller: &dyn EntityBase, motion: Vector3<f64>) {
         self.move_by(caller, MoverType::SelfMove, motion);
     }
@@ -4041,7 +4155,9 @@ impl Entity {
 
     /// Vanilla `isStateClimbable`.
     fn is_state_climbable(block: &Block) -> bool {
-        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE) || block == &Block::POWDER_SNOW
+        block.has_tag(&tag::Block::MINECRAFT_CLIMBABLE)
+            || block.moves_like_scaffolding()
+            || block == &Block::POWDER_SNOW
     }
 
     /// Vanilla `vibrationAndSoundEffectsFromBlock`.
@@ -4719,6 +4835,13 @@ impl Entity {
         self.pitch.store(pitch.clamp(-90.0, 90.0) % 360.0);
     }
 
+    /// Tells plugins that the entity leaves its world. Returns whether one cancelled it.
+    pub(crate) fn removal_cancelled(&self, reason: RemovalReason) -> bool {
+        self.world.load().cancelled_by_plugin(|| {
+            EntityRemoveEvent::new(self.entity_id, reason.name().to_string())
+        })
+    }
+
     /// Removes the `Entity` from their current `World`
     pub(crate) fn kill_and_emit_event(&self, caller: &dyn EntityBase) {
         if self
@@ -4877,6 +5000,14 @@ impl Entity {
     #[must_use]
     pub fn loses_air(&self) -> bool {
         self.fluid_at_eyes().is_some_and(Fluid::drowns)
+    }
+
+    /// Whether the eyes are in water, or in a fluid that packs put in this tag.
+    pub(crate) fn has_eyes_in_water_or(&self, tag: &str) -> bool {
+        self.fluid_at_eyes().is_some_and(|fluid| {
+            fluid.example().matches_type(&Fluid::WATER)
+                || self.world.load().has_live_tag(fluid, tag)
+        })
     }
 
     fn fluid_at_eyes(&self) -> Option<&'static Fluid> {
@@ -5812,6 +5943,10 @@ impl Entity {
         {
             return None;
         }
+        if self.removal_cancelled(RemovalReason::ChangedDimension) {
+            self.removal_reason.store(None);
+            return None;
+        }
         self.removed.store(true, Ordering::Release);
 
         // Vanilla `calculatePassengerTransition`: each passenger keeps its offset and
@@ -6306,7 +6441,7 @@ impl Entity {
             |holder| self.take_leash(Some(holder.get_entity().entity_id)),
         );
         if released && drop_lead {
-            self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+            self.drop_lead();
         }
     }
 
@@ -6387,8 +6522,17 @@ impl Entity {
         if !self.take_leash(held_by) {
             return false;
         }
-        self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+        self.drop_lead();
         true
+    }
+
+    pub(crate) fn tied_with(&self, lead: &'static pumpkin_data::item::Item) {
+        self.lead.store(lead);
+    }
+
+    pub(crate) fn drop_lead(&self) {
+        let lead = self.lead.swap(&pumpkin_data::item::Item::LEAD);
+        self.spawn_at_location(ItemStack::new(1, lead));
     }
 
     /// Removes the leash, returning whether this call took the connection.
@@ -6433,7 +6577,7 @@ impl Entity {
         if !removed {
             return false;
         }
-        self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+        self.drop_lead();
         true
     }
 
@@ -6558,7 +6702,11 @@ impl Entity {
                 nbt.put_compound("leash", tag);
             }
             Some(DelayedLeash::Knot(pos)) => nbt.put("leash", block_pos_to_tag(pos)),
-            None => {}
+            None => return,
+        }
+        let lead = self.lead.load();
+        if lead != &pumpkin_data::item::Item::LEAD {
+            nbt.put_string("pumpkin:lead", lead.key());
         }
     }
 
@@ -6571,6 +6719,9 @@ impl Entity {
         if leash.is_none() {
             self.remove_leash();
         }
+        let lead = nbt.get_string("pumpkin:lead");
+        let lead = lead.and_then(pumpkin_data::item::Item::from_registry_key);
+        self.tied_with(lead.unwrap_or(&pumpkin_data::item::Item::LEAD));
         let mut leashed_to = self
             .leashed_to
             .lock()
@@ -6596,7 +6747,7 @@ impl Entity {
         if let Some(holder) = holder {
             self.attach_leash(&holder);
         } else if self.tick_count.load(Relaxed) > LEASH_RESTORE_TIMEOUT {
-            self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+            self.drop_lead();
             *self
                 .delayed_leash
                 .lock()
@@ -6757,7 +6908,7 @@ impl Entity {
     fn leash_angular_friction(&self) -> f32 {
         if self.on_ground.load(Ordering::Relaxed) {
             let below = self.get_block_pos_below_that_affects_my_movement();
-            self.world.load().get_block(&below).slipperiness * 0.91
+            self.world.load().get_block(&below).get_slipperiness() * 0.91
         } else if self.touching_water.load(Ordering::Relaxed)
             || self.touching_lava.load(Ordering::Relaxed)
         {
@@ -8176,6 +8327,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_lead_of_a_mod_comes_back() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{
+            ai::test_support::{java_sound_recipient, load_entities, server},
+            passive::cow::CowEntity,
+        };
+        use crate::stores::moves::tests::add_test_items;
+        use pumpkin_data::item::Item;
+
+        add_test_items();
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        load_entities(&world, Vector2::new(0, 0));
+        let (player, _peer) = java_sound_recipient(&server, &world, "rope")?;
+        player.living_entity.entity.set_pos(pos);
+        let cow = CowEntity::new(Entity::new(world.clone(), pos, &EntityType::COW));
+        world.spawn_entity(cow.clone());
+        let rope = Item::from_registry_key("test:bag").ok_or("rope")?;
+        let use_on_cow = |stack: &mut ItemStack| {
+            cow.interact_with_hand(&player, stack, pumpkin_util::Hand::Right);
+        };
+
+        // This is only like a stick.
+        use_on_cow(&mut ItemStack::new(1, &Item::STICK));
+        assert!(!cow.get_entity().is_leashed());
+        let mut stack = ItemStack::new(2, rope);
+        use_on_cow(&mut stack);
+        assert!(cow.get_entity().is_leashed() && stack.item_count == 1);
+
+        let mut nbt = NbtCompound::new();
+        cow.get_entity().write_leash_data(&mut nbt);
+        let loaded = Entity::new(world.clone(), pos, &EntityType::COW);
+        loaded.read_leash_data(&nbt);
+        assert_eq!(loaded.lead.load(), rope);
+
+        assert!(cow.get_entity().drop_leash());
+        let entities = world.entities.load();
+        let mut items = entities
+            .iter()
+            .filter_map(|entity| entity.cast_any().downcast_ref::<item::ItemEntity>());
+        let dropped = items.next().ok_or("nothing was dropped")?;
+        let dropped = dropped.get_item_stack().lock().map_err(|_| "lock")?.item;
+        assert_eq!(dropped, rope);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn drop_leash_drops_when_the_holder_is_gone() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let world = crate::entity::ai::test_support::world(&folder);
@@ -8817,5 +9016,30 @@ mod cross_dimension_teleport_tests {
         overworld.level.shutdown().await;
         end_world.level.shutdown().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::{EntityPose, EntityType, own_dimensions};
+    use pumpkin_data::data_maps::{self, DataMap};
+    use pumpkin_data::tag::RegistryKey;
+
+    #[test]
+    fn packs_give_poses_a_size() {
+        let kind = &EntityType::TADPOLE;
+        let size = serde_json::json!({"sitting": {"width": 2.0, "height": 1.0},
+            "standing": {"width": 0.0, "height": 1.0}});
+        data_maps::add(vec![DataMap {
+            registry: RegistryKey::EntityType,
+            name: "pumpkin:sizes".to_owned(),
+            for_clients: false,
+            values: [(kind.id, ("minecraft:tadpole".to_owned(), size))].into(),
+        }]);
+        let own = |kind, pose, baby| own_dimensions(kind, pose, baby).map(|size| size.width);
+        assert_eq!(own(kind, EntityPose::Sitting, false), Some(2.0));
+        assert_eq!(own(kind, EntityPose::Sitting, true), None);
+        assert_eq!(own(kind, EntityPose::Standing, false), None);
+        assert_eq!(own(&EntityType::COD, EntityPose::Sitting, false), None);
     }
 }

@@ -1,4 +1,5 @@
 use crate::generation::structure::placement::StructureStartLookup;
+use pumpkin_data::pack_structures;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use pumpkin_data::block_properties::is_air;
@@ -1428,17 +1429,22 @@ impl ProtoChunk {
             }
             seen_collectors.push(collector);
             let structure = pumpkin_data::structures::Structure::get(key);
-            let terrain_adaptation = structure.terrain_adaptation;
-
-            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
-            if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
-                continue;
-            }
-
             let collector = collector
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
+            if !collector.changes_land(structure.terrain_adaptation) {
+                continue;
+            }
+
             for piece in &collector.pieces {
+                let terrain_adaptation = piece
+                    .terrain_adaptation()
+                    .unwrap_or(structure.terrain_adaptation);
+                if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
+                    continue;
+                }
                 let bounding_box = piece.get_structure_piece().bounding_box;
 
                 // Match `piece.isCloseToChunk(chunkPos, 12)`
@@ -2079,7 +2085,7 @@ impl ProtoChunk {
     ) {
         static STRUCTURES_PER_STEP: LazyLock<[Vec<StructureKeys>; 11]> = LazyLock::new(|| {
             let mut steps: [Vec<StructureKeys>; 11] = Default::default();
-            for name in StructureKeys::all_names() {
+            for name in pack_structures::all_names() {
                 if let Some(key) = StructureKeys::from_name(name) {
                     let s = Structure::get(&key);
                     steps[s.step.ordinal()].push(key);
@@ -2183,6 +2189,9 @@ impl ProtoChunk {
     /// The biomes a structure may start in (vanilla `Structure.biomes()`).
     #[must_use]
     pub fn structure_biomes(key: StructureKeys) -> &'static [u16] {
+        if let Some(own) = pack_structures::get(&key) {
+            return &own.biomes;
+        }
         let structure = Structure::get(&key);
         get_tag_ids(
             RegistryKey::WorldgenBiome,
@@ -2259,7 +2268,7 @@ impl ProtoChunk {
 
         let mut multi_noise_sampler: Option<MultiNoiseSampler<'_>> = None;
 
-        for (i, set) in StructureSet::ALL.iter().enumerate() {
+        for (i, set) in pack_structures::sets().iter().enumerate() {
             if !enabled_sets.contains(&i) {
                 continue;
             }
@@ -2378,7 +2387,7 @@ impl ProtoChunk {
         let mut references = Vec::new();
         let mut candidate_chunks = Vec::with_capacity(4);
 
-        for (set_index, set) in StructureSet::ALL.iter().enumerate() {
+        for (set_index, set) in pack_structures::sets().iter().enumerate() {
             if !enabled_sets.contains(&set_index)
                 || !set.structures.iter().any(|entry| wanted(entry.structure))
             {
