@@ -94,6 +94,14 @@ pub trait HostOperations: Send + Sync {
     ) -> Result<Vec<u8>, Status> {
         self.call(operation, request, max_response_bytes)
     }
+
+    /// The mod `id` is about to run. The request starts with the name of its listener or other
+    /// thing. The number comes back when it is done.
+    fn begin(&self, _id: &str, _export: &str, _request: &[u8]) -> u64 {
+        0
+    }
+
+    fn end(&self, _number: u64, _failed: bool) {}
 }
 
 impl HostOperations for () {

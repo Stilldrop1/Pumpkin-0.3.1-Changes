@@ -185,7 +185,10 @@ impl Running {
             server: server.clone(),
             failed: failed.clone(),
         });
-        Some(running.call(phase, request, CallLimits::default(), operations))
+        let number = server.begin(&self.ids[slot], phase.export, &request);
+        let reply = running.call(phase, request, CallLimits::default(), operations);
+        server.end(number, matches!(reply, Err(RunError::Stopped { .. })));
+        Some(reply)
     }
 }
 
