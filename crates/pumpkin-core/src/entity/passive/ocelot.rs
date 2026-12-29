@@ -99,9 +99,10 @@ impl OcelotEntity {
 
 impl Animal for OcelotEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .get_item()
-            .has_tag(&tag::Item::MINECRAFT_OCELOT_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.get_item(), "minecraft:ocelot_food")
     }
 }
 
@@ -193,7 +194,7 @@ impl Mob for OcelotEntity {
             .goals_selector
             .is_running::<OcelotTemptGoal>()
             && !self.is_trusting()
-            && self.is_food(item_stack)
+            && self.eats(item_stack)
             && player
                 .get_entity()
                 .pos
@@ -235,7 +236,7 @@ impl OcelotTemptGoal {
     fn new(ocelot: Weak<OcelotEntity>) -> Self {
         Self {
             ocelot,
-            tempt_goal: TemptGoal::with_tag(TEMPT_SPEED, &tag::Item::MINECRAFT_OCELOT_FOOD, true),
+            tempt_goal: TemptGoal::with_tag(TEMPT_SPEED, "minecraft:ocelot_food", true),
         }
     }
 }

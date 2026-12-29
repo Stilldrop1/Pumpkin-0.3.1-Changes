@@ -841,6 +841,7 @@ fn sculk_patch_ancient_city_spreads_into_neighboring_chunks() {
                 0,
             ),
             element: std::sync::Arc::new(PoolElement {
+                terrain_adaptation: None,
                 weight: 1,
                 projection: JigsawProjection::Rigid,
                 kind: PoolElementKind::Feature(PlacedFeature::SculkPatchAncientCity),
@@ -899,6 +900,67 @@ fn sculk_patch_ancient_city_spreads_into_neighboring_chunks() {
             3
         );
     }
+}
+
+#[test]
+fn a_piece_says_how_the_land_fits_to_it() {
+    use crate::generation::structure::{
+        piece::StructurePieceType,
+        structures::{
+            StructureInstance, StructurePiece, StructurePiecesCollector,
+            jigsaw::{JigsawProjection, PoolElement, PoolElementKind, PoolElementStructurePiece},
+            jigsaw_placement::LiquidSettings,
+        },
+    };
+    use pumpkin_data::{
+        Mirror, Rotation, structures::StructureKeys, structures::TerrainAdaptation,
+    };
+    use pumpkin_util::math::{block_box::BlockBox, position::BlockPos};
+    use std::sync::{Arc, Mutex};
+
+    let world_gen = get_world_gen(Seed(5), Dimension::OVERWORLD, false, vec![], String::new());
+    let WorldGenerator::Noise(generator) = &*world_gen else {
+        unreachable!("the overworld has noise");
+    };
+    // Blocks right below a piece high in the air, in a structure that leaves the land alone.
+    let land = |terrain_adaptation| {
+        let mut collector = StructurePiecesCollector::new();
+        collector.add_piece(Box::new(PoolElementStructurePiece {
+            piece: StructurePiece::new(
+                StructurePieceType::Jigsaw,
+                BlockBox::new(0, 250, 0, 15, 255, 15),
+                0,
+            ),
+            element: Arc::new(PoolElement {
+                terrain_adaptation,
+                weight: 1,
+                projection: JigsawProjection::Rigid,
+                kind: PoolElementKind::Empty,
+            }),
+            pos: BlockPos::new(0, 250, 0),
+            rotation: Rotation::None,
+            mirror: Mirror::None,
+            jigsaw_blocks: Vec::new(),
+            junctions: Vec::new(),
+            ground_level_delta: 0,
+            liquid_settings: LiquidSettings::ApplyWaterlog,
+            projection: JigsawProjection::Rigid,
+        }));
+        let mut chunk = ProtoChunk::new(0, 0, &world_gen);
+        chunk.step_to_biomes(generator);
+        chunk.stage = crate::chunk_system::chunk_state::StagedChunkEnum::StructureReferences;
+        chunk.structure_starts.insert(
+            StructureKeys::Igloo,
+            StructureInstance::Reference(Arc::new(Mutex::new(collector))),
+        );
+        chunk.step_to_noise(generator);
+        (240..250).any(|y| {
+            let place = pumpkin_util::math::vector3::Vector3::new(8, y, 8);
+            !chunk.get_block_state(&place).to_state().is_air()
+        })
+    };
+    assert!(!land(None));
+    assert!(land(Some(TerrainAdaptation::BeardBox)));
 }
 
 #[test]

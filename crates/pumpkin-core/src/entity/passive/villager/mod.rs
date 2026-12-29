@@ -29,6 +29,7 @@ use pumpkin_util::text::TextComponent;
 use crate::entity::ageable::{AgeableData, AgeableMob};
 use crate::entity::ai::brain::Brain;
 use crate::entity::ai::brain::memory::PackedMemories;
+use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::mob::conversion::{ConversionParams, convert_to};
 use crate::entity::mob::spawn::EntitySpawnReason;
 use crate::entity::player::Player;
@@ -36,6 +37,11 @@ use crate::entity::{
     Entity, EntityBase,
     experience_orb::ExperienceOrbEntity,
     mob::{Mob, MobEntity},
+};
+use crate::plugin::api::events::entity::{
+    villager_acquire_trade::VillagerAcquireTradeEvent,
+    villager_career_change::VillagerCareerChangeEvent,
+    villager_replenish_trade::VillagerReplenishTradeEvent,
 };
 use crate::world::World;
 use rand::RngExt;
@@ -45,8 +51,13 @@ pub mod breeding;
 pub mod data;
 pub mod golem;
 pub mod gossip;
+#[cfg(test)]
+mod mod_job_tests;
 pub mod reputation;
 pub mod sleep;
+
+#[cfg(test)]
+mod plugin_event_tests;
 pub use data::{
     BREEDING_FOOD_THRESHOLD, GossipType, VillagerData, VillagerProfession, VillagerType,
     can_level_up, get_food_points, get_max_xp_per_level,
@@ -68,7 +79,9 @@ fn enchanted_book_offer_items(
     use rand::{RngExt, seq::IndexedRandom};
     use std::borrow::Cow;
 
-    let enchantment_id = *EnchantmentTag::MINECRAFT_TRADEABLE.1.choose(rng)? as u8;
+    let enchantment_id = *pumpkin_data::pack_tags::current(&EnchantmentTag::MINECRAFT_TRADEABLE)
+        .1
+        .choose(rng)? as u8;
     let enchantment = Enchantment::from_id(enchantment_id)?;
     let level = rng.random_range(1..=enchantment.max_level);
     let mut emeralds = 2 + rng.random_range(0..5 + level * 10) + 3 * level;
@@ -115,7 +128,8 @@ fn enchant_trade_item(
     let bonus = (rng.random::<f32>() + rng.random::<f32>() - 1.0) * 0.15;
     level = ((level as f32 + level as f32 * bonus).round() as i32).max(1);
 
-    let mut available = EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT
+    let offered = &EnchantmentTag::MINECRAFT_ON_TRADED_EQUIPMENT;
+    let mut available = pumpkin_data::pack_tags::current(offered)
         .1
         .iter()
         .filter_map(|id| Enchantment::from_id(*id as u8))
@@ -517,7 +531,7 @@ impl VillagerEntity {
         if self.get_villager_data_finalized() {
             return;
         }
-        let biome_type = breeding::villager_type_for_biome(biome.registry_id);
+        let biome_type = breeding::villager_type_for_biome(biome);
         let data = *self
             .villager_data
             .lock()
@@ -528,6 +542,29 @@ impl VillagerEntity {
             data.level.0,
         ));
         self.set_villager_data_finalized(true);
+    }
+
+    /// Asks plugins about a new profession, `None` when one cancelled the change.
+    pub(crate) fn approve_career_change(
+        &self,
+        profession: VillagerProfession,
+        reason: &str,
+    ) -> Option<VillagerProfession> {
+        let entity = self.get_entity();
+        let Some(event) = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerCareerChangeEvent {
+                entity_id: entity.entity_id,
+                profession: profession.to_name().to_owned(),
+                reason: reason.to_owned(),
+                cancelled: false,
+            })
+        else {
+            return Some(profession);
+        };
+        (!event.cancelled)
+            .then(|| VillagerProfession::from_name(&event.profession).unwrap_or(profession))
     }
 
     pub fn set_villager_data(&self, data: VillagerData) {
@@ -556,7 +593,6 @@ impl VillagerEntity {
     fn create_explorer_map(&self, destination: &str, given: &ItemStack) -> Option<ItemStack> {
         use pumpkin_data::data_component::DataComponent;
         use pumpkin_data::data_component_impl::{DataComponentImpl, ItemNameImpl, MapIdImpl};
-        use pumpkin_data::structures::StructureSet;
         use pumpkin_world::generation::generator::structure_finder::find_nearest_structure_start;
 
         let (structure_set, structure, name, icon_type) = explorer_map_target(destination)?;
@@ -565,7 +601,7 @@ impl VillagerEntity {
         let generator = world.level.world_gen();
         let (target, _) = find_nearest_structure_start(
             self.get_entity().block_pos.load(),
-            StructureSet::get(structure_set)?,
+            pumpkin_data::pack_structures::set(structure_set)?,
             &[structure],
             100,
             &generator,
@@ -701,10 +737,35 @@ impl VillagerEntity {
             }
         }
 
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(new_offers);
+        for offer in new_offers {
+            self.acquire_trade(offer);
+        }
+    }
+
+    /// Adds one new trade unless a plugin cancels it. Plugins can move it to another place.
+    fn acquire_trade(&self, offer: pumpkin_protocol::java::client::play::MerchantOffer) {
+        let lock_offers = || {
+            self.offers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerAcquireTradeEvent {
+                entity_id: entity.entity_id,
+                recipe_index: lock_offers().len() as i32,
+                cancelled: false,
+            });
+        let mut offers = lock_offers();
+        let end = offers.len();
+        let index = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.recipe_index).unwrap_or(0).min(end),
+            None => end,
+        };
+        offers.insert(index, offer);
     }
 
     pub fn generate_trades(&self, profession: VillagerProfession, level: i32) {
@@ -937,13 +998,37 @@ impl VillagerEntity {
     }
 
     pub fn restock(&self, game_time: i64) {
+        let entity = self.get_entity();
+        let event = entity
+            .world
+            .load()
+            .plugin_event(|| VillagerReplenishTradeEvent {
+                entity_id: entity.entity_id,
+                restock_quantity: self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .filter(|offer| offer.needs_restock())
+                    .count() as i32,
+                cancelled: false,
+            });
+        let quantity = match event {
+            Some(event) if event.cancelled => return,
+            Some(event) => usize::try_from(event.restock_quantity).unwrap_or(0),
+            None => usize::MAX,
+        };
         self.update_demand();
         {
             let mut offers = self
                 .offers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for offer in offers.iter_mut() {
+            for offer in offers
+                .iter_mut()
+                .filter(|offer| offer.needs_restock())
+                .take(quantity)
+            {
                 offer.reset_uses();
             }
         }
@@ -965,6 +1050,15 @@ impl VillagerEntity {
             .profession_enum();
         if let Some(sound) = profession.work_sound() {
             self.get_entity().play_sound(sound);
+        } else if let VillagerProfession::Own(number) = profession
+            && let Some(sound) = pumpkin_data::mod_jobs::sound(number)
+        {
+            let entity = self.get_entity();
+            if !entity.is_silent() {
+                let (category, position) = (self.sound_source(), entity.pos.load());
+                let world = entity.world.load();
+                world.play_any_sound(&sound, category, &position, 1.0, 1.0);
+            }
         }
     }
 
@@ -1540,6 +1634,13 @@ impl Mob for VillagerEntity {
         };
 
         nbt.put_bool("VillagerDataFinalized", self.get_villager_data_finalized());
+        if let Some(bed) = *self
+            .sleeping_pos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            nbt.put("sleeping_pos", block_pos_to_tag(bed));
+        }
         nbt.put_int("FoodLevel", self.food_level.load(Ordering::Relaxed));
         nbt.put_int("Xp", self.xp.load(Ordering::Relaxed));
         nbt.put_long(
@@ -1631,6 +1732,12 @@ impl Mob for VillagerEntity {
         }
     }
 
+    fn mob_remove_nbt(&self, removed: &[Box<str>]) {
+        if removed.iter().any(|key| key.as_ref() == "sleeping_pos") && self.is_sleeping() {
+            self.stop_sleeping();
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
         if nbt.get_bool("VillagerDataFinalized").unwrap_or(false)
@@ -1646,6 +1753,9 @@ impl Mob for VillagerEntity {
             *data = VillagerData::read_nbt(villager_data_nbt, *data);
         }
 
+        if let Some(bed) = nbt.get("sleeping_pos").and_then(block_pos_from_tag) {
+            self.restore_sleeping_pos(bed);
+        }
         if let Some(food) = nbt.get_int("FoodLevel") {
             self.food_level.store(food, Ordering::Relaxed);
         }

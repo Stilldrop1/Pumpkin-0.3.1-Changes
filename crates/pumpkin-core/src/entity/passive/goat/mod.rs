@@ -11,8 +11,9 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::instrument::Instrument;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::pack_tags;
 use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::tag;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::clamp_angle;
 use pumpkin_util::math::position::BlockPos;
@@ -123,9 +124,9 @@ impl GoatEntity {
     pub fn create_horn(&self) -> ItemStack {
         let mut stack = ItemStack::new(1, &Item::GOAT_HORN);
         let instrument_ids = if self.is_screaming() {
-            tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS.1
+            pack_tags::current(&tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS).1
         } else {
-            tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS.1
+            pack_tags::current(&tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS).1
         };
         if instrument_ids.is_empty() {
             return stack;
@@ -226,7 +227,10 @@ impl Animal for GoatEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_GOAT_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:goat_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -411,7 +415,7 @@ impl Mob for GoatEntity {
         }
 
         let consumed = self.animal_interact(player, item_stack);
-        if consumed && self.is_food(item_stack) {
+        if consumed && self.eats(item_stack) {
             self.play_eating_sound();
         }
         consumed

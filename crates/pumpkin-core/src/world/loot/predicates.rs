@@ -1,5 +1,9 @@
+use crate::block::blocks::powder_snow::can_entity_walk_on_powder_snow;
+use crate::entity::mob::piglin_ai::PiglinAi;
+use pumpkin_data::{abilities::Ability, entity::EntityType, tag};
 use std::sync::atomic::Ordering;
 
+use pumpkin_data::environment_attribute::{EnvironmentAttribute, EnvironmentAttributeType};
 use pumpkin_data::{
     data_component::DataComponent,
     data_component_impl::{
@@ -24,12 +28,65 @@ pub(super) fn matches_entity(
     predicate: &Value,
     params: &LootContextParameters<'_>,
 ) -> bool {
-    let entity = match target {
+    find_entity(target, params).is_some_and(|entity| entity_matches(entity, predicate, params))
+}
+
+const fn find_entity<'a>(
+    target: LootEntityTarget,
+    params: &LootContextParameters<'a>,
+) -> Option<&'a dyn EntityBase> {
+    match target {
         LootEntityTarget::This => params.this_entity,
         LootEntityTarget::Attacker => params.killer_entity,
         LootEntityTarget::DirectAttacker => params.direct_killer_entity,
+    }
+}
+
+/// Whether the entity has a score within the range of every objective.
+pub(super) fn matches_scores(
+    target: LootEntityTarget,
+    scores: &[(String, Value)],
+    params: &LootContextParameters<'_>,
+) -> bool {
+    let (Some(entity), Some(world)) = (find_entity(target, params), params.world) else {
+        return false;
     };
-    entity.is_some_and(|entity| entity_matches(entity, predicate, params))
+    let name = entity.get_scoreboard_name();
+    let scoreboard = world
+        .scoreboard
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    scores.iter().all(|(objective, range)| {
+        scoreboard
+            .get_score_value(&name, objective)
+            .is_some_and(|score| integer_matches(score, range))
+    })
+}
+
+/// Compares an environment attribute at the place of the loot. `None` if it can't be compared.
+pub(super) fn matches_environment(
+    attribute: &str,
+    expected: &Value,
+    params: &LootContextParameters<'_>,
+) -> Option<bool> {
+    let attribute = EnvironmentAttribute::from_name(attribute)?;
+    let attributes = params.world?.environment_attributes();
+    let pos = BlockPos::floored_v(params.position?);
+    Some(match attribute.attribute_type() {
+        EnvironmentAttributeType::Float | EnvironmentAttributeType::AngleDegrees => {
+            attributes.get_value_f32(attribute, &pos) == expected.as_f64()? as f32
+        }
+        EnvironmentAttributeType::Boolean => {
+            attributes.get_value_bool(attribute, &pos) == expected.as_bool()?
+        }
+        EnvironmentAttributeType::TriState => {
+            attributes.get_value_tri_state(attribute, &pos) == expected.as_bool()
+        }
+        EnvironmentAttributeType::MoonPhase => {
+            attributes.get_value_moon_phase(&pos).name() == expected.as_str()?
+        }
+        _ => return None,
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -247,6 +304,12 @@ fn entity_matches(
                         .is_some_and(|expected| actual.equal(expected.as_ref()))
                 })
             }),
+            "pumpkin:piglin_safe_armor" => ["head", "chest", "legs", "feet"].iter().any(|slot| {
+                let armor = get_entity_equipment_stack(entity, slot);
+                armor.item.has_tag(&tag::Item::MINECRAFT_PIGLIN_SAFE_ARMOR)
+            }),
+            "pumpkin:snow_boots" => can_entity_walk_on_powder_snow(entity),
+            "pumpkin:thrown_trident" => entity.get_entity().entity_type == &EntityType::TRIDENT,
             "type_specific" | "sub_predicate" => expected.as_object().is_some_and(|obj| {
                 let kind = obj
                     .get("type")
@@ -632,6 +695,17 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
                         "stored_enchantments" => match_enchantments(tool, requirements, true),
                         "damage" => match_damage(tool, requirements),
                         "custom_data" => match_custom_data(tool, requirements),
+                        "pumpkin:piglin_currency" => {
+                            PiglinAi::is_usual_currency(tool)
+                                || tool
+                                    .item
+                                    .is_tagged_with("#pumpkin:piglin_currency")
+                                    .unwrap_or(false)
+                        }
+                        "pumpkin:item_ability" => requirements
+                            .as_str()
+                            .and_then(Ability::from_name)
+                            .is_some_and(|ability| tool.item.can(ability)),
                         _ => false,
                     }
                 })
@@ -641,7 +715,7 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
     )
 }
 
-fn get_item_data_component(
+pub(super) fn get_item_data_component(
     item: &ItemStack,
     to_get_id: DataComponent,
 ) -> Option<&dyn DataComponentImpl> {
@@ -650,7 +724,7 @@ fn get_item_data_component(
             return component.as_deref();
         }
     }
-    for (id, component) in item.item.components {
+    for (id, component) in item.item.defaults() {
         if *id == to_get_id {
             return Some(*component);
         }
@@ -951,24 +1025,59 @@ pub(super) fn matches_time(
 }
 
 pub(super) fn matches_value(
-    value: LootNumberProvider,
+    value: &LootNumberProvider,
     range: &Value,
-    _params: &LootContextParameters<'_>,
+    params: &LootContextParameters<'_>,
     rng: &mut impl RandomImpl,
 ) -> bool {
-    let num = match value {
-        LootNumberProvider::Constant(c) => c as f32,
-        LootNumberProvider::Uniform { min, max } => {
-            let (min, max) = (min as f32, max as f32);
-            if min >= max {
-                min
-            } else {
-                min + rng.next_f32() * (max - min)
-            }
+    let number = super::numbers::Roll::new(params, rng).provider_float(value);
+    float_matches(f64::from(number), range)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_data::item::Item;
+
+    #[test]
+    fn items_are_asked_what_they_can_do_and_pay() {
+        let check = |item, test: serde_json::Value| {
+            let tests = serde_json::json!({ "predicates": test });
+            item_matches(&ItemStack::new(1, item), &tests)
+        };
+        let strips = serde_json::json!({ "pumpkin:item_ability": "axe_strip" });
+        assert!(check(&Item::IRON_AXE, strips.clone()) && !check(&Item::BRUSH, strips));
+        let pays = serde_json::json!({ "pumpkin:piglin_currency": {} });
+        assert!(check(&Item::GOLD_INGOT, pays.clone()) && !check(&Item::BRUSH, pays));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn entities_are_asked_what_they_wear() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{Entity, ai::test_support::server, mob::zombie::zombie::ZombieEntity};
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let zombie = ZombieEntity::new(Entity::new(world, place, &EntityType::ZOMBIE));
+        let check = |name: &str| {
+            let test = serde_json::json!({ name: {} });
+            entity_matches(zombie.as_ref(), &test, &LootContextParameters::default())
+        };
+        assert!(!check("pumpkin:piglin_safe_armor") && !check("pumpkin:snow_boots"));
+        for (slot, item) in [
+            (EquipmentSlot::FEET, &Item::LEATHER_BOOTS),
+            (EquipmentSlot::HEAD, &Item::GOLDEN_HELMET),
+        ] {
+            let living = zombie.get_living_entity().ok_or("not living")?;
+            let equipment = living.entity_equipment.lock();
+            let mut equipment = equipment.map_err(|_| "lock")?;
+            equipment.put(&slot, ItemStack::new(1, item));
         }
-        LootNumberProvider::Binomial { n, probability } => {
-            (0..n).filter(|_| rng.next_f32() < probability).count() as f32
-        }
-    };
-    float_matches(f64::from(num), range)
+        assert!(check("pumpkin:piglin_safe_armor") && check("pumpkin:snow_boots"));
+        assert!(!check("pumpkin:thrown_trident"));
+        server.shutdown().await;
+        Ok(())
+    }
 }

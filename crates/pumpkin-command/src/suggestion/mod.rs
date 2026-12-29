@@ -451,6 +451,16 @@ mod test {
     }
 
     #[test]
+    fn remaining_after_letters_that_get_longer() {
+        let input = "say \u{130}\u{130} \u{130}Lp";
+        let builder = SuggestionsBuilder::new("x", 1).create_offset(1);
+        assert_eq!(builder.remaining_lowercase(), "");
+        let builder = SuggestionsBuilder::new(input, input.len() - 4);
+        assert_eq!(builder.remaining(), "\u{130}Lp");
+        assert_eq!(builder.remaining_lowercase(), "i\u{307}lp");
+    }
+
+    #[test]
     fn remaining_past_end() {
         let builder = SuggestionsBuilder::new("ab", 10);
         assert_eq!(builder.remaining(), "");
