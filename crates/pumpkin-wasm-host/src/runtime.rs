@@ -6,6 +6,7 @@ use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
 use crate::{
     concurrent_store::{self, LegacySyncReentry},
+    goal_times::GoalTimes,
     plugin::{PluginInitError, WasmPlugin, scan_component_names},
     scheduler::TaskScheduler,
     signature,
@@ -176,6 +177,7 @@ impl PluginRuntime {
             binding_language,
             store,
             task_scheduler: Arc::clone(&self.task_scheduler),
+            goal_times: GoalTimes::new(metadata.name.clone()),
         });
         let weak_plugin = Arc::downgrade(&wasm_plugin);
         wasm_plugin
@@ -247,6 +249,8 @@ pub async fn init_native_plugin<P: AsRef<Path>>(
                 "failed to construct concurrent Wasmtime engine for native WIT: {error}"
             )))
         })?;
+        let file = path.file_name().unwrap_or_default();
+        let file = file.to_string_lossy().into_owned();
         let (plugin, store) = crate::load_native_plugin(engine, path)?;
         let plugin = Arc::new(plugin);
 
@@ -263,6 +267,7 @@ pub async fn init_native_plugin<P: AsRef<Path>>(
             binding_language: Some("native-wit".to_string()),
             store,
             task_scheduler,
+            goal_times: GoalTimes::new(file),
         });
         let weak_plugin = Arc::downgrade(&wasm_plugin);
         wasm_plugin

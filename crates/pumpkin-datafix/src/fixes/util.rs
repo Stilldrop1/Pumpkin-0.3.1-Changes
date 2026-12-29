@@ -14,6 +14,19 @@ pub fn get_plain_translation_key(tag: &NbtTag) -> Option<&str> {
     compound.get_string("translate")
 }
 
+/// Visits the data of every block or entity of a structure template.
+fn visit_structure(nbt: &mut NbtCompound, list: &str, f: &mut impl FnMut(&mut NbtCompound)) {
+    if let Some(NbtTag::List(entries)) = nbt.child_tags.get_mut(list) {
+        for entry in entries {
+            if let NbtTag::Compound(entry) = entry
+                && let Some(NbtTag::Compound(data)) = entry.child_tags.get_mut("nbt")
+            {
+                f(data);
+            }
+        }
+    }
+}
+
 /// Visits every block entity compound reachable from `nbt` according to `fix_type`.
 pub fn visit_block_entities(
     fix_type: DataFixType,
@@ -22,6 +35,7 @@ pub fn visit_block_entities(
 ) {
     match fix_type {
         DataFixType::BlockEntity => f(nbt),
+        DataFixType::Structure => visit_structure(nbt, "blocks", f),
         DataFixType::Chunk => {
             if let Some(NbtTag::List(block_entities)) = nbt.child_tags.get_mut("block_entities") {
                 for be in block_entities {
@@ -64,6 +78,10 @@ pub fn visit_item_stacks(
             }
         }
         DataFixType::Player => visit_entity_items(nbt, f),
+        DataFixType::Structure => {
+            visit_structure(nbt, "blocks", &mut |be| visit_block_entity_items(be, f));
+            visit_structure(nbt, "entities", &mut |entity| visit_entity_items(entity, f));
+        }
         DataFixType::Level | DataFixType::DataComponents | DataFixType::SavedData => {}
     }
 }
@@ -102,6 +120,11 @@ pub fn visit_entities(
             }
         }
         DataFixType::Player => visit_entity_recursive(nbt, f),
+        DataFixType::Structure => {
+            visit_structure(nbt, "entities", &mut |entity| {
+                visit_entity_recursive(entity, f);
+            });
+        }
         _ => {}
     }
 }

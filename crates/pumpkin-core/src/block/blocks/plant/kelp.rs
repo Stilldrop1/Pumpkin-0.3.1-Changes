@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::PlantBlockBase;
+use crate::block::blocks::plant::grow_to;
 use crate::block::{
     BlockBehaviour, BlockMetadata, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnPlaceArgs, OnScheduledTickArgs, RandomTickArgs,
@@ -68,11 +69,8 @@ impl BlockBehaviour for KelpBlock {
                 let growth_pos = args.position.up();
                 if args.world.get_block(&growth_pos) == &Block::WATER {
                     props.age += 1;
-                    args.world.set_block_state(
-                        &growth_pos,
-                        props.to_state_id(&Block::KELP),
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    let state = props.to_state_id(&Block::KELP);
+                    grow_to(args.world, &growth_pos, state, BlockFlags::NOTIFY_ALL);
                 }
             }
         }
