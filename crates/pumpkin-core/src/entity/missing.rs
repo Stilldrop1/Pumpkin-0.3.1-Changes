@@ -119,7 +119,8 @@ pub mod tests {
     use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::data_component_impl::{EntityDataImpl, IdOr, SoundEvent};
+    use pumpkin_data::data_component_impl::EntityDataImpl;
+    use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
@@ -194,10 +195,6 @@ pub mod tests {
             };
             let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
             brute.stores = Stores::new(stores).unwrap();
-            let ram = Declaration {
-                like: &EntityType::SHEEP,
-                ..declaration("caves:ram", false)
-            };
             let mut golem = declaration("own:golem", false);
             golem.like = &EntityType::PIG;
             golem.code = Code {
@@ -218,7 +215,8 @@ pub mod tests {
                 damage: 2.0,
             }];
             let gone = declaration("caves:gone", true);
-            let mut mobs = vec![brute, gone, ram, golem, hydra];
+            let mut mobs = vec![brute, gone, ram(), golem, hydra];
+            mobs.extend(more());
             let bases = EntityType::ALL.iter().copied();
             mobs.extend(bases.filter(|base| can_be_example(base)).map(|like| {
                 let name = format!("base:{}", like.resource_name);
@@ -321,6 +319,7 @@ pub mod tests {
         )
         .unwrap();
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        crate::stores::menu::tests::look_into_a_bag(&server, &world).unwrap();
         let ram = EntityType::from_name("caves:ram").unwrap();
         let ram = from_type(ram, Vector3::default(), &world, Uuid::new_v4());
         let selectors = ram.get_mob().unwrap().get_mob_entity();
