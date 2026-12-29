@@ -115,6 +115,7 @@ pub mod attributes;
 pub mod damage_kinds;
 pub mod data_maps;
 pub mod mod_attributes;
+pub mod weathering;
 
 #[cfg(feature = "tracked_data")]
 #[rustfmt::skip]
