@@ -1120,7 +1120,8 @@ impl World {
         let mut loaded = Vec::new();
         // An active position can unload and reload between drains. Deduplicate only
         // within this pass so the replacement chunk gets its own migration.
-        for change in self.level.loaded_chunk_changes() {
+        let chunk_changes: Vec<_> = self.level.loaded_chunk_changes().collect();
+        for &change in &chunk_changes {
             tracker.changed = true;
             if let pumpkin_world::level::LoadedChunkChange::Loaded(pos) = change {
                 newly_active.push(pos);
@@ -1154,6 +1155,7 @@ impl World {
         }
         tracker.wanted = wanted;
         drop(tracker);
+        self.tell_chunk_changes(&chunk_changes);
         let spawnable_chunks = self.count_natural_spawn_chunks(
             players
                 .iter()
