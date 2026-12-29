@@ -2,6 +2,8 @@ use pumpkin_data::translation;
 use pumpkin_protocol::bedrock::client::PackIdVersion;
 use pumpkin_util::text::TextComponent;
 
+use crate::plugin::api::events::player::async_player_pre_login::LoginResult;
+
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -211,25 +213,9 @@ impl BedrockClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .upsert(profile.id, profile.name.clone());
 
-        let max_players = server.advanced_config.networking.bedrock.max_players;
-        if max_players > 0 && server.get_player_count() >= max_players as usize {
-            if self.is_sub_client() {
-                self.send_packet(&CPlayStatus::ServerFullSubClient).await;
-            }
-            self.kick(
-                DisconnectReason::ServerFull,
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_SERVER_FULL,
-                    translation::bedrock::DISCONNECTIONSCREEN_SERVERFULL,
-                    [],
-                )
-                .get_text(),
-            )
-            .await;
-            return false;
-        }
-
-        if let Some(reason) = crate::net::can_not_join(profile, &self.address, server).await {
+        // Bedrock clients can not load mods.
+        let needs = server.mods.as_ref().map(|mods| mods.client_needs());
+        if let Some(Err(reason)) = needs.map(|needs| needs.check(None)) {
             self.kick(DisconnectReason::NotAllowed, reason.get_text())
                 .await;
             return false;
@@ -252,19 +238,35 @@ impl BedrockClient {
             return false;
         }
 
-        let mut pre_login_event =
-            crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
+        let max_players = server.advanced_config.networking.bedrock.max_players;
+        if let Err((result, message)) =
+            crate::net::verify_login(profile, &self.address, server, max_players).await
+        {
+            let reason = match result {
+                LoginResult::ServerFull => DisconnectReason::ServerFull,
+                LoginResult::Allowed => DisconnectReason::Kicked,
+                LoginResult::Banned | LoginResult::NotWhitelisted => DisconnectReason::NotAllowed,
+            };
+            if result == LoginResult::ServerFull && self.is_sub_client() {
+                self.send_packet(&CPlayStatus::ServerFullSubClient).await;
+            }
+            self.kick(reason, message.get_text()).await;
+            return false;
+        }
+
+        let mut login_event =
+            crate::plugin::api::events::player::player_pre_login::PlayerPreLoginEvent {
                 player_name: profile.name.clone(),
                 player_uuid: profile.id,
                 ip_address: self.address,
                 kick_message: TextComponent::text("Disconnected"),
                 cancelled: false,
             };
-        pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;
-        if pre_login_event.cancelled {
+        login_event = server.plugin_manager.fire(server, login_event).await;
+        if login_event.cancelled {
             self.kick(
                 DisconnectReason::Kicked,
-                pre_login_event.kick_message.get_text(),
+                login_event.kick_message.get_text(),
             )
             .await;
             return false;
@@ -276,7 +278,66 @@ impl BedrockClient {
 
 #[cfg(test)]
 mod tests {
-    use super::build_username;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{
+        net::bedrock::nethernet::{test_client, test_packets},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            api::events::player::player_pre_login::PlayerPreLoginEvent,
+        },
+        test_support::TestServer,
+    };
+
+    struct Doorman;
+
+    impl EventRwHandler<PlayerPreLoginEvent> for Doorman {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerPreLoginEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.player_name == "Banned";
+                event.kick_message = TextComponent::text("Not today");
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_refuse_a_bedrock_login() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(Doorman), EventPriority::Normal, None);
+        for (name, allowed) in [("Banned", false), ("Friend", true)] {
+            let client = test_client(&server).await?;
+            let profile = GameProfile {
+                id: Uuid::new_v4(),
+                name: name.into(),
+                properties: ArcSwap::default(),
+                profile_actions: None,
+            };
+            let login = client.can_complete_login(&profile, &server);
+            tokio::pin!(login);
+            let mut kicked = false;
+            // A kick waits until its packet has been taken from the queue.
+            let result = loop {
+                tokio::select! {
+                    result = &mut login => break result,
+                    () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
+                        kicked |= test_packets(&client)
+                            .await
+                            .iter()
+                            .any(|packet| packet.windows(9).any(|bytes| bytes == b"Not today"));
+                    }
+                }
+            };
+            assert_eq!((result, kicked), (allowed, !allowed));
+        }
+        Ok(())
+    }
 
     #[test]
     fn spaces_become_underscores_by_default() {

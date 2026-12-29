@@ -245,11 +245,7 @@ impl PandaEntity {
             goal_selector.add_goal(3, Box::new(attack_goal(ATTACK_SPEED_MODIFIER)));
             goal_selector.add_goal(
                 4,
-                Box::new(TemptGoal::with_tag(
-                    1.0,
-                    &tag::Item::MINECRAFT_PANDA_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.0, "minecraft:panda_food", false)),
             );
             fleeing::apply(goal_selector, PANDA_FLEES);
             goal_selector.add_goal(7, Box::new(PandaSitGoal::default()));
@@ -517,11 +513,8 @@ impl PandaEntity {
     /// Fires `EntityDropItemEvent` for a drop at the panda's feet; false when a plugin cancelled it.
     fn plugin_allows_drop(&self, stack: &ItemStack) -> bool {
         let entity = self.get_entity();
-        let mut drop_event = EntityDropItemEvent::new(
-            entity.entity_id,
-            format!("minecraft:{}", stack.item.registry_key),
-            stack.item_count,
-        );
+        let mut drop_event =
+            EntityDropItemEvent::new(entity.entity_id, stack.item.key(), stack.item_count);
         if let Some(server) = entity.world.load().server.upgrade() {
             drop_event = server.plugin_manager.fire_blocking(&server, drop_event);
         }
@@ -659,7 +652,10 @@ impl AgeableMob for PandaEntity {
 
 impl Animal for PandaEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_PANDA_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:panda_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -861,7 +857,7 @@ impl Mob for PandaEntity {
             self.set_on_back(false);
             return true;
         }
-        let is_food = self.is_food(item_stack);
+        let is_food = self.eats(item_stack);
         if is_food && self.mob_entity.get_target().is_some() {
             self.got_bamboo.store(true, Ordering::Relaxed);
         }

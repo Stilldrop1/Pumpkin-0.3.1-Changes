@@ -177,8 +177,8 @@ impl PiglinEntity {
 
     #[must_use]
     pub fn is_holding_crossbow(&self) -> bool {
-        self.main_hand_item().item.id == Item::CROSSBOW.id
-            || self.off_hand_item().item.id == Item::CROSSBOW.id
+        crate::entity::mob::equipment::is_crossbow(self.main_hand_item().item)
+            || crate::entity::mob::equipment::is_crossbow(self.off_hand_item().item)
     }
 
     pub fn hold_in_main_hand(&self, item: ItemStack) {
@@ -190,7 +190,7 @@ impl PiglinEntity {
     }
 
     pub fn hold_in_off_hand(&self, item: ItemStack) {
-        let keep_loaded = !PiglinAi::is_barter_currency(&item);
+        let keep_loaded = !PiglinAi::is_barter_currency(&self.get_entity().world.load(), &item);
         self.mob_entity
             .set_item_slot_and_drop_when_killed(&EquipmentSlot::OFF_HAND, item);
         if keep_loaded {
@@ -568,13 +568,7 @@ impl Mob for PiglinEntity {
         stack: &ItemStack,
         brain: Option<&crate::entity::ai::brain::BrainState>,
     ) -> bool {
-        self.get_entity()
-            .world
-            .load()
-            .level_info
-            .load()
-            .game_rules
-            .mob_griefing
+        self.get_entity().world.load().may_grief(self.get_entity())
             && self.mob_entity.can_pick_up_loot()
             && PiglinAi::wants_to_pickup_with_brain(self, stack, brain)
     }
@@ -606,7 +600,7 @@ impl Mob for PiglinEntity {
     }
 
     fn can_use_non_melee_weapon(&self, stack: &ItemStack) -> bool {
-        stack.item.id == Item::CROSSBOW.id
+        crate::entity::mob::equipment::is_crossbow(stack.item)
             || stack.get_data_component::<KineticWeaponImpl>().is_some()
     }
 
