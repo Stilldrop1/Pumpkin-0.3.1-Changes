@@ -4,7 +4,7 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection};
+use pumpkin_data::{Block, BlockDirection, BlockId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -34,21 +34,22 @@ impl FireBlock {
         30 + rand::rng().random_range(0..10)
     }
 
-    fn is_flammable(id: BlockStateId) -> bool {
+    /// `side` is the one that the fire is at.
+    fn is_flammable(id: BlockStateId, side: BlockDirection) -> bool {
         let block = id.to_block();
 
         if block.is_waterlogged(id) {
             return false;
         }
 
-        block.flammable.as_ref().is_some_and(|f| f.burn_chance > 0)
+        block.burning(id, side).is_some_and(|f| f.burn_chance > 0)
     }
 
     fn are_blocks_around_flammable(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
         for direction in BlockDirection::all() {
             let neighbor_pos = pos.offset(direction.to_offset());
             let state_id = block_accessor.get_block_state_id(&neighbor_pos);
-            if Self::is_flammable(state_id) {
+            if Self::is_flammable(state_id, direction.opposite()) {
                 return true;
             }
         }
@@ -63,14 +64,16 @@ impl FireBlock {
     ) -> BlockStateId {
         let down_pos = pos.down();
         let down_state = world.get_block_state(&down_pos);
-        if Self::is_flammable(down_state.id) || down_state.is_side_solid(BlockDirection::Up) {
+        if Self::is_flammable(down_state.id, BlockDirection::Up)
+            || down_state.is_side_solid(BlockDirection::Up)
+        {
             return block.default_state.id;
         }
         let mut fire_props = FireProperties::from_state_id(block.default_state.id);
         for direction in BlockDirection::all() {
             let neighbor_pos = pos.offset(direction.to_offset());
             let neighbor_state_id = world.get_block_state_id(&neighbor_pos);
-            if Self::is_flammable(neighbor_state_id) {
+            if Self::is_flammable(neighbor_state_id, direction.opposite()) {
                 match direction {
                     BlockDirection::North => fire_props.north = true,
                     BlockDirection::South => fire_props.south = true,
@@ -84,6 +87,12 @@ impl FireBlock {
         fire_props.to_state_id(block)
     }
 
+    /// Whether the data map `pumpkin:eternal_fire` keeps fire on top of this state burning.
+    fn burns_forever(state: BlockStateId) -> bool {
+        let own = pumpkin_data::data_maps::state_value("pumpkin:eternal_fire", state);
+        own.is_some_and(|own| own == true)
+    }
+
     // Used for spreading fire
     pub fn get_burn_chance(&self, world: &Arc<World>, pos: &BlockPos) -> i32 {
         let block_state = world.get_block_state(pos);
@@ -93,11 +102,12 @@ impl FireBlock {
         let mut total_burn_chance = 0;
 
         for dir in BlockDirection::all() {
-            let neighbor_block = world.get_block(&pos.offset(dir.to_offset()));
+            let (neighbor_block, neighbor) =
+                world.get_block_and_state(&pos.offset(dir.to_offset()));
             if *world.get_fluid(&pos.offset(dir.to_offset())) != Fluid::EMPTY {
                 continue; // Skip if there is a fluid
             }
-            if let Some(flammable) = &neighbor_block.flammable {
+            if let Some(flammable) = neighbor_block.burning(neighbor.id, dir.opposite()) {
                 total_burn_chance = total_burn_chance.max(i32::from(flammable.spread_chance));
             }
         }
@@ -114,8 +124,10 @@ impl FireBlock {
     }
 
     // Get burn odds for a block, used in try_spreading_fire
-    fn get_burn_odds(block: &Block) -> i32 {
-        block.flammable.as_ref().map_or(0, |f| f.burn_chance.into())
+    fn get_burn_odds(block: &Block, state: BlockStateId, side: BlockDirection) -> i32 {
+        block
+            .burning(state, side)
+            .map_or(0, |f| f.burn_chance.into())
     }
 
     fn is_increased_burnout_biome(world: &World, pos: &BlockPos) -> bool {
@@ -124,13 +136,20 @@ impl FireBlock {
             .get_value_bool(EnvironmentAttribute::GameplayIncreasedFireBurnout, pos)
     }
 
-    fn try_spreading_fire(&self, world: &Arc<World>, pos: &BlockPos, chance: i32, age: u8) {
+    fn try_spreading_fire(
+        &self,
+        world: &Arc<World>,
+        pos: &BlockPos,
+        side: BlockDirection,
+        chance: i32,
+        age: u8,
+    ) {
         let state_id = world.get_block_state_id(pos);
         let block = state_id.to_block();
         if block.is_waterlogged(state_id) {
             return;
         }
-        let odds = Self::get_burn_odds(block);
+        let odds = Self::get_burn_odds(block, state_id, side);
         if rand::rng().random_range(0..chance) < odds {
             let event = crate::plugin::api::events::block::block_burn::BlockBurnEvent {
                 world: world.clone(),
@@ -147,8 +166,8 @@ impl FireBlock {
                 && !Self::is_near_rain(world.as_ref(), pos)
             {
                 let new_age = (age + (rand::rng().random_range(0..5) / 4)).min(15) as u8;
-                let state_id = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
-                let mut fire_props = FireProperties::from_state_id(state_id);
+                let fire = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
+                let mut fire_props = FireProperties::from_state_id(fire);
                 fire_props.age = new_age;
                 let new_state_id = fire_props.to_state_id(&Block::FIRE);
                 world.set_block_state(pos, new_state_id, BlockFlags::NOTIFY_ALL);
@@ -157,9 +176,17 @@ impl FireBlock {
             }
 
             // The TNT was already replaced above, so `prime` would find no TNT here.
-            if old_block == &Block::TNT {
-                TNTBlock::spawn_primed(world, pos, None);
+            if old_block.id.kind() == BlockId::TNT {
+                TNTBlock::spawn_primed(world, pos, state_id, None);
             }
+        }
+    }
+}
+
+impl FireBlock {
+    fn burn_out(world: &Arc<World>, pos: &BlockPos, flags: BlockFlags) {
+        if world.may_block_fade(pos) {
+            world.set_block_state(pos, Block::AIR.default_state.id, flags);
         }
     }
 }
@@ -250,11 +277,7 @@ impl BlockBehaviour for FireBlock {
             player: None,
             place_context: None,
         }) {
-            world.set_block_state(
-                pos,
-                Block::AIR.default_state.id,
-                BlockFlags::NOTIFY_NEIGHBORS,
-            );
+            Self::burn_out(world, pos, BlockFlags::NOTIFY_NEIGHBORS);
             return;
         }
 
@@ -262,18 +285,11 @@ impl BlockBehaviour for FireBlock {
         let block_below = world.get_block(&pos.down());
 
         // Check for infiniburn blocks (depending on dimension)
-        let infiniburn = match world.dimension.id {
-            id if id == Dimension::OVERWORLD.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_OVERWORLD)
-            }
-            id if id == Dimension::THE_NETHER.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_NETHER)
-            }
-            id if id == Dimension::THE_END.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_END)
-            }
-            _ => false,
-        };
+        let infiniburn = world.dimension.infiniburn.trim_start_matches('#');
+        let infiniburn = pumpkin_data::pack_tags::find(tag::RegistryKey::Block, infiniburn)
+            .is_some_and(|tag| block_below.has_tag(tag));
+        let below = world.get_block_state_id(&pos.down());
+        let infiniburn = infiniburn || Self::burns_forever(below);
 
         let mut fire_props = FireProperties::from_state_id(block_state.id);
         let age = fire_props.age;
@@ -282,11 +298,7 @@ impl BlockBehaviour for FireBlock {
         if !infiniburn && Self::is_near_rain(world.as_ref(), pos) {
             let rain_chance = 0.2 + (age as f32) * 0.03;
             if rand::random::<f32>() < rain_chance {
-                world.set_block_state(
-                    pos,
-                    Block::AIR.default_state.id,
-                    BlockFlags::NOTIFY_NEIGHBORS,
-                );
+                Self::burn_out(world, pos, BlockFlags::NOTIFY_NEIGHBORS);
                 return;
             }
         }
@@ -305,7 +317,7 @@ impl BlockBehaviour for FireBlock {
             if !Self::are_blocks_around_flammable(world.as_ref(), pos) {
                 let block_below_state = world.get_block_state(&pos.down());
                 if !block_below_state.is_side_solid(BlockDirection::Up) || new_age > 3 {
-                    world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+                    Self::burn_out(world, pos, BlockFlags::NOTIFY_ALL);
                     return;
                 }
             }
@@ -313,9 +325,9 @@ impl BlockBehaviour for FireBlock {
             // At max age, fire has a chance to extinguish if not on flammable block
             if new_age == 15
                 && rand::rng().random_range(0..4) == 0
-                && !Self::is_flammable(world.get_block_state_id(&pos.down()))
+                && !Self::is_flammable(world.get_block_state_id(&pos.down()), BlockDirection::Up)
             {
-                world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+                Self::burn_out(world, pos, BlockFlags::NOTIFY_ALL);
                 return;
             }
         }
@@ -348,36 +360,42 @@ impl BlockBehaviour for FireBlock {
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::East.to_offset()),
+            BlockDirection::West,
             300 + extra,
             new_age,
         );
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::West.to_offset()),
+            BlockDirection::East,
             300 + extra,
             new_age,
         );
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::Down.to_offset()),
+            BlockDirection::Up,
             250 + extra,
             new_age,
         );
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::Up.to_offset()),
+            BlockDirection::Down,
             250 + extra,
             new_age,
         );
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::North.to_offset()),
+            BlockDirection::South,
             300 + extra,
             new_age,
         );
         self.try_spreading_fire(
             world,
             &pos.offset(BlockDirection::South.to_offset()),
+            BlockDirection::North,
             300 + extra,
             new_age,
         );
@@ -434,20 +452,16 @@ impl BlockBehaviour for FireBlock {
                                     world.clone(),
                                     new_state_id,
                                 );
-                                if world
-                                    .fire_block_event(
-                                        &offset_pos,
-                                        Block::from_state_id(target_state_id),
-                                        event,
-                                    )
-                                    .is_none()
-                                {
+                                let target = Block::from_state_id(target_state_id);
+                                let Some(event) =
+                                    world.fire_block_event(&offset_pos, target, event)
+                                else {
                                     continue;
-                                }
+                                };
 
                                 world.set_block_state_if(
                                     &offset_pos,
-                                    new_state_id,
+                                    event.new_state_id,
                                     BlockFlags::NOTIFY_NEIGHBORS,
                                     |id| id == target_state_id,
                                 );
@@ -457,5 +471,78 @@ impl BlockBehaviour for FireBlock {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use serde_json::json;
+
+    /// All tests share the data maps, and these write the same one.
+    static FLAMMABLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn packs_change_how_blocks_burn() -> Result<(), Box<dyn std::error::Error>> {
+        let _map = FLAMMABLE.lock().await;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let load = |value: serde_json::Value| {
+            let file = json!({"values": {"end_stone_bricks": value, "dried_kelp_block": null}});
+            load_pack(&server, &[("pumpkin/data_maps/block/flammable.json", file)])
+        };
+        let burns = |block: &Block| {
+            let state = block.default_state;
+            (
+                FireBlock::is_flammable(state.id, BlockDirection::Up),
+                FireBlock::get_burn_odds(block, state.id, BlockDirection::Up),
+                Block::burns_from_lava(state, BlockDirection::Up),
+            )
+        };
+        let bricks = &Block::END_STONE_BRICKS;
+        assert_eq!(burns(bricks), (false, 0, false));
+        load(json!({"ignite": 30, "burn": 60}))?;
+        assert_eq!(burns(bricks), (true, 60, true));
+        assert_eq!(burns(&Block::DRIED_KELP_BLOCK), (false, 0, false));
+        assert_eq!(burns(&Block::OAK_PLANKS), (true, 20, true));
+        load(json!({"burn": 5}))?;
+        assert_eq!(burns(bricks), (true, 5, false));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_let_states_and_sides_burn() -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::block_properties::{FurnaceLikeProperties, HorizontalFacing};
+        use pumpkin_data::dimension::Dimension;
+        let _map = FLAMMABLE.lock().await;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "smoker": {
+            "states": [{
+                "when": { "facing": "north", "lit": false },
+                "value": { "ignite": 5, "burn": 9, "sides": ["south"] },
+            }],
+        } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/flammable.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let state = |facing| {
+            let mut properties = FurnaceLikeProperties::default(&Block::SMOKER);
+            properties.facing = facing;
+            properties.to_state_id(&Block::SMOKER)
+        };
+        let north = state(HorizontalFacing::North);
+        assert!(FireBlock::is_flammable(north, BlockDirection::South));
+        assert!(!FireBlock::is_flammable(north, BlockDirection::Up));
+        let east = state(HorizontalFacing::East);
+        assert!(!FireBlock::is_flammable(east, BlockDirection::South));
+        assert!(!FireBlock::burns_forever(north));
+        server.shutdown().await;
+        Ok(())
     }
 }

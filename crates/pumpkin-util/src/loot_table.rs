@@ -72,6 +72,8 @@ pub enum LootCondition {
         range: &'static std::sync::LazyLock<serde_json::Value>,
     },
     Reference(&'static str),
+    /// Read from a data pack.
+    Loaded(&'static DynamicLootCondition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +154,11 @@ pub enum LootFunctionKind {
         skip_existing_chunks: bool,
     },
     DiscardWithoutMapId,
+    /// Code of a mod changes the item.
+    Code {
+        name: Cow<'static, str>,
+        json: Cow<'static, str>,
+    },
     /// A function that is kept as it is written and read when the loot is rolled.
     Data(LootFunctionData),
     SetPotion(Cow<'static, str>),
@@ -250,6 +257,13 @@ pub enum DynamicLootCondition {
     NoSilkTouchOrShears,
     SurvivesExplosion,
     KilledByPlayer,
+    /// The name of an ability that the tool has to have.
+    ToolCan(String),
+    /// Code of a mod checks it.
+    Code {
+        name: String,
+        json: String,
+    },
     RandomChance {
         chance: f32,
     },
@@ -401,6 +415,7 @@ impl From<LootCondition> for DynamicLootCondition {
                 range: (**range).clone(),
             },
             LootCondition::Reference(name) => Self::Reference(name.to_string()),
+            LootCondition::Loaded(condition) => condition.clone(),
         }
     }
 }
