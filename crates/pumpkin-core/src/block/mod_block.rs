@@ -191,6 +191,13 @@ impl BlockBehaviour for ModBlock {
     }
 
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        // What it held can lie on the ground now.
+        if stores(args.block.id).is_some()
+            && let Some(server) = args.world.server.upgrade()
+        {
+            server.journal.block(args.world, *args.position);
+            server.journal.keep_spawned(args.world);
+        }
         if args.world.get_block(args.position) != args.block {
             let (hook, state) = (BlockHook::Removed, args.old_state_id);
             self.hook(hook, args.world, state, args.position, |call| call);

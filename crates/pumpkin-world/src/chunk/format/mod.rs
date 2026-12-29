@@ -1955,6 +1955,8 @@ impl ChunkData {
     }
 }
 
+const LAST_MOVE: &str = "pumpkin:last_move";
+
 impl PathFromLevelFolder for ChunkEntityData {
     #[inline]
     fn file_path(folder: &LevelFolder, file_name: &str) -> PathBuf {
@@ -2066,6 +2068,7 @@ impl ChunkEntityData {
             data: std::sync::Mutex::new(entities),
             live: AtomicBool::new(false),
             dirty: AtomicBool::new(upgraded),
+            last_move: root_tag.get_long(LAST_MOVE).unwrap_or(0).into(),
         })
     }
 
@@ -2084,6 +2087,10 @@ impl ChunkEntityData {
             .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
         root.put_list("Entities", entities_tag);
+        let last_move = self.last_move.load(Ordering::Relaxed);
+        if last_move != 0 {
+            root.put_long(LAST_MOVE, last_move);
+        }
 
         let nbt = pumpkin_nbt::Nbt::from(root);
         nbt.try_write().map_err(Into::into)
@@ -2840,6 +2847,7 @@ mod tests {
             data: vec![entity].into(),
             live: false.into(),
             dirty: true.into(),
+            last_move: 0.into(),
         };
         for result in [chunk.to_bytes(), chunk.to_pump_bytes(), entities.to_bytes()] {
             assert!(matches!(
