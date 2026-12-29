@@ -1,13 +1,14 @@
 //! Fluids of mods. They flow like water or lava, with the changes that the mod declared.
-use super::FluidBehaviour;
 use super::flowing_trait::FlowingFluid;
 use super::lava::FlowingLava;
 use super::water::FlowingWater;
+use super::{FluidBehaviour, form_from_fluid};
 use crate::entity::EntityBase;
 use crate::world::World;
-use pumpkin_data::BlockStateId;
 use pumpkin_data::fluid::{FlowingFluidProperties, Fluid};
 use pumpkin_data::mod_fluids::{self, Rules};
+use pumpkin_data::world::WorldEvent;
+use pumpkin_data::{Block, BlockDirection, BlockStateId};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::tick::TickPriority;
 use std::sync::Arc;
@@ -30,7 +31,41 @@ impl ModFluid {
 
     /// Whether it is still there after it met the fluids and blocks around it.
     fn stays(&self, world: &Arc<World>, position: &BlockPos) -> bool {
+        if let Some(stays) = self.meet(world, position) {
+            return stays;
+        }
         !self.is_lava || FlowingLava::meet_neighbors(world, position, self.fluid)
+    }
+
+    /// Turns it to what its mod said about what it touches. Nothing if there is no such thing.
+    fn meet(&self, world: &Arc<World>, position: &BlockPos) -> Option<bool> {
+        if self.rules.meets.is_empty() {
+            return None;
+        }
+        let sides = BlockDirection::all().into_iter();
+        let sides = sides.filter(|side| *side != BlockDirection::Down);
+        let neighbors: Vec<_> = sides
+            .map(|side| world.get_block_state_id(&position.offset(side.to_offset())))
+            .map(|state| (state.to_block(), Fluid::of_block_state(state)))
+            .collect();
+        let mut meets = self.rules.meets.iter();
+        let found = meets.find(|own| {
+            neighbors
+                .iter()
+                .any(|(block, fluid)| own.is_with(block, fluid))
+        })?;
+        let state = world.get_block_state_id(position);
+        let is_source = self.fluid.liquid_block_source == Some(state);
+        let result = if is_source {
+            &found.source
+        } else {
+            &found.flowing
+        };
+        let formed = form_from_fluid(world, position, state.to_block(), Block::from_name(result)?);
+        if formed.is_none() {
+            world.sync_world_event(WorldEvent::LavaFizz, *position, 0);
+        }
+        Some(formed.unwrap_or_default())
     }
 
     fn plan(&self, world: &Arc<World>, position: &BlockPos) {
@@ -199,6 +234,19 @@ mod tests {
         assert!(!entity.is_kept_wet());
 
         assert!(!fluid.carries_boats() && Fluid::WATER.carries_boats());
+
+        let lava = place.up();
+        world.set_block_state(&lava, Block::LAVA.default_state.id, BlockFlags::FORCE_STATE);
+        handler.on_neighbor_update(&world, fluid, &next, true);
+        assert_eq!(world.get_block(&next).id, oil.id);
+        world.set_block_state(&lava, Block::AIR.default_state.id, BlockFlags::FORCE_STATE);
+        world.set_block_state(
+            &next.up(),
+            Block::LAVA.default_state.id,
+            BlockFlags::FORCE_STATE,
+        );
+        handler.on_neighbor_update(&world, fluid, &next, true);
+        assert_eq!(world.get_block(&next), &Block::GRAVEL);
 
         assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket.item));
         assert!(world.get_block_state(&place).is_air());

@@ -64,6 +64,17 @@ struct BlockForm {
     fluid: Option<FluidForm>,
 }
 
+/// The names of blocks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeetingForm {
+    /// The name of a fluid or a block.
+    with: String,
+    /// What a source turns to, and flowing fluid without its own result.
+    result: String,
+    flowing_result: Option<String>,
+}
+
 /// Everything that is not said is as in the example.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +101,9 @@ struct FluidForm {
     vaporize_sound: Option<String>,
     vaporizes: Option<bool>,
     boats: Option<bool>,
+    /// What it turns to when it touches others. The first that fits counts.
+    #[serde(default)]
+    meets: Vec<MeetingForm>,
     #[serde(default)]
     no_bucket: bool,
 }
@@ -407,6 +421,26 @@ fn sound(name: Option<&str>) -> Result<Option<Sound>, String> {
         .ok_or_else(|| format!("there is no sound {name}"))
 }
 
+fn meetings(forms: &[MeetingForm]) -> Result<&'static [mod_fluids::Meeting], String> {
+    let good = |name: &str| name.contains(':') || Block::from_name(name).is_some();
+    let all = forms.iter().map(|form| {
+        let flowing = form.flowing_result.as_ref().unwrap_or(&form.result);
+        if let Some(name) = [&form.with, &form.result, flowing]
+            .into_iter()
+            .find(|name| !good(name))
+        {
+            return Err(format!("there is no block {name}"));
+        }
+        Ok(mod_fluids::Meeting {
+            with: form.with.clone(),
+            source: form.result.clone(),
+            flowing: flowing.clone(),
+        })
+    });
+    // Fluids stay for as long as the server runs.
+    Ok(Box::leak(all.collect::<Result<Box<_>, _>>()?))
+}
+
 fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
     let Some(name) = name else {
         return Ok(None);
@@ -454,6 +488,7 @@ fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
         item_friction: form.item_friction,
         slows_mining: form.slows_mining,
         hydrates: form.hydrates,
+        meets: meetings(&form.meets)?,
         fill_sound: sound(form.fill_sound.as_deref())?,
         empty_sound: sound(form.empty_sound.as_deref())?,
         vaporize_sound: sound(form.vaporize_sound.as_deref())?,
@@ -677,6 +712,8 @@ mod tests {
         assert!(refused(r#"{"like": "stone", "path_type": "hot"}"#).contains("path type"));
         let slime = r#"{"like": "water", "fluid": {"fill_sound": "splat"}}"#;
         assert!(refused(slime).contains("no sound splat"));
+        let slime = r#"{"like": "water", "fluid": {"meets": [{"with": "lava", "result": "goo"}]}}"#;
+        assert!(refused(slime).contains("no block goo"));
         let slime = r#"{"like": "stone", "fluid": {}}"#;
         assert!(refused(slime).contains("like water or lava"));
     }
