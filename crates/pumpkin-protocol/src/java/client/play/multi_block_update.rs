@@ -75,7 +75,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
 
             for (pos, state_id) in self.updates.iter() {
                 let local_pos = pack_local_chunk_section(pos) as u64;
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 let packed = (u64::from(raw_state_id) << 12) | (local_pos & 0xFFF);
                 write.write_var_long(&VarLong(packed as i64))?;
             }
@@ -92,7 +92,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
                 let packed_pos = (rel_x << 12) | (rel_z << 8) | rel_y;
                 write.write_i16_be(packed_pos as i16)?;
 
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 write.write_i16_be(raw_state_id as i16)?;
             }
         } else {
@@ -107,7 +107,7 @@ impl ClientPacket for CMultiBlockUpdate<'_> {
                 let packed_pos = (rel_x << 12) | (rel_z << 8) | rel_y;
                 write.write_i16_be(packed_pos as i16)?;
 
-                let raw_state_id = state_id.as_u16();
+                let raw_state_id = state_id.network_id();
                 write.write_var_int(&VarInt(i32::from(raw_state_id)))?;
             }
         }

@@ -419,6 +419,17 @@ impl BlockStateId {
         Self::STATE_COUNT + crate::mod_blocks::state_count()
     }
 
+    /// The number that Java clients are sent.
+    #[inline]
+    #[must_use]
+    pub fn network_id(self) -> u16 {
+        if self.0 < Self::STATE_COUNT {
+            self.0
+        } else {
+            crate::mod_blocks::sent_state(self).0
+        }
+    }
+
     #[inline(always)]
     #[must_use]
     pub const fn as_u16(self) -> u16 {

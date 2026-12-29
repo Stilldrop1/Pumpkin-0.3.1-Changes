@@ -18,6 +18,8 @@ use thiserror::Error;
 const FIRST_OPERATION: u32 = 1024;
 #[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
 const OPERATIONS: &[RangeInclusive<u32>] = &[FIRST_OPERATION..=FIRST_OPERATION + 63];
+const BLOCK: u32 = FIRST_OPERATION;
+const ITEM: u32 = FIRST_OPERATION + 1;
 const STATISTIC: u32 = FIRST_OPERATION + 27;
 const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
@@ -52,6 +54,12 @@ const MAX_COMMAND_PARTS: usize = 16;
 /// Something that a mod adds. The names are `mod:path`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Declaration {
+    /// Something that the game reads from a description in JSON.
+    Content {
+        kind: ContentKind,
+        name: String,
+        description: Vec<u8>,
+    },
     Statistic {
         name: String,
         format: StatisticFormat,
@@ -97,6 +105,12 @@ pub enum Declaration {
         version: u32,
         shape: Vec<Shape>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentKind {
+    Block,
+    Item,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +271,16 @@ impl Declaration {
         let mut data = Reader::new(data);
         let name = data.text()?;
         let declaration = match operation {
+            BLOCK => Self::Content {
+                kind: ContentKind::Block,
+                name,
+                description: data.rest(),
+            },
+            ITEM => Self::Content {
+                kind: ContentKind::Item,
+                name,
+                description: data.rest(),
+            },
             STATISTIC => Self::Statistic {
                 name,
                 format: match data.u32()? {
@@ -339,7 +363,8 @@ impl Declaration {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::Statistic { name, .. }
+            Self::Content { name, .. }
+            | Self::Statistic { name, .. }
             | Self::Attribute { name, .. }
             | Self::Potion { name, .. }
             | Self::Listener(Listener { name, .. })
@@ -354,6 +379,10 @@ impl Declaration {
 
     const fn kind(&self) -> &'static str {
         match self {
+            Self::Content { kind, .. } => match kind {
+                ContentKind::Block => "block",
+                ContentKind::Item => "item",
+            },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",
             Self::Potion { .. } => "potion",
@@ -370,7 +399,8 @@ impl Declaration {
     /// What is wrong with the values.
     fn problem(&self) -> Option<&'static str> {
         match self {
-            Self::Statistic { .. }
+            Self::Content { .. }
+            | Self::Statistic { .. }
             | Self::Listener(_)
             | Self::Function { .. }
             | Self::List { .. }

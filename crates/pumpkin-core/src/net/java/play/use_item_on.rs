@@ -315,7 +315,7 @@ impl JavaClient {
             Ok(Some((final_block_pos, new_state))) => {
                 player.try_send_client_packet(&CBlockUpdate::new(
                     final_block_pos,
-                    VarInt(i32::from(new_state.as_u16())),
+                    VarInt(i32::from(new_state.network_id())),
                 ));
                 Ok(true)
             }

@@ -2744,6 +2744,7 @@ mod tests {
             slipperiness: None,
             random_ticks: false,
             item_id: 0,
+            retired: false,
             states: Vec::new(),
         };
         mod_blocks::publish(vec![lamp("lamps:lamp"), lamp("lamps:other")]).unwrap();

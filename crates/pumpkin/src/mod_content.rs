@@ -1,4 +1,7 @@
 //! Puts what mods add into the lists of the game, before the worlds are opened.
+mod blocks;
+
+use blocks::Content;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
@@ -14,8 +17,14 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     let mut statistics = std::collections::BTreeMap::new();
     let mut attributes = Vec::new();
     let mut potions = Vec::new();
+    let mut blocks = Content::default();
     for declaration in content {
         match declaration {
+            Declaration::Content {
+                kind,
+                name,
+                description,
+            } => blocks.add(*kind, name, description)?,
             Declaration::Statistic { name, format } => {
                 let format = match format {
                     StatisticFormat::Default => StatFormat::Default,
@@ -63,6 +72,7 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
             | Declaration::Data { .. } => {}
         }
     }
+    blocks.publish(world)?;
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();
     let gone = remember(&world.join("mod_potions.txt"), &names)
         .map_err(|error| format!("the potions of mods could not be remembered: {error}"))?;

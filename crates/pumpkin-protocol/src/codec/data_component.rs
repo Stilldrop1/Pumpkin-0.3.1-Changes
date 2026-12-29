@@ -1407,7 +1407,7 @@ fn serialize_item_stack_template(
     stack: &pumpkin_data::item_stack::ItemStack,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
-    seq.write_var_int(&VarInt::from(stack.item.id))?;
+    seq.write_var_int(&VarInt::from(stack.item.network_id()))?;
     seq.write_var_int(&VarInt::from(stack.item_count))?;
 
     let mut to_add = 0u8;

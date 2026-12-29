@@ -15,6 +15,8 @@ pub struct Declaration {
     pub like: &'static Item,
     /// Written as in a saved item. `!name` takes one away.
     pub components: NbtCompound,
+    /// Its mod is gone. It is only kept, and clients see the example.
+    pub retired: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +34,7 @@ struct Table {
     items: Vec<Item>,
     /// What each item is like, for clients that can not have mods.
     examples: Vec<&'static Item>,
+    retired: Vec<bool>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -50,6 +53,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
     let mut table = Table {
         items: Vec::new(),
         examples: Vec::new(),
+        retired: Vec::new(),
     };
     for declared in declarations {
         let name = declared.name.clone();
@@ -64,6 +68,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         let id = usize::from(Item::COUNT) + table.items.len();
         let id = u16::try_from(id).ok().filter(|id| *id != u16::MAX);
         table.examples.push(declared.like);
+        table.retired.push(declared.retired);
         table.items.push(Item {
             id: id.ok_or(Refusal::TooMany)?,
             components: components(&declared)?,
@@ -124,6 +129,17 @@ pub fn example(id: u16) -> Option<&'static Item> {
 }
 
 impl Item {
+    /// The number that Java clients are sent.
+    #[must_use]
+    pub fn network_id(&self) -> u16 {
+        let retired = || {
+            let index = usize::from(self.id.checked_sub(Self::COUNT)?);
+            let table = TABLE.get()?;
+            table.retired.get(index)?.then(|| table.examples[index].id)
+        };
+        retired().unwrap_or(self.id)
+    }
+
     /// The full name, such as `minecraft:stone` or `mod:path`.
     #[must_use]
     pub fn key(&self) -> String {
@@ -149,6 +165,7 @@ mod tests {
             name: name.into(),
             like: &Item::STICK,
             components,
+            retired: name == "tools:other",
         }
     }
 
@@ -183,7 +200,12 @@ mod tests {
         assert_eq!(publish(Vec::new()), Err(Refusal::TooLate));
 
         let item = Item::from_registry_key("tools:wrench").unwrap();
-        assert_eq!(item.id, Item::COUNT + 1);
+        assert_eq!(
+            (item.id, item.network_id()),
+            (Item::COUNT + 1, Item::COUNT + 1)
+        );
+        let gone = Item::from_registry_key("tools:other").unwrap();
+        assert_eq!(gone.network_id(), Item::STICK.id);
         assert_eq!(Item::from_id(item.id), Some(item));
         let stack = ItemStack::new(3, item);
         assert_eq!(stack.get_max_stack_size(), 7);
