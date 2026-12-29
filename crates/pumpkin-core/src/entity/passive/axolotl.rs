@@ -239,7 +239,7 @@ impl AxolotlEntity {
             self,
             pre_tick_air_supply,
             self,
-            self.get_entity().is_in_water_or_rain(),
+            self.get_entity().is_kept_wet(),
             self.get_max_air_supply(),
             DRY_OUT_DAMAGE,
             DamageType::DRY_OUT,
@@ -479,6 +479,10 @@ impl Mob for AxolotlEntity {
     }
 
     // Without AI the living air rules run instead, so the air of an axolotl on land refills.
+    fn handles_own_air_supply(&self) -> bool {
+        true
+    }
+
     fn base_tick(&self) {
         if self.mob_entity.is_no_ai() {
             self.mob_entity.living_entity.tick_air_supply(self);

@@ -118,6 +118,9 @@ impl Generator {
                 quote! { LootCondition::NoSilkTouchOrShears }
             }
             DynamicLootCondition::SurvivesExplosion => quote! { LootCondition::SurvivesExplosion },
+            DynamicLootCondition::ToolCan(ability) => {
+                panic!("Vanilla tables do not ask for the ability {ability}")
+            }
             DynamicLootCondition::KilledByPlayer => quote! { LootCondition::KilledByPlayer },
             DynamicLootCondition::RandomChance { chance } => {
                 quote! { LootCondition::RandomChance { chance: #chance } }
@@ -225,6 +228,7 @@ impl Generator {
             DynamicLootCondition::Reference(name) => {
                 quote! { LootCondition::Reference(#name) }
             }
+            DynamicLootCondition::Code { name, .. } => panic!("vanilla has no condition {name}"),
         }
     }
 
@@ -281,6 +285,13 @@ impl Generator {
                     LootFunctionKind::DiscardWithoutMapId => {
                         quote! { LootFunctionKind::DiscardWithoutMapId }
                     }
+                    LootFunctionKind::Code { ref name, .. } => {
+                        panic!("vanilla has no function {name}")
+                    }
+                    LootFunctionKind::Data(ref function) => {
+                        let function = self.predicate(function);
+                        quote! { LootFunctionKind::Data(LootFunctionData::Static(#function)) }
+                    }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();
                         quote! { LootFunctionKind::SetPotion(std::borrow::Cow::Borrowed(#potion)) }
@@ -308,6 +319,31 @@ impl Generator {
                                 name: std::borrow::Cow::Borrowed(#name),
                                 is_translate: #is_translate,
                                 target_item_name: #target_item_name,
+                            }
+                        }
+                    }
+                    LootFunctionKind::CopyBlockEntityComponents {
+                        ref include,
+                        ref exclude,
+                    } => {
+                        let list = |names: &[std::borrow::Cow<'static, str>]| {
+                            let names = names.iter().map(AsRef::as_ref);
+                            quote! {
+                                std::borrow::Cow::Borrowed(&[#(std::borrow::Cow::Borrowed(#names)),*])
+                            }
+                        };
+                        let include = include.as_deref().map_or_else(
+                            || quote! { None },
+                            |include| {
+                                let include = list(include);
+                                quote! { Some(#include) }
+                            },
+                        );
+                        let exclude = list(exclude);
+                        quote! {
+                            LootFunctionKind::CopyBlockEntityComponents {
+                                include: #include,
+                                exclude: #exclude,
                             }
                         }
                     }
@@ -518,6 +554,10 @@ pub fn build() -> TokenStream {
         #[must_use]
         pub fn get_loot_table(key: &str) -> Option<&'static LootTable> {
             LOOT_TABLES_BY_KEY.binary_search_by_key(&key, |&(key, _)| key).ok().map(|index| LOOT_TABLES_BY_KEY[index].1)
+        }
+        /// The names of all tables, without `minecraft:`.
+        pub fn get_loot_table_names() -> impl Iterator<Item = &'static str> {
+            LOOT_TABLES_BY_KEY.iter().map(|&(key, _)| key)
         }
         #[must_use]
         pub fn get_loot_predicate(key: &str) -> Option<&'static LootPredicateValue> {

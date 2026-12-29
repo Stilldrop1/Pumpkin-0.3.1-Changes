@@ -319,9 +319,16 @@ impl PiglinAi {
             < dist_limit * dist_limit
     }
 
+    /// Whether it is the currency without data packs.
     #[must_use]
-    pub const fn is_barter_currency(item_stack: &ItemStack) -> bool {
+    pub const fn is_usual_currency(item_stack: &ItemStack) -> bool {
         item_stack.item.id == Self::BARTERING_ITEM.id
+    }
+
+    #[must_use]
+    pub fn is_barter_currency(world: &World, item_stack: &ItemStack) -> bool {
+        Self::is_usual_currency(item_stack)
+            || world.has_live_tag(item_stack.item, "#pumpkin:piglin_currency")
     }
 
     #[must_use]
@@ -353,6 +360,7 @@ impl PiglinAi {
 
     #[must_use]
     pub fn is_wearing_safe_armor(entity: &LivingEntity) -> bool {
+        let world = entity.entity.world.load();
         let guard = entity
             .entity_equipment
             .lock()
@@ -360,7 +368,7 @@ impl PiglinAi {
         for slot in &SAFE_ARMOR_SLOTS {
             if let Some(stack) = guard.equipment.get(slot)
                 && !stack.is_empty()
-                && stack.item.has_tag(&tag::Item::MINECRAFT_PIGLIN_SAFE_ARMOR)
+                && world.has_live_tag(stack.item, "minecraft:piglin_safe_armor")
             {
                 return true;
             }
@@ -415,7 +423,7 @@ impl PiglinAi {
         !Self::is_admiring_disabled(piglin)
             && !Self::is_admiring_item(piglin)
             && piglin.is_adult()
-            && Self::is_barter_currency(item_stack)
+            && Self::is_barter_currency(&piglin.get_entity().world.load(), item_stack)
     }
 
     #[must_use]
@@ -452,7 +460,7 @@ impl PiglinAi {
         if Self::has_memory(piglin, brain, types::ADMIRING_DISABLED.id()) && has_attack_target {
             return false;
         }
-        if Self::is_barter_currency(item_stack) {
+        if Self::is_barter_currency(&piglin.get_entity().world.load(), item_stack) {
             return Self::is_not_holding_loved_item_in_off_hand(piglin);
         }
 
@@ -570,7 +578,7 @@ impl PiglinAi {
         }
 
         if piglin.is_adult() {
-            let is_barter = Self::is_barter_currency(&item);
+            let is_barter = Self::is_barter_currency(&piglin.get_entity().world.load(), &item);
             if bartering_enabled && is_barter {
                 let outcomes = Self::get_barter_response_items(piglin);
                 let entity = &piglin.mob_entity.living_entity.entity;
@@ -1170,8 +1178,8 @@ impl PiglinAi {
 
     fn has_crossbow(mob: &dyn Mob) -> bool {
         let living = &mob.get_mob_entity().living_entity;
-        living.held_item(mob).item.id == Item::CROSSBOW.id
-            || living.off_hand_item(mob).item.id == Item::CROSSBOW.id
+        crate::entity::mob::equipment::is_crossbow(living.held_item(mob).item)
+            || crate::entity::mob::equipment::is_crossbow(living.off_hand_item(mob).item)
     }
 }
 
@@ -1983,6 +1991,62 @@ mod tests {
         ));
 
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_armor_calms_piglins() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let srv = server(&folder).await?;
+        let world = srv.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _stream) = java_sound_recipient(&srv, &world, "GearTester")?;
+        let calms = |item| {
+            player
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(&EquipmentSlot::HEAD, ItemStack::new(1, item));
+            PiglinAi::is_wearing_safe_armor(&player.living_entity)
+        };
+        assert!(!calms(&Item::IRON_HELMET));
+
+        let packs = tempfile::tempdir()?;
+        let pack = packs.path().join("datapacks/gear");
+        let tags = pack.join("data/minecraft/tags/item");
+        std::fs::create_dir_all(&tags)?;
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack": {"description": "", "pack_format": 100}}"#,
+        )?;
+        std::fs::write(
+            tags.join("piglin_safe_armor.json"),
+            r#"{"values": ["minecraft:iron_helmet"]}"#,
+        )?;
+        srv.datapack_manager
+            .load_all(packs.path(), &["file/gear".to_owned()], &srv.recipe_manager);
+        assert!(calms(&Item::IRON_HELMET));
+        assert!(calms(&Item::GOLDEN_HELMET));
+        assert!(!calms(&Item::DIAMOND_HELMET));
+
+        srv.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_piglins_barter_with() -> TestResult {
+        use crate::entity::ai::test_support::{load_pack, server};
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let accepts = |item| PiglinAi::is_barter_currency(&world, &ItemStack::new(1, item));
+        assert!(accepts(&Item::GOLD_INGOT) && !accepts(&Item::EMERALD));
+        let file = "pumpkin/tags/item/piglin_currency.json";
+        let values = serde_json::json!({ "values": ["minecraft:emerald"] });
+        load_pack(&server, &[(file, values)])?;
+        assert!(accepts(&Item::GOLD_INGOT) && accepts(&Item::EMERALD));
+        server.shutdown().await;
         Ok(())
     }
 
