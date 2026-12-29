@@ -1,15 +1,32 @@
 use std::path::Path;
 
 use pumpkin_config::op;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use super::{LoadJSONConfiguration, SaveJSONConfiguration};
 
-#[derive(Deserialize, Serialize, Default)]
+#[derive(Serialize, Default)]
 #[serde(transparent)]
 pub struct OperatorConfig {
     pub ops: Vec<op::Op>,
+}
+
+/// A wrong entry is named in the log, and the others still count.
+impl<'de> Deserialize<'de> for OperatorConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = Vec::<serde_json::Value>::deserialize(deserializer)?;
+        let read = |entry: serde_json::Value| match op::Op::deserialize(&entry) {
+            Ok(op) => Some(op),
+            Err(error) => {
+                tracing::error!("Ignoring the operator entry {entry}: {error}");
+                None
+            }
+        };
+        Ok(Self {
+            ops: entries.into_iter().filter_map(read).collect(),
+        })
+    }
 }
 
 impl OperatorConfig {
@@ -97,5 +114,21 @@ mod tests {
         assert!(!config.ops[0].bypasses_player_limit);
         assert_eq!(config.ops[1].level, PermissionLvl::Zero);
         assert!(config.ops[1].bypasses_player_limit);
+    }
+
+    #[test]
+    fn a_wrong_entry_does_not_stop_the_others() {
+        let config: OperatorConfig = serde_json::from_str(&format!(
+            r#"[
+                {{"uuid":"{TEST_UUID}","name":"First","level":4}},
+                {{"uuid":"not a uuid","name":"Wrong","level":4}},
+                {{"uuid":"{TEST_UUID}","name":"Too high","level":9}},
+                {{"uuid":"{SECOND_TEST_UUID}","name":"Last","level":2}}
+            ]"#
+        ))
+        .unwrap();
+        let names: Vec<_> = config.ops.iter().map(|op| op.name.as_str()).collect();
+        assert_eq!(names, ["First", "Last"]);
+        assert!(serde_json::from_str::<OperatorConfig>("{").is_err());
     }
 }
