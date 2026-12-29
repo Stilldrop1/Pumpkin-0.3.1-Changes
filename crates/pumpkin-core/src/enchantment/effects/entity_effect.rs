@@ -88,11 +88,17 @@ impl EnchantmentEntityEffectExt for EnchantmentEntityEffect {
                 offset_x,
                 offset_y,
                 offset_z,
+                predicate,
+                block_state,
                 trigger_game_event,
             } => {
-                let offset = Vector3::new(*offset_x, *offset_y, *offset_z);
                 EnchantmentEntityEffectExt::apply(
-                    &ReplaceBlock::new(offset, *trigger_game_event),
+                    &ReplaceBlock {
+                        offset: Vector3::new(*offset_x, *offset_y, *offset_z),
+                        predicate: predicate.clone(),
+                        block_state,
+                        trigger_game_event: *trigger_game_event,
+                    },
                     world,
                     enchantment_level,
                     owner,
