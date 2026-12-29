@@ -248,6 +248,11 @@ names! {
     /// `wandering_trader`, and the place. That of a siege is in the village. The value is whether
     /// they come.
     SPAWNER_RUNNING = "pumpkin:spawner_running";
+    /// Something explodes.
+    ///
+    /// The data is the place, the power and the UUID of what exploded, if it is an entity. The
+    /// value is whether it lights fires.
+    LIGHTING_FIRES = "pumpkin:lighting_fires";
     /// Lightning is about to strike an entity. The data is the entity and the lightning. The value
     /// is whether something happens to the entity.
     LIGHTNING_STRIKING = "pumpkin:lightning_striking";
