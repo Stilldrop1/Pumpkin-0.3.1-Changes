@@ -46,12 +46,16 @@ const FIND_RECIPES: u32 = 72;
 /// the id, the file and the result of each recipe that fits, the one to use first. The mod has to
 /// do the tests of ingredients and computed results itself, as the file says.
 const MATCH_RECIPES: u32 = 73;
+/// Blocks and entities: what they hold.
+pub(super) const READ_STORES: u32 = 74;
 
 /// The world and a list of changes. All of them happen in the next tick, or none.
 const CHANGE: u32 = 96;
 /// A list of ids of recipes, each with the JSON of a data pack file or with nothing to remove it.
 /// All of them change at once, or none.
 const CHANGE_RECIPES: u32 = 97;
+/// Moves items, fluids, power and the like between blocks and entities, all of it or nothing.
+pub(super) const MOVE: u32 = 98;
 
 /// What a mod needs for blocks, spawning and sounds.
 pub const CHANGE_WORLD: &str = "pumpkin:change_world";
@@ -106,6 +110,9 @@ pub fn change(
             tracing::warn!("The recipes of the mod {mod_id} are not used: {error}");
             Refusal::Malformed
         });
+    }
+    if operation == MOVE {
+        return super::stores::run(server, mod_id, allowed, request);
     }
     if operation != CHANGE {
         return Err(Refusal::Unsupported);
@@ -390,17 +397,19 @@ fn match_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> R
     Ok(())
 }
 
-fn read_data_map(input: &mut Input<'_>) -> Result<Option<String>, Refusal> {
+fn read_data_map(input: &mut Input<'_>, out: &mut Vec<u8>) -> Result<(), Refusal> {
     let registry: String = value(input)?;
     let name: String = value(input)?;
     let entry: String = value(input)?;
+    finish(input)?;
     let registry = RegistryKey::from_string(&registry).ok_or(Refusal::Malformed)?;
     let maps = pumpkin_data::data_maps::all();
     let mut maps = maps.iter();
     let map = maps.find(|own| own.registry == registry && own.name == name);
     let entry = entry.strip_prefix("minecraft:").unwrap_or(&entry);
     let found = map.and_then(|map| map.values.values().find(|(name, _)| name == entry));
-    Ok(found.map(|(_, value)| value.to_string()))
+    Value::write(&found.map(|(_, value)| value.to_string()), out);
+    Ok(())
 }
 
 /// Answers what a mod wants to know.
@@ -496,11 +505,8 @@ pub fn read(server: &Server, operation: u32, request: &[u8]) -> Result<Vec<u8>, 
         }
         FIND_RECIPES => find_recipes(server, &mut input, &mut out)?,
         MATCH_RECIPES => match_recipes(server, &mut input, &mut out)?,
-        READ_DATA_MAP => {
-            let found = read_data_map(&mut input)?;
-            finish(&input)?;
-            Value::write(&found, &mut out);
-        }
+        READ_STORES => super::stores::read(server, &mut input, &mut out)?,
+        READ_DATA_MAP => read_data_map(&mut input, &mut out)?,
         _ => return Err(Refusal::Unsupported),
     }
     Ok(out)

@@ -1,4 +1,7 @@
 //! What the stores of a block, an entity or an item of a mod have in them.
+pub mod moves;
+mod worn;
+
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_stores::{Holds, Stores};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
