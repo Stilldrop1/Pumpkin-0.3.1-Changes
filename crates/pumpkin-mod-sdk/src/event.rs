@@ -6,6 +6,8 @@ mod plugin {
     include!("generated/events.rs");
 }
 pub use plugin::*;
+mod question;
+pub use question::*;
 
 /// Data that the server gives to a listener, with the name to listen to.
 pub trait Event: Data {
@@ -38,8 +40,13 @@ impl Data for Answer {
     }
 }
 
+/// Reads the event in [`Mod::on_event`](crate::Mod::on_event).
+pub fn read<E: Event>(mut data: Input<'_>) -> Result<E> {
+    E::from_bytes(data.rest())
+}
+
 /// Answers in [`Mod::on_question`](crate::Mod::on_question), which hears of every event besides
-/// `server_started`, `server_stopping` and the ones that only tell what happened.
+/// [`ServerStarted`], [`ServerStopping`], [`Jumped`], [`Attacked`] and [`ResultTaken`].
 ///
 /// The code gets the event and the answer of the mods before, and changes them if it wants to.
 ///
