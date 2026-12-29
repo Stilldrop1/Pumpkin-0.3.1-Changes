@@ -667,6 +667,11 @@ pub mod tests {
         ];
         let own = |(name, like)| Declaration {
             inherits: true,
+            item_id: if name == "test:rye" {
+                add_test_items() + 15
+            } else {
+                0
+            },
             ..block(name, like)
         };
         kinds.map(own).into()

@@ -352,3 +352,277 @@ async fn mods_combine_the_stacks_of_bedrock_players() -> Result<(), Box<dyn std:
     server.shutdown().await;
     Ok(())
 }
+
+/// A player of each kind, and what they click a block with.
+type Clicker = (Arc<Player>, Box<dyn Fn(BlockPos) -> Result<(), String>>);
+
+fn both_kinds(
+    server: &Arc<Server>,
+    world: &Arc<World>,
+    client: &Arc<BedrockClient>,
+) -> Result<([Clicker; 2], tokio::io::DuplexStream), Box<dyn std::error::Error>> {
+    use pumpkin_protocol::java::server::play::SUseItemOn;
+
+    let (java, peer) =
+        crate::entity::ai::test_support::java_sound_recipient(server, world, "Java")?;
+    let bedrock = bedrock_player(client, world);
+    for player in [&java, &bedrock] {
+        player.set_client_loaded(true);
+        player.permission_lvl.store(PermissionLvl::Four);
+        player.gamemode.store(GameMode::Survival);
+    }
+    let (player, server) = (java.clone(), server.clone());
+    let java_click = move |position| {
+        let usage = SUseItemOn {
+            hand: VarInt(0),
+            position,
+            face: VarInt(1),
+            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+            inside_block: false,
+            is_against_world_border: false,
+            sequence: VarInt(1),
+        };
+        let client = player.client.java().ok_or("no Java client")?;
+        let done = client.handle_use_item_on(&player, &usage, &server);
+        done.map_err(|_| "the click was refused".to_owned())
+    };
+    let (player, client) = (bedrock.clone(), client.clone());
+    let bedrock_click = move |position| {
+        client.handle_inventory_action(&player, click(position));
+        Ok(())
+    };
+    let clickers: [Clicker; 2] = [
+        (java, Box::new(java_click)),
+        (bedrock, Box::new(bedrock_click)),
+    ];
+    Ok((clickers, peer))
+}
+
+/// The wrench acts before the block does, and the seed plants the crop of its mod.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wrench_and_a_seed_of_mods_work_for_both_kinds_of_players()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::block::mod_block::tests::add_test_blocks;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::{fields::Value, hooks::tests::HookMods};
+    use std::sync::atomic::AtomicU8;
+
+    add_test_blocks();
+    let answer = Arc::new(AtomicU8::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (says, counts) = (answer.clone(), asked.clone());
+    let mods = HookMods(Box::new(move |name, data| {
+        if name != "test:wrench" || !data.windows(9).any(|part| part == b"use_first") {
+            return Vec::new();
+        }
+        counts.fetch_add(1, Relaxed);
+        let mut reply = vec![says.load(Relaxed)];
+        // Each use of the wrench takes one of them.
+        if reply == [1] {
+            let left = Item::from_registry_key("test:wrench").map(|item| ItemStack::new(2, item));
+            left.unwrap_or_else(|| ItemStack::EMPTY.clone())
+                .write(&mut reply);
+        }
+        reply
+    }));
+    let folder = tempfile::tempdir()?;
+    let server = server_with_mods(&folder, Arc::new(mods)).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let place = BlockPos::new(8, 80, 8);
+    let chunks = &world.level.loaded_chunks;
+    chunks.insert(place.chunk_position(), ChunkData::empty_sync(0, 0));
+    let client = test_client(&server).await?;
+    let (clickers, _peer) = both_kinds(&server, &world, &client)?;
+    let set = |place: &BlockPos, block: &Block| {
+        world.set_block_state(place, block.default_state.id, BlockFlags::FORCE_STATE);
+    };
+    let wrench = Item::from_registry_key("test:wrench").ok_or("no wrench")?;
+    let seeds = Item::from_registry_key("test:rye_seeds").ok_or("no seeds")?;
+    let rye = Block::from_name("test:rye").ok_or("no rye")?;
+    for (player, click) in &clickers {
+        let near = place.to_centered_f64().add_raw(1.5, 0.0, 0.0);
+        player.get_entity().set_pos(near);
+        let count = || player.inventory().held_item().item_count;
+        // Done, refused, and nothing to say.
+        for (says, left, flips) in [(1, 2, false), (2, 3, false), (0, 3, true)] {
+            set(&place.down(), &Block::STONE);
+            set(&place, &Block::LEVER);
+            player.inventory().set_held_item(ItemStack::new(3, wrench));
+            answer.store(says, Relaxed);
+            click(place)?;
+            let lever = Block::LEVER.default_state.id;
+            assert_eq!(world.get_block_state_id(&place) != lever, flips, "{says}");
+            assert_eq!(count(), left, "{says}");
+            assert_eq!(asked.swap(0, Relaxed), 1, "{says}");
+        }
+
+        set(&place.down(), &Block::FARMLAND);
+        set(&place, &Block::AIR);
+        world.set_sky_light_level(&place, 15);
+        player.inventory().set_held_item(ItemStack::new(3, seeds));
+        click(place.down())?;
+        assert_eq!(world.get_block_state_id(&place), rye.default_state.id);
+        assert_eq!(count(), 2);
+
+        // A lever is switched, and only sneaking with an item goes past it.
+        set(&place.down(), &Block::STONE);
+        for (sneaks, stack, flips) in [
+            (false, ItemStack::new(3, &Item::DIRT), true),
+            (true, ItemStack::new(3, &Item::DIRT), false),
+            (true, ItemStack::EMPTY.clone(), true),
+        ] {
+            set(&place.up(), &Block::AIR);
+            set(&place, &Block::LEVER);
+            player.inventory().set_held_item(stack.clone());
+            player.get_entity().sneaking.store(sneaks, Relaxed);
+            click(place)?;
+            let now = world.get_block_state_id(&place);
+            assert_eq!(now != Block::LEVER.default_state.id, flips, "{sneaks}");
+            let placed = !world.get_block_state(&place.up()).is_air();
+            assert_eq!(placed, sneaks && !stack.is_empty());
+        }
+        player.get_entity().sneaking.store(false, Relaxed);
+        set(&place, &Block::AIR);
+        set(&place.up(), &Block::AIR);
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bedrock_players_place_boats_on_grass_and_water() -> Result<(), Box<dyn std::error::Error>>
+{
+    use pumpkin_data::entity::EntityType;
+
+    crate::entity::missing::tests::add_test_mobs();
+    crate::stores::moves::tests::add_test_items();
+    let raft = Item::from_registry_key("test:raft").ok_or("no raft")?;
+    let raft_kind = EntityType::from_name("caves:raft").ok_or("no raft")?;
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let chunks = &world.level.loaded_chunks;
+    chunks.insert(BlockPos::ZERO.chunk_position(), ChunkData::empty_sync(0, 0));
+    let client = test_client(&server).await?;
+    let player = bedrock_player(&client, &world);
+    player.set_client_loaded(true);
+    player.get_entity().set_pos(Vector3::new(8.5, 81.0, 5.5));
+    // It looks at the floor about two blocks ahead.
+    player.get_entity().set_rotation(0.0, 40.0);
+    let target = BlockPos::new(8, 80, 7);
+    for (floor, height) in [
+        (&Block::GRASS_BLOCK, 81.0),
+        (&Block::WATER, 80.0 + 8.0 / 9.0),
+    ] {
+        for x in 3..14 {
+            for z in 3..14 {
+                let place = BlockPos::new(x, 80, z);
+                let stone = Block::STONE.default_state.id;
+                world.set_block_state(&place.down(), stone, BlockFlags::FORCE_STATE);
+                // The player stands on something hard.
+                let block = if z < 6 { &Block::STONE } else { floor };
+                world.set_block_state(&place, block.default_state.id, BlockFlags::FORCE_STATE);
+            }
+        }
+        // Clients click the block or, as water has nothing to click, the block below it or the air.
+        let clicks = || {
+            if floor != &Block::WATER {
+                return vec![click(target)];
+            }
+            let mut air = click(target);
+            if let TransactionData::UseItem(data) = &mut air.transaction_data {
+                data.action_type = VarInt(1);
+            }
+            vec![click(target.down()), air]
+        };
+        let kinds = [(&Item::OAK_BOAT, &EntityType::OAK_BOAT), (raft, raft_kind)];
+        for (item, kind) in kinds {
+            for transaction in clicks() {
+                player.inventory().set_held_item(ItemStack::new(1, item));
+                client.handle_inventory_action(&player, transaction);
+                let entities = world.entities.load();
+                let mut boats = entities
+                    .iter()
+                    .filter(|entity| entity.get_entity().entity_type == kind);
+                let boat = boats.next().ok_or("no boat")?.clone();
+                assert!(boats.next().is_none());
+                let at = boat.get_entity().pos.load();
+                assert!((at.y - height).abs() < 1e-6 && at.z > 6.0, "{at:?}");
+                assert!(player.inventory().held_item().is_empty());
+                boat.get_entity().remove();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bedrock clients do not know the keys of Java advancements, or those of mods.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bedrock_players_read_the_names_of_advancements() -> Result<(), Box<dyn std::error::Error>>
+{
+    use pumpkin_data::Advancement;
+    use pumpkin_data::advancement_data::AdvancementDisplay;
+    use pumpkin_util::identifier::Identifier;
+    use pumpkin_util::text::TextComponent;
+    use pumpkin_util::translation::{Locale, add_translation};
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let client = test_client(&server).await?;
+    let player = bedrock_player(&client, &world);
+    player.set_client_loaded(true);
+    world.add_player(&player)?;
+    let lock = || player.advancements.lock().map_err(|_| "lock");
+    lock()?.set_player(&player);
+
+    // This is what the server does with the language file of a mod.
+    let title = "advancements.clicks.first.title";
+    let text = "A First Click".to_owned();
+    add_translation("minecraft".to_owned(), title.to_owned(), text, Locale::EnUs);
+    let example = Advancement::STORY_MINE_STONE;
+    let display = example.display.ok_or("no display")?;
+    let own = |name, title: TextComponent| {
+        let display = AdvancementDisplay {
+            own_texts: Some((title, TextComponent::text(""))),
+            ..display.clone()
+        };
+        let own = Advancement {
+            id: Identifier::from_static("clicks", name),
+            parent: None,
+            display: Some(Box::leak(Box::new(display))),
+            ..*example
+        };
+        &*Box::leak(Box::new(own))
+    };
+    let of_mod = [
+        own("first", TextComponent::translate(title, [])),
+        own("plain", TextComponent::text("In Plain Text")),
+    ];
+    let vanilla = Advancement::get_advancements_list();
+    let mut told = 0;
+    for advancement in vanilla.into_iter().chain(of_mod) {
+        let Some(display) = advancement.display else {
+            continue;
+        };
+        test_packets(&client).await;
+        for criterion in advancement.criteria {
+            player.trigger_advancement_criterion(advancement, criterion);
+        }
+        // The answer of `/advancement grant` names it too.
+        player.send_system_message(&TextComponent::translate(
+            pumpkin_data::translation::java::COMMANDS_ADVANCEMENT_GRANT_ONE_TO_ONE_SUCCESS,
+            [advancement.name(), TextComponent::text("Clicker")],
+        ));
+        let sent = test_packets(&client).await.concat();
+        let sent = String::from_utf8_lossy(&sent);
+        for raw in ["advancements.", "commands.advancement"] {
+            assert!(!sent.contains(raw), "{}: {sent}", advancement.id);
+        }
+        let name = advancement.name().0.to_bedrock_legacy(Locale::EnUs);
+        assert!(name.len() > 2 && sent.contains(&name), "{}", advancement.id);
+        let announced = sent.contains("chat.type.achievement");
+        assert_eq!(announced, display.announce_to_chat, "{}", advancement.id);
+        told += u32::from(announced);
+    }
+    assert!(told > 100, "{told}");
+    Ok(())
+}

@@ -820,6 +820,7 @@ pub mod tests {
 
     /// Things to hold and one that melts. The items can only be added once.
     /// The answer is the number of the bucket of `test:oil`.
+    #[expect(clippy::too_many_lines, reason = "It is a list")]
     pub fn add_test_items() -> u16 {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -918,6 +919,12 @@ pub mod tests {
                 weapon.like = like;
                 items.push(weapon);
             }
+            items.push(item("test:wrench", ItemHook::UseFirst.bit(), Vec::new()));
+            // The block `test:rye` knows this one by its number.
+            assert_eq!(items.len(), 17);
+            let mut seeds = item("test:rye_seeds", 0, Vec::new());
+            seeds.like = &Item::WHEAT_SEEDS;
+            items.push(seeds);
             mod_items::publish(items).unwrap();
         });
         Item::COUNT + 2
