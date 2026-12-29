@@ -423,9 +423,22 @@ pub mod tests {
             comparator: None,
             shape: None,
             fluid: Some(fluid.to_owned()),
+            sounds: None,
         };
         basin.states = vec![filled(1, "water"), filled(2, "test:oil")];
         basin
+    }
+    /// As high as a fence.
+    fn high() -> StateChange {
+        StateChange {
+            when: Vec::new(),
+            light: None,
+            power: None,
+            comparator: None,
+            shape: Some(vec![BoundingBox::new_array([0.0; 3], [1.0, 1.5, 1.0])]),
+            sounds: None,
+            fluid: None,
+        }
     }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
     /// making a world.
@@ -492,6 +505,7 @@ pub mod tests {
             let battery = store("power", power, [access(true, false); 6]);
             press.rules.moves_with_stores = true;
             press.rules.scaffolding = true;
+            press.states = vec![high()];
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;
@@ -527,6 +541,7 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
+            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin()];
             blocks.extend(families());
             publish(blocks).unwrap();
         });
@@ -536,6 +551,7 @@ pub mod tests {
     fn glowing() -> Vec<StateChange> {
         vec![StateChange {
             sounds: None,
+            fluid: None,
             when: vec![Property::Level(0)],
             light: Some(7),
             power: None,
