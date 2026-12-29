@@ -3335,6 +3335,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pumpkin-mod-data"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pumpkin-mod-loader"
 version = "0.3.1+26.4.1-26.70"
 dependencies = [
