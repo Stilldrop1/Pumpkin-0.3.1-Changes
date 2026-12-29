@@ -38,7 +38,7 @@ pub struct BlockState {
 pub struct BlockStateId(u16);
 
 /// Vanilla `BlockSoundSet`: the sounds a block makes when broken, stepped on, placed, hit or fallen on.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SoundType {
     /// The `block_sound_set` registry id, e.g. `minecraft:wood`. Empty for [`Self::EMPTY`].
     pub name: &'static str,
@@ -261,6 +261,7 @@ impl BlockState {
     pub fn get_sound_type(&self) -> &'static SoundType {
         SOUND_TYPES
             .get(self.sound_type as usize)
+            .or_else(|| crate::mod_blocks::sounds(self.sound_type))
             .unwrap_or(&SoundType::EMPTY)
     }
 

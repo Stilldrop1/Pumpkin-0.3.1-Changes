@@ -1,5 +1,6 @@
 //! The blocks and items of mods.
 use super::remember;
+use super::sounds::{SoundForm, sounds};
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::entity::ai::pathfinder::node::PathType;
@@ -194,6 +195,7 @@ struct StateForm {
     /// The fluid that is in it, such as `minecraft:lava`. A block takes those that one of its
     /// states has, and changes to that state when a bucket is emptied into it.
     fluid: Option<String>,
+    sounds: Option<SoundForm>,
 }
 
 #[derive(Deserialize)]
@@ -785,6 +787,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             power: state.power,
             comparator: state.comparator,
             shape: shape.transpose()?,
+            sounds: state.sounds.as_ref().map(sounds).transpose()?,
         })
     });
     let hooks = hooks(&form.hooks, |name| {
