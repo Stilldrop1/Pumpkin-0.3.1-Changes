@@ -388,6 +388,13 @@ impl ChunkHandle {
             .and_then(BlockEntityType::from_entity))
     }
 
+    /// The number of block entities in this chunk.
+    #[api(since = "0.2.1")]
+    pub fn count_block_entities(&self) -> HostResult<u32> {
+        let chunk_data = self.loaded_data()?;
+        Ok(self.0.0.count_block_entities(&chunk_data) as u32)
+    }
+
     /// Gets the highest non-air block Y coordinate at the specified X and Z relative to the chunk.
     /// X and Z must be in the range [0, 15].
     pub fn get_top_block_y(&self, x: i32, z: i32) -> HostResult<i32> {

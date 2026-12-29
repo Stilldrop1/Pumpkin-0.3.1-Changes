@@ -3904,3 +3904,27 @@ async fn a_hidden_player_leaves_the_tab_list_until_every_plugin_shows_them()
     assert_eq!(list, [remove_id, add_id]);
     Ok(())
 }
+
+#[tokio::test]
+async fn every_block_entity_of_a_chunk_is_counted_once() {
+    use crate::block::entities::chest::ChestBlockEntity;
+    use pumpkin_world::chunk::ChunkData;
+
+    let folder = tempfile::tempdir().unwrap();
+    let world = crate::entity::ai::test_support::world(&folder);
+    let chunk = ChunkData::empty_sync(0, 0);
+    let loaded = &world.level.loaded_chunks;
+    loaded.insert(Vector2::new(0, 0), chunk.clone());
+    assert_eq!(world.count_block_entities(&chunk), 0);
+    // One is only loaded, one is in use, and one is both.
+    let [first, second, third] = [1, 2, 3].map(|x| BlockPos::new(x, 64, 1));
+    let mut waiting = chunk.pending_block_entities.lock().unwrap();
+    for place in [first, third] {
+        waiting.insert(place, NbtCompound::new());
+    }
+    drop(waiting);
+    for place in [second, third] {
+        world.add_block_entity(Arc::new(ChestBlockEntity::new(place)));
+    }
+    assert_eq!(world.count_block_entities(&chunk), 3);
+}
