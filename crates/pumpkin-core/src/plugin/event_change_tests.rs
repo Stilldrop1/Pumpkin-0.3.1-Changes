@@ -24,6 +24,9 @@ use super::api::events::player::{
     item_held::PlayerItemHeldEvent, player_drop_item::PlayerDropItemEvent,
     player_level_change::PlayerLevelChangeEvent,
 };
+use super::api::events::raid::{
+    raid_spawn_wave::RaidSpawnWaveEvent, raid_stop::RaidStopEvent, raid_trigger::RaidTriggerEvent,
+};
 use super::api::events::world::weather_change::WeatherChangeEvent;
 use super::{EventPriority, EventRwHandler};
 use crate::block::blocks::tnt::TNTBlock;
@@ -32,8 +35,9 @@ use crate::entity::falling::FallingEntity;
 use crate::entity::projectile::ProjectileHit;
 use crate::entity::r#type::from_type;
 use crate::server::Server;
+use crate::world::raid::Raids;
 use pumpkin_inventory::Inventory;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -204,5 +208,55 @@ async fn changes_to_the_events_of_players_count() -> TestResult {
     assert_eq!(player.experience_level.load(Relaxed), 9);
     world.set_raining(false);
     assert!(world.is_raining());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_decide_about_raids() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let server = test_support::server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Raided")?;
+    let pos = BlockPos::new(8, 64, 8);
+    let chunk = ChunkData::empty_sync(0, 0);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), chunk);
+    test_support::load_entities(&world, pos.chunk_position());
+    let refuse = Arc::new(AtomicBool::new(true));
+    let refused = refuse.clone();
+    change(&server, move |event: &mut RaidTriggerEvent| {
+        event.cancelled = refused.load(Relaxed);
+    });
+    assert!(!world.may_start_raid(&player, pos));
+    refuse.store(false, Relaxed);
+    assert!(world.may_start_raid(&player, pos));
+
+    let mut raids = Raids::default();
+    let (id, _) = raids
+        .create_or_extend_raid(&player, pos, &world, Some(0))
+        .ok_or("no raid")?;
+    let waves = Arc::new(AtomicU32::new(0));
+    let seen = waves.clone();
+    change(&server, move |event: &mut RaidSpawnWaveEvent| {
+        seen.store(event.wave, Relaxed);
+        event.cancelled = true;
+    });
+    change(&server, |event: &mut RaidStopEvent| {
+        event.cancelled = event.reason == "timeout";
+    });
+    let raid = raids.get_mut(id).ok_or("no raid")?;
+    raid.raid_cooldown_ticks = 0;
+    raid.ticks_active = 48_000;
+    raids.tick(&world);
+    let raid = raids.get_mut(id).ok_or("no raid")?;
+    assert_eq!(waves.load(Relaxed), 1);
+    assert!(!raid.is_stopped());
+    assert_eq!(
+        (raid.groups_spawned, raid.get_total_raiders_alive()),
+        (1, 0)
+    );
+    assert_eq!(raid.raid_cooldown_ticks, 300);
     Ok(())
 }

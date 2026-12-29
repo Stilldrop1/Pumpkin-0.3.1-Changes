@@ -1,0 +1,159 @@
+# Fields of events that nothing reads after the event, as they only tell plugins what happens.
+# One line for each event, checked by `event-coverage-check`.
+AsyncStructureGenerateEvent: cancelled
+AsyncStructureSpawnEvent: cancelled
+BedrockConnectionPacketSentEvent: cancelled extra_packets packet_id payload
+BedrockFormResponseEvent: form_id player response_data
+BlockBreakEvent: block block_position player world
+BlockBurnEvent: block block_pos igniting_block world
+BlockCanBuildEvent: block block_to_build player
+BlockDamageEvent: block_pos player
+BlockDestroyEvent: block block_pos world
+BlockDispenseEvent: block_pos item_name
+BlockExplodeEvent: block_pos world
+BlockFormEvent: block_pos world
+BlockFromToEvent: from_pos to_pos world
+BlockGrowEvent: block_pos new_block old_block old_state_id world
+BlockIgniteEvent: block_pos
+BlockPhysicsEvent: block_pos changed_pos world
+BlockPistonExtendEvent: block_pos blocks direction world
+BlockPistonRetractEvent: block_pos blocks direction world
+BlockPlaceEvent: block_placed block_placed_against block_position player
+BlockRedstoneEvent: block_pos block_state_id old_current world
+BrewEvent: block_pos fuel_level
+BrewingStandFuelEvent: block_pos
+ChunkPopulateEvent: cancelled
+ChunkSend: chunk world
+ChunkUnloadEvent: cancelled
+CraftItemEvent: player recipe_id
+DialogClearEvent: player
+DialogClickActionEvent: cancelled id payload player
+DialogShowEvent: dialog player
+EnchantItemEvent: item option player
+EntitiesLoadEvent: cancelled
+EntitiesUnloadEvent: cancelled
+EntityAirChangeEvent: entity_id
+EntityBreedEvent: child_id father_id mother_id
+EntityCombustEvent: entity_id
+EntityDamageEvent: damage_type entity_id world
+EntityDeathEvent: entity_id
+EntityDismountEvent: dismounted_id entity_id
+EntityDyeEvent: cancelled entity_id player
+EntityEnterBlockEvent: cancelled
+EntityEnterLoveModeEvent: entity_id human_entity_id
+EntityExplodeEvent: entity_id position world
+EntityInteractEvent: cancelled
+EntityKnockbackByEntityEvent: force
+EntityMountEvent: entity_id mount_id
+EntityPickupItemEvent: count entity_id item_name
+EntityPlaceEvent: cancelled
+EntityPortalEvent: entity_id portal_pos
+EntityPoseChangeEvent: pose
+EntityRegainHealthEvent: entity_id
+EntityResurrectEvent: entity_id
+EntityShootBowEvent: entity_id weapon_name
+EntitySpawnEvent: entity_id entity_type world
+EntityTameEvent: entity_id owner
+EntityTargetEvent: entity_id reason
+EntityTeleportEvent: entity_id from_position
+EntityToggleGlideEvent: entity_id
+EntityToggleSitEvent: entity_id
+EntityTransformEvent: cancelled entity_id new_entity_id transform_reason
+EntityUnleashEvent: reason
+ExplosionPrimeEvent: fire
+FurnaceBurnEvent: block_pos fuel_item
+FurnaceExtractEvent: block_pos exp_gained item_amount item_id player
+FurnaceSmeltEvent: block_pos source_item
+FurnaceStartSmeltEvent: block_pos source_item
+HopperInventorySearchEvent: block_pos search_pos
+HorseJumpEvent: power
+InventoryClickEvent: click_type hotbar_button player raw_slot slot window_type
+InventoryCloseEvent: player window_type
+InventoryCreativeEvent: player slot
+InventoryDragEvent: player
+InventoryInteractEvent: player
+InventoryMoveItemEvent: item_amount item_id source_pos target_pos world
+InventoryOpenEvent: block_pos player window_type world
+InventoryPickupItemEvent: block_pos item_entity_id item_id
+NotePlayEvent: block_pos instrument note
+PacketSentEvent: extra_packets packet_id payload
+PlayerAdvancementDoneEvent: cancelled
+PlayerBedEnterEvent: bed_pos player
+PlayerBedLeaveEvent: bed_pos player
+PlayerBucketEmptyEvent: block_pos bucket player world
+PlayerBucketFillEvent: block_pos bucket player world
+PlayerChangeWorldEvent: player previous_world
+PlayerChangedMainHandEvent: main_hand player
+PlayerChangedWorldEvent: cancelled
+PlayerChannelEvent: cancelled
+PlayerChatEvent: player signature
+PlayerCustomPayloadEvent: channel data player
+PlayerDeathEvent: player
+PlayerDropItemEvent: item_name player
+PlayerEggThrowEvent: egg_uuid player
+PlayerExpChangeEvent: player
+PlayerFishEvent: caught_type caught_uuid exp_to_drop hand hook_uuid player state
+PlayerGamemodeChangeEvent: player
+PlayerInputEvent: input
+PlayerInteractEntityEvent: sneaking
+PlayerInteractEvent: action block clicked_face clicked_pos hand player
+PlayerInteractUnknownEntityEvent: entity_id player
+PlayerItemBreakEvent: item_name player
+PlayerItemConsumeEvent: item_name player
+PlayerItemDamageEvent: item_name player
+PlayerItemHeldEvent: player previous_slot
+PlayerJoinEvent: player
+PlayerKickEvent: reason
+PlayerLeaveEvent: player
+PlayerLevelChangeEvent: old_level player
+PlayerLocaleChangeEvent: cancelled
+PlayerLoginEvent: player
+PlayerMoveEvent: from player
+PlayerPermissionCheckEvent: permission player
+PlayerRecipeBookSettingsChangeEvent: book_type cancelled is_filtering is_open
+PlayerRecipeDiscoverEvent: cancelled recipe_id
+PlayerRegisterChannelEvent: cancelled channel
+PlayerResourcePackStatusEvent: cancelled status
+PlayerRespawnEvent: alive pitch player position previous_world respawned_world yaw
+PlayerSpawnLocationEvent: cancelled
+PlayerTeleportEvent: cause from player
+PlayerToggleFlightEvent: player
+PlayerToggleSneakEvent: player
+PlayerToggleSprintEvent: player
+PlayerUnregisterChannelEvent: cancelled channel
+PluginDisableEvent: cancelled plugin_name
+PluginEnableEvent: cancelled plugin_name
+PrepareAnvilEvent: player
+PrepareGrindstoneEvent: player
+PrepareInventoryResultEvent: player result_item
+PrepareItemCraftEvent: player recipe_id
+PrepareItemEnchantEvent: bookshelf_count item player
+PrepareSmithingEvent: player result_item
+RaidStopEvent: reason
+ServerLoadEvent: load_type
+ServerTickEndEvent: duration_nanos tick
+ServerTickStartEvent: tick
+ServiceRegisterEvent: cancelled service_name
+ServiceUnregisterEvent: cancelled service_name
+SignChangeEvent: block_pos is_front_text lines player world
+SmithItemEvent: player recipe_id
+SpawnChangeEvent: previous_pitch previous_position previous_yaw world
+SpongeAbsorbEvent: block_pos world
+TNTPrimeEvent: block_pos prime_reason
+TabCompleteEvent: buffer cancelled completions
+ThunderChangeEvent: world
+TimeSkipEvent: cancelled
+TradeSelectEvent: player
+VehicleBlockCollisionEvent: block_pos cancelled
+VehicleCollisionEvent: cancelled
+VehicleCreateEvent: cancelled
+VehicleDamageEvent: attacker_id
+VehicleDestroyEvent: attacker_id
+VehicleEntityCollisionEvent: cancelled
+VehicleMoveEvent: cancelled from to
+VehicleUpdateEvent: cancelled
+WeatherChangeEvent: world
+WorldInitEvent: world
+WorldLoadEvent: world
+WorldSaveEvent: cancelled
+WorldUnloadEvent: cancelled world
