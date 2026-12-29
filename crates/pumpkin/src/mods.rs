@@ -17,6 +17,7 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
+use pumpkin_data::villager::VillagerProfession;
 use pumpkin_mod_loader::declarations::{
     ArgumentKind, Command, CommandPart, ContentKind, Declaration, Shape,
 };
@@ -260,6 +261,11 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
                     ContentKind::Rarity => {
                         let rarity = Rarity::from_name(name).unwrap_or_default();
                         ("rarity", u16::try_from(rarity.to_id()).unwrap_or(0), 0)
+                    }
+                    ContentKind::Job => {
+                        let job = VillagerProfession::from_name(name);
+                        let number = job.map_or(0, VillagerProfession::to_i32);
+                        ("job", u16::try_from(number).unwrap_or(0), 0)
                     }
                     // Only the server counts mobs.
                     ContentKind::MobGroup => continue,

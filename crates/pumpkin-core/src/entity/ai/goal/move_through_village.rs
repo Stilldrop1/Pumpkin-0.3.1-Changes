@@ -78,7 +78,7 @@ impl MoveThroughVillageGoal {
 }
 
 fn is_village_poi(poi_type: PoiType) -> bool {
-    poi_type.has_tag(&PointOfInterestType::MINECRAFT_VILLAGE)
+    matches!(poi_type, PoiType::Own(_)) || poi_type.has_tag(&PointOfInterestType::MINECRAFT_VILLAGE)
 }
 
 impl Goal for MoveThroughVillageGoal {

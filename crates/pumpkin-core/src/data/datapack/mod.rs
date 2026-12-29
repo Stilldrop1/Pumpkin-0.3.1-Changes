@@ -21,6 +21,7 @@ pub mod structure_loader;
 pub mod tag_loader;
 pub mod test_loader;
 pub mod trade_loader;
+mod world_type;
 
 use biome_loader::WorldgenFiles;
 use data_map_loader::DataMapFiles;
@@ -2199,6 +2200,21 @@ fn load_enabled_packs(
             known_packs,
         });
     }
+}
+
+/// Chooses how a new world is made. See [`world_type::world_type`].
+pub(crate) fn new_world_type(
+    world_path: &Path,
+    mods: &[ModPack],
+    config: &pumpkin_config::BasicConfiguration,
+) -> Result<pumpkin_world::world_info::WorldGenSettings, pumpkin_world::world_info::WorldInfoError>
+{
+    let mut packs: Vec<PathBuf> = mods.iter().map(|pack| pack.root.clone()).collect();
+    let world_packs = world_pack_dirs(&world_path.join("datapacks"));
+    packs.extend(world_packs.into_iter().map(|(_, path)| path));
+    let (name, chosen) = (&config.initial_world_type, &config.initial_world_settings);
+    let name = if name.is_empty() { "normal" } else { name };
+    world_type::world_type(&packs, name, chosen, config.seed)
 }
 
 fn load_mod_packs(

@@ -1,6 +1,7 @@
 //! Puts what mods add into the lists of the game, before the worlds are opened.
 mod blocks;
 mod effects;
+mod jobs;
 mod kinds;
 mod mobs;
 
@@ -100,9 +101,13 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
     blocks.publish(world)?;
     mod_stats::publish(statistics);
     publish_sounds(content);
+    jobs::publish(content, world)?;
     mobs::publish(&mobs, world)?;
     publish_potions(potions, world)
 }
+
+/// The name, the color and the effects of each.
+type Potions = Vec<(String, i32, Vec<Effect>)>;
 
 /// The name, the color and the effects of each.
 type Potions = Vec<(String, i32, Vec<Effect>)>;

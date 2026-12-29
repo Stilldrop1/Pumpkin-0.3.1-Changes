@@ -1,3 +1,4 @@
+use crate::enchantment::EnchantmentHelper;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -46,7 +47,8 @@ impl ItemBehaviour for CrossbowItem {
             return;
         }
 
-        let has_projectiles = player.find_crossbow_projectile().is_some();
+        let has_projectiles = player.find_crossbow_projectile().is_some()
+            || Self::find_own_ammo(player, &stack, false).is_some();
         if !has_projectiles && player.gamemode.load() != GameMode::Creative {
             return;
         }
@@ -644,19 +646,29 @@ impl CrossbowItem {
         })
     }
 
-    fn try_load_projectiles(player: &Player, hand: Hand, stack: &mut ItemStack) -> bool {
-        let arrow_slot = player.find_crossbow_projectile();
-        let gamemode = player.gamemode.load();
-        let is_creative = gamemode == GameMode::Creative;
+    fn find_own_ammo(player: &Player, weapon: &ItemStack, take: bool) -> Option<ItemStack> {
+        player.find_ammo_of_mods(weapon, take, ProjectileWeaponItem::is_arrow_or_firework)
+    }
 
-        if arrow_slot.is_none() && !is_creative {
+    fn try_load_projectiles(player: &Player, hand: Hand, stack: &mut ItemStack) -> bool {
+        let is_creative = player.gamemode.load() == GameMode::Creative;
+        let own = Self::find_own_ammo(player, stack, false);
+        let own = own.filter(|own| {
+            let is_free = is_creative || EnchantmentHelper::keeps_ammo(own);
+            is_free || Self::find_own_ammo(player, stack, true).is_some()
+        });
+        let arrow_slot = player.find_crossbow_projectile().filter(|_| own.is_none());
+
+        if arrow_slot.is_none() && own.is_none() && !is_creative {
             return false;
         }
 
-        let projectile = arrow_slot.map_or_else(
-            || ItemStack::new(1, &Item::ARROW),
-            |slot| player.inventory().get_slot(slot).copy_with_count(1),
-        );
+        let projectile = own.unwrap_or_else(|| {
+            arrow_slot.map_or_else(
+                || ItemStack::new(1, &Item::ARROW),
+                |slot| player.inventory().get_slot(slot).copy_with_count(1),
+            )
+        });
 
         if !Self::load_projectiles_into_stack(stack, &projectile, is_creative) {
             return false;
@@ -665,6 +677,7 @@ impl CrossbowItem {
 
         if let Some(slot) = arrow_slot
             && !is_creative
+            && !EnchantmentHelper::keeps_ammo(&projectile)
         {
             player.consume_arrow(slot);
         }
@@ -1036,6 +1049,48 @@ mod tests {
         assert_eq!(charged.projectiles.len(), 3);
 
         srv.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_gives_ammunition_from_a_quiver() -> TestResult {
+        use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
+        use crate::item::items::projectile_weapon::ProjectileWeaponItem;
+        use crate::mods::{
+            Answer,
+            questions::{
+                FINDING_AMMO,
+                tests::{Answers, bytes},
+            },
+        };
+        let rockets = Some(ItemStack::new(3, &Item::FIREWORK_ROCKET));
+        let mods = std::sync::Arc::new(Answers {
+            answers: vec![(FINDING_AMMO, Answer::Usual, bytes(&rockets))],
+            news: std::sync::Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Archer")?;
+
+        // A bow does not shoot rockets.
+        let bow = ItemStack::new(1, &Item::BOW);
+        let found = player.find_ammo_of_mods(&bow, false, ProjectileWeaponItem::is_arrow);
+        assert!(found.is_none());
+        let mut crossbow = ItemStack::new(1, &Item::CROSSBOW);
+        assert!(CrossbowItem::try_load_projectiles(
+            &player,
+            Hand::Right,
+            &mut crossbow
+        ));
+        let loaded = crossbow.get_data_component::<ChargedProjectilesImpl>();
+        let loaded = loaded.ok_or("not loaded")?;
+        let loaded = ItemStack::read_item_stack(&loaded.projectiles[0]).ok_or("empty")?;
+        assert_eq!(
+            (loaded.item, loaded.item_count),
+            (&Item::FIREWORK_ROCKET, 1)
+        );
+        server.shutdown().await;
         Ok(())
     }
 }
