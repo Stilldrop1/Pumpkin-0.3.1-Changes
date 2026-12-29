@@ -135,6 +135,13 @@ pub fn get_translation(key: &str, locale: Locale) -> String {
         .unwrap_or(key)
 }
 
+/// Returns whether a key of vanilla or a resource pack has a text here.
+#[must_use]
+pub fn has_translation(key: &str) -> bool {
+    let key = format!("minecraft:{key}").to_lowercase();
+    get_translation(&key, Locale::EnUs) != key
+}
+
 /// Returns whether `key` exists in Bedrock's bundled translation table.
 #[must_use]
 pub fn has_bedrock_translation(key: &str) -> bool {
@@ -844,6 +851,7 @@ mod tests {
         let message = TextComponent::from_content(TextContent::Translate {
             translate: "commands.scoreboard.players.get.success".into(),
             bedrock_translate: Some("commands.scoreboard.players.get.success".into()),
+            fallback: None,
             with: vec![arg("7")],
         });
         assert_eq!(message.0.to_bedrock_legacy(Locale::EnUs), "7");

@@ -72,6 +72,7 @@ impl CatSpawner {
             spawn_pos.0.x + LOADED_RADIUS,
             spawn_pos.0.z + LOADED_RADIUS,
         ) || !is_spawn_position_ok(world, &spawn_pos, &EntityType::CAT)
+            || !super::may_run(world, "cats", spawn_pos)
         {
             return;
         }

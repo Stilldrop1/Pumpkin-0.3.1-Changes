@@ -79,6 +79,12 @@ pub struct Asked {
 pub enum ListenError {
     #[error("{listener} listens to {event}, which this server does not have")]
     Unknown { listener: String, event: String },
+    #[error("{first} and {second} both listen to {event}, which only one mod can answer")]
+    Both {
+        first: String,
+        second: String,
+        event: String,
+    },
     #[error("{entry} is for the list {list}, which no mod has")]
     NoList { entry: String, list: String },
     #[error("the listeners {} all wait for each other", .0.join(", "))]
@@ -192,6 +198,9 @@ impl Running {
     }
 }
 
+/// Questions that one mod answers for the whole server.
+const ONE_ANSWER: &[&str] = &["pumpkin:permission"];
+
 /// The mods of a server. One mod handles one event at a time.
 pub struct ModHost {
     content: Vec<Declaration>,
@@ -236,6 +245,15 @@ impl ModHost {
                     });
                 }
                 let same = by_event.entry(listener.event.clone()).or_default();
+                if let Some((_, first)) = same.first()
+                    && ONE_ANSWER.contains(&listener.event.as_str())
+                {
+                    return Err(ListenError::Both {
+                        first: first.name.clone(),
+                        second: listener.name,
+                        event: listener.event,
+                    });
+                }
                 same.push((slot, listener));
             }
             running.push(Mutex::new(declared.running));
@@ -587,6 +605,27 @@ mod tests {
             ModHost::new(start(), &[], Settings::default()),
             Err(ListenError::Unknown { .. })
         ));
+    }
+
+    #[test]
+    fn only_one_mod_decides_about_permissions() {
+        let runtime = Runtime::new(RunLimits::default()).unwrap();
+        let event = super::ONE_ANSWER[0];
+        let start = |id: &str| {
+            let name = text(&format!("{id}:who"));
+            let listener = [name, text(event), vec![0; 13]].concat();
+            let code = guest(&[(LISTENER, listener)], "");
+            declare(runtime.start_component(id, &code).unwrap()).unwrap()
+        };
+        let host = |mods| ModHost::new(mods, &[event], Settings::default());
+        assert!(host(vec![start("first")]).is_ok());
+        let both = ListenError::Both {
+            first: "first:who".to_owned(),
+            second: "second:who".to_owned(),
+            event: event.to_owned(),
+        };
+        let refused = host(vec![start("first"), start("second")]);
+        assert_eq!(refused.err(), Some(both));
     }
 
     #[test]
