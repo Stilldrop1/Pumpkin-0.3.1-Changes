@@ -79,7 +79,7 @@ impl Runtime {
         self.start_component(id, planned.component())
     }
 
-    fn start_component(&self, id: &str, code: &[u8]) -> Result<RunningMod, RunError> {
+    pub(crate) fn start_component(&self, id: &str, code: &[u8]) -> Result<RunningMod, RunError> {
         let component = Component::new(&self.engine, code).map_err(|error| RunError::Start {
             id: id.to_owned(),
             reason: short(&error),

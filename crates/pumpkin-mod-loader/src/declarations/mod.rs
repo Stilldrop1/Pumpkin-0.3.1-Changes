@@ -1,0 +1,362 @@
+//! What mods add to the game. Every mod says it once, when the server starts.
+mod reader;
+
+use crate::package::valid_id;
+use crate::runtime::{CallLimits, HostOperations, Phase, RunError, RunningMod, Runtime, Status};
+use crate::server_plan::PlannedMod;
+use reader::Reader;
+use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use thiserror::Error;
+
+/// Operation `1024 + n` declares a thing of kind `n`.
+const FIRST_OPERATION: u32 = 1024;
+#[expect(clippy::single_range_in_vec_init, reason = "it is a list of ranges")]
+const OPERATIONS: &[RangeInclusive<u32>] = &[FIRST_OPERATION..=FIRST_OPERATION + 63];
+const STATISTIC: u32 = FIRST_OPERATION + 27;
+const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
+const POTION: u32 = FIRST_OPERATION + 33;
+
+const DECLARE: Phase = Phase {
+    export: "declare",
+    operations: OPERATIONS,
+    replies: false,
+};
+const LIMITS: CallLimits = CallLimits {
+    request_bytes: 0,
+    reply_bytes: 0,
+    call_bytes: 128 << 10,
+    response_bytes: 0,
+    transfer_bytes: 8 << 20,
+    calls: 262_144,
+};
+const MAX_DECLARATIONS: usize = 4096;
+const MAX_POTION_EFFECTS: usize = 16;
+
+/// Something that a mod adds. The names are `mod:path`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Declaration {
+    Statistic {
+        name: String,
+        format: StatisticFormat,
+    },
+    Attribute {
+        name: String,
+        default: f64,
+        min: f64,
+        max: f64,
+        synced: bool,
+    },
+    Potion {
+        name: String,
+        /// `0xRRGGBB`.
+        color: u32,
+        effects: Vec<PotionEffect>,
+    },
+}
+
+/// How a statistic is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatisticFormat {
+    Default,
+    DivideByTen,
+    Distance,
+    Time,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PotionEffect {
+    /// Such as `minecraft:speed`.
+    pub effect: String,
+    pub ticks: u32,
+    /// 0 is level one.
+    pub amplifier: u8,
+}
+
+impl Declaration {
+    fn read(operation: u32, data: &[u8]) -> Result<Self, Status> {
+        let mut data = Reader::new(data);
+        let name = data.text()?;
+        let declaration = match operation {
+            STATISTIC => Self::Statistic {
+                name,
+                format: match data.u32()? {
+                    0 => StatisticFormat::Default,
+                    1 => StatisticFormat::DivideByTen,
+                    2 => StatisticFormat::Distance,
+                    3 => StatisticFormat::Time,
+                    _ => return Err(Status::Malformed),
+                },
+            },
+            ATTRIBUTE => Self::Attribute {
+                name,
+                default: data.f64()?,
+                min: data.f64()?,
+                max: data.f64()?,
+                synced: data.flag()?,
+            },
+            POTION => Self::Potion {
+                name,
+                color: data.u32()?,
+                effects: data.list(MAX_POTION_EFFECTS, |data| {
+                    Ok(PotionEffect {
+                        effect: data.text()?,
+                        ticks: data.u32()?,
+                        amplifier: data.byte()?,
+                    })
+                })?,
+            },
+            _ => return Err(Status::Unsupported),
+        };
+        data.finish()?;
+        Ok(declaration)
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Statistic { name, .. }
+            | Self::Attribute { name, .. }
+            | Self::Potion { name, .. } => name,
+        }
+    }
+
+    const fn kind(&self) -> &'static str {
+        match self {
+            Self::Statistic { .. } => "statistic",
+            Self::Attribute { .. } => "attribute",
+            Self::Potion { .. } => "potion",
+        }
+    }
+
+    /// What is wrong with the values.
+    fn problem(&self) -> Option<&'static str> {
+        match self {
+            Self::Statistic { .. } => None,
+            Self::Attribute {
+                default, min, max, ..
+            } => (min > default || default > max)
+                .then_some("the default is not between the smallest and largest value"),
+            Self::Potion { color, effects, .. } => {
+                if *color > 0xFF_FF_FF {
+                    return Some("the color is not a color");
+                }
+                let mut names = BTreeSet::new();
+                let good = effects.iter().all(|effect| {
+                    effect.ticks > 0
+                        && i32::try_from(effect.ticks).is_ok()
+                        && split(&effect.effect).is_some()
+                        && names.insert(&effect.effect)
+                });
+                (!good).then_some("an effect has no good name or duration, or is there twice")
+            }
+        }
+    }
+}
+
+/// The two parts of a name such as `mod:path`.
+fn split(name: &str) -> Option<(&str, &str)> {
+    let (namespace, path) = name.split_once(':')?;
+    let part = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
+    };
+    let good = valid_id(namespace) && path.len() <= 192 && path.split('/').all(part);
+    good.then_some((namespace, path))
+}
+
+/// Why the declarations of a mod were refused. Nothing of it is used then.
+#[derive(Debug, Error)]
+pub enum DeclareError {
+    #[error("{id} declares something that this server can not read: {reason}")]
+    Unreadable { id: String, reason: Status },
+    #[error("{id} declares the {kind} {name:?}, but its names have to start with {id}:")]
+    Name {
+        id: String,
+        kind: &'static str,
+        name: String,
+    },
+    #[error("{id} declares the {kind} {name} twice")]
+    Twice {
+        id: String,
+        kind: &'static str,
+        name: String,
+    },
+    #[error("{id} declares the {kind} {name}, but {problem}")]
+    Value {
+        id: String,
+        kind: &'static str,
+        name: String,
+        problem: &'static str,
+    },
+    #[error("{id} declares more than {MAX_DECLARATIONS} things")]
+    TooMany { id: String },
+    #[error(transparent)]
+    Run(#[from] RunError),
+}
+
+/// Takes what one mod declares while it runs.
+struct Collector {
+    id: String,
+    taken: Mutex<Taken>,
+}
+
+#[derive(Default)]
+struct Taken {
+    names: BTreeSet<(&'static str, String)>,
+    declarations: Vec<Declaration>,
+    refusal: Option<DeclareError>,
+}
+
+impl Collector {
+    fn taken(&self) -> MutexGuard<'_, Taken> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn check(&self, taken: &mut Taken, read: Result<Declaration, Status>) -> Option<DeclareError> {
+        let id = self.id.clone();
+        let declaration = match read {
+            Ok(declaration) => declaration,
+            Err(reason) => return Some(DeclareError::Unreadable { id, reason }),
+        };
+        let (kind, name) = (declaration.kind(), declaration.name().to_owned());
+        if split(&name).is_none_or(|(namespace, _)| namespace != id) {
+            return Some(DeclareError::Name { id, kind, name });
+        }
+        if let Some(problem) = declaration.problem() {
+            return Some(DeclareError::Value {
+                id,
+                kind,
+                name,
+                problem,
+            });
+        }
+        if taken.declarations.len() == MAX_DECLARATIONS {
+            return Some(DeclareError::TooMany { id });
+        }
+        if !taken.names.insert((kind, name.clone())) {
+            return Some(DeclareError::Twice { id, kind, name });
+        }
+        taken.declarations.push(declaration);
+        None
+    }
+}
+
+impl HostOperations for Collector {
+    fn call(&self, operation: u32, data: &[u8], _: usize) -> Result<Vec<u8>, Status> {
+        let mut taken = self.taken();
+        let refusal = self.check(&mut taken, Declaration::read(operation, data));
+        if refusal.is_none() {
+            return Ok(Vec::new());
+        }
+        taken.refusal = refusal;
+        Err(Status::Fatal)
+    }
+}
+
+/// A running mod and what it declared.
+pub struct DeclaredMod {
+    pub running: RunningMod,
+    pub declarations: Vec<Declaration>,
+}
+
+/// Starts the mods in order and asks each what it adds. If one is refused, none are used.
+pub fn declare_all(
+    runtime: &Runtime,
+    plan: &[PlannedMod],
+) -> Result<Vec<DeclaredMod>, DeclareError> {
+    plan.iter()
+        .map(|planned| declare(runtime.start(planned)?))
+        .collect()
+}
+
+fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareError> {
+    let collector = Arc::new(Collector {
+        id: running.id().to_owned(),
+        taken: Mutex::default(),
+    });
+    let result = running.call(DECLARE, Vec::new(), LIMITS, collector.clone());
+    let taken = std::mem::take(&mut *collector.taken());
+    if let Some(refusal) = taken.refusal {
+        return Err(refusal);
+    }
+    result?;
+    Ok(DeclaredMod {
+        running,
+        declarations: taken.declarations,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ATTRIBUTE, Declaration, POTION, STATISTIC, declare};
+    use crate::runtime::{RunLimits, Runtime};
+    use crate::test_guest::{guest, text};
+
+    fn statistic(name: &str) -> (u32, Vec<u8>) {
+        (STATISTIC, [text(name), vec![0, 0, 0, 3]].concat())
+    }
+
+    fn attribute(name: &str, default: f64) -> (u32, Vec<u8>) {
+        let mut data = text(name);
+        for value in [default, 0.0, 8.0] {
+            data.extend(value.to_be_bytes());
+        }
+        data.push(1);
+        (ATTRIBUTE, data)
+    }
+
+    fn declared(id: &str, things: &[(u32, Vec<u8>)]) -> Result<Vec<Declaration>, String> {
+        let runtime = Runtime::new(RunLimits::default()).unwrap();
+        let running = runtime.start_component(id, &guest(things, "")).unwrap();
+        declare(running)
+            .map(|declared| declared.declarations)
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_name_belongs_to_one_mod_and_is_used_once() {
+        let potion = [
+            text("kit:rush"),
+            vec![0, 1, 2, 3, 0, 0, 0, 1],
+            text("minecraft:speed"),
+            vec![0, 0, 0, 20, 1],
+        ]
+        .concat();
+        // The same name for another kind of thing is fine.
+        let things = [
+            statistic("kit:rush"),
+            attribute("kit:rush", 1.0),
+            (POTION, potion),
+        ];
+        let found = declared("kit", &things).unwrap();
+        assert_eq!(found.len(), 3);
+        assert!(
+            matches!(&found[2], Declaration::Potion { color: 0x01_02_03, effects, .. }
+            if effects[0].effect == "minecraft:speed" && effects[0].ticks == 20)
+        );
+
+        let twice = [statistic("kit:a"), statistic("kit:a")];
+        assert_eq!(
+            declared("kit", &twice).unwrap_err(),
+            "kit declares the statistic kit:a twice"
+        );
+        let other = declared("lamps", &[statistic("kit:a")]).unwrap_err();
+        assert!(other.contains("have to start with lamps:"), "{other}");
+    }
+
+    #[test]
+    fn bad_values_and_unknown_things_are_named() {
+        let outside = declared("kit", &[attribute("kit:reach", 9.0)]).unwrap_err();
+        assert!(outside.contains("attribute kit:reach, but the default"));
+        let (kind, mut data) = statistic("kit:a");
+        data.push(0);
+        let longer = declared("kit", &[(kind, data)]).unwrap_err();
+        assert!(longer.ends_with("malformed data"), "{longer}");
+        let unknown = declared("kit", &[(1024 + 63, text("kit:a"))]).unwrap_err();
+        assert!(unknown.ends_with("not supported"), "{unknown}");
+    }
+}
