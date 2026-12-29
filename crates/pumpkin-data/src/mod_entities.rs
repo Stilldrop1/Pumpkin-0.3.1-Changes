@@ -8,6 +8,7 @@ use crate::entity::{EntityType, MobCategory};
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
 use pumpkin_util::math::boundingbox::EntityDimensions;
+use pumpkin_util::math::vector3::Vector3;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -31,6 +32,7 @@ pub struct Declaration {
     /// What each one carries. The sides mean nothing here.
     pub stores: Stores,
     pub code: Code,
+    pub parts: Vec<Part>,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
 }
@@ -49,6 +51,18 @@ pub struct Size {
     pub width: f32,
     pub height: f32,
     pub eye_height: f32,
+}
+
+/// A box of its own that players and arrows can hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// From the feet: to its left, up and forward.
+    pub offset: Vector3<f64>,
+    pub width: f32,
+    pub height: f32,
+    /// A hit there does this many times the damage.
+    pub damage: f32,
 }
 
 /// Where it appears by itself.
@@ -78,6 +92,7 @@ struct Table {
     retired: Vec<bool>,
     stores: Vec<Stores>,
     code: Vec<Code>,
+    parts: Vec<Vec<Part>>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -113,6 +128,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         retired: Vec::new(),
         stores: Vec::new(),
         code: Vec::new(),
+        parts: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -139,6 +155,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.retired.push(declared.retired);
         table.stores.push(declared.stores);
         table.code.push(declared.code);
+        table.parts.push(declared.parts);
     }
     Ok(table)
 }
@@ -283,6 +300,14 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    /// The boxes that can be hit besides its body.
+    #[must_use]
+    pub fn parts(&self) -> &'static [Part] {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.parts.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Parts of the behavior that a mod took away.
     #[must_use]
     pub fn without(&self) -> &'static [String] {
@@ -353,6 +378,7 @@ mod tests {
             }],
             stores: Stores::default(),
             code: Code::default(),
+            parts: Vec::new(),
             retired: false,
         }
     }

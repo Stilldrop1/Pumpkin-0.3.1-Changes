@@ -18,6 +18,7 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::living::prevents_armor_change;
 use crate::entity::mob::spawn::SpawnRuleLevel;
+use crate::entity::mob_parts::MobParts;
 use crate::entity::player::Player;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
@@ -195,6 +196,7 @@ pub struct MobEntity {
     pending_riders: std::sync::Mutex<Vec<Arc<dyn EntityBase>>>,
     pending_vehicle: std::sync::Mutex<Option<Arc<dyn EntityBase>>>,
     mob_flags: AtomicU8,
+    pub parts: MobParts,
 }
 /// Vanilla `Mob.DEFAULT_ATTACK_REACH`: `Math.sqrt(2.04F) - 0.6F`, from floats
 const DEFAULT_ATTACK_REACH: f64 = 0.828_285_648_512_600_4;
@@ -374,6 +376,7 @@ impl MobEntity {
     pub fn new(entity: Entity) -> Self {
         let without = entity.entity_type.without();
         Self {
+            parts: MobParts::new(&entity),
             living_entity: LivingEntity::new(entity),
             goals_selector: GoalSelector::without(without),
             target_selector: GoalSelector::without(without),
@@ -1821,6 +1824,7 @@ impl MobEntity {
             || entity.has_vehicle()
             || entity.has_passengers()
             || entity.is_leashed()
+            || !self.parts.all().is_empty()
         {
             return None;
         }
@@ -3840,6 +3844,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
         mob_entity.living_entity.tick(caller, server);
         self.post_tick();
+        mob_entity.parts.follow(&mob_entity.living_entity.entity);
         if mob_entity.living_entity.entity.tick_count.load(Relaxed)
             % MobEntity::CONTROL_FLAGS_UPDATE_INTERVAL
             == 0

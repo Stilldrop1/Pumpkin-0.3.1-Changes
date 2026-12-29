@@ -110,6 +110,7 @@ pub mod missing;
 pub mod mob;
 #[cfg(test)]
 mod mob_bases_test;
+pub(crate) mod mob_parts;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
 pub mod own_mobs;
