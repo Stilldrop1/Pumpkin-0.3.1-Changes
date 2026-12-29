@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 pub mod blocks;
 #[cfg(test)]
+mod circuit_tests;
+#[cfg(test)]
 mod drop_tests;
 pub mod entities;
 pub mod fluid;

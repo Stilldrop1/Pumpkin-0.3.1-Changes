@@ -1800,6 +1800,10 @@ impl Server {
         self.tasks.wait().await;
         debug!("Done awaiting tasks for server");
 
+        // What mods asked for after the last turn of their requests.
+        for world in self.worlds.load().iter() {
+            world.run_mod_requests();
+        }
         self.journal.write(self);
         self.journal.settle(self).await;
 
