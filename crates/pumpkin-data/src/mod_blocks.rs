@@ -66,6 +66,8 @@ pub struct Rules {
     pub path_type: Option<u8>,
     /// What they think of the places next to it.
     pub adjacent_path_type: Option<u8>,
+    /// One climbs it, falls softly and sinks when sneaking, like in scaffolding.
+    pub scaffolding: bool,
     /// Pistons move it although it holds something, and that moves along.
     pub moves_with_stores: bool,
 }
@@ -527,6 +529,14 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Block> {
 
 pub(crate) fn by_item(id: u16) -> Option<&'static Block> {
     all().iter().find(|block| block.item_id == id && id != 0)
+}
+
+impl Block {
+    /// Whether one moves in it like in scaffolding.
+    #[must_use]
+    pub fn moves_like_scaffolding(&self) -> bool {
+        self.id == BlockId::SCAFFOLDING || rules(self.id).is_some_and(|rules| rules.scaffolding)
+    }
 }
 
 /// The properties of a state of a mod block.
