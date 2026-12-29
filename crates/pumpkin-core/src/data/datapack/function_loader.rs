@@ -138,8 +138,9 @@ fn load_functions_recursive<S: std::hash::BuildHasher>(
             // Convert Windows backslashes to forward slashes if any
             let stem_path = stem_path.replace('\\', "/");
             let function_id = format!("{namespace}:{stem_path}");
-            if let Ok(content) = fs::read_to_string(&path) {
-                match parse_function_content(&content) {
+            // Vanilla replaces invalid UTF-8 instead of refusing the file.
+            if let Ok(content) = fs::read(&path) {
+                match parse_function_content(&String::from_utf8_lossy(&content)) {
                     Ok(commands) => {
                         functions.insert(function_id, commands);
                         loaded += 1;
@@ -352,6 +353,17 @@ mod tests {
             super::parse_function_content("say a\rsay b\r\nsay c \\  \t\r\n  d\n")?,
             ["say a", "say b", "say c d"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_utf8_in_a_comment_does_not_drop_the_function() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("f.mcfunction"), b"# caf\xe9\nsay hi\n")?;
+        let mut functions: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        super::load_functions_from_dir("ns", dir.path(), &mut functions);
+        assert_eq!(functions.get("ns:f"), Some(&vec!["say hi".to_string()]));
         Ok(())
     }
 
