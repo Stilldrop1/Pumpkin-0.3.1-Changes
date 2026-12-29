@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::may_grow;
 use std::sync::Arc;
 
 use pumpkin_data::block_properties::{BambooLeaves, BambooLikeProperties};
@@ -114,9 +115,9 @@ impl BlockBehaviour for BambooBlock {
         let props =
             BambooLikeProperties::from_state_id(args.world.get_block_state_id(args.position));
         if props.stage == 0
-            && rand::rng().random_range(0..3) == 0
             && args.world.get_block_state(&args.position.up()).is_air()
             && args.world.get_raw_brightness(&args.position.up(), 0) >= 9
+            && may_grow(args.world, args.position, rand::random_range(0..3) == 0)
         {
             update_leaves_and_grow(args.world, args.position);
         }

@@ -12,6 +12,11 @@ use pumpkin_world::{
     world::BlockFlags,
 };
 
+use crate::mods::hooks::Call;
+use crate::mods::{
+    Answer,
+    questions::{self, TREE_GROWING},
+};
 use crate::world::{World, generation_cache::WorldGenerationCache};
 
 struct TwoByTwoSaplingPos {
@@ -204,9 +209,13 @@ impl TreeGrower {
     fn place(
         world: &Arc<World>,
         key: FeatureKey,
+        own: Option<FeatureKey>,
         pos: BlockPos,
         random: &mut RandomGenerator,
     ) -> bool {
+        if let Some(own) = own {
+            return world.place_feature(own, pos);
+        }
         let Some(ConfiguredFeature::Tree(tree)) = CONFIGURED_FEATURES.get(&key) else {
             return false;
         };
@@ -265,12 +274,18 @@ impl TreeGrower {
         state_id: BlockStateId,
         random: &mut RandomGenerator,
     ) -> bool {
+        let data = |data: Call| data.with(pos).with(&state_id);
+        let (answer, own) = questions::ask(world, TREE_GROWING, data, None::<String>);
+        if answer == Answer::No {
+            return false;
+        }
+        let own = own.and_then(|name| FeatureKey::from_name(&name));
         if let Some(mega) = Self::pick(self.mega_trees, random)
             && let Some(two_by_two) = Self::find_two_by_two(world, block, pos)
         {
             Self::remove_saplings(world, &two_by_two.saplings);
             let origin = pos.offset(Vector3::new(two_by_two.offset_x, 0, two_by_two.offset_z));
-            if Self::place(world, mega, origin, random) {
+            if Self::place(world, mega, own, origin, random) {
                 return true;
             }
             Self::reset_saplings(world, &two_by_two.saplings);
@@ -288,7 +303,7 @@ impl TreeGrower {
         };
         let sapling = [(*pos, state_id)];
         Self::remove_saplings(world, &sapling);
-        if Self::place(world, key, *pos, random) {
+        if Self::place(world, key, own, *pos, random) {
             return true;
         }
         Self::reset_saplings(world, &sapling);

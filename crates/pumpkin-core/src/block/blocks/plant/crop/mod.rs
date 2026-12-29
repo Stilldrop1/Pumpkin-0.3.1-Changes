@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use std::sync::Arc;
 
 use pumpkin_data::tag::{self, Taggable};
@@ -133,7 +134,11 @@ trait CropBlockBase: PlantBlockBase {
         let age = self.get_age(state, block);
         if age < self.max_age() {
             let f = get_available_moisture(world, pos, block);
-            if rand::rng().random_range(0..=(25.0 / f).floor() as i64) == 0 {
+            if may_grow(
+                world,
+                pos,
+                rand::rng().random_range(0..=(25.0 / f).floor() as i64) == 0,
+            ) {
                 let new_state_id = self.state_with_age(block, state, age + 1);
                 grow_to(world, pos, new_state_id, BlockFlags::NOTIFY_LISTENERS);
             }

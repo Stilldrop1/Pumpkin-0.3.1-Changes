@@ -3,6 +3,8 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::{BlockAccessor, BlockFlags};
 use std::sync::Arc;
 
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, PLANT_GROWING};
 use crate::plugin::api::events::block::block_grow::BlockGrowEvent;
 use crate::world::World;
 
@@ -66,6 +68,12 @@ fn ask_to_grow(world: &Arc<World>, pos: &BlockPos, state: BlockStateId) -> Optio
     let event = BlockGrowEvent::new(world.clone(), block, old_state, new_block, state, *pos);
     let event = world.fire_block_event(pos, block, event)?;
     Some(event.new_state_id)
+}
+
+/// Whether a plant grows now. `chance` says what it does without mods.
+fn may_grow(world: &World, pos: &BlockPos, chance: bool) -> bool {
+    let data = |data: Call| data.with(pos).with(&world.get_block_state_id(pos));
+    questions::decide(world, PLANT_GROWING, data, chance)
 }
 
 trait PlantBlockBase {
@@ -181,6 +189,110 @@ mod tests {
         }
         assert!(world.get_block_state(&pos.up()).is_air());
         server.shutdown().await;
+        Ok(())
+    }
+
+    /// Wheat becomes carrots when it grows.
+    struct Carrots;
+
+    impl EventRwHandler<BlockGrowEvent> for Carrots {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut BlockGrowEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.new_state_id = Block::CARROTS.default_state.id })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_stop_force_and_replace_growth() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::mods::Answer::{No, Usual, Yes};
+        use crate::mods::questions::{PLANT_GROWING, TREE_GROWING, tests::Answers, tests::bytes};
+        use pumpkin_data::block_properties::OakSaplingLikeProperties;
+
+        let crop = BlockPos::new(8, 70, 8);
+        let tree = BlockPos::new(8, 80, 8);
+        let birch = bytes(&Some("minecraft:birch".to_owned()));
+        let own = (TREE_GROWING, Usual, birch);
+        for (answers, wheat, sapling) in [
+            (
+                vec![(PLANT_GROWING, No, Vec::new())],
+                &Block::WHEAT,
+                &Block::OAK_SAPLING,
+            ),
+            (
+                vec![(PLANT_GROWING, Yes, Vec::new())],
+                &Block::WHEAT,
+                &Block::OAK_LOG,
+            ),
+            (
+                vec![
+                    (PLANT_GROWING, Yes, Vec::new()),
+                    (TREE_GROWING, No, Vec::new()),
+                ],
+                &Block::WHEAT,
+                &Block::OAK_SAPLING,
+            ),
+            (
+                vec![(PLANT_GROWING, Yes, Vec::new()), own],
+                &Block::CARROTS,
+                &Block::BIRCH_LOG,
+            ),
+        ] {
+            let stops = answers[0].1 == No;
+            let folder = tempfile::tempdir()?;
+            let mods = Arc::new(Answers {
+                answers,
+                news: std::sync::Mutex::default(),
+            });
+            let server = test_support::server_with_mods(&folder, mods).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            crate::test_support::load_around(&world, crop.chunk_position());
+            if wheat == &Block::CARROTS {
+                server
+                    .plugin_manager
+                    .register_blocking::<BlockGrowEvent, _>(
+                        Arc::new(Carrots),
+                        EventPriority::Normal,
+                        None,
+                    );
+            }
+            let mut ready = OakSaplingLikeProperties::default(&Block::OAK_SAPLING);
+            ready.stage = 1;
+            let first = Block::WHEAT.default_state.id;
+            for (place, state) in [
+                (crop.down(), Block::FARMLAND.default_state.id),
+                (crop, first),
+                (tree.down(), Block::DIRT.default_state.id),
+                (tree, ready.to_state_id(&Block::OAK_SAPLING)),
+            ] {
+                world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+                world.set_sky_light_level(&place, 15);
+                world.set_sky_light_level(&place.up(), 15);
+            }
+            let tick = |place: &BlockPos| {
+                let state_id = world.get_block_state_id(place);
+                let block = Block::from_state_id(state_id);
+                if let Some(behavior) = world.block_registry.get_pumpkin_block(block.id) {
+                    behavior.random_tick(RandomTickArgs {
+                        world: &world,
+                        block,
+                        state_id,
+                        position: place,
+                    });
+                }
+            };
+            // One tick is enough if it is forced. Otherwise it would grow in one of 300.
+            for _ in 0..if stops { 300 } else { 1 } {
+                tick(&crop);
+                tick(&tree);
+            }
+            assert_eq!(world.get_block(&crop), wheat);
+            assert_eq!(world.get_block_state_id(&crop) == first, stops);
+            assert_eq!(world.get_block(&tree), sapling);
+            server.shutdown().await;
+        }
         Ok(())
     }
 }

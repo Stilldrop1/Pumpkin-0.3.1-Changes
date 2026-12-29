@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use std::sync::Arc;
 
 use crate::{
@@ -182,7 +183,11 @@ impl BlockBehaviour for SweetBerryBushBlock {
     }
 
     fn random_tick(&self, args: RandomTickArgs<'_>) {
-        if rand::rng().random_range(0..5) == 0 {
+        if may_grow(
+            args.world,
+            args.position,
+            rand::rng().random_range(0..5) == 0,
+        ) {
             <Self as CropBlockBase>::random_tick(self, args.world, args.position);
         }
     }

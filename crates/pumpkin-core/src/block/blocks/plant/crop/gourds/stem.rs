@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use crate::block::{
     BlockBehaviour, BlockMetadata, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, RandomTickArgs,
     blocks::plant::{
@@ -114,7 +115,11 @@ impl BlockBehaviour for StemBlock {
         }
 
         let f: f32 = get_available_moisture(args.world, args.position, args.block);
-        if rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0 {
+        if may_grow(
+            args.world,
+            args.position,
+            rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0,
+        ) {
             let (block, state) = args.world.get_block_and_state_id(args.position);
             let props = StemProperties::from_state_id(state);
             let age = i32::from(props.age);
