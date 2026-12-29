@@ -43,6 +43,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
+use crate::entity::attributes::send_attributes_to;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
@@ -1091,6 +1092,9 @@ impl TrackedEntity {
                     let Some(_viewer) = lock_if_current() else {
                         return;
                     };
+                    send_attributes_to(living, client, &mut |data| {
+                        self.enqueue_java_pairing(client, viewer, data, None);
+                    });
                     if let Ok(gear) = living.entity_equipment.try_lock() {
                         let equipment: Vec<_> = gear
                             .equipment
@@ -1460,7 +1464,7 @@ impl TrackedEntity {
 
     fn java_pairing_actor(mut payload: &[u8]) -> Option<i32> {
         use pumpkin_protocol::java::client::play::{
-            CRemoveMobEffect, CSpawnEntity, CTeleportEntity, CUpdateMobEffect,
+            CRemoveMobEffect, CSpawnEntity, CTeleportEntity, CUpdateAttributes, CUpdateMobEffect,
         };
 
         let id = payload.get_var_int().ok()?.0;
@@ -1479,6 +1483,7 @@ impl TrackedEntity {
             CUpdateMobEffect::to_id(CURRENT_MC_VERSION),
             CRemoveMobEffect::to_id(CURRENT_MC_VERSION),
             CSetEquipment::to_id(CURRENT_MC_VERSION),
+            CUpdateAttributes::to_id(CURRENT_MC_VERSION),
         ]
         .contains(&id)
         {

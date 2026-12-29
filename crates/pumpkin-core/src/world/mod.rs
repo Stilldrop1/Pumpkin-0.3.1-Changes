@@ -3709,6 +3709,7 @@ impl World {
         player
             .living_entity
             .send_current_equipment_attribute_modifiers();
+        player.living_entity.send_own_attributes(player);
 
         if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
             && server.advanced_config.recipe.send_recipes
@@ -4173,6 +4174,7 @@ impl World {
                 pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND,
                 player.inventory.held_item(),
             )]);
+        player.living_entity.send_own_attributes(player);
 
         // Load chunks and send world info FIRST (before teleport packet)
         target_world.send_world_info(player);
