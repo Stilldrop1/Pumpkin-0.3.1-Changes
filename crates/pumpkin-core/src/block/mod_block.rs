@@ -12,6 +12,7 @@ use super::{
 };
 use crate::block::blocks::weathering_copper;
 use crate::block::entities::mod_stores::StoresBlockEntity;
+use crate::entity::EntityBase;
 use crate::mods::hooks::{BlockHook, Call, Use};
 use crate::stores::hand;
 use crate::world::World;
@@ -20,6 +21,7 @@ use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_blocks::{Rules, content, rules, signal, stores, with_content};
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
+use pumpkin_data::{damage::DamageType, data_maps, tag::RegistryKey};
 use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
@@ -31,6 +33,37 @@ pub struct ModBlock {
     like: Arc<dyn BlockBehaviour>,
     rules: Rules,
     gives_power: bool,
+}
+
+/// What the data map `pumpkin:contact` says a block does to those who touch it.
+#[derive(serde::Deserialize)]
+struct Contact {
+    #[serde(default)]
+    damage: f32,
+    /// Such as `minecraft:hot_floor`.
+    #[serde(default)]
+    damage_type: Option<String>,
+    #[serde(default)]
+    fire_seconds: f32,
+}
+
+impl Contact {
+    fn of(block: &Block) -> Option<Self> {
+        let id = block.id.as_u16();
+        serde_json::from_value(data_maps::value(RegistryKey::Block, "pumpkin:contact", id)?).ok()
+    }
+
+    fn apply(&self, entity: &dyn EntityBase) {
+        if self.fire_seconds > 0.0 {
+            entity.set_on_fire_for(self.fire_seconds);
+        }
+        if self.damage > 0.0 {
+            let own = self.damage_type.as_deref();
+            let own = own.map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+            let kind = own.and_then(DamageType::from_name);
+            entity.damage(entity, self.damage, kind.unwrap_or(DamageType::GENERIC));
+        }
+    }
 }
 
 /// Does nothing.
@@ -273,6 +306,9 @@ impl BlockBehaviour for ModBlock {
         self.hook(hook, args.world, args.state.id, args.position, |call| {
             call.with(args.entity)
         });
+        if let Some(contact) = Contact::of(args.block) {
+            contact.apply(args.entity);
+        }
         self.like.on_entity_collision(args);
     }
 
@@ -320,10 +356,11 @@ impl BlockBehaviour for ModBlock {
 
 #[cfg(test)]
 pub mod tests {
+    use super::{Contact, RegistryKey, data_maps};
     use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
-    use crate::entity::{Entity, living::LivingEntity};
+    use crate::entity::{Entity, ai::test_support::server, living::LivingEntity};
     use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
@@ -348,6 +385,7 @@ pub mod tests {
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::generation::structure::template::{BlockPlacer, mark_turned};
     use pumpkin_world::world::BlockFlags;
+    use std::sync::atomic::Ordering::Relaxed;
     use std::sync::{Arc, Once};
 
     fn block(name: &str, like: &'static Block) -> Declaration {
@@ -747,5 +785,33 @@ pub mod tests {
         }
         assert!(!pour(&Item::LAVA_BUCKET));
         assert_eq!(world.get_block_state_id(&place), lit);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_block_of_a_mod_burns_those_who_touch_it() {
+        add_test_blocks();
+        let folder = tempfile::tempdir().unwrap();
+        let server = server(&folder).await.unwrap();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let lamp = Block::from_name("test:lamp").unwrap();
+        let value = serde_json::json!({ "damage": 2, "fire_seconds": 3 });
+        let values = [(lamp.id.as_u16(), ("test:lamp".to_owned(), value))];
+        data_maps::add(vec![data_maps::DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:contact".to_owned(),
+            for_clients: false,
+            values: values.into(),
+        }]);
+        let cow = Entity::new(
+            world.clone(),
+            Vector3::new(3.0, 80.0, 3.0),
+            &EntityType::COW,
+        );
+        let cow = LivingEntity::new(cow);
+        let health = cow.health.load();
+        Contact::of(lamp).unwrap().apply(&cow);
+        assert!(cow.health.load() < health);
+        assert_eq!(cow.entity.fire_ticks.load(Relaxed), 60);
+        server.shutdown().await;
     }
 }
