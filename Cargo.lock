@@ -3353,6 +3353,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pumpkin-mod-sdk"
+version = "0.3.1+26.4.1-26.70"
+dependencies = [
+ "wit-component 0.264.0",
+ "wit-parser 0.264.0",
+]
+
+[[package]]
 name = "pumpkin-mod-tools"
 version = "0.3.1+26.4.1-26.70"
 dependencies = [
