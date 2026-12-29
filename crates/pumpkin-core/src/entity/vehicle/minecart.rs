@@ -673,6 +673,10 @@ impl EntityBase for AbstractMinecart {
         if this.no_physics.load(Ordering::Relaxed)
             || other_entity.no_physics.load(Ordering::Relaxed)
             || this.has_passenger(other_entity.entity_id)
+            || other_entity
+                .entity_type
+                .is_tagged_with("#pumpkin:does_not_push_minecarts")
+                == Some(true)
         {
             return;
         }
