@@ -268,6 +268,28 @@ impl crate::mods::Mods for NeedsMods {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clients_with_mods_know_the_features_of_mods() -> TestResult {
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::clients::{ClientNeeds, tests::needs};
+
+    for (needs, expected) in [
+        (needs(), &["minecraft:vanilla", "test:deep"][..]),
+        (ClientNeeds::default(), &["minecraft:vanilla"]),
+    ] {
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, Arc::new(NeedsMods(needs))).await?;
+        server.level_info.rcu(|level| {
+            let mut level = (**level).clone();
+            level.enabled_features = vec!["minecraft:vanilla".into(), "test:deep".into()];
+            level
+        });
+        assert_eq!(server.get_enabled_features(), expected);
+        server.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_player_needs_the_mods_and_their_consent() -> TestResult {
     use crate::mods::clients::{CHANNEL, tests::needs};
     use pumpkin_protocol::java::client::config::{CConfigDisconnect, CPluginMessage};
