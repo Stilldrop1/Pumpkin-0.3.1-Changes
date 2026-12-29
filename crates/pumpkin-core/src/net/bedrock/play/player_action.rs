@@ -30,6 +30,31 @@ impl BedrockClient {
 
                 let entity = &player.get_entity();
                 let world = entity.world.load_full();
+                // Bedrock repeats the message while the button is held.
+                let goes_on = player.mining.load(Ordering::Relaxed)
+                    && *player
+                        .mining_pos
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        == location;
+                if !goes_on {
+                    let face = u8::try_from(packet.face.0).ok();
+                    let face = face.and_then(|face| BlockDirection::try_from(i32::from(face)).ok());
+                    if Self::click_is_stopped(
+                        player,
+                        server,
+                        InteractAction::LeftClickBlock,
+                        location,
+                        face.unwrap_or(BlockDirection::Up),
+                    ) {
+                        player.stop_mining();
+                        return;
+                    }
+                    // The event can move the player.
+                    if !Arc::ptr_eq(&player.world(), &world) {
+                        return;
+                    }
+                }
                 let (block, state) = world.get_block_and_state(&location);
 
                 if player.mining.load(Ordering::Relaxed)

@@ -24,6 +24,32 @@ fn taken_from(stack: &ItemStack, before: &ItemStack, after: &ItemStack) -> u8 {
 }
 
 impl BedrockClient {
+    /// Asks plugins and mods about a click on a block. The player sees the real block again when
+    /// one of them says no.
+    pub(super) fn click_is_stopped(
+        player: &Arc<Player>,
+        server: &Arc<Server>,
+        action: InteractAction,
+        position: BlockPos,
+        face: BlockDirection,
+    ) -> bool {
+        let world = player.world();
+        let block = world.get_block(&position);
+        let event = PlayerInteractEvent::new(
+            player,
+            action,
+            block,
+            Some(position),
+            Some(face),
+            Hand::Right,
+        );
+        let stopped = server.plugin_manager.fire_blocking(server, event).cancelled;
+        if stopped {
+            player.sync_block_state(&world, position);
+        }
+        stopped
+    }
+
     fn correct_rejected_food_use(&self, player: &Player) {
         // Holding use can repeat rejected transactions. Limit prediction corrections
         // to every 20 ticks, without indefinitely trusting a previously sent snapshot.
@@ -187,10 +213,30 @@ impl BedrockClient {
                     _ => BlockDirection::Up,
                 };
                 let world = player.world();
-                let block = world.get_block(&data.block_position);
                 let Some(server) = world.server.upgrade() else {
                     return;
                 };
+
+                let clicks_block = data.action_type.0 == 0;
+                if clicks_block
+                    && Self::click_is_stopped(
+                        player,
+                        &server,
+                        InteractAction::RightClickBlock,
+                        data.block_position,
+                        face,
+                    )
+                {
+                    let next = data.block_position.offset(face.to_offset());
+                    player.sync_block_state(&world, next);
+                    player.sync_inventory_to_client();
+                    return;
+                }
+                // The event can move the player or change the block.
+                if clicks_block && !Arc::ptr_eq(&player.world(), &world) {
+                    return;
+                }
+                let block = world.get_block(&data.block_position);
 
                 if player.gamemode.load() == GameMode::Spectator {
                     if let Some(factory) = server.block_registry.get_screen_handler_factory(

@@ -1,0 +1,131 @@
+//! Plugins and mods can stop the clicks of Bedrock players.
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+
+use pumpkin_data::{Block, dimension::Dimension};
+use pumpkin_protocol::bedrock::network_item::NetworkItemDescriptor;
+use pumpkin_protocol::bedrock::server::inventory_transaction::{
+    HandSlot, SInventoryTransaction, TransactionData, UseItemTransactionData,
+};
+use pumpkin_protocol::bedrock::server::player_action::{PlayerActionType, SPlayerAction};
+use pumpkin_protocol::codec::{var_int::VarInt, var_uint::VarUInt, var_ulong::VarULong};
+use pumpkin_util::GameMode;
+use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+use crate::entity::{EntityBase, player::Player};
+use crate::net::bedrock::nethernet::test_client;
+use crate::net::{ClientPlatform, GameProfile, PlayerConfig};
+use crate::plugin::api::events::EventPriority;
+use crate::plugin::player::player_interact_event::PlayerInteractEvent;
+use crate::plugin::{BoxFuture, EventRwHandler};
+use crate::server::Server;
+use crate::test_support::TestServer;
+
+#[derive(Default)]
+struct Guard {
+    stops: AtomicBool,
+    asked: AtomicUsize,
+}
+
+impl EventRwHandler<PlayerInteractEvent> for Guard {
+    fn handle<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut PlayerInteractEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.asked.fetch_add(1, Relaxed);
+            event.cancelled = self.stops.load(Relaxed);
+        })
+    }
+}
+
+fn click(position: BlockPos) -> SInventoryTransaction {
+    SInventoryTransaction {
+        legacy_request_id: VarInt(0),
+        legacy_set_item_slots: Vec::new(),
+        has_value: false,
+        actions: Vec::new(),
+        transaction_type: VarUInt(2),
+        transaction_data: TransactionData::UseItem(UseItemTransactionData {
+            action_type: VarInt(0),
+            trigger_type: 1,
+            block_position: position,
+            block_face: 1,
+            hot_bar_slot: VarInt(0),
+            hand: HandSlot::Mainhand,
+            item_in_hand: NetworkItemDescriptor::default(),
+            player_position: Vector3::default(),
+            click_position: Vector3::new(0.5, 0.5, 0.5),
+            block_runtime_id: VarUInt(0),
+            client_prediction: 0,
+            client_cooldown_state: 0,
+        }),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clicks_of_bedrock_players_can_be_stopped() -> Result<(), Box<dyn std::error::Error>> {
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let place = BlockPos::new(8, 80, 8);
+    let chunk = ChunkData::empty_sync(0, 0);
+    let chunks = &world.level.loaded_chunks;
+    chunks.insert(place.chunk_position(), chunk);
+    let stone = Block::STONE.default_state.id;
+    let lever = Block::LEVER.default_state.id;
+    world.set_block_state(&place.down(), stone, BlockFlags::FORCE_STATE);
+    world.set_block_state(&place, lever, BlockFlags::FORCE_STATE);
+
+    let guard = Arc::new(Guard::default());
+    server
+        .plugin_manager
+        .register_blocking(guard.clone(), EventPriority::Normal, None);
+    let client = test_client(&server).await?;
+    let profile = GameProfile {
+        id: uuid::Uuid::new_v4(),
+        name: "Clicker".to_owned(),
+        properties: arc_swap::ArcSwap::default(),
+        profile_actions: None,
+    };
+    let player = Arc::new(Player::new(
+        Arc::new(ClientPlatform::Bedrock(client.clone())),
+        profile,
+        PlayerConfig::default(),
+        &world,
+        GameMode::Survival,
+    ));
+    player.set_client_loaded(true);
+    let near = place.to_centered_f64().add_raw(1.0, 0.0, 0.0);
+    player.get_entity().set_pos(near);
+
+    for (stops, asked) in [(true, 1), (false, 2)] {
+        guard.stops.store(stops, Relaxed);
+        client.handle_inventory_action(&player, click(place));
+        assert_eq!(guard.asked.load(Relaxed), asked);
+        assert_eq!(world.get_block_state_id(&place) == lever, stops);
+    }
+
+    let dig = |action| SPlayerAction {
+        player_runtime_id: VarULong(0),
+        action,
+        block_position: place.down(),
+        result_pos: BlockPos::ZERO,
+        face: VarInt(1),
+    };
+    for (stops, asked) in [(true, 3), (false, 4)] {
+        guard.stops.store(stops, Relaxed);
+        client.handle_player_action(&player, &server, &dig(PlayerActionType::StartDestroyBlock));
+        assert_eq!(guard.asked.load(Relaxed), asked);
+        assert_eq!(player.mining.load(Relaxed), !stops);
+    }
+    // The button is still held, which is not another click.
+    client.handle_player_action(
+        &player,
+        &server,
+        &dig(PlayerActionType::ContinueDestroyBlock),
+    );
+    assert_eq!(guard.asked.load(Relaxed), 4);
+    Ok(())
+}
