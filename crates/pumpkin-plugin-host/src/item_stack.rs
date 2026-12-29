@@ -102,8 +102,8 @@ pub fn get_item_tags(item_name: &str) -> Vec<String> {
 }
 
 fn tags(item_id: u16) -> Vec<String> {
-    pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Item)
-        .entries()
+    pumpkin_data::pack_tags::all(pumpkin_data::tag::RegistryKey::Item)
+        .into_iter()
         .filter(|(_, tag)| tag.1.contains(&item_id))
         .map(|(name, _)| (*name).to_string())
         .collect()
