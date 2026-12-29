@@ -4,6 +4,7 @@ use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
 use crate::plugin::api::events::entity::entity_death::{EntityDeathEvent, PlayerDeathEvent};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
+use pumpkin_data::BlockId;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::mod_attributes::Own;
 use pumpkin_data::mod_entities::Voice;
@@ -2961,7 +2962,10 @@ impl LivingEntity {
             if trapdoor.open {
                 let below = pos.down();
                 let (below_block, below_id) = world.get_block_and_state_id(&below);
-                if below_block == &Block::LADDER {
+                if below_block.is_tagged_with("#pumpkin:leads_through_trapdoors") == Some(true) {
+                    return true;
+                }
+                if below_block.id.kind() == BlockId::LADDER {
                     let ladder = LadderLikeProperties::from_state_id(below_id);
                     if ladder.facing == trapdoor.facing {
                         return true;
