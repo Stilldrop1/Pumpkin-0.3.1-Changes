@@ -78,7 +78,11 @@ pub trait LoadJSONConfiguration {
             let content = Self::default();
 
             if let Ok(json_str) = serde_json::to_string_pretty(&content) {
-                let _ = fs::write(&path, json_str);
+                let _ = pumpkin_world::chunk::io::write_file_atomically(
+                    &path,
+                    json_str.as_bytes(),
+                    true,
+                );
             }
 
             content
@@ -117,7 +121,9 @@ pub trait SaveJSONConfiguration: LoadJSONConfiguration {
             }
         };
 
-        if let Err(err) = std::fs::write(&path, content) {
+        if let Err(err) =
+            pumpkin_world::chunk::io::write_file_atomically(&path, content.as_bytes(), true)
+        {
             warn!(
                 "Couldn't write operator config to {}. Reason: {err}",
                 path.display()

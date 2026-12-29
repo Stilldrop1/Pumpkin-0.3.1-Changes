@@ -1,3 +1,5 @@
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, STARING};
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
 use pumpkin_data::tag::{self, Taggable};
@@ -95,7 +97,10 @@ impl CreakingEntity {
                 .squared_distance_to_vec(&player.get_entity().pos.load())
                 < ACTIVATION_DISTANCE_SQUARED
         };
-        eligible && self.is_looking_at_me(player)
+        let usual = eligible && self.is_looking_at_me(player);
+        let entity = self.get_entity();
+        let data = |data: Call| data.with(&entity.entity_uuid).with(player);
+        questions::decide(&entity.world.load(), STARING, data, usual)
     }
 
     fn check_can_move(&self, world: &World) -> (bool, Option<i32>) {

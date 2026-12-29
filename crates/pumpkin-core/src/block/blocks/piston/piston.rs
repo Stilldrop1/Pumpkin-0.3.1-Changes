@@ -1,3 +1,6 @@
+use crate::block::entities::mod_stores::StoresBlockEntity;
+use pumpkin_data::mod_blocks;
+use pumpkin_nbt::compound::NbtCompound;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -72,6 +75,7 @@ impl PistonBlock {
             _ => {}
         }
         !block.has_block_entity()
+            || mod_blocks::rules(block.id).is_some_and(|rules| rules.moves_with_stores)
     }
 }
 
@@ -398,6 +402,15 @@ pub fn try_move(world: &Arc<World>, block: &Block, block_pos: &BlockPos) {
     }
 }
 
+/// Takes what a block of a mod holds out of the world.
+fn take_carried(world: &World, position: &BlockPos) -> Option<NbtCompound> {
+    let entity = world.get_block_entity(position)?;
+    let stores = entity.as_any().downcast_ref::<StoresBlockEntity>()?;
+    let carried = stores.take_out();
+    world.remove_block_entity(position);
+    Some(carried)
+}
+
 #[expect(clippy::too_many_lines)]
 fn move_piston(
     world: &Arc<World>,
@@ -448,6 +461,12 @@ fn move_piston(
         affected_block_states.push(block_state);
     }
 
+    // Taken out before anything is replaced, so that nothing drops.
+    let mut carried: Vec<_> = moved_blocks
+        .iter()
+        .map(|position| take_carried(world, position))
+        .collect();
+
     for (index, &moved_block_pos) in moved_blocks.iter().rev().enumerate() {
         let block_state = world.get_block_state(&moved_block_pos);
         let target_pos = moved_block_pos.offset(move_direction.to_offset());
@@ -464,13 +483,14 @@ fn move_piston(
         );
 
         if let Some(moved_state) = moved_block_states.get(moved_blocks.len() - 1 - index) {
-            world.add_block_entity(Arc::new(PistonBlockEntity::new(
+            let moving = PistonBlockEntity::new(
                 target_pos,
                 moved_state,
                 dir.to_facing().to_block_direction(),
                 extend,
                 false,
-            )));
+            );
+            world.add_block_entity(Arc::new(moving.with_carried(carried.pop().flatten())));
         }
         affected_block_states.push(block_state);
     }
@@ -571,8 +591,56 @@ fn move_piston(
 
 #[cfg(test)]
 mod tests {
-    use super::PistonBlock;
+    use super::{PistonBlock, move_piston};
+    use crate::block::entities::{BlockEntity, piston::PistonBlockEntity};
+    use crate::block::mod_block::tests::add_test_blocks;
+    use crate::test_support::TestWorld;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, BlockDirection};
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::world::BlockFlags;
+
+    #[test]
+    fn a_block_of_a_mod_moves_with_its_items() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(5, 70, 5);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let press = Block::from_name("test:press").unwrap();
+        world.set_block_state(&place, press.default_state.id, BlockFlags::NOTIFY_ALL);
+        let old = world.get_block_entity(&place).unwrap();
+        let old = old.get_inventory().unwrap();
+        old.set_stack(1, ItemStack::new(7, &Item::COAL));
+
+        assert!(move_piston(
+            &world,
+            BlockDirection::East,
+            &place.west(),
+            true,
+            false
+        ));
+        assert!(old.is_empty());
+        // Saved in the middle, and loaded again.
+        let target = place.east();
+        let mut saved = NbtCompound::new();
+        let moving = world.get_block_entity(&target).unwrap();
+        moving.write_internal(&mut saved);
+        let seen = moving.chunk_data_nbt().unwrap();
+        assert!(seen.get_compound("pumpkin:carried").is_none());
+        PistonBlockEntity::from_nbt(&saved, target).finish(&world);
+
+        assert_eq!(world.get_block(&target), press);
+        let new = world.get_block_entity(&target).unwrap();
+        let new = new.get_inventory().unwrap();
+        assert_eq!(new.get_stack(1).item_count, 7);
+    }
 
     #[test]
     fn blocks_with_block_entities_are_not_movable() {
