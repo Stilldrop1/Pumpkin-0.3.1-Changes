@@ -3,6 +3,7 @@
 //! A file has `values`, by the names of entries or of tags with `#`, and a list `remove`. Packs
 //! add to each other, unless `replace` is true. A file with the same path in `data_map_types` and
 //! `"synced": true` in it makes the server send the map to clients that have mods.
+//! Some maps of the server itself are always sent.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
@@ -22,6 +23,18 @@ struct MapFile {
     values: BTreeMap<String, Value>,
     remove: Vec<String>,
 }
+
+/// The maps of the server itself that clients need as well, because they move players, pick
+/// entities and draw. Packs do not have to ask for it.
+const FOR_CLIENTS: [(RegistryKey, &str); 7] = [
+    (RegistryKey::Block, "pumpkin:beam_colors"),
+    (RegistryKey::Block, "pumpkin:climbable"),
+    (RegistryKey::Block, "pumpkin:connects"),
+    (RegistryKey::Block, "pumpkin:movement"),
+    (RegistryKey::Block, "pumpkin:rail_boost"),
+    (RegistryKey::Block, "pumpkin:walk_sounds"),
+    (RegistryKey::EntityType, "pumpkin:sizes"),
+];
 
 #[derive(Default)]
 pub(super) struct DataMapFiles {
@@ -91,10 +104,11 @@ impl DataMapFiles {
                     values.remove(&number);
                 }
             }
+            let own = FOR_CLIENTS.contains(&(registry, name.as_str()));
             maps.push(DataMap {
                 registry,
                 name,
-                for_clients: self.for_clients.contains(&path),
+                for_clients: own || self.for_clients.contains(&path),
                 values,
             });
         }
@@ -117,6 +131,34 @@ fn split(path: &str) -> Option<(RegistryKey, String)> {
 mod tests {
     use super::*;
     use pumpkin_data::{Block, chunk::Biome, item::Item, tag::Taggable};
+
+    #[test]
+    fn clients_get_the_maps_that_they_need() {
+        let folder = tempfile::tempdir().unwrap();
+        let blocks = folder.path().join("data_maps/block");
+        let entities = folder.path().join("data_maps/entity_type");
+        for path in [&blocks, &entities] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let slippery = r#"{"values": {"stone": {"slipperiness": 0.9}}}"#;
+        for name in ["movement.json", "soil.json", "sizes.json"] {
+            std::fs::write(blocks.join(name), slippery).unwrap();
+        }
+        std::fs::write(entities.join("sizes.json"), r#"{"values": {"cow": {}}}"#).unwrap();
+        let mut files = DataMapFiles::default();
+        files.load("pumpkin", folder.path());
+        let maps = files.maps(&HashMap::new());
+        assert_eq!(maps.len(), 4);
+        let sent = maps.iter().filter(|map| map.for_clients);
+        let sent: Vec<_> = sent.map(|map| (map.registry, map.name.as_str())).collect();
+        assert_eq!(
+            sent,
+            [
+                (RegistryKey::Block, "pumpkin:movement"),
+                (RegistryKey::EntityType, "pumpkin:sizes")
+            ]
+        );
+    }
 
     #[test]
     fn packs_add_to_each_other() {
