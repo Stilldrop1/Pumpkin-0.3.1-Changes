@@ -722,6 +722,31 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
+    async fn a_mod_makes_an_explosion() {
+        use pumpkin_data::Block;
+        use pumpkin_world::world::BlockFlags;
+
+        let world = TestWorld::new();
+        let place = BlockPos::new(8, 70, 8);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(place.chunk_position(), ChunkData::empty_sync(0, 0));
+        let dirt = Block::DIRT.default_state.id;
+        world.set_block_state(&place.east(), dirt, BlockFlags::FORCE_STATE);
+        for breaks_blocks in [false, true] {
+            let blast = ModAction::Explode {
+                position: place.to_centered_f64(),
+                power: 4.0,
+                breaks_blocks,
+                source: None,
+            };
+            assert_eq!(world.check_mod_action("kit", &blast), Ok(()));
+            world.run_mod_action("kit", blast);
+            let left = world.get_block_state_id(&place.east()) == dirt;
+            assert_eq!(left, !breaks_blocks);
+        }
+    }
+
+    #[tokio::test]
     async fn an_area_is_held_until_its_time_is_up() {
         let world = TestWorld::new();
         let hold = |name: &str, radius, ticks| ModAction::HoldArea {
