@@ -3492,7 +3492,7 @@ impl Player {
         if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
             && let Some(server) = self.world().server.upgrade()
         {
-            let link_strings = links.iter().map(|l| l.url.clone()).collect();
+            let link_strings: Vec<_> = links.iter().map(|l| l.url.clone()).collect();
             let mut event =
                 crate::plugin::api::events::player::player_links_send::PlayerLinksSendEvent::new(
                     player_arc,
@@ -3502,6 +3502,19 @@ impl Player {
             if event.cancelled {
                 return;
             }
+            // A link of a plugin shows its address.
+            let changed = event.links.iter().map(|url| {
+                let known = links.iter().find(|link| link.url == url);
+                let own = || {
+                    let text = TextComponent::text(url.clone());
+                    pumpkin_protocol::Label::TextComponent(Box::new(text))
+                };
+                let label = known.map_or_else(own, |link| link.label.clone());
+                pumpkin_protocol::Link::new(label, url)
+            });
+            let changed: Vec<_> = changed.collect();
+            self.try_send_client_packet(&CPlayServerLinks::new(&changed));
+            return;
         }
         let packet = CPlayServerLinks::new(links);
         self.try_send_client_packet(&packet);
@@ -6662,7 +6675,14 @@ impl Player {
         if event.cancelled {
             return false;
         }
-        self.select_slot(slot);
+        let changed =
+            event.new_slot != slot && PlayerInventory::is_valid_hotbar_index(event.new_slot.into());
+        if changed {
+            self.select_slot(event.new_slot);
+            self.show_selected_slot();
+        } else {
+            self.select_slot(slot);
+        }
         true
     }
 
@@ -7731,8 +7751,8 @@ impl Player {
             return;
         }
 
-        let drop_amount = if drop_stack { item_stack.item_count } else { 1 };
-        let dropped_stack = item_stack.copy_with_count(drop_amount);
+        let mut drop_amount = if drop_stack { item_stack.item_count } else { 1 };
+        let mut dropped_stack = item_stack.copy_with_count(drop_amount);
 
         if let Some(server) = self.world().server.upgrade()
             && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
@@ -7744,9 +7764,11 @@ impl Player {
                     dropped_stack.item_count,
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
+            if event.cancelled || event.count == 0 {
                 return;
             }
+            drop_amount = event.count.min(item_stack.item_count);
+            dropped_stack.set_count(drop_amount);
         }
 
         item_stack.decrement(drop_amount);
@@ -8039,7 +8061,7 @@ impl Player {
 
     fn set_experience_for(
         &self,
-        level: i32,
+        mut level: i32,
         progress: f32,
         points: i32,
         player: impl FnOnce() -> Option<Arc<Self>>,
@@ -8054,7 +8076,10 @@ impl Player {
                 old_level,
                 level,
             );
-            server.plugin_manager.fire_blocking(&server, event);
+            level = server
+                .plugin_manager
+                .fire_blocking(&server, event)
+                .new_level;
         }
         // TODO: These should be atomic together, not isolated; make a struct containing these. can cause ABA issues
         self.experience_level.store(level, Ordering::Relaxed);
@@ -8276,11 +8301,12 @@ impl Player {
                     &stack, xp as f32,
                 )
                 .max(0.0) as i32;
-            let repair = to_repair.min(stack.get_damage());
+            let mut repair = to_repair.min(stack.get_damage());
             if repair <= 0 {
                 return 0;
             }
-            let remaining = xp - (i64::from(repair) * i64::from(xp) / i64::from(to_repair)) as i32;
+            let mut remaining =
+                xp - (i64::from(repair) * i64::from(xp) / i64::from(to_repair)) as i32;
 
             if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
                 && let Some(server) = self.world().server.upgrade()
@@ -8294,9 +8320,11 @@ impl Player {
                         cancelled: false,
                     };
                 event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
+                if event.cancelled || (event.repair_amount <= 0 && event.exp_consumed <= 0) {
                     return xp;
                 }
+                repair = event.repair_amount.clamp(0, stack.get_damage());
+                remaining = xp - event.exp_consumed.clamp(0, xp);
             }
 
             stack.repair_item(repair);
@@ -11123,7 +11151,8 @@ impl InventoryPlayer for Player {
             enchantments_to_add.clone(),
         );
         event = server.plugin_manager.fire_blocking(&server, event);
-        if event.cancelled {
+        let level = self.experience_level.load(Ordering::Relaxed);
+        if event.cancelled || (event.exp_level_cost > level.max(exp_level_cost)) {
             return true;
         }
         *enchantments_to_add = event.enchantments_to_add;
