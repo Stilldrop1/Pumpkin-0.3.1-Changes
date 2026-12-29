@@ -10,6 +10,7 @@ use crate::block::{
 use pumpkin_data::BlockState;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
@@ -20,6 +21,7 @@ use pumpkin_util::text::TextComponent;
 struct BrewingScreenFactory(
     Arc<dyn Inventory>,
     Arc<dyn crate::block::entities::PropertyDelegate>,
+    Arc<dyn RecipeProvider>,
 );
 
 impl ScreenHandlerFactory for BrewingScreenFactory {
@@ -30,8 +32,15 @@ impl ScreenHandlerFactory for BrewingScreenFactory {
         _player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let inventory = self.0.clone();
-        pumpkin_inventory::brewing::create_brewing(sync_id, player_inventory, inventory, &self.1)
-            .map(|handler| Arc::new(Mutex::new(handler)) as SharedScreenHandler)
+        let recipes = Some(self.2.clone());
+        pumpkin_inventory::brewing::create_brewing(
+            sync_id,
+            player_inventory,
+            inventory,
+            &self.1,
+            recipes,
+        )
+        .map(|handler| Arc::new(Mutex::new(handler)) as SharedScreenHandler)
     }
 
     fn get_display_name(&self) -> TextComponent {
@@ -73,7 +82,11 @@ impl BlockBehaviour for BrewingStandBlock {
         let block_entity = args.world.get_block_entity(args.position)?;
         let inventory = block_entity.clone().get_inventory()?;
         let pd = block_entity.to_property_delegate()?;
-        Some(Box::new(BrewingScreenFactory(inventory, pd)))
+        Some(Box::new(BrewingScreenFactory(
+            inventory,
+            pd,
+            args.server.recipe_manager.clone(),
+        )))
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {

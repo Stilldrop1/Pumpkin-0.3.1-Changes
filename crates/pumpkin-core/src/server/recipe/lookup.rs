@@ -376,6 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn the_brewing_menu_takes_the_items_of_added_recipes() {
+        use pumpkin_inventory::brewing::brewing_screen_handler::{fits_bottle_slot, is_ingredient};
+
+        let recipes = RecipeManager::new();
+        let json = r#"{"type": "brewing", "input": {"item": "bucket"},
+            "reagent": {"item": "dirt"}, "output": {"id": "water_bucket"}}"#;
+        assert!(!is_ingredient(&Item::DIRT, Some(&recipes)));
+        recipes.add_from_json("kit:mud", json).unwrap();
+        assert!(is_ingredient(&Item::DIRT, Some(&recipes)));
+        assert!(is_ingredient(&Item::NETHER_WART, Some(&recipes)));
+        assert!(!is_ingredient(&Item::BUCKET, Some(&recipes)));
+        assert!(fits_bottle_slot(&Item::BUCKET, Some(&recipes)));
+        assert!(!fits_bottle_slot(&Item::DIRT, Some(&recipes)));
+    }
+
+    #[test]
     fn a_recipe_of_each_kind_can_be_added_and_removed() {
         let recipes = RecipeManager::new();
         for (kind, rest) in [
