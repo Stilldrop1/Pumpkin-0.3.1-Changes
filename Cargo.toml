@@ -293,6 +293,7 @@ zrip = { version = "0.8.35", default-features = false, features = [
     "simd",
 ] }
 sha1 = { version = "=0.11.0", default-features = false, features = ["oid"] }
+semver = "1.0.28"
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 tracing = { version = "0.1.44", default-features = false, features = [
     "std",
