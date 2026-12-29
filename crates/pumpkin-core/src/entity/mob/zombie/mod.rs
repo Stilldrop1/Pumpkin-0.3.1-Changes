@@ -398,6 +398,11 @@ impl ZombieEntityBase {
         }
     }
 
+    fn is_drowning(&self) -> bool {
+        let entity = &self.mob_entity.living_entity.entity;
+        entity.has_eyes_in_water_or("#pumpkin:converts_to_drowned")
+    }
+
     /// Converts to `converts_to` after enough time with its eyes under water.
     pub fn tick_drowning(
         &self,
@@ -405,7 +410,7 @@ impl ZombieEntityBase {
         converts_to: &'static EntityType,
         conversion_sound: WorldEvent,
     ) {
-        let afflicted = self.mob_entity.living_entity.entity.is_submerged_in_water();
+        let afflicted = self.is_drowning();
         self.drowning.tick_conversion(
             mob,
             afflicted,
@@ -615,10 +620,7 @@ impl ZombieEntityBase {
         nbt.put_bool("IsBaby", self.is_baby());
         nbt.put_bool("CanBreakDoors", self.can_break_doors());
         if self.converts_in_water() {
-            self.drowning.write_nbt(
-                nbt,
-                self.mob_entity.living_entity.entity.is_submerged_in_water(),
-            );
+            self.drowning.write_nbt(nbt, self.is_drowning());
         }
         if self.converts_when_freezing() {
             self.freezing

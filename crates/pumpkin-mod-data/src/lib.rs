@@ -17,8 +17,10 @@
 //! # }
 //! ```
 mod recipe;
+mod sounds;
 
 pub use recipe::{Cooking, Ingredient, Recipe};
+pub use sounds::{Sound, Sounds};
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
