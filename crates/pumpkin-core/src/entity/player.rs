@@ -9299,7 +9299,7 @@ impl Player {
         &self,
         weapon: &ItemStack,
         take: bool,
-        fits: fn(&pumpkin_data::item::Item) -> bool,
+        fits: impl Fn(&pumpkin_data::item::Item) -> bool,
     ) -> Option<ItemStack> {
         let player = &self.gameprofile.id;
         let data = |data: Call| data.with(player).with(weapon).with(&take);
