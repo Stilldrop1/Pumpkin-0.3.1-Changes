@@ -3542,6 +3542,21 @@ impl World {
         // Sends initial scoreboard state
         server.initialize_scoreboard(player);
 
+        if !client.transferred {
+            let status = server
+                .get_status()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_status_response(client.version.load().protocol_version());
+            let icon = status.favicon.as_deref();
+            client
+                .send_packet(&java::client::play::CServerData::new(
+                    &status.description,
+                    icon,
+                ))
+                .await;
+        }
+
         let (spawn_block_pos, yaw, pitch, spawn_dimension) = {
             let level_info_lock = self.level_info.load();
             (

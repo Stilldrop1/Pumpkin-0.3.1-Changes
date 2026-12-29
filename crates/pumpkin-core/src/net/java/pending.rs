@@ -65,6 +65,8 @@ pub struct PendingConnection {
     pub id: u64,
     pub address: SocketAddr,
     pub server_address: String,
+    /// Whether another server sent the client here.
+    pub transferred: bool,
     pub version: AtomicCell<JavaMinecraftVersion>,
     pub connection_state: AtomicCell<ConnectionState>,
     pub close_token: CancellationToken,
@@ -138,6 +140,7 @@ impl PendingConnection {
             id,
             address,
             server_address: String::new(),
+            transferred: false,
             version: AtomicCell::new(CURRENT_MC_VERSION),
             connection_state: AtomicCell::new(ConnectionState::HandShake),
             close_token: CancellationToken::new(),
