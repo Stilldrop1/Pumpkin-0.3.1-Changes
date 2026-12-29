@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
 
 use super::super::BrainTick;
 use super::super::memory::{MemoryModuleId, types};
@@ -23,21 +22,31 @@ impl TemptingSensor {
     #[must_use]
     pub const fn for_animal() -> Self {
         Self {
-            temptations: |mob, stack| mob.as_animal().is_some_and(|animal| animal.is_food(stack)),
+            temptations: |mob, stack| mob.as_animal().is_some_and(|animal| animal.eats(stack)),
         }
     }
 
     #[must_use]
     pub const fn for_frog() -> Self {
         Self {
-            temptations: |_, stack| stack.item.has_tag(&tag::Item::MINECRAFT_FROG_FOOD),
+            temptations: |mob, stack| {
+                mob.get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(stack.item, "minecraft:frog_food")
+            },
         }
     }
 
     #[must_use]
     pub const fn for_nautilus() -> Self {
         Self {
-            temptations: |_, stack| stack.item.has_tag(&tag::Item::MINECRAFT_NAUTILUS_FOOD),
+            temptations: |mob, stack| {
+                mob.get_entity()
+                    .world
+                    .load()
+                    .has_live_tag(stack.item, "minecraft:nautilus_food")
+            },
         }
     }
 }
