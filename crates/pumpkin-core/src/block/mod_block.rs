@@ -579,6 +579,20 @@ pub mod tests {
             let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin(), glue, brine];
             blocks.extend([hears("test:alarm"), hears("test:deaf")]);
             blocks.push(block("test:mist", &Block::AIR));
+            // Part of a circuit. Power does not go through it.
+            let mut relay = block("test:relay", &Block::GLASS);
+            relay.properties = vec![vec![Property::Lit(false), Property::Lit(true)]];
+            relay.rules.hooks = BlockHook::Neighbor.bit() | BlockHook::ScheduledTick.bit();
+            relay.states = vec![StateChange {
+                sounds: None,
+                when: vec![Property::Lit(true)],
+                light: None,
+                power: Some(15),
+                comparator: None,
+                shape: None,
+                fluid: None,
+            }];
+            blocks.push(relay);
             for (name, like) in [
                 ("test:pusher", &Block::POWERED_RAIL),
                 ("test:tipper", &Block::ACTIVATOR_RAIL),
