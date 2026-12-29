@@ -1,5 +1,6 @@
 //! What the stores of a block, an entity or an item of a mod have in them.
 pub mod hand;
+pub mod menu;
 pub mod moves;
 mod worn;
 
@@ -8,11 +9,19 @@ use pumpkin_data::data_component_impl::CustomDataImpl;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_items;
 use pumpkin_data::mod_stores::{Holds, Stores, bucket_content, bucket_of};
+use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 
 /// Where an item has this in its custom data.
 const IN_ITEM: &str = "pumpkin:stores";
+
+/// Whether something is in it, so that it does not go into another item.
+#[must_use]
+pub fn is_container(stack: &ItemStack) -> bool {
+    mod_items::stores(stack.item).is_some_and(|own| own.slots() > 0)
+        || stack.item.has_tag(&tag::Item::MINECRAFT_SHULKER_BOXES)
+}
 
 /// The content is empty if there is nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

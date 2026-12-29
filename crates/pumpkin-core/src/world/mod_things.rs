@@ -6,10 +6,12 @@ use super::explosion::ExplosionInteraction;
 use super::generation_cache::WorldGenerationCache;
 use super::loot::LootContextParameters;
 use super::mod_requests::RequestRefusal;
+use crate::block::entities::mod_stores::StoresBlockEntity;
 use crate::entity::player::Player;
 use crate::mods::fields::{Input, Value};
 use crate::mods::hooks::Call;
 use crate::plugin::api::gui::{PluginGui, PluginInventory, PluginScreenHandler};
+use crate::stores::menu::{self, Layout, Shown, StoreScreenHandler};
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::placed_feature::PlacedFeature;
 use pumpkin_data::screen::WindowType;
@@ -63,6 +65,15 @@ pub enum ModAction {
         /// The menu closes with this entity.
         owner: Option<Uuid>,
     },
+    /// Shows the stores of a block or of an item. The mod hears of clicks, buttons and closing.
+    OpenStores {
+        name: String,
+        player: Uuid,
+        title: TextComponent,
+        /// The block, or a slot of the player.
+        place: Result<BlockPos, u32>,
+        layout: Layout,
+    },
     /// Keeps the chunks around a place loaded, for some ticks or until it is let go.
     HoldArea {
         name: String,
@@ -110,7 +121,7 @@ struct Menu {
     name: String,
     player: Uuid,
     owner: Option<Uuid>,
-    inventory: Arc<PluginInventory>,
+    inventory: Arc<dyn Inventory>,
     screen: Arc<Mutex<dyn ScreenHandler>>,
 }
 
@@ -124,10 +135,10 @@ impl Menu {
     }
 
     fn call(&self, hook: &str, world: &World) -> Call {
-        let slots = self.inventory.slots.read();
-        let slots = slots.unwrap_or_else(PoisonError::into_inner);
+        let slots = (0..self.inventory.size()).map(|slot| self.inventory.get_stack(slot));
+        let slots: Vec<_> = slots.collect();
         let call = Call::new(hook).with(world).with(&self.player);
-        call.with(&*slots)
+        call.with(&slots)
     }
 }
 
@@ -231,6 +242,19 @@ impl World {
                     .ok_or(RequestRefusal::NoEntity)?;
                 owner.iter().try_for_each(there)?;
             }
+            ModAction::OpenStores {
+                player,
+                place,
+                layout,
+                ..
+            } => {
+                let player = self.get_player_by_uuid(*player);
+                let player = player.ok_or(RequestRefusal::NoEntity)?;
+                if let Ok(position) = place {
+                    loaded(*position)?;
+                }
+                number(self.fits_stores(&player, *place, layout)?)?;
+            }
             ModAction::HoldArea {
                 name,
                 position,
@@ -327,6 +351,17 @@ impl World {
                     self.open_mod_menu(name, &player, &title, kind, items, moves, owner);
                 }
             }
+            ModAction::OpenStores {
+                name,
+                player,
+                title,
+                place,
+                layout,
+            } => {
+                if let Some(player) = self.get_player_by_uuid(player) {
+                    self.open_stores(format!("{mod_id}:{name}"), &player, &title, place, &layout);
+                }
+            }
             ModAction::HoldArea {
                 name,
                 position,
@@ -420,11 +455,79 @@ impl World {
         }));
     }
 
+    fn fits_stores(
+        &self,
+        player: &Player,
+        place: Result<BlockPos, u32>,
+        layout: &Layout,
+    ) -> Result<bool, RequestRefusal> {
+        let shown = self.shown_stores(player, place);
+        let stores = shown.and_then(|shown| shown.stores());
+        let stores = stores.ok_or(RequestRefusal::NoPlace)?;
+        Ok(layout.plan(stores).is_some())
+    }
+
+    fn shown_stores(&self, player: &Player, place: Result<BlockPos, u32>) -> Option<Shown> {
+        match place {
+            Ok(position) => {
+                let entity = self.get_block_entity(&position)?;
+                let holds = entity.as_any().is::<StoresBlockEntity>();
+                holds.then_some(Shown::Block(entity))
+            }
+            Err(slot) => menu::held(player, slot as usize),
+        }
+    }
+
+    fn open_stores(
+        &self,
+        name: String,
+        player: &Arc<Player>,
+        title: &TextComponent,
+        place: Result<BlockPos, u32>,
+        layout: &Layout,
+    ) {
+        let shown = self.shown_stores(player, place);
+        let plan = shown
+            .as_ref()
+            .and_then(|shown| layout.plan(shown.stores()?));
+        let Some((shown, plan)) = shown.zip(plan) else {
+            return;
+        };
+        player.increment_screen_handler_sync_id();
+        let id = player.screen_handler_sync_id.load(Ordering::Relaxed);
+        let screen = StoreScreenHandler::new(id, player.inventory(), &shown, plan);
+        let screen: Arc<Mutex<dyn ScreenHandler>> = Arc::new(Mutex::new(screen));
+        player.open_handled_screen_direct(screen.clone(), title);
+        lock(&self.mod_things.menus).push(Arc::new(Menu {
+            name,
+            player: player.gameprofile.id,
+            owner: None,
+            inventory: shown.inventory(),
+            screen,
+        }));
+    }
+
+    fn open_menu(&self, player: &Player) -> Option<Arc<Menu>> {
+        let menus = lock(&self.mod_things.menus).clone();
+        let own = |menu: &Arc<Menu>| menu.player == player.gameprofile.id && menu.is_open(player);
+        menus.into_iter().find(own)
+    }
+
+    /// Tells the mod that a button of its menu was clicked. Whether the menu is one of a mod.
+    pub(crate) fn tell_menu_button(&self, player: &Player, button: i32) -> bool {
+        let Some(menu) = self.open_menu(player) else {
+            return false;
+        };
+        let _ = menu
+            .call("menu_button", self)
+            .with(&button)
+            .run(self, &menu.name);
+        true
+    }
+
     /// Asks the mod about a click in its menu. Whether the click goes on.
     pub(crate) fn allows_menu_click(&self, player: &Player, click: &SClickSlot) -> bool {
-        let menus = lock(&self.mod_things.menus).clone();
-        let own = |menu: &&Arc<Menu>| menu.player == player.gameprofile.id && menu.is_open(player);
-        let Some(menu) = menus.iter().find(own) else {
+        let Some(menu) = self.open_menu(player) else {
             return true;
         };
         let kind = match click.mode {

@@ -2,6 +2,7 @@
 use super::fields::{EventField, Input, Value, write_choice, write_optional, write_part};
 use crate::entity::EntityBase;
 use crate::server::Server;
+use crate::stores::menu::Layout;
 use crate::world::World;
 use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
@@ -208,7 +209,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 delay: value(input)?,
             },
         ),
-        kind @ 14..=21 => {
+        kind @ (14..=21 | 24) => {
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
         }
@@ -304,6 +305,25 @@ fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModActi
                 entity: value(input)?,
             };
             (CHANGE_WORLD, action)
+        }
+        24 => {
+            let action = ModAction::OpenStores {
+                name: value(input)?,
+                player: value(input)?,
+                title: value(input)?,
+                // Whether it is a block.
+                place: if value(input)? {
+                    Ok(value(input)?)
+                } else {
+                    Err(value(input)?)
+                },
+                layout: Layout {
+                    window: value(input)?,
+                    slots: value(input)?,
+                    bars: value(input)?,
+                },
+            };
+            (CHANGE_PLAYERS, action)
         }
         _ => {
             let action = ModAction::PlaceFeature {
