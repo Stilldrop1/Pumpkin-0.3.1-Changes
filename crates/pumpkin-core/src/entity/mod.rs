@@ -98,6 +98,7 @@ pub mod dismount_helper;
 pub mod effect;
 pub mod experience_orb;
 pub mod falling;
+mod hit_changes;
 pub mod hunger;
 pub mod interaction;
 pub mod item;
