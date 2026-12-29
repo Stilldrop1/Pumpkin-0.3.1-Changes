@@ -11,9 +11,9 @@ use crate::slot::Slot;
 use crate::inventory::Inventory;
 use crate::inventory::SimpleInventory;
 use crate::window_property::PropertyDelegate;
+use pumpkin_data::Block;
 use pumpkin_data::data_component_impl::{
-    BannerPatternHolder, BannerPatternLayer, BannerPatternsImpl, DyeImpl,
-    ProvidesBannerPatternsImpl,
+    BannerPatternLayer, BannerPatternsImpl, DyeImpl, ProvidesBannerPatternsImpl,
 };
 use pumpkin_data::dye_color::DyeColor;
 use pumpkin_data::item::Item;
@@ -235,7 +235,7 @@ impl LoomScreenHandler {
         let result = if !banner_stack.is_empty()
             && !dye_stack.is_empty()
             && let Some(pattern_color) = get_dye_color(&dye_stack)
-            && let Some(pattern) = pumpkin_data::banner_pattern::BannerPattern::from_name(pattern)
+            && let Some(pattern) = pumpkin_data::pack_banner_patterns::by_name(pattern)
         {
             banner_stack.item_count = 1;
 
@@ -244,7 +244,7 @@ impl LoomScreenHandler {
                 .cloned()
                 .unwrap_or_default();
             existing_layers.layers.push(BannerPatternLayer {
-                pattern: BannerPatternHolder::Reference(pattern),
+                pattern,
                 color: pattern_color,
             });
             banner_stack.set_data_component(existing_layers);
@@ -261,6 +261,10 @@ impl LoomScreenHandler {
 }
 
 impl ScreenHandler for LoomScreenHandler {
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::LOOM)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }

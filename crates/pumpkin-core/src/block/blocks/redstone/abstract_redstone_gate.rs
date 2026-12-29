@@ -84,7 +84,7 @@ pub trait RedstoneGateBlock<T: Send + Sync + BlockProperties + RedstoneGateBlock
         // Vanilla `dropResources` then `removeBlock`, then `updateNeighborsAt` on each
         // neighbour with source `this` (the diode, not the block that poked).
         args.world
-            .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+            .remove_block(args.position, None, BlockFlags::NOTIFY_ALL);
     }
 
     fn update_powered(&self, world: &World, pos: BlockPos, state: &BlockState, block: &Block);

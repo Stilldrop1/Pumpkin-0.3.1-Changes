@@ -81,6 +81,11 @@ impl BedrockClient {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+            let _click_locks = pumpkin_inventory::click_lock::lock_inventories(
+                &screen_handler.get_behaviour().slots,
+            );
+
+            let can_use = screen_handler.can_use(player.as_ref());
             let mut responses = Vec::with_capacity(packet.requests.len());
 
             for mut request in packet.requests {
@@ -89,7 +94,11 @@ impl BedrockClient {
                 let mut updates = Vec::new();
                 let mut result = 0u8; // 0 = Success, 1 = Error
 
-                if request
+                if !can_use {
+                    tracing::debug!("Item stack request targets a menu that is no longer valid");
+                    result = 1;
+                    request.actions.clear();
+                } else if request
                     .actions
                     .iter()
                     .any(|action| touches_unroutable_slot(&*screen_handler, action))
@@ -826,7 +835,7 @@ impl BedrockClient {
                                     .as_any_mut()
                                     .downcast_mut::<GrindstoneScreenHandler>()
                             {
-                                grindstone.create_result();
+                                grindstone.create_result_for(player.as_ref());
                                 let result_stack = grindstone.inventory.get_stack(2);
                                 record_preview_update(
                                     &mut updates,
@@ -1644,9 +1653,8 @@ fn refresh_specialized_screen_results(
                 let has_infinite = player.has_infinite_materials();
                 if let Some(name) = filter_strings.first() {
                     anvil.set_item_name(name, has_infinite);
-                } else {
-                    anvil.create_result(has_infinite);
                 }
+                anvil.create_result_for(player);
                 let result_stack = anvil.inventory.get_stack(2);
                 record_preview_update(updates, ContainerName::AnvilResultPreview, 2, &result_stack);
             }
@@ -1656,7 +1664,7 @@ fn refresh_specialized_screen_results(
                 .as_any_mut()
                 .downcast_mut::<GrindstoneScreenHandler>()
             {
-                grindstone.create_result();
+                grindstone.create_result_for(player);
                 let result_stack = grindstone.inventory.get_stack(2);
                 record_preview_update(
                     updates,

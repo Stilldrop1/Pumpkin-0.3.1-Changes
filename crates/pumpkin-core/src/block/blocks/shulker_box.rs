@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use crate::block::{
-    GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, OnPlaceArgs, OnSyncedBlockEventArgs,
+    GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, OnPlaceArgs, OnStateReplacedArgs,
+    OnSyncedBlockEventArgs,
 };
 use crate::block::{
     registry::BlockActionResult,
@@ -107,9 +108,14 @@ impl BlockBehaviour for ShulkerBoxBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let block_entity = args.world.get_block_entity(args.position)?;
+        let block_entity = crate::block::blocks::chests::open_container(&args)?;
         let inventory = block_entity.get_inventory()?;
         Some(Box::new(ShulkerBoxScreenFactory(inventory)))
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {

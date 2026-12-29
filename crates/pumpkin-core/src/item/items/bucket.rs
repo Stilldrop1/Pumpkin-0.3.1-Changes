@@ -1,3 +1,4 @@
+use pumpkin_data::mod_items;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -7,6 +8,7 @@ use crate::{
 };
 use pumpkin_data::{
     Block, BlockDirection, BlockState, BlockStateId,
+    block_state::SoundType,
     data_component_impl::{
         BucketEntityDataImpl, CustomNameImpl, EquipmentSlot, SulfurCubeContentImpl,
     },
@@ -15,6 +17,7 @@ use pumpkin_data::{
     game_event::GameEvent,
     item::Item,
     item_stack::ItemStack,
+    mod_blocks, mod_fluids,
     sound::{Sound, SoundCategory},
     statistic::StatisticCategory,
     tag::{self, Taggable},
@@ -65,7 +68,14 @@ impl ItemMetadata for MilkBucketItem {
     }
 }
 
-const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+/// The mob in a bucket, and how it sounds when it comes out.
+fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+    let example = mod_items::example(item.id);
+    let (usual, sound) = usual_mob(example.unwrap_or(item))?;
+    Some((mod_items::places(item).unwrap_or(usual), sound))
+}
+
+const fn usual_mob(item: &Item) -> Option<(&'static EntityType, Sound)> {
     if item.id == Item::AXOLOTL_BUCKET.id {
         Some((&EntityType::AXOLOTL, Sound::ItemBucketEmptyAxolotl))
     } else if item.id == Item::COD_BUCKET.id {
@@ -85,10 +95,19 @@ const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)>
     }
 }
 
-const fn get_empty_sound(item: &Item) -> Sound {
+/// What the mod of the fluid in a bucket said.
+fn own_rules(item: &Item) -> mod_fluids::Rules {
+    let rules = mod_fluids::in_bucket(item).and_then(mod_fluids::rules);
+    rules.copied().unwrap_or_default()
+}
+
+pub(crate) fn get_empty_sound(item: &Item) -> Sound {
+    if let Some(own) = own_rules(item).empty_sound {
+        return own;
+    }
     if let Some((_, sound)) = get_mob_for_bucket(item) {
         sound
-    } else if item.id == Item::LAVA_BUCKET.id {
+    } else if *bucket_content(item).example() == Fluid::LAVA {
         Sound::ItemBucketEmptyLava
     } else if item.id == Item::POWDER_SNOW_BUCKET.id {
         Sound::ItemBucketEmptyPowderSnow
@@ -97,8 +116,11 @@ const fn get_empty_sound(item: &Item) -> Sound {
     }
 }
 
-const fn get_fill_sound(item: &Item) -> Sound {
-    if item.id == Item::LAVA_BUCKET.id {
+pub(crate) fn get_fill_sound(item: &Item) -> Sound {
+    if let Some(own) = own_rules(item).fill_sound {
+        return own;
+    }
+    if *bucket_content(item).example() == Fluid::LAVA {
         Sound::ItemBucketFillLava
     } else if item.id == Item::POWDER_SNOW_BUCKET.id {
         Sound::ItemBucketFillPowderSnow
@@ -296,6 +318,9 @@ enum FluidPickup {
     Waterlogged,
     WaterSource,
     LavaSource,
+    ModSource(&'static Item),
+    /// In a block of a mod.
+    Held(&'static Item),
 }
 
 impl FluidPickup {
@@ -304,6 +329,7 @@ impl FluidPickup {
             Self::PowderSnow => &Item::POWDER_SNOW_BUCKET,
             Self::BubbleColumn | Self::Waterlogged | Self::WaterSource => &Item::WATER_BUCKET,
             Self::LavaSource => &Item::LAVA_BUCKET,
+            Self::ModSource(bucket) | Self::Held(bucket) => bucket,
         }
     }
 }
@@ -322,6 +348,14 @@ fn identify_fluid_pickup(
     if block == &Block::BUBBLE_COLUMN {
         return Some((FluidPickup::BubbleColumn, state));
     }
+    if let Some(held) = mod_blocks::content(state) {
+        let bucket = match held.id {
+            id if id == Fluid::WATER.id => &Item::WATER_BUCKET,
+            id if id == Fluid::LAVA.id => &Item::LAVA_BUCKET,
+            _ => mod_fluids::bucket_of(held.liquid_block_source?)?,
+        };
+        return Some((FluidPickup::Held(bucket), state));
+    }
     if block.is_waterlogged(state) {
         return Some((FluidPickup::Waterlogged, state));
     }
@@ -331,7 +365,8 @@ fn identify_fluid_pickup(
     if state == Block::WATER.default_state.id {
         return Some((FluidPickup::WaterSource, state));
     }
-    None
+    let bucket = mod_fluids::bucket_of(state)?;
+    Some((FluidPickup::ModSource(bucket), state))
 }
 
 /// Removes `pickup` only if the target still has `target_state_id`; returns the bucket item.
@@ -345,14 +380,16 @@ fn remove_fluid_pickup(
 ) -> Option<&'static Item> {
     let removed = match pickup {
         FluidPickup::PowderSnow => world
-            .break_block_if_state(
+            .remove_block(
                 &block_pos,
-                target_state_id,
+                Some(target_state_id),
                 BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
-                None,
             )
             .is_some(),
-        FluidPickup::BubbleColumn | FluidPickup::WaterSource | FluidPickup::LavaSource => world
+        FluidPickup::BubbleColumn
+        | FluidPickup::WaterSource
+        | FluidPickup::LavaSource
+        | FluidPickup::ModSource(_) => world
             .set_block_state_if(
                 &block_pos,
                 Block::AIR.default_state.id,
@@ -360,6 +397,13 @@ fn remove_fluid_pickup(
                 |state_id| state_id == target_state_id,
             )
             .is_some(),
+        FluidPickup::Held(_) => {
+            let emptied = mod_blocks::with_content(target_state_id, None)?;
+            let is_same = |state_id| state_id == target_state_id;
+            world
+                .set_block_state_if(&block_pos, emptied, BlockFlags::NOTIFY_ALL, is_same)
+                .is_some()
+        }
         FluidPickup::Waterlogged => {
             let block = Block::from_state_id(target_state_id);
             let drained_state_id = block
@@ -412,24 +456,28 @@ pub(crate) fn try_pickup_fluid_at(
 }
 
 /// `BucketItem.content`; mob buckets hold water except the sulfur cube.
-const fn bucket_content(item: &Item) -> &'static Fluid {
+fn bucket_content(item: &Item) -> &'static Fluid {
     match item.id {
         id if id == Item::LAVA_BUCKET.id => &Fluid::LAVA,
         id if id == Item::SULFUR_CUBE_BUCKET.id => &Fluid::EMPTY,
         id if id == Item::WATER_BUCKET.id => &Fluid::WATER,
         _ if get_mob_for_bucket(item).is_some() => &Fluid::WATER,
-        _ => &Fluid::EMPTY,
+        _ => mod_fluids::in_bucket(item).unwrap_or(&Fluid::EMPTY),
     }
 }
 
 /// `BucketItem.emptyContents`: water evaporates at `pos`.
 fn bucket_evaporates(item: &Item, world: &World, pos: &BlockPos) -> bool {
-    bucket_content(item).has_tag(&tag::Fluid::MINECRAFT_WATER) && world.water_evaporates(pos)
+    let own = own_rules(item).vaporizes;
+    own.unwrap_or_else(|| bucket_content(item).has_tag(&tag::Fluid::MINECRAFT_WATER))
+        && world.water_evaporates(pos)
 }
 
-fn play_bucket_evaporation(world: &Arc<World>, position: &Vector3<f64>) {
+fn play_bucket_evaporation(world: &Arc<World>, item: &Item, position: &Vector3<f64>) {
     world.play_sound_raw(
-        Sound::BlockFireExtinguish as u16,
+        own_rules(item)
+            .vaporize_sound
+            .unwrap_or(Sound::BlockFireExtinguish) as u16,
         SoundCategory::Blocks,
         position,
         0.5,
@@ -445,11 +493,11 @@ fn can_be_replaced_by_fluid(block: &Block, state: &BlockState) -> bool {
 
 fn allow_player_bucket_empty(
     world: &Arc<World>,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
     pos: BlockPos,
     item: &Item,
 ) -> bool {
-    let Some(player) = player else {
+    let Some((player, hand)) = player else {
         return true;
     };
     let Some(server) = world.server.upgrade() else {
@@ -463,6 +511,7 @@ fn allow_player_bucket_empty(
         player_arc,
         pos,
         item.registry_key.to_string(),
+        hand,
     );
     event = server.plugin_manager.fire_blocking(&server, event);
     !event.cancelled
@@ -473,7 +522,7 @@ fn try_place_powder_snow(
     item: &Item,
     pos: BlockPos,
     direction: BlockDirection,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
 ) -> Option<BlockPos> {
     let state = world.get_block_state(&pos);
     let target_pos = if state.replaceable() {
@@ -482,14 +531,14 @@ fn try_place_powder_snow(
         pos.offset(direction.to_offset())
     };
     let target_state = world.get_block_state(&target_pos);
-    if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
+    if !target_state.is_air() && !target_state.replaceable() {
         return None;
     }
     if !allow_player_bucket_empty(world, player, pos, item) {
         return None;
     }
     let target_state = world.get_block_state(&target_pos);
-    if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
+    if !target_state.is_air() && !target_state.replaceable() {
         return None;
     }
     if !target_state.is_air() && !target_state.is_liquid() {
@@ -509,13 +558,55 @@ fn try_place_powder_snow(
     Some(target_pos)
 }
 
+/// The block of a mod that a bucket fills with a click at `pos`.
+fn block_to_fill(
+    world: &World,
+    fluid: &Fluid,
+    pos: BlockPos,
+    direction: BlockDirection,
+    is_sneaking: bool,
+) -> Option<BlockPos> {
+    let clicked = (!is_sneaking).then_some(pos);
+    let places = clicked
+        .into_iter()
+        .chain([pos.offset(direction.to_offset())]);
+    let mut places = places.filter(|_| *fluid != Fluid::EMPTY);
+    places.find(|place| {
+        let state = world.get_block_state_id(place);
+        mod_blocks::with_content(state, Some(fluid)).is_some()
+    })
+}
+
+fn fill_block(
+    world: &Arc<World>,
+    item: &Item,
+    place: BlockPos,
+    player: Option<(&Player, Hand)>,
+) -> Option<BlockPos> {
+    if !allow_player_bucket_empty(world, player, place, item) {
+        return None;
+    }
+    let fluid = bucket_content(item);
+    let state = world.get_block_state_id(&place);
+    let filled = mod_blocks::with_content(state, Some(fluid))?;
+    if bucket_evaporates(item, world, &place) {
+        play_bucket_evaporation(world, item, &place.to_f64());
+        return Some(place);
+    }
+    let is_same = |now| now == state;
+    world.set_block_state_if(&place, filled, BlockFlags::NOTIFY_ALL, is_same)?;
+    let delay = fluid.flow_in(world.dimension.fast_lava).tick_delay;
+    world.schedule_fluid_tick(fluid, place, delay, TickPriority::Normal);
+    Some(place)
+}
+
 fn try_place_liquid(
     world: &Arc<World>,
     item: &Item,
     pos: BlockPos,
     direction: BlockDirection,
     is_sneaking: bool,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
 ) -> Option<BlockPos> {
     if item.id == Item::SULFUR_CUBE_BUCKET.id {
         if !allow_player_bucket_empty(world, player, pos, item) {
@@ -527,8 +618,13 @@ fn try_place_liquid(
         return try_place_powder_snow(world, item, pos, direction, player);
     }
 
+    let fluid = bucket_content(item);
+    if let Some(place) = block_to_fill(world, fluid, pos, direction, is_sneaking) {
+        return fill_block(world, item, place, player);
+    }
+
     let (block, state) = world.get_block_and_state(&pos);
-    let is_water = *bucket_content(item) == Fluid::WATER;
+    let is_water = *fluid == Fluid::WATER;
     let can_waterlog_clicked =
         is_water && !is_sneaking && block.is_waterloggable() && !block.is_waterlogged(state.id);
 
@@ -542,9 +638,8 @@ fn try_place_liquid(
     let can_waterlog_target = is_water
         && target_block.is_waterloggable()
         && !target_block.is_waterlogged(target_state.id);
-    let can_replace_target = target_state.is_air()
-        || target_state.is_liquid()
-        || can_be_replaced_by_fluid(target_block, target_state);
+    let can_replace_target =
+        target_state.is_air() || can_be_replaced_by_fluid(target_block, target_state);
 
     if !can_waterlog_target && !can_replace_target {
         return None;
@@ -558,15 +653,14 @@ fn try_place_liquid(
     let can_waterlog_target = is_water
         && target_block.is_waterloggable()
         && !target_block.is_waterlogged(target_state.id);
-    let can_replace_target = target_state.is_air()
-        || target_state.is_liquid()
-        || can_be_replaced_by_fluid(target_block, target_state);
+    let can_replace_target =
+        target_state.is_air() || can_be_replaced_by_fluid(target_block, target_state);
     if !can_waterlog_target && !can_replace_target {
         return None;
     }
 
     if bucket_evaporates(item, world, &place_pos) {
-        play_bucket_evaporation(world, &place_pos.to_f64());
+        play_bucket_evaporation(world, item, &place_pos.to_f64());
         return Some(place_pos);
     }
 
@@ -616,11 +710,9 @@ fn try_place_liquid(
     }
     world.set_block_state(
         &place_pos,
-        if item.id == Item::LAVA_BUCKET.id {
-            Block::LAVA.default_state.id
-        } else {
-            Block::WATER.default_state.id
-        },
+        bucket_content(item)
+            .liquid_block_source
+            .unwrap_or(Block::WATER.default_state.id),
         BlockFlags::NOTIFY_ALL,
     );
     Some(place_pos)
@@ -753,6 +845,7 @@ impl ItemBehaviour for EmptyBucketItem {
                     player_arc,
                     block_pos,
                     filled_item.registry_key.to_string(),
+                    hand,
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled || !Arc::ptr_eq(&player.world(), &world) {
@@ -807,6 +900,10 @@ impl ItemBehaviour for EmptyBucketItem {
 }
 
 impl ItemBehaviour for FilledBucketItem {
+    fn get_place_sound(&self, item: &Item, _sound_type: &SoundType) -> Option<Sound> {
+        Some(get_empty_sound(item))
+    }
+
     fn normal_use(&self, item: &Item, player: &Player) {
         let (yaw, pitch) = player.rotation();
         self.normal_use_with_hand(item, player, yaw, pitch, Hand::Right);
@@ -833,9 +930,14 @@ impl ItemBehaviour for FilledBucketItem {
         let direction = hit.direction;
         let is_sneaking = player.get_entity().is_sneaking();
 
-        let Some(place_pos) =
-            try_place_liquid(&world, item, pos, direction, is_sneaking, Some(player))
-        else {
+        let Some(place_pos) = try_place_liquid(
+            &world,
+            item,
+            pos,
+            direction,
+            is_sneaking,
+            Some((player, hand)),
+        ) else {
             return;
         };
 
@@ -968,5 +1070,54 @@ mod tests {
         assert_eq!(try_pickup_fluid_at(&world, edge), Some(&Item::WATER_BUCKET));
         assert_eq!(world.get_block_state_id(&edge), wall.default_state.id);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn buckets_leave_solid_blocks_with_water_in_place() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(5, 64, 5);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+        let slab = &Block::OAK_SLAB;
+        let wet = slab.set_waterlogged(slab.default_state.id, true).unwrap();
+        world.set_block_state(&pos, wet, BlockFlags::empty());
+        let dispenser = Block::DISPENSER.default_state.id;
+        world.set_block_state(&pos.up(), dispenser, BlockFlags::empty());
+        for item in [
+            &Item::WATER_BUCKET,
+            &Item::LAVA_BUCKET,
+            &Item::POWDER_SNOW_BUCKET,
+        ] {
+            let bucket = ItemStack::new(1, item);
+            assert!(!dispense_filled_bucket_at(
+                &world,
+                pos.up(),
+                BlockDirection::Down,
+                &bucket
+            ));
+            assert_eq!(world.get_block_state_id(&pos), wet);
+        }
+        // Water is replaced as before.
+        world.set_block_state(&pos, Block::WATER.default_state.id, BlockFlags::empty());
+        let lava = ItemStack::new(1, &Item::LAVA_BUCKET);
+        assert!(dispense_filled_bucket_at(
+            &world,
+            pos.up(),
+            BlockDirection::Down,
+            &lava
+        ));
+        assert_eq!(world.get_block(&pos), &Block::LAVA);
+    }
+
+    #[test]
+    fn a_bucket_of_a_mod_holds_another_mob() {
+        crate::stores::moves::tests::add_test_items();
+        let pail = Item::from_registry_key("test:pail").unwrap();
+        let (kind, _) = get_mob_for_bucket(pail).unwrap();
+        assert_eq!(kind, &EntityType::SALMON);
+        assert!(bucket_content(pail) == &Fluid::WATER);
     }
 }
