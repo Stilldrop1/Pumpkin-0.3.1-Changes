@@ -66,6 +66,8 @@ pub struct Rules {
     pub path_type: Option<u8>,
     /// What they think of the places next to it.
     pub adjacent_path_type: Option<u8>,
+    /// Pistons move it although it holds something, and that moves along.
+    pub moves_with_stores: bool,
 }
 
 /// How a block explodes that is like TNT.

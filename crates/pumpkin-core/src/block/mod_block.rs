@@ -350,6 +350,7 @@ pub mod tests {
                 path_type: Some(PathType::DamageOther.number()),
                 adjacent_path_type: Some(PathType::DangerOther.number()),
                 enchanting_power: Some(2.5),
+                moves_with_stores: false,
                 hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
             };
             lamp.random_ticks = true;
@@ -391,6 +392,7 @@ pub mod tests {
             let output = store("out", Holds::Items(1), [access(false, true); 6]);
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
+            press.rules.moves_with_stores = true;
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;

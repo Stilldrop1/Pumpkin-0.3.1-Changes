@@ -1,7 +1,7 @@
 //! The block entity of mod blocks that hold something.
 use super::BlockEntity;
 use crate::block::calculate_comparator_output;
-use crate::stores::Contents;
+use crate::stores::{Amount, Contents};
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
 use pumpkin_data::{Block, BlockDirection, mod_blocks};
@@ -39,6 +39,15 @@ impl StoresBlockEntity {
     #[must_use]
     pub fn new(block: &Block, position: BlockPos) -> Self {
         Self::read(block.name, position, &NbtCompound::new())
+    }
+
+    /// What is saved for it. It is empty afterwards, so who still has it open gets nothing twice.
+    pub fn take_out(&self) -> NbtCompound {
+        let mut saved = NbtCompound::new();
+        self.write_internal(&mut saved);
+        self.clear();
+        self.contents.amounts().fill(Amount::default());
+        saved
     }
 
     /// How full the slots are, or without slots how full the fullest of the others is.
