@@ -18,7 +18,7 @@ use crate::world::World;
 use pumpkin_data::block_rotation::{Mirror, Rotation};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_blocks::{Rules, rules, signal, stores};
+use pumpkin_data::mod_blocks::{Rules, content, rules, signal, stores, with_content};
 use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
 use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -71,6 +71,20 @@ impl ModBlock {
     }
 }
 
+/// Tells the mod of a block that a structure turned it, so that the mod can turn its data.
+pub fn tell_turned(world: &World, position: &BlockPos, turned: &str) {
+    let state = world.get_block_state_id(position);
+    let block = state.to_block();
+    let hook = BlockHook::Structure;
+    let wants = rules(block.id).is_some_and(|rules| rules.hooks & hook.bit() != 0);
+    if wants && let Some((rotation, mirror)) = turned.split_once(' ') {
+        let call = Call::new(hook.name()).with(world).with(position);
+        let call = call.with(&state).with(&rotation.to_owned());
+        // There is no reply.
+        drop(call.with(&mirror.to_owned()).run(world, block.name));
+    }
+}
+
 macro_rules! same_as_like {
     ($($name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {$(
         fn $name(&self, $($arg: $kind),*) $(-> $out)? {
@@ -92,7 +106,10 @@ impl BlockBehaviour for ModBlock {
             BlockStateId::from_number(number).filter(|state| state.to_block() == block)
         });
         let state = own.unwrap_or_else(|| self.like.on_place(args));
-        let filled = in_water.then(|| block.set_waterlogged(state, true));
+        let filled = in_water.then(|| {
+            let filled = block.set_waterlogged(state, true);
+            filled.or_else(|| with_content(state, Some(&Fluid::WATER)))
+        });
         filled.flatten().unwrap_or(state)
     }
 
@@ -111,6 +128,11 @@ impl BlockBehaviour for ModBlock {
                 Fluid::WATER.flow.tick_delay,
                 TickPriority::Normal,
             );
+        }
+        if let Some(fluid) = content(args.state_id) {
+            let delay = fluid.flow.tick_delay;
+            args.world
+                .schedule_fluid_tick(fluid, *args.position, delay, TickPriority::Normal);
         }
         if args.direction == BlockDirection::Down
             && !self.is_supported(args.world.as_ref(), args.position)
@@ -191,6 +213,13 @@ impl BlockBehaviour for ModBlock {
     }
 
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        // What it held can lie on the ground now.
+        if stores(args.block.id).is_some()
+            && let Some(server) = args.world.server.upgrade()
+        {
+            server.journal.block(args.world, *args.position);
+            server.journal.keep_spawned(args.world);
+        }
         if args.world.get_block(args.position) != args.block {
             let (hook, state) = (BlockHook::Removed, args.old_state_id);
             self.hook(hook, args.world, state, args.position, |call| call);
@@ -294,22 +323,30 @@ pub mod tests {
     use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
+    use crate::entity::{Entity, living::LivingEntity};
+    use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at};
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
     use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
+    use crate::world::block_placer::WorldBlockPlacer;
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
+    use pumpkin_data::block_rotation::{Mirror, Rotation};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::fluid::{Fluid, FluidFlow};
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, publish};
     use pumpkin_data::mod_fluids;
     use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::boundingbox::BoundingBox;
+    use pumpkin_util::math::vector3::Vector3;
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::generation::structure::template::{BlockPlacer, mark_turned};
     use pumpkin_world::world::BlockFlags;
     use std::sync::{Arc, Once};
 
@@ -334,6 +371,24 @@ pub mod tests {
         }
     }
 
+    /// It takes water and oil.
+    fn basin() -> Declaration {
+        let mut basin = block("test:basin", &Block::STONE);
+        basin.properties = vec![
+            vec![Property::Lit(false), Property::Lit(true)],
+            (0..=2).map(Property::Level).collect(),
+        ];
+        let filled = |level, fluid: &str| StateChange {
+            when: vec![Property::Level(level)],
+            light: None,
+            power: None,
+            comparator: None,
+            shape: None,
+            fluid: Some(fluid.to_owned()),
+        };
+        basin.states = vec![filled(1, "water"), filled(2, "test:oil")];
+        basin
+    }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
     /// making a world.
     pub fn add_test_blocks() {
@@ -346,6 +401,7 @@ pub mod tests {
             ];
             lamp.rules = Rules {
                 needs_support: true,
+                scaffolding: false,
                 blast: None,
                 path_type: Some(PathType::DamageOther.number()),
                 adjacent_path_type: Some(PathType::DangerOther.number()),
@@ -364,10 +420,12 @@ pub mod tests {
                 power: Some(9),
                 comparator: Some(4),
                 shape: None,
+                fluid: None,
             }];
             let mut door = block("test:door", &Block::OAK_DOOR);
             door.inherits = true;
             let mut press = block("test:press", &Block::STONE);
+            press.rules.hooks = BlockHook::Structure.bit();
             let access = |puts, takes| Access { puts, takes };
             let store = |name: &str, holds, sides| Store {
                 name: name.to_owned(),
@@ -393,6 +451,7 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.rules.moves_with_stores = true;
+            press.rules.scaffolding = true;
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
             let mut bomb = block("test:bomb", &Block::TNT);
             bomb.inherits = true;
@@ -424,7 +483,7 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            publish(vec![oil, cauldron, bomb, lamp, door, press]).unwrap();
+            publish(vec![oil, cauldron, bomb, lamp, door, press, basin()]).unwrap();
         });
     }
 
@@ -541,6 +600,68 @@ pub mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_hears_how_a_structure_turned_its_block() -> Result<(), Box<dyn std::error::Error>>
+    {
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let (told, heard) = std::sync::mpsc::channel();
+        let mods = HookMods(Box::new(move |name, data| {
+            let _ = told.send((name.to_owned(), data.to_vec()));
+            Vec::new()
+        }));
+        let server = server_with_mods(&folder, Arc::new(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
+        let press = Block::from_name("test:press").ok_or("no press")?;
+        let place = |x, rotation| {
+            let position = Vector3::new(x, 70, 3);
+            let mut placer = WorldBlockPlacer::new(&world);
+            placer.set_block_state(&position, press.default_state);
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "pumpkin:stores".to_owned());
+            nbt.put_int("x", x);
+            nbt.put_int("y", 70);
+            nbt.put_int("z", 3);
+            mark_turned(&mut nbt, press, rotation, Mirror::LeftRight);
+            nbt
+        };
+        let mut placer = WorldBlockPlacer::new(&world);
+        placer.add_block_entity(place(3, Rotation::Clockwise90));
+        placer.finalize();
+        let expected = |x| {
+            let call = Call::new("structure").with(&world);
+            let call = call.with(&BlockPos::new(x, 70, 3));
+            let call = call.with(&press.default_state.id);
+            call.with(&"clockwise_90".to_owned())
+                .with(&"left_right".to_owned())
+        };
+        let (name, data) = heard.try_recv()?;
+        assert_eq!(
+            (name.as_str(), &data[..]),
+            ("test:press", expected(3).data())
+        );
+
+        // In a generated chunk, the note waits until the chunk is used.
+        let nbt = place(4, Rotation::Clockwise90);
+        let position = BlockPos::new(4, 70, 3);
+        world.level.read_chunk_sync(&Vector2::new(0, 0), |chunk| {
+            chunk
+                .pending_block_entities
+                .lock()
+                .unwrap()
+                .insert(position, nbt.clone());
+        });
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        world.migrate_pending_block_entities(Vector2::new(0, 0));
+        assert_eq!(heard.try_recv()?.1, expected(4).data());
+        assert!(heard.try_recv().is_err());
+        assert!(world.get_block_entity(&position).is_some());
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn an_inheriting_block_does_what_its_example_does() {
         let world = world();
@@ -568,5 +689,63 @@ pub mod tests {
             BlockFlags::NOTIFY_ALL,
         );
         assert!(world.get_block_state(&place).is_air());
+    }
+
+    #[tokio::test]
+    async fn one_moves_in_a_mod_block_like_in_scaffolding() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let cow = Entity::new(world.clone(), place.to_f64(), &EntityType::COW);
+        let cow = LivingEntity::new(cow);
+        for (name, like_scaffolding) in [("test:lamp", false), ("test:press", true)] {
+            let state = Block::from_name(name).unwrap().default_state.id;
+            world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+            cow.entity.set_sneaking(false);
+            assert_eq!(cow.on_climbable(), like_scaffolding);
+            assert!(!cow.should_prevent_fall_damage());
+            cow.entity.set_sneaking(true);
+            assert_eq!(cow.should_prevent_fall_damage(), like_scaffolding);
+        }
+    }
+
+    #[tokio::test]
+    async fn buckets_fill_and_empty_a_block_with_the_fluids_it_takes() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(3, 70, 3);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let basin = Block::from_name("test:basin").unwrap();
+        let lit = basin
+            .with_property(basin.default_state.id, Property::Lit(true))
+            .unwrap();
+        world.set_block_state(&place, lit, BlockFlags::FORCE_STATE);
+        let pour = |item: &'static Item| {
+            let bucket = ItemStack::new(1, item);
+            dispense_filled_bucket_at(&world, place.up(), BlockDirection::Down, &bucket)
+        };
+        let oil = Item::from_registry_key("test:oil_bucket").unwrap();
+        for (bucket, level, fluid) in [(&Item::WATER_BUCKET, 1, "water"), (oil, 2, "test:oil")] {
+            assert!(pour(bucket));
+            let wanted = basin.with_property(lit, Property::Level(level));
+            assert_eq!(Some(world.get_block_state_id(&place)), wanted);
+            assert_eq!(world.get_fluid(&place).name, fluid);
+            assert!(world.get_fluid_and_fluid_state(&place).1.is_source);
+            // It is full.
+            assert!(!pour(&Item::WATER_BUCKET));
+            assert_eq!(try_pickup_fluid_at(&world, place), Some(bucket));
+            assert_eq!(world.get_block_state_id(&place), lit);
+        }
+        assert!(!pour(&Item::LAVA_BUCKET));
+        assert_eq!(world.get_block_state_id(&place), lit);
     }
 }

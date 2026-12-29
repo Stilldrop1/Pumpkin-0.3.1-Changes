@@ -53,16 +53,24 @@ impl BreathManager {
             return;
         }
 
-        let water_breathing = player
-            .living_entity
-            .has_effect(&StatusEffect::WATER_BREATHING);
-        let breathes = water_breathing || !player.get_entity().loses_air();
+        let living = &player.living_entity;
+        let water_breathing = living.has_effect(&StatusEffect::WATER_BREATHING)
+            || living.has_effect(&StatusEffect::CONDUIT_POWER);
+        let under_water = player.get_entity().loses_air();
+        // This keeps the air as it is, so it does not come back under water.
+        let holds_breath = living.has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
+        let breathes = water_breathing || holds_breath || !under_water;
         let data = |data: Call| data.with(player);
         let suffocates = !questions::decide(&player.world(), BREATHING, data, breathes);
         if !suffocates && water_breathing {
             if self.air_supply.swap(MAX_AIR, Ordering::Relaxed) != MAX_AIR {
                 self.send_air_supply(player);
             }
+            self.drowning_tick.store(0, Ordering::Relaxed);
+            return;
+        }
+
+        if !suffocates && under_water && holds_breath {
             self.drowning_tick.store(0, Ordering::Relaxed);
             return;
         }
