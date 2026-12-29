@@ -6696,7 +6696,6 @@ pub const TRADES_WEAPONSMITH_LEVEL_5: &[VillagerTrade] = &[VillagerTrade {
     allowed_types: &[],
 }];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[repr(i32)]
 pub enum VillagerProfession {
     None,
     Armorer,
@@ -6713,10 +6712,12 @@ pub enum VillagerProfession {
     Shepherd,
     Toolsmith,
     Weaponsmith,
+    #[doc = r" One of a mod, by its place in the list of them."]
+    Own(u8),
 }
 impl VillagerProfession {
     #[must_use]
-    pub const fn from_i32(id: i32) -> Option<Self> {
+    pub fn from_i32(id: i32) -> Option<Self> {
         match id {
             0i32 => Some(Self::None),
             1i32 => Some(Self::Armorer),
@@ -6733,9 +6734,31 @@ impl VillagerProfession {
             12i32 => Some(Self::Shepherd),
             13i32 => Some(Self::Toolsmith),
             14i32 => Some(Self::Weaponsmith),
-            _ => None,
+            id => crate::mod_jobs::by_number(id - 15i32).map(Self::Own),
         }
     }
+    #[must_use]
+    pub fn to_i32(self) -> i32 {
+        match self {
+            Self::None => 0i32,
+            Self::Armorer => 1i32,
+            Self::Butcher => 2i32,
+            Self::Cartographer => 3i32,
+            Self::Cleric => 4i32,
+            Self::Farmer => 5i32,
+            Self::Fisherman => 6i32,
+            Self::Fletcher => 7i32,
+            Self::Leatherworker => 8i32,
+            Self::Librarian => 9i32,
+            Self::Mason => 10i32,
+            Self::Nitwit => 11i32,
+            Self::Shepherd => 12i32,
+            Self::Toolsmith => 13i32,
+            Self::Weaponsmith => 14i32,
+            Self::Own(number) => 15i32 + i32::from(number),
+        }
+    }
+    #[doc = r" The sound of a job of a mod is in `mod_jobs`."]
     #[must_use]
     #[allow(clippy::match_same_arms)]
     pub const fn work_sound(&self) -> Option<crate::sound::Sound> {
@@ -6755,11 +6778,12 @@ impl VillagerProfession {
             Self::Shepherd => Some(crate::sound::Sound::EntityVillagerWorkShepherd),
             Self::Toolsmith => Some(crate::sound::Sound::EntityVillagerWorkToolsmith),
             Self::Weaponsmith => Some(crate::sound::Sound::EntityVillagerWorkWeaponsmith),
+            Self::Own(_) => None,
         }
     }
     #[must_use]
     #[allow(clippy::match_same_arms)]
-    pub const fn requested_items(&self) -> &'static [&'static crate::item::Item] {
+    pub fn requested_items(&self) -> &'static [&'static crate::item::Item] {
         match self {
             Self::None => &[],
             Self::Armorer => &[],
@@ -6781,6 +6805,7 @@ impl VillagerProfession {
             Self::Shepherd => &[],
             Self::Toolsmith => &[],
             Self::Weaponsmith => &[],
+            Self::Own(number) => crate::mod_jobs::wants(*number),
         }
     }
     #[must_use]
@@ -6802,11 +6827,12 @@ impl VillagerProfession {
             Self::Shepherd => &[],
             Self::Toolsmith => &[],
             Self::Weaponsmith => &[],
+            Self::Own(_) => &[],
         }
     }
     #[must_use]
     #[allow(clippy::match_same_arms)]
-    pub const fn held_job_site(&self) -> &'static [crate::poi_type::PoiType] {
+    pub fn held_job_site(&self) -> &'static [crate::poi_type::PoiType] {
         match self {
             Self::None => &[],
             Self::Armorer => &[crate::poi_type::PoiType::Armorer],
@@ -6823,13 +6849,14 @@ impl VillagerProfession {
             Self::Shepherd => &[crate::poi_type::PoiType::Shepherd],
             Self::Toolsmith => &[crate::poi_type::PoiType::Toolsmith],
             Self::Weaponsmith => &[crate::poi_type::PoiType::Weaponsmith],
+            Self::Own(number) => crate::mod_jobs::site(*number),
         }
     }
     #[must_use]
     #[allow(clippy::match_same_arms)]
-    pub const fn acquirable_job_site(&self) -> &'static [crate::poi_type::PoiType] {
+    pub fn acquirable_job_site(&self) -> &'static [crate::poi_type::PoiType] {
         match self {
-            Self::None => &[
+            Self::None => crate::mod_jobs::all_sites(&[
                 crate::poi_type::PoiType::Armorer,
                 crate::poi_type::PoiType::Butcher,
                 crate::poi_type::PoiType::Cartographer,
@@ -6843,7 +6870,7 @@ impl VillagerProfession {
                 crate::poi_type::PoiType::Shepherd,
                 crate::poi_type::PoiType::Toolsmith,
                 crate::poi_type::PoiType::Weaponsmith,
-            ],
+            ]),
             Self::Armorer => &[crate::poi_type::PoiType::Armorer],
             Self::Butcher => &[crate::poi_type::PoiType::Butcher],
             Self::Cartographer => &[crate::poi_type::PoiType::Cartographer],
@@ -6858,10 +6885,14 @@ impl VillagerProfession {
             Self::Shepherd => &[crate::poi_type::PoiType::Shepherd],
             Self::Toolsmith => &[crate::poi_type::PoiType::Toolsmith],
             Self::Weaponsmith => &[crate::poi_type::PoiType::Weaponsmith],
+            Self::Own(number) => crate::mod_jobs::site(*number),
         }
     }
     #[must_use]
     pub fn from_held_job_site(poi_type: crate::poi_type::PoiType) -> Option<Self> {
+        if let crate::poi_type::PoiType::Own(number) = poi_type {
+            return Some(Self::Own(number));
+        }
         [
             Self::Armorer,
             Self::Butcher,
@@ -6881,7 +6912,7 @@ impl VillagerProfession {
         .find(|profession| profession.held_job_site().contains(&poi_type))
     }
     #[must_use]
-    pub const fn translation_key(&self) -> &'static str {
+    pub fn translation_key(&self) -> &'static str {
         match self {
             Self::None => "entity.minecraft.villager.none",
             Self::Armorer => "entity.minecraft.villager.armorer",
@@ -6898,10 +6929,11 @@ impl VillagerProfession {
             Self::Shepherd => "entity.minecraft.villager.shepherd",
             Self::Toolsmith => "entity.minecraft.villager.toolsmith",
             Self::Weaponsmith => "entity.minecraft.villager.weaponsmith",
+            Self::Own(number) => crate::mod_jobs::translation_key(*number),
         }
     }
     #[must_use]
-    pub const fn to_name(&self) -> &'static str {
+    pub fn to_name(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Armorer => "armorer",
@@ -6918,6 +6950,7 @@ impl VillagerProfession {
             Self::Shepherd => "shepherd",
             Self::Toolsmith => "toolsmith",
             Self::Weaponsmith => "weaponsmith",
+            Self::Own(number) => crate::mod_jobs::name(*number),
         }
     }
     #[must_use]
@@ -6942,7 +6975,7 @@ impl VillagerProfession {
             "shepherd" => Some(Self::Shepherd),
             "toolsmith" => Some(Self::Toolsmith),
             "weaponsmith" => Some(Self::Weaponsmith),
-            _ => None,
+            name => crate::mod_jobs::by_name(name).map(Self::Own),
         }
     }
     #[must_use]
@@ -7250,6 +7283,7 @@ impl VillagerProfession {
                 }),
                 _ => None,
             },
+            Self::Own(_) => None,
         }
     }
 }

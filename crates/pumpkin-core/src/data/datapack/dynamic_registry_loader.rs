@@ -271,7 +271,7 @@ pub fn json_to_registry_nbt_bytes(val: &Value) -> Box<[u8]> {
 }
 
 /// Recursively reads registry entries and hands their JSON to the caller.
-fn load_registry_dir_recursive(
+pub(super) fn load_registry_dir_recursive(
     namespace: &str,
     base_dir: &Path,
     current_dir: &Path,
@@ -353,6 +353,10 @@ const EXCLUDED_REGISTRY_DIRS: &[&str] = &[
     "damage_type",
     "damage_types",
     "datapacks",
+    "data_maps",
+    "data_map_types",
+    // Not a registry, and clients do not need it.
+    "pumpkin",
 ];
 
 /// Scans a namespace directory for any dynamic registry subfolders and loads their JSON definitions.

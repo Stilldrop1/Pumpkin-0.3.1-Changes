@@ -46,9 +46,7 @@ use pumpkin_protocol::{
     },
     codec::{var_int::VarInt, var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
     java::{
-        client::play::{
-            Animation, CEntityAnimation, CSetSelectedSlot, CSwingArm, CSystemChatMessage,
-        },
+        client::play::{Animation, CEntityAnimation, CSwingArm, CSystemChatMessage},
         server::play::ActionType,
     },
 };
@@ -61,7 +59,6 @@ use crate::{
     entity::{EntityBase, player::Player},
     net::{DisconnectReason, bedrock::BedrockClient},
     plugin::player::{
-        item_held::PlayerItemHeldEvent,
         player_chat::PlayerChatEvent,
         player_command_preprocess::PlayerCommandPreprocessEvent,
         player_interact_entity_event::PlayerInteractEntityEvent,

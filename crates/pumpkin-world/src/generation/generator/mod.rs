@@ -4,6 +4,7 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::material_rule::MaterialRule;
 use pumpkin_data::noise_router::BaseNoiseRouters;
 use pumpkin_data::noise_settings::NoiseSettings;
+use pumpkin_data::pack_structures;
 
 use super::noise::router::proto_noise_router::ProtoNoiseRouters;
 use crate::biome::BiomeSupplier;
@@ -889,7 +890,7 @@ pub struct VanillaGenerator {
     pub dimension: Dimension,
     pub settings: &'static NoiseSettings,
     pub surface_rule: &'static MaterialRule,
-    pub biome_supplier: crate::biome::ActiveBiomeSupplier,
+    pub biome_supplier: crate::biome::placed::PlacedBiomeSupplier,
     pub biome_mixer_seed: i64,
 
     pub terrain_cache: TerrainCache,
@@ -998,6 +999,7 @@ impl VanillaGenerator {
             .unwrap_or_else(|| MaterialRule::from_dimension(&dimension));
         let biome_supplier =
             crate::biome::ActiveBiomeSupplier::from_biome_source(biome_source, &dimension);
+        let biome_supplier = crate::biome::placed::PlacedBiomeSupplier::new(biome_supplier, seed.0);
         let random_config = GlobalRandomConfig::new(seed.0, settings.legacy_random_source);
 
         let base = settings_name
@@ -1010,7 +1012,7 @@ impl VanillaGenerator {
         let biome_mixer_seed = crate::biome::hash_seed(seed.0);
 
         let mut structure_allowed_biomes = FxHashMap::default();
-        for (i, set) in StructureSet::ALL.iter().enumerate() {
+        for (i, set) in pack_structures::sets().iter().enumerate() {
             structure_allowed_biomes.insert(
                 i,
                 crate::generation::proto_chunk::ProtoChunk::get_allowed_biomes(set),
@@ -1035,7 +1037,7 @@ impl VanillaGenerator {
             })
         };
         let mut configured_structure_sets = FxHashSet::default();
-        let enabled_structure_sets = StructureSet::NAMES
+        let enabled_structure_sets = pack_structures::set_names()
             .iter()
             .enumerate()
             .filter_map(|(index, &name)| {
@@ -1055,8 +1057,10 @@ impl VanillaGenerator {
             .collect();
 
         let global_structure_cache = if dimension == Dimension::OVERWORLD {
+            let strongholds =
+                pack_structures::set("strongholds").unwrap_or(&StructureSet::STRONGHOLDS);
             let pumpkin_data::structures::StructurePlacementType::ConcentricRings(rings) =
-                &StructureSet::STRONGHOLDS.placement.placement_type
+                &strongholds.placement.placement_type
             else {
                 unreachable!()
             };
