@@ -442,6 +442,7 @@ pub mod tests {
     }
     /// The blocks of a mod for all tests, because blocks are only taken once. Call this before
     /// making a world.
+    #[expect(clippy::too_many_lines)]
     pub fn add_test_blocks() {
         static DONE: Once = Once::new();
         DONE.call_once(|| {

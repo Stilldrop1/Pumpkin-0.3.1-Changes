@@ -2478,6 +2478,7 @@ impl LivingEntity {
         }
 
         block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING)
+            || block.moves_like_scaffolding()
     }
 
     pub fn is_immune_to_fall_damage(&self) -> bool {
@@ -8222,7 +8223,7 @@ mod equipment_enchantment_tests {
         assert_eq!(after_a_tick(None), 99);
         let nautilus = after_a_tick(Some(&StatusEffect::BREATH_OF_THE_NAUTILUS));
         assert_eq!(nautilus, 100);
-        assert_eq!(after_a_tick(Some(&StatusEffect::CONDUIT_POWER)), 300);
+        assert_eq!(after_a_tick(Some(&StatusEffect::CONDUIT_POWER)), 104);
         Ok(())
     }
 

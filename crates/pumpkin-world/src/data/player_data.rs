@@ -276,7 +276,7 @@ mod joined_tests1 {
         data.put_int("XpLevel", 7);
         storage.save_player_data(&id, data).unwrap();
         // The new file can not be made while there is a folder with its name.
-        let new = storage.get_player_data_path(&id).with_extension("dat_new");
+        let new = storage.get_player_data_path(&id).with_extension("dat_tmp");
         std::fs::create_dir(&new).unwrap();
         assert!(storage.save_player_data(&id, NbtCompound::new()).is_err());
         let (_, data) = storage.load_player_data(&id).unwrap();

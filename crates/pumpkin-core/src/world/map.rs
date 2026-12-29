@@ -26,7 +26,7 @@ use pumpkin_world::{
         WorldInfoError,
         data_files::{
             MAP_COLORS_LEN, MAX_MAP_SCALE, MapBannerSaveData, MapFrameSaveData, MapSavedData,
-            NO_MAP_ID, read_map_data, read_map_index, write_map_data, write_map_index,
+            highest_saved_map, read_map_data, read_map_index, write_map_data, write_map_index,
         },
     },
 };
@@ -58,10 +58,12 @@ impl MapManager {
         let (last_map_id, index_dirty) = match read_map_index(&world_path) {
             Ok(Some(id)) => (id, false),
             Ok(None) if legacy_next_map_id > 0 => (legacy_next_map_id - 1, true),
-            Ok(None) => (NO_MAP_ID, false),
+            Ok(None) => (highest_saved_map(&world_path), false),
             Err(err) => {
-                warn!("Failed to load maps/last_id.dat, starting from empty map index: {err}");
-                (NO_MAP_ID, false)
+                // A new map must not get the number of an old one, or it would replace it.
+                let highest = highest_saved_map(&world_path);
+                warn!("Failed to load maps/last_id.dat, the highest saved map is {highest}: {err}");
+                (highest, false)
             }
         };
         Self {
@@ -895,6 +897,24 @@ pub fn resolve_map_post_processing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_map_never_replaces_a_saved_one() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = folder.path().to_path_buf();
+        let next = || MapManager::new(world.clone(), 0).next_map_id();
+        assert_eq!(next(), 0);
+        let manager = MapManager::new(world.clone(), 0);
+        for id in [0, 11] {
+            let _ = manager.create_map(id, Dimension::OVERWORLD, 0, 0, 0);
+        }
+        manager.save_all()?;
+        assert_eq!(next(), 12);
+        std::fs::write(world.join("data/minecraft/maps/last_id.dat"), "broken")?;
+        assert_eq!(next(), 12);
+        Ok(())
+    }
+
     use crate::test_support::TestServer;
     use crate::{block::registry::BlockActionResult, entity::ai::test_support};
     use pumpkin_data::BlockDirection;

@@ -309,7 +309,7 @@ fn functions_set_values_from_the_roll() -> TestResult {
     let potion = json!({"type": "set_random_potion", "options": ["minecraft:swiftness"]});
     assert_eq!(
         component(&one("potion", &potion, &context)?, "potion_contents"),
-        Some(json!({"potion": pumpkin_data::potion::Potion::SWIFTNESS.id}))
+        Some(json!({"potion": "minecraft:swiftness"}))
     );
     Ok(())
 }

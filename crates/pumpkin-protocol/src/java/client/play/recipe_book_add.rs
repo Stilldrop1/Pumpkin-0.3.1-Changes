@@ -118,15 +118,22 @@ impl ClientPacket for CRecipeBookAdd<'_> {
     }
 }
 
-/// [`CRecipeBookAdd`] with only some of the recipes. Each keeps the display id it has
-/// in the full book.
-pub struct ChosenRecipes<'a> {
-    pub replace: bool,
-    pub dynamic_recipes: &'a [DynamicRecipe],
-    /// Whether to send the recipe with this name.
-    pub shown: &'a (dyn Fn(&str) -> bool + Sync),
-    /// Whether the client marks the recipe with this name as new.
-    pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
+pub use chosen::ChosenRecipes;
+
+/// Plugins see [`CRecipeBookAdd`]. The packets published for them are the types outside of modules.
+mod chosen {
+    use super::DynamicRecipe;
+
+    /// [`CRecipeBookAdd`](super::CRecipeBookAdd) with only some of the recipes. Each keeps the
+    /// display id it has in the full book.
+    pub struct ChosenRecipes<'a> {
+        pub replace: bool,
+        pub dynamic_recipes: &'a [DynamicRecipe],
+        /// Whether to send the recipe with this name.
+        pub shown: &'a (dyn Fn(&str) -> bool + Sync),
+        /// Whether the client marks the recipe with this name as new.
+        pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
+    }
 }
 
 impl MultiVersionJavaPacket for ChosenRecipes<'_> {

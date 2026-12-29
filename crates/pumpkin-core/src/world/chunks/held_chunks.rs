@@ -103,7 +103,7 @@ impl World {
                 .chunk_loading
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            loading.add_force_ticket(pos);
+            loading.add_ticking_ticket(pos);
             loading.send_change();
         }
     }
@@ -147,7 +147,7 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for pos in released {
-            loading.remove_force_ticket(pos);
+            loading.remove_ticking_ticket(pos);
         }
         loading.send_change();
         true
@@ -176,7 +176,7 @@ mod tests {
         let ticket = loading
             .ticket
             .get(&pos)
-            .is_some_and(|levels| levels.contains(&ChunkLoading::FULL_CHUNK_LEVEL));
+            .is_some_and(|levels| levels.contains(&ChunkLoading::TICKING_CHUNK_LEVEL));
         assert_eq!(ticking, ticket);
         ticket
     }
@@ -207,6 +207,8 @@ mod tests {
         world.level.shutdown().await;
         let world = test_support::world(&copy);
 
+        crate::test_support::load_around(&world, timed);
+        crate::test_support::load_around(&world, shared);
         assert!(is_held(&world, timed));
         world.tick_held_chunks();
         world.tick_held_chunks();
