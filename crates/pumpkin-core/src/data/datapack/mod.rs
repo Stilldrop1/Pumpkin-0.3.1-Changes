@@ -10,9 +10,13 @@ pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 mod enchantment_loader;
 pub mod function_loader;
+mod game_event_loader;
+mod initial_spawn;
 pub mod item_modifier_loader;
+pub mod load_conditions;
 pub mod loot_table_loader;
 mod mod_check;
+mod mod_texts;
 pub mod predicate_loader;
 pub mod recipe_loader;
 pub mod slot_source_loader;
@@ -21,6 +25,7 @@ pub mod structure_loader;
 pub mod tag_loader;
 pub mod test_loader;
 pub mod trade_loader;
+mod world_type;
 
 use biome_loader::WorldgenFiles;
 use data_map_loader::DataMapFiles;
@@ -239,6 +244,7 @@ impl DatapackManager {
 
     #[must_use]
     pub fn with_mod_packs(mod_packs: Vec<ModPack>) -> Self {
+        mod_texts::load(&mod_packs);
         Self {
             mod_packs,
             loaded_packs: RwLock::new(Vec::new()),
@@ -271,6 +277,15 @@ impl DatapackManager {
         recipe_manager: &RecipeManager,
     ) {
         self.load_all_with_dimensions(world_path, enabled_packs, recipe_manager, None);
+    }
+
+    /// Where a new world starts if the owner of the server accepted the proposal of a pack.
+    pub(crate) fn initial_spawn(&self, from: &str) -> Option<initial_spawn::BlockPos> {
+        let packs = self.get_loaded_packs();
+        let packs: Vec<_> = packs.into_iter().map(|pack| pack.root_path).collect();
+        let overworld = &pumpkin_data::dimension::Dimension::OVERWORLD;
+        let top = overworld.min_y + overworld.height;
+        initial_spawn::accepted(&packs, from, overworld.min_y..top)
     }
 
     /// Whether the data of the mods can be loaded.
@@ -343,6 +358,7 @@ impl DatapackManager {
         let mut all_tags: HashMap<String, HashMap<String, tag_loader::DynamicTagEntry>> =
             HashMap::new();
 
+        let mut game_events = BTreeMap::new();
         let mut acc = PackContentAccumulators {
             recipes: &mut all_recipes,
             recipe_priorities: &mut all_recipe_priorities,
@@ -350,6 +366,7 @@ impl DatapackManager {
             function_tags: &mut all_function_tags,
             test_instances: &mut all_test_instances,
             damage_types: &mut all_damage_type_defs,
+            game_events: &mut game_events,
             context_int_providers: &mut all_context_int_providers,
             context_float_providers: &mut all_context_float_providers,
             loot_tables: &mut all_loot_tables,
@@ -375,6 +392,10 @@ impl DatapackManager {
         );
 
         let damage_type_registry = build_damage_type_registry(all_damage_type_defs);
+
+        if let Some(block_tags) = all_tags.get_mut("block") {
+            tag_loader::add_netherite_blocks(block_tags);
+        }
 
         recipe_manager.set_priorities(all_recipe_priorities);
         recipe_manager.set_recipes(all_recipes);
@@ -424,6 +445,7 @@ impl DatapackManager {
                 // All servers of a process share these, and many tests run in one.
                 if !cfg!(test) {
                     publish_damage_types(&damage_type_registry);
+                    pumpkin_data::own_game_events::publish(game_event_loader::read(game_events));
                 }
                 *self
                     .damage_types
@@ -451,6 +473,10 @@ impl DatapackManager {
             .trade_registry
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_trade_registry;
+        // All servers of a process share these, and many tests run in one.
+        if !cfg!(test) {
+            advancement_loader::publish(&all_advancements);
+        }
         *self
             .advancements
             .write()
@@ -469,6 +495,9 @@ impl DatapackManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
         // All servers of a process share these, and many tests run in one.
         if !cfg!(test) {
+            if registries_changed {
+                pumpkin_data::pack_banner_patterns::publish(self.banner_patterns());
+            }
             pumpkin_data::pack_tags::replace(tag_loader::changed_tags(&all_tags));
             if registries_changed {
                 let biomes = self.numbers_of("minecraft:worldgen/biome");
@@ -734,13 +763,18 @@ impl DatapackManager {
     }
 
     #[must_use]
+    /// The names of all loot tables, also the built-in ones.
     pub fn get_loot_table_names(&self) -> Vec<String> {
         let guard = self
             .loot_tables
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut names: Vec<_> = guard.keys().cloned().collect();
+        drop(guard);
+        let built_in = pumpkin_data::loot_table::get_loot_table_names();
+        names.extend(built_in.map(|name| format!("minecraft:{name}")));
         names.sort_unstable();
+        names.dedup();
         names
     }
 
@@ -1004,6 +1038,32 @@ impl DatapackManager {
         registries
     }
 
+    /// The banner patterns that are not vanilla's.
+    fn banner_patterns(&self) -> Vec<pumpkin_data::pack_banner_patterns::PackPattern> {
+        let registry = "minecraft:banner_pattern";
+        let names = self.dynamic_registry_manager.get_all_entry_ids(registry);
+        let own = names.into_iter().zip(0..).filter_map(|(name, id)| {
+            if pumpkin_data::banner_pattern::BannerPattern::from_name(&name).is_some() {
+                return None;
+            }
+            let bytes = self
+                .dynamic_registry_manager
+                .get_entry_data(registry, &name)?;
+            let mut cursor = std::io::Cursor::new(&bytes[..]);
+            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
+                pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+            );
+            let data = pumpkin_nbt::Nbt::read_unnamed(&mut reader).ok()?.root_tag;
+            Some(pumpkin_data::pack_banner_patterns::PackPattern {
+                asset_id: pumpkin_util::identifier::Identifier::parse(data.get_string("asset_id")?)
+                    .ok()?,
+                translation_key: data.get_string("translation_key")?.to_owned(),
+                name,
+                id,
+            })
+        });
+        own.collect()
+    }
     /// The number of every entry of a registry. Names of vanilla have no namespace here.
     fn numbers_of(&self, registry: &str) -> HashMap<String, u16> {
         let names = self.dynamic_registry_manager.get_all_entry_ids(registry);
@@ -1257,15 +1317,15 @@ impl DatapackManager {
             .enabled_features
             .iter()
             .filter_map(|feature| {
-                let flag = feature_flags::ALL.iter().find(|flag| **flag == feature);
+                let flag = known_flags().into_iter().find(|flag| flag == feature);
                 if flag.is_none() {
                     warn!("Unknown feature flag: {feature}");
                 }
-                flag.copied()
+                flag
             })
             .collect();
         let allowed: Vec<&'static str> = if new_world {
-            feature_flags::ALL.to_vec()
+            known_flags()
         } else {
             saved.clone()
         };
@@ -1486,10 +1546,7 @@ impl DatapackManager {
         };
 
         self.visit_function_lines(name, |line| {
-            server
-                .command_dispatcher
-                .load()
-                .handle_command(source, line);
+            crate::command::run_command(server, source, line);
         })
     }
 
@@ -2027,6 +2084,8 @@ struct PackContentAccumulators<'a> {
     function_tags: &'a mut HashMap<String, Vec<String>>,
     test_instances: &'a mut TestInstanceRegistry,
     damage_types: &'a mut HashMap<String, DamageTypeDefinition>,
+    /// The files of game events, by name.
+    game_events: &'a mut BTreeMap<String, String>,
     context_int_providers: &'a mut ContextProviderRegistry,
     context_float_providers: &'a mut ContextProviderRegistry,
     loot_tables: &'a mut HashMap<String, Arc<DynamicLootTable>>,
@@ -2187,6 +2246,21 @@ fn load_enabled_packs(
     }
 }
 
+/// Chooses how a new world is made. See [`world_type::world_type`].
+pub(crate) fn new_world_type(
+    world_path: &Path,
+    mods: &[ModPack],
+    config: &pumpkin_config::BasicConfiguration,
+) -> Result<pumpkin_world::world_info::WorldGenSettings, pumpkin_world::world_info::WorldInfoError>
+{
+    let mut packs: Vec<PathBuf> = mods.iter().map(|pack| pack.root.clone()).collect();
+    let world_packs = world_pack_dirs(&world_path.join("datapacks"));
+    packs.extend(world_packs.into_iter().map(|(_, path)| path));
+    let (name, chosen) = (&config.initial_world_type, &config.initial_world_settings);
+    let name = if name.is_empty() { "normal" } else { name };
+    world_type::world_type(&packs, name, chosen, config.seed)
+}
+
 fn load_mod_packs(
     packs: &[ModPack],
     acc: &mut PackContentAccumulators<'_>,
@@ -2287,6 +2361,8 @@ fn load_pack_contents(
                     );
                 }
             }
+
+            game_event_loader::load(&namespace, &ns_path.join("game_event"), acc.game_events);
 
             // Load context int providers
             for int_sub in ["context_int_provider", "context_int_providers"] {
@@ -2524,7 +2600,7 @@ pub fn merge_damage_type_entries<S: std::hash::BuildHasher>(
 fn read_json_file(path: impl AsRef<Path>) -> std::io::Result<String> {
     let mut json = fs::read_to_string(path)?;
     strip_json_bom(&mut json);
-    Ok(json)
+    load_conditions::apply(json)
 }
 
 // Gson's `JsonReader` skips one leading byte order mark.
@@ -2791,6 +2867,13 @@ fn read_pack_features(pack_id: &str, pack_path: &Path) -> Option<Vec<&'static st
     }
 }
 
+/// The flags of vanilla and of mods.
+fn known_flags() -> Vec<&'static str> {
+    let mut all = feature_flags::ALL.to_vec();
+    all.extend(pumpkin_data::mod_flags::all());
+    all
+}
+
 /// Bounds reading a `pack.mcmeta`, far above any real one.
 const MAX_PACK_MCMETA_BYTES: u64 = 1024 * 1024;
 
@@ -2854,8 +2937,8 @@ fn mcmeta_features(pack_path: &Path) -> Result<Vec<&'static str>, PackMetaError>
         } else {
             format!("minecraft:{id}")
         };
-        match feature_flags::ALL.iter().find(|flag| **flag == full) {
-            Some(flag) => features.push(*flag),
+        match known_flags().into_iter().find(|flag| *flag == full) {
+            Some(flag) => features.push(flag),
             None => unknown.push(id.to_owned()),
         }
     }
@@ -2975,6 +3058,7 @@ fn load_recipes_recursive(
 
             if let Ok(content) = read_json_file(&path)
                 && let Some(recipe) = recipe_loader::parse_recipe(namespace, &recipe_name, &content)
+                && recipe_loader::is_enabled(&recipe)
             {
                 all_recipes.push(recipe);
                 *count += 1;
@@ -3400,6 +3484,8 @@ mod tests {
             .unwrap();
         };
         write_pack("carts", r#""minecraft:minecart_improvements""#);
+        crate::stores::moves::tests::add_test_items();
+        write_pack("hidden", r#""test:off""#);
         write_pack("broken", r#""minecraft:no_such_flag""#);
         let level =
             || pumpkin_world::world_info::LevelData::default(pumpkin_util::world_seed::Seed(0));
@@ -3410,9 +3496,11 @@ mod tests {
         DatapackManager::configure_world_packs(world.path(), &mut created, true);
         assert!(created.data_packs.enabled.contains(&pack("file/carts")));
         assert_eq!(
-            created.enabled_features,
+            created.enabled_features[..2],
             ["minecraft:vanilla", "minecraft:minecart_improvements"]
         );
+        assert!(created.data_packs.enabled.contains(&pack("file/hidden")));
+        assert!(created.enabled_features.contains(&pack("test:off")));
         // An unreadable pack is neither enabled nor disabled.
         assert!(!created.data_packs.enabled.contains(&pack("file/broken")));
         assert!(!created.data_packs.disabled.contains(&pack("file/broken")));
@@ -3592,6 +3680,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3654,6 +3743,21 @@ mod tests {
     }
 
     #[test]
+    fn mods_bring_tests() {
+        let folder = tempfile::tempdir().unwrap();
+        let tests = folder.path().join("data/lamps/test_instance");
+        std::fs::create_dir_all(&tests).unwrap();
+        let test = r#"{"type":"minecraft:block_based","environment":"minecraft:default","structure":"lamps:lit","max_ticks":20}"#;
+        std::fs::write(tests.join("lit.json"), test).unwrap();
+        std::fs::write(tests.join("broken.json"), "{}").unwrap();
+        let (id, root) = ("lamps".to_owned(), folder.path().to_owned());
+        let manager = DatapackManager::with_mod_packs(vec![crate::mods::ModPack { id, root }]);
+        manager.load_all(folder.path(), &[], &super::RecipeManager::new());
+        assert!(manager.get_test_instance("lamps:lit").is_some());
+        assert!(manager.get_test_instance("lamps:broken").is_none());
+    }
+
+    #[test]
     fn reload_keeps_plugin_biome_raw_ids() {
         let world = tempfile::tempdir().unwrap();
         let pack = world.path().join("datapacks/biomes");
@@ -3683,6 +3787,55 @@ mod tests {
             manager.get_dynamic_registry_raw_id(registry, "test:added"),
             None
         );
+    }
+
+    #[test]
+    fn a_pack_adds_a_banner_pattern() {
+        let world = tempfile::tempdir().unwrap();
+        let pack = world.path().join("datapacks/banners");
+        std::fs::create_dir_all(pack.join("data/kit/banner_pattern")).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+        std::fs::write(
+            pack.join("data/kit/banner_pattern/gear.json"),
+            r#"{"asset_id":"kit:gear","translation_key":"block.kit.gear"}"#,
+        )
+        .unwrap();
+        let manager = DatapackManager::new();
+        let enabled = ["file/banners".to_owned()];
+        manager.load_all(world.path(), &enabled, &super::RecipeManager::new());
+        let own = manager.banner_patterns();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].name, "kit:gear");
+        assert_eq!(own[0].asset_id.to_string(), "kit:gear");
+        assert_eq!(own[0].translation_key, "block.kit.gear");
+    }
+
+    #[test]
+    fn biomes_of_packs_and_plugins_share_the_numbers() {
+        let world = tempfile::tempdir().unwrap();
+        let pack = world.path().join("datapacks/biomes");
+        std::fs::create_dir_all(pack.join("data/kit/worldgen/biome")).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+        std::fs::write(
+            pack.join("data/kit/worldgen/biome/meadow.json"),
+            r#"{"temperature":0.5,"downfall":0.5,"has_precipitation":true,"effects":{"water_color":0},"carvers":[],"features":[]}"#,
+        )
+        .unwrap();
+        let registry = "minecraft:worldgen/biome";
+        let start = |enabled: &[String]| {
+            let manager = DatapackManager::new();
+            manager.load_all(world.path(), enabled, &super::RecipeManager::new());
+            let plugin = manager
+                .register_dynamic_registry_entry(registry, "plugin:swamp".into(), Box::new([]), 255)
+                .unwrap();
+            let pack = manager.get_dynamic_registry_raw_id(registry, "kit:meadow");
+            (pack, plugin)
+        };
+        // The one of the pack comes first, and the plugin takes the next number.
+        let (pack, plugin) = start(&["file/biomes".to_owned()]);
+        assert_eq!(pack.map(|number| number + 1), Some(plugin));
+        // After a start without the pack the plugin has its number. Chunks save names.
+        assert_eq!(start(&[]), (None, plugin - 1));
     }
 
     #[test]
@@ -3723,6 +3876,7 @@ mod tests {
             function_tags: &mut function_tags,
             test_instances: &mut test_instances,
             damage_types: &mut damage_types,
+            game_events: &mut std::collections::BTreeMap::new(),
             context_int_providers: &mut context_int_providers,
             context_float_providers: &mut context_float_providers,
             loot_tables: &mut loot_tables,
@@ -3812,6 +3966,7 @@ mod tests {
                 function_tags: &mut function_tags,
                 test_instances: &mut test_instances,
                 damage_types: &mut damage_types,
+                game_events: &mut std::collections::BTreeMap::new(),
                 context_int_providers: &mut context_int_providers,
                 context_float_providers: &mut context_float_providers,
                 loot_tables: &mut loot_tables,

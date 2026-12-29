@@ -7,10 +7,12 @@ use crate::item::items::dye::DyeItem;
 use crate::item::items::glowing_ink_sac::GlowingInkSacItem;
 use crate::item::items::honeycomb::HoneyCombItem;
 use crate::item::items::ink_sac::InkSacItem;
+use crate::item::items::lead::LeadItem;
 use crate::item::items::{
     axe::AxeItem, hoe::HoeItem, ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem,
     shovel::ShovelItem,
 };
+use crate::item::thrown;
 use crate::item::tools::Tool;
 use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
@@ -95,6 +97,9 @@ impl ItemRegistry {
         hand: Hand,
     ) {
         let item = stack.item;
+        if !item.is_enabled() {
+            return;
+        }
         let cooldown = stack.get_use_cooldown();
         let cooldown_group = cooldown
             .and_then(|c| c.cooldown_group.clone())
@@ -116,6 +121,8 @@ impl ItemRegistry {
 
         if done == Use::Done {
             // The mod did everything.
+        } else if let Some(rules) = thrown::rules(stack) {
+            thrown::throw(rules, player, yaw, pitch, hand);
         } else if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
             pumpkin_item.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
@@ -254,6 +261,9 @@ impl ItemRegistry {
         server: &Server,
         hand: Hand,
     ) -> BlockActionResult {
+        if !stack.item.is_enabled() {
+            return BlockActionResult::Pass;
+        }
         let cooldown = stack.get_use_cooldown().cloned();
         let cooldown_group = cooldown
             .as_ref()
@@ -313,6 +323,9 @@ impl ItemRegistry {
         player: &Player,
         entity: Arc<dyn EntityBase>,
     ) -> bool {
+        if !stack.item.is_enabled() {
+            return false;
+        }
         if let Some(mob) = entity.get_mob()
             && equip_on_target(mob, player, stack)
         {
@@ -360,12 +373,13 @@ fn use_abilities(
     server: &Server,
 ) -> Option<BlockActionResult> {
     stack.item.own_abilities()?;
-    let tools: [(&[Ability], &dyn ItemBehaviour); 5] = [
+    let tools: [(&[Ability], &dyn ItemBehaviour); 6] = [
         (Tool::Axe.abilities(), &AxeItem),
         (Tool::Hoe.abilities(), &HoeItem),
         (Tool::Shovel.abilities(), &ShovelItem),
         (&[Ability::ShearsTrim], &ShearsItem),
         (&[Ability::FirestarterLight], &FlintAndSteelItem),
+        (&[Ability::LeadTie], &LeadItem),
     ];
     for (abilities, tool) in tools {
         if abilities.iter().any(|ability| stack.item.can(*ability)) {

@@ -9,7 +9,10 @@ use pumpkin_world::world::{BlockAccessor, BlockFlags};
 
 use crate::world::World;
 
-use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties, StraightRailShapeExt};
+use super::{
+    HorizontalFacingRailExt, Rail, RailElevation, RailProperties, StraightRailShapeExt,
+    fitting_shape,
+};
 
 pub(super) fn rail_placement_is_valid(world: &World, block: &Block, pos: &BlockPos) -> bool {
     if !can_place_rail_at(world, pos) {
@@ -96,6 +99,8 @@ pub(super) fn update_flanking_rails_shape(
 
         let new_shape =
             compute_flanking_rail_new_shape(world, &flanking_rail, direction.opposite());
+        let flat = direction.to_rail_shape_flat().as_shape();
+        let new_shape = fitting_shape(flanking_rail.block, new_shape, flat);
 
         if new_shape != flanking_rail.properties.shape() {
             flanking_rail.properties.set_shape(new_shape);

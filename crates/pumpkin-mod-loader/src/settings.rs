@@ -7,7 +7,7 @@ use std::{fs, io};
 use toml::{Table, Value};
 
 /// The values in the form that mods read them in, by name.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Settings(BTreeMap<String, Vec<u8>>);
 
 impl Settings {
