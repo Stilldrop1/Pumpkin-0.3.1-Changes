@@ -1,5 +1,6 @@
 use pumpkin_data::recipes::RecipeCategoryTypes;
 
+use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item::Item;
 use pumpkin_data::tag::Taggable;
 
@@ -146,6 +147,29 @@ impl OwnIngredient {
     }
 }
 
+/// A fluid that a recipe uses up.
+#[derive(Clone, Debug)]
+pub struct OwnFluid {
+    /// The name of a fluid, or of a tag after a `#`.
+    pub name: String,
+    pub amount: u64,
+}
+
+impl OwnFluid {
+    #[must_use]
+    pub fn matches(&self, name: &str, amount: u64) -> bool {
+        amount >= self.amount
+            && self.name.strip_prefix('#').map_or_else(
+                || self.name == name,
+                |tag| {
+                    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+                    let fluid = Fluid::from_registry_key(name);
+                    fluid.is_some_and(|fluid| fluid.is_tagged_with(tag) == Some(true))
+                },
+            )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum OwnRecipeShape {
     /// Row by row, with nothing where no item can be. Empty rows and columns around it are cut.
@@ -168,6 +192,9 @@ pub struct OwnRecipe {
     pub result: Option<OwnedRecipeResult>,
     /// Whether a mod works out the result.
     pub computed: bool,
+    pub fluids: Vec<OwnFluid>,
+    /// The names of the fluids that it makes too, and how much.
+    pub made_fluids: Vec<(String, u64)>,
     /// The whole file, for what else the mod wants to know.
     pub json: String,
 }

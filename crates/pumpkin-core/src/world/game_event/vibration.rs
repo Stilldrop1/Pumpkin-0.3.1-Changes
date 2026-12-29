@@ -25,7 +25,10 @@ use uuid::Uuid;
 /// `pumpkin:vibration_frequencies` of game events. A number that is not in 1..=15 is not heard.
 pub fn frequency(event: GameEvent) -> u8 {
     let map = "pumpkin:vibration_frequencies";
-    data_maps::value(RegistryKey::GameEvent, map, event as u16).map_or_else(
+    let own = event
+        .id()
+        .and_then(|id| data_maps::value(RegistryKey::GameEvent, map, id));
+    own.map_or_else(
         || event.vibration_frequency(),
         |own| {
             let own = own.as_u64().and_then(|own| u8::try_from(own).ok());
@@ -233,7 +236,8 @@ pub fn is_valid_vibration(
     listenable: &tag::Tag,
     can_trigger_avoid_vibration: bool,
 ) -> bool {
-    if !listenable.0.contains(&event.name()) {
+    let name = event.like().name();
+    if !listenable.0.contains(&name) {
         return false;
     }
     if let Some(source) = context.source_entity {
@@ -243,7 +247,7 @@ pub fn is_valid_vibration(
         if source.is_stepping_carefully()
             && tag::GameEvent::MINECRAFT_IGNORE_VIBRATIONS_SNEAKING
                 .0
-                .contains(&event.name())
+                .contains(&name)
         {
             if can_trigger_avoid_vibration && let Some(player) = source.get_player() {
                 player.trigger_advancement(AdvancementTrigger::AvoidVibration);

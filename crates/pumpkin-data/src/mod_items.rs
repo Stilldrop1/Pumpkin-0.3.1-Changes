@@ -8,10 +8,12 @@ use crate::data_component_impl::{
     read_data,
 };
 use crate::enchantment::Enchantment;
+use crate::entity::EntityType;
 use crate::item::Item;
 use crate::item_stack::ItemStack;
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
+use crate::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -28,6 +30,45 @@ pub struct Declaration {
     pub stores: Stores,
     /// Its mod is gone. It is only kept, and clients see the example.
     pub retired: bool,
+}
+
+/// How an item shoots that is like a bow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launcher {
+    /// The names of what it shoots, or tags with a `#`.
+    pub ammunition: Vec<String>,
+    /// More of that, which only counts in the other hand.
+    pub held_ammunition: Vec<String>,
+    /// The ticks until it is drawn completely.
+    pub draw_time: f32,
+    /// The speed of a complete draw, in blocks per tick. A bow has 3.
+    pub velocity: f32,
+    /// How far shots stray. A bow has 1.
+    pub spread: f32,
+    /// What flies. Without it, that is an arrow like the ammunition.
+    pub projectile: Option<&'static EntityType>,
+    /// What it shoots in creative mode without ammunition.
+    pub creative_ammunition: &'static Item,
+}
+
+impl Launcher {
+    /// Whether it shoots this item. `held` says that it is in a hand.
+    #[must_use]
+    pub fn takes(&self, item: &Item, held: bool) -> bool {
+        let fits = |name: &String| {
+            name.strip_prefix('#').map_or_else(
+                || *name == item.key(),
+                |tag| item.is_tagged_with(tag).unwrap_or(false),
+            )
+        };
+        self.ammunition.iter().any(fits) || (held && self.held_ammunition.iter().any(fits))
+    }
+}
+
+/// Nothing if this item is no launcher of a mod.
+#[must_use]
+pub fn launcher(item: &Item) -> Option<&'static Launcher> {
+    rules(item)?.launcher.as_ref()
 }
 
 /// A bonus for the one who wears or holds the item, which grows with a value in its data.
@@ -90,6 +131,8 @@ pub struct Throw {
 pub struct Rules {
     /// Which code of the mod runs for it. The game gives the bits their meaning.
     pub hooks: u32,
+    /// How it shoots. Its example is the bow then.
+    pub launcher: Option<Launcher>,
     /// Bonuses that depend on what is in the stack.
     pub bonuses: Vec<Bonus>,
     /// A click throws it.
@@ -178,20 +221,31 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
     Ok(table)
 }
 
-type Component = (DataComponent, &'static dyn DataComponentImpl);
+pub(crate) type Component = (DataComponent, &'static dyn DataComponentImpl);
 
 fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
     let mut components = declared.like.components.to_vec();
+    let name = ItemNameImpl {
+        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
+    };
+    components.retain(|(other, _)| *other != DataComponent::ItemName);
+    components.push((DataComponent::ItemName, &*Box::leak(name.to_dyn())));
+    change_components(&declared.name, &mut components, &declared.components)?;
+    Ok(Box::leak(components.into_boxed_slice()))
+}
+
+/// Puts the values of a description over those that are there.
+pub(crate) fn change_components(
+    item: &str,
+    components: &mut Vec<Component>,
+    changes: &NbtCompound,
+) -> Result<(), Refusal> {
     let mut set = |id, value: Option<&'static dyn DataComponentImpl>| {
         components.retain(|(other, _)| *other != id);
         components.extend(value.map(|value| (id, value)));
     };
-    let name = ItemNameImpl {
-        name: format!("item.{}", declared.name.replace([':', '/'], ".")).into(),
-    };
-    set(DataComponent::ItemName, Some(&*Box::leak(name.to_dyn())));
-    for (name, data) in &declared.components.child_tags {
-        let bad = || Refusal::BadComponent(declared.name.clone(), name.to_string());
+    for (name, data) in &changes.child_tags {
+        let bad = || Refusal::BadComponent(item.to_owned(), name.to_string());
         if let Some(name) = name.strip_prefix('!') {
             set(DataComponent::try_from_name(name).ok_or_else(bad)?, None);
         } else {
@@ -200,7 +254,7 @@ fn components(declared: &Declaration) -> Result<&'static [Component], Refusal> {
             set(id, Some(&*Box::leak(value)));
         }
     }
-    Ok(Box::leak(components.into_boxed_slice()))
+    Ok(())
 }
 
 /// The items of all mods.
