@@ -2034,6 +2034,138 @@ mod tests {
         Ok(())
     }
 
+    /// Two players fight the mobs of a mod, get its loot, and can start again after the cooldown.
+    #[expect(clippy::too_many_lines, reason = "It is one round")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_players_do_a_full_round_with_a_mod() -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::damage::DamageType;
+
+        crate::entity::missing::tests::add_test_mobs();
+        crate::stores::moves::tests::add_test_items();
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let table = serde_json::json!({"pools": [{"rolls": 1, "entries": [
+            {"type": "minecraft:item", "name": "test:bag"}
+        ]}]});
+        test_support::load_pack(&server, &[("caves/loot_table/round.json", table)])?;
+        let pos = BlockPos::new(8, 64, 8);
+        crate::test_support::load_around(&world, pos.chunk_position());
+        let set = |pos: &BlockPos, block: &Block| {
+            world.set_block_state(pos, block.default_state.id, BlockFlags::empty());
+        };
+        for x in 0..16 {
+            for z in 0..16 {
+                set(&BlockPos::new(x, 63, z), &Block::STONE);
+            }
+        }
+        set(&pos, &Block::TRIAL_SPAWNER);
+        let (one, _peer) = test_support::java_sound_recipient(&server, &world, "RoundOne")?;
+        let (two, _other_peer) = test_support::java_sound_recipient(&server, &world, "RoundTwo")?;
+        one.get_entity().set_pos(Vector3::new(14.5, 64.0, 8.5));
+        two.get_entity().set_pos(Vector3::new(2.5, 64.0, 8.5));
+
+        let brute = EntityType::from_name("caves:brute").ok_or("no brute")?;
+        let spawner = Arc::new(TrialSpawnerBlockEntity::from_key(
+            pos,
+            &TrialSpawnerKey::MeleeZombie,
+        ));
+        world.add_block_entity(spawner.clone());
+        spawner.set_entity_type(brute, None, &world);
+        let reward = WeightedLootTable {
+            data: "caves:round".to_owned(),
+            weight: 1,
+        };
+        let mut trial = spawner.trial_spawner.lock().map_err(|_| "lock")?;
+        trial.config.normal.loot_tables_to_eject = vec![reward];
+        drop(trial);
+
+        let of_kind = |kind: &'static EntityType| -> Vec<_> {
+            let entities = world.entities.load();
+            let entities = entities.iter().cloned();
+            entities
+                .filter(|entity| entity.get_entity().entity_type == kind)
+                .collect()
+        };
+        // Vanilla makes 6 mobs, 3 at once and one a second. A second player adds 2 and a half.
+        let (mut seen, mut most) = (FxHashSet::default(), 0);
+        let (mut spawned_at, mut last_kill, mut rewards) = (Vec::new(), 0, Vec::new());
+        let mut states = vec![TrialSpawnerState::Inactive];
+        let mut now = 0;
+        let mut run = |until: &dyn Fn(TrialSpawnerState, i64) -> bool, kill: bool| {
+            for _ in 0..40_000 {
+                now += 1;
+                world.level_time.lock().map_err(|_| "lock")?.world_age = now;
+                spawner.tick(&world);
+                let state = {
+                    let trial = spawner.trial_spawner.lock().map_err(|_| "lock")?;
+                    trial.get_state(&world, pos)
+                };
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                let mobs = of_kind(brute);
+                let alive = mobs
+                    .iter()
+                    .filter(|mob| TrialSpawner::is_alive(mob.as_ref()));
+                let alive: Vec<_> = alive.collect();
+                most = most.max(alive.len());
+                for mob in &alive {
+                    if seen.insert(mob.get_entity().entity_uuid) {
+                        spawned_at.push(now);
+                    }
+                }
+                // They wait until no more come at once.
+                if kill && now % 200 == 0 {
+                    for mob in alive {
+                        mob.damage(mob.as_ref(), 1000.0, DamageType::GENERIC_KILL);
+                        last_kill = now;
+                    }
+                }
+                let bags = of_kind(&EntityType::ITEM);
+                let bags = bags.iter().filter_map(|item| item.get_item_entity());
+                let bags = bags.filter(|item| {
+                    let stack = item.get_item_stack().lock();
+                    stack.is_ok_and(|stack| stack.item.registry_key == "test:bag")
+                });
+                if bags.count() > rewards.len() {
+                    rewards.push(now);
+                }
+                if until(state, now) {
+                    return Ok(now);
+                }
+            }
+            Err(format!("stuck in {states:?} after {seen:?}"))
+        };
+        run(&|state, _| state == TrialSpawnerState::Cooldown, true)?;
+        // The mobs are gone, but the players are still there. Nothing starts too early.
+        let cooldown = TrialSpawner::DEFAULT_TARGET_COOLDOWN_LENGTH;
+        let waits = run(&|state, _| state != TrialSpawnerState::Cooldown, false)?;
+        run(&|state, _| state == TrialSpawnerState::Active, false)?;
+
+        assert_eq!((seen.len(), most), (8, 3));
+        let pauses = spawned_at.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(pauses.min() >= Some(20), "{spawned_at:?}");
+        // The shutter opens after 2 seconds, and each player gets something.
+        assert_eq!(rewards.len(), 2);
+        assert!(rewards[0] > last_kill + 40);
+        assert_eq!(rewards[1] - rewards[0], 30);
+        assert!((waits - last_kill - cooldown) <= 2, "{waits} {last_kill}");
+        assert_eq!(
+            states,
+            [
+                TrialSpawnerState::Inactive,
+                TrialSpawnerState::WaitingForPlayers,
+                TrialSpawnerState::Active,
+                TrialSpawnerState::WaitingForRewardEjection,
+                TrialSpawnerState::EjectingReward,
+                TrialSpawnerState::Cooldown,
+                TrialSpawnerState::WaitingForPlayers,
+                TrialSpawnerState::Active,
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn trial_spawner_config_scaling() {
         let config = TrialSpawnerConfig {

@@ -8130,4 +8130,4 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

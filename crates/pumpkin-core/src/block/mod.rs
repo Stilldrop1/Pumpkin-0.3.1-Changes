@@ -11,6 +11,8 @@ use crate::world::World;
 use crate::world::loot::LootContextParameters;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod all_blocks_tests;
 pub mod blocks;
 #[cfg(test)]
 mod circuit_tests;
