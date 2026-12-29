@@ -20,6 +20,8 @@ const POTION: u32 = FIRST_OPERATION + 33;
 pub(crate) const LISTENER: u32 = FIRST_OPERATION + 34;
 pub(crate) const FUNCTION: u32 = FIRST_OPERATION + 35;
 pub(crate) const SETTING: u32 = FIRST_OPERATION + 36;
+pub(crate) const LIST: u32 = FIRST_OPERATION + 37;
+pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -68,6 +70,16 @@ pub enum Declaration {
     Setting {
         name: String,
         kind: SettingKind,
+    },
+    /// A list that every mod can add to.
+    List {
+        name: String,
+    },
+    /// Something in the list of any mod. The mods agree on what the data means.
+    ListEntry {
+        name: String,
+        list: String,
+        data: Vec<u8>,
     },
 }
 
@@ -180,6 +192,12 @@ impl Declaration {
                     _ => return Err(Status::Malformed),
                 },
             },
+            LIST => Self::List { name },
+            LIST_ENTRY => Self::ListEntry {
+                name,
+                list: data.text()?,
+                data: data.rest(),
+            },
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -194,7 +212,9 @@ impl Declaration {
             | Self::Potion { name, .. }
             | Self::Listener(Listener { name, .. })
             | Self::Function { name }
-            | Self::Setting { name, .. } => name,
+            | Self::Setting { name, .. }
+            | Self::List { name }
+            | Self::ListEntry { name, .. } => name,
         }
     }
 
@@ -206,13 +226,19 @@ impl Declaration {
             Self::Listener(_) => "listener",
             Self::Function { .. } => "function",
             Self::Setting { .. } => "setting",
+            Self::List { .. } => "list",
+            Self::ListEntry { .. } => "list entry",
         }
     }
 
     /// What is wrong with the values.
     fn problem(&self) -> Option<&'static str> {
         match self {
-            Self::Statistic { .. } | Self::Listener(_) | Self::Function { .. } => None,
+            Self::Statistic { .. }
+            | Self::Listener(_)
+            | Self::Function { .. }
+            | Self::List { .. }
+            | Self::ListEntry { .. } => None,
             Self::Setting { kind, .. } => match kind {
                 SettingKind::Number { default, min, max } if min > default || default > max => {
                     Some("the default is not between the smallest and largest value")

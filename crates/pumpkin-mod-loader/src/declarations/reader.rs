@@ -54,6 +54,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Everything that is left.
+    pub(super) fn rest(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0).to_vec()
+    }
+
     pub(super) fn text(&mut self) -> Result<String, Status> {
         let length = self.u32()? as usize;
         if length > MAX_TEXT_BYTES {

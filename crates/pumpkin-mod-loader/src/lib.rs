@@ -3,6 +3,7 @@
 pub mod acquisition;
 pub mod declarations;
 pub mod host;
+mod lists;
 pub mod package;
 pub mod profile_store;
 pub mod runtime;
