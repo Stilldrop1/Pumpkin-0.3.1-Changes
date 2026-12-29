@@ -26,7 +26,10 @@ use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflect
 use crate::entity::vehicle::boat::BoatEntity;
 use crate::item::ItemBehaviour;
 use crate::item::items::name_tag::NameTagItem;
-use crate::plugin::api::events::entity::entity_target::{EntityTargetEvent, TargetReason};
+use crate::plugin::api::events::entity::{
+    entity_target::{EntityTargetEvent, TargetReason},
+    entity_target_living_entity::EntityTargetLivingEntityEvent,
+};
 use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
 use crate::server::Server;
 use crate::world::World;
@@ -228,22 +231,39 @@ pub(crate) fn resolve_target_change<M: Mob + ?Sized>(
     if previous_id == target_id {
         return Ok(target);
     }
+    let entity_id = mob.living_entity.entity.entity_id;
     let world = mob.living_entity.entity.world.load_full();
     if let Some(server) = world.server.upgrade() {
-        let event = EntityTargetEvent::new(mob.living_entity.entity.entity_id, target_id, reason);
+        let find = |id: Option<i32>| {
+            id.and_then(|id| world.get_entity_by_id(id))
+                .filter(|entity| entity.get_living_entity().is_some())
+        };
+        let event = EntityTargetEvent::new(entity_id, target_id, reason);
         let event = server.plugin_manager.fire_blocking(&server, event);
         if event.cancelled {
             return Err(());
         }
-        if event.target_id != target_id {
-            target = event
-                .target_id
-                .and_then(|id| world.get_entity_by_id(id))
-                .filter(|entity| entity.get_living_entity().is_some());
+        let mut chosen_id = event.target_id;
+        if chosen_id != target_id {
+            target = find(chosen_id);
+        }
+        if let Some(event) = world.plugin_event(|| EntityTargetLivingEntityEvent {
+            entity_id,
+            target_id: chosen_id,
+            reason: format!("{reason:?}"),
+            cancelled: false,
+        }) {
+            if event.cancelled {
+                return Err(());
+            }
+            if event.target_id != chosen_id {
+                chosen_id = event.target_id;
+                target = find(chosen_id);
+            }
         }
         // A listener can invalidate the proposed target without changing its ID.
         if mob.brain_attack_target_filter.is_some()
-            && event.target_id.is_some()
+            && chosen_id.is_some()
             && target
                 .as_ref()
                 .is_none_or(|t| !mob.accepts_target(t.as_ref()))
@@ -2644,6 +2664,11 @@ pub trait Mob: EntityBase + Send + Sync {
 
     fn base_tick(&self) {}
 
+    /// Whether `base_tick` runs the air rules itself, like for mobs that dry out on land.
+    fn handles_own_air_supply(&self) -> bool {
+        false
+    }
+
     fn travel(&self, _caller: &dyn EntityBase) -> bool {
         false
     }
@@ -4222,7 +4247,13 @@ mod tests {
     use crate::entity::ai::test_support::server;
     use crate::plugin::{
         BoxFuture, EventRwHandler,
-        api::events::{EventPriority, entity::entity_target::EntityTargetEvent},
+        api::events::{
+            EventPriority,
+            entity::{
+                entity_target::EntityTargetEvent,
+                entity_target_living_entity::EntityTargetLivingEntityEvent,
+            },
+        },
     };
     use crate::server::Server;
     use pumpkin_data::{dimension::Dimension, environment_attribute::Activity};
@@ -4374,6 +4405,51 @@ mod tests {
         assert_eq!(listener.calls.load(Ordering::Relaxed), 9);
         server.shutdown().await;
         Ok(())
+    }
+
+    /// Holds the first mob back and sends the second one after another target.
+    struct Interfere([i32; 3]);
+
+    impl EventRwHandler<EntityTargetLivingEntityEvent> for Interfere {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut EntityTargetLivingEntityEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let [held_back, redirected, other_target] = self.0;
+                assert_eq!(event.reason, "ClosestEntity");
+                event.cancelled = event.entity_id == held_back;
+                if event.entity_id == redirected {
+                    event.target_id = Some(other_target);
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_a_living_target() {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mobs = [(); 5].map(|()| zombie(&world, 64.0));
+        for mob in &mobs {
+            assert!(world.add_entity_silent(mob.clone()));
+        }
+        let [held_back, redirected, untouched, target, other_target] = &mobs;
+        let id = |mob: &Arc<ZombieEntity>| mob.get_entity().entity_id;
+        server.plugin_manager.register_blocking(
+            Arc::new(Interfere([id(held_back), id(redirected), id(other_target)])),
+            EventPriority::Normal,
+            None,
+        );
+        let hunt = |mob: &Arc<ZombieEntity>| {
+            mob.set_mob_target(Some(target.clone()), TargetReason::ClosestEntity);
+            let chosen = mob.get_mob_entity().get_target();
+            chosen.map(|chosen| chosen.get_entity().entity_id)
+        };
+        assert_eq!(hunt(held_back), None);
+        assert_eq!(hunt(redirected), Some(id(other_target)));
+        assert_eq!(hunt(untouched), Some(id(target)));
     }
 
     fn zombie(world: &Arc<World>, y: f64) -> Arc<ZombieEntity> {

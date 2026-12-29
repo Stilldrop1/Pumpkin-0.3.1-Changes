@@ -628,6 +628,10 @@ impl Mob for NautilusEntity {
         NAUTILUS_TOTAL_AIR_SUPPLY
     }
 
+    fn handles_own_air_supply(&self) -> bool {
+        true
+    }
+
     fn base_tick(&self) {
         if self.mob_entity.is_no_ai() {
             self.mob_entity.living_entity.tick_air_supply(self);

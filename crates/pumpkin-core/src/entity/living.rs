@@ -1623,7 +1623,6 @@ impl LivingEntity {
         }
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
-        let additional_health = event.amount;
         if health > 0.0 {
             self.set_health(health + event.amount);
         }
@@ -4540,6 +4539,8 @@ impl LivingEntity {
         let world = entity.world.load_full();
         let under_water = entity.loses_air()
             && world.get_block(&entity.get_eye_pos().to_block_pos()) != &Block::BUBBLE_COLUMN;
+        let breathes =
+            !under_water || caller.can_breathe_underwater() || self.has_water_breathing();
         let data = |data: Call| data.with(&entity.entity_uuid);
         let breathes = questions::decide(&world, BREATHING, data, breathes);
         if under_water || !breathes {
@@ -5539,6 +5540,9 @@ impl EntityBase for LivingEntity {
         self.tick_last_hurt_by_mob();
         if let Some(mob) = caller.get_mob() {
             mob.tick_ambient_sound(caller);
+            if !mob.handles_own_air_supply() {
+                self.tick_air_supply(mob);
+            }
             mob.base_tick();
         }
         self.leave_sunken_vehicle();
