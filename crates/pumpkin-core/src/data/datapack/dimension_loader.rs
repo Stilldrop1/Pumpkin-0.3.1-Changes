@@ -10,6 +10,7 @@ use serde_json::Value;
 use tracing::error;
 
 use super::DatapackManager;
+use crate::world::time::{ClockRules, publish_clock};
 
 impl DatapackManager {
     /// The dimensions that vanilla does not have. How they generate goes to `generators`.
@@ -46,7 +47,7 @@ impl DatapackManager {
     fn own_dimension(
         &self,
         name: &str,
-        definition: Value,
+        mut definition: Value,
     ) -> Result<(Dimension, world_info::Dimension), String> {
         if definition
             .pointer("/generator/biome_source/biomes")
@@ -54,6 +55,7 @@ impl DatapackManager {
         {
             return Err("a list of biomes can not be used yet, only a preset or one biome".into());
         }
+        let clock = take_clock(&mut definition)?;
         let mut form: world_info::Dimension =
             serde_json::from_value(definition).map_err(|error| error.to_string())?;
         if !form.dimension_type.contains(':') {
@@ -61,12 +63,23 @@ impl DatapackManager {
         }
         check(&form.generator)?;
         let kind = self.dimension_of_type(&form.dimension_type)?;
+        publish_clock(name, clock);
         let dimension = Dimension {
             minecraft_name: Box::leak(name.to_owned().into_boxed_str()),
             ..kind
         };
         Ok((dimension, form))
     }
+}
+
+fn take_clock(definition: &mut Value) -> Result<ClockRules, String> {
+    let clock = definition
+        .as_object_mut()
+        .and_then(|definition| definition.remove("pumpkin:clock"));
+    let rules = clock.map(serde_json::from_value).transpose();
+    rules
+        .map(Option::unwrap_or_default)
+        .map_err(|error| format!("the clock is wrong: {error}"))
 }
 
 /// Whether the world can really generate like this, instead of like something else.
@@ -114,5 +127,18 @@ mod tests {
         let checkerboard = serde_json::json!({"type": "minecraft:checkerboard"});
         assert!(noise("minecraft:nether", &checkerboard).is_err());
         assert!(checked(serde_json::json!({"type": "kit:generator"})).is_err());
+    }
+
+    #[test]
+    fn a_dimension_says_what_its_clock_ignores() {
+        let mut definition = serde_json::json!({
+            "type": "kit:low", "pumpkin:clock": {"ignores_pause": true}
+        });
+        let rules = take_clock(&mut definition).unwrap();
+        assert!(rules.ignores_pause && !rules.ignores_time_rule);
+        assert_eq!(definition, serde_json::json!({"type": "kit:low"}));
+        assert_eq!(take_clock(&mut definition), Ok(ClockRules::default()));
+        let mut wrong = serde_json::json!({"pumpkin:clock": {"speed": 2}});
+        assert!(take_clock(&mut wrong).is_err());
     }
 }

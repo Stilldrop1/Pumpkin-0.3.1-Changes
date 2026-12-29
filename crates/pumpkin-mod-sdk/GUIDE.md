@@ -155,6 +155,8 @@ Items that already exist get other default values with `data/lamps/item_changes/
 {"items": ["minecraft:torch"], "components": "{max_stack_size:16,rarity:'rare'}"}
 ```
 
+The file of a dimension can say what its clock does not listen to: `"pumpkin:clock": {"ignores_time_rule": true, "ignores_pause": true}`.
+
 A file can have conditions. The server leaves the file out if one of them does not hold:
 
 ```json

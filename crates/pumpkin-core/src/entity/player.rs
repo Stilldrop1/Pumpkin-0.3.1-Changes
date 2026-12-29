@@ -5160,8 +5160,8 @@ impl Player {
                 } else {
                     custom_time as i64
                 };
-                let paused = l_world.paused || !advance_time;
-                let rate = if paused { 0.0 } else { l_world.rate };
+                let runs = l_world.runs(advance_time);
+                let rate = if runs { l_world.rate } else { 0.0 };
                 (
                     CUpdateTime::new_clock(
                         l_world.world_age,
