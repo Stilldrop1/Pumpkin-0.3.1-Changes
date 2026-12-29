@@ -1,5 +1,6 @@
 //! How the game talks to mods. The code that runs them is in `pumpkin-mod-loader`.
 pub mod commands;
+pub mod data;
 pub mod fields;
 mod names;
 pub mod operations;

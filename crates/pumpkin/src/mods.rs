@@ -3,10 +3,11 @@ use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
+use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events};
 use pumpkin_core::server::Server;
-use pumpkin_mod_loader::declarations::{ArgumentKind, Command, CommandPart, Declaration};
+use pumpkin_mod_loader::declarations::{ArgumentKind, Command, CommandPart, Declaration, Shape};
 use pumpkin_mod_loader::host::{self, ModHost};
 use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
@@ -26,6 +27,8 @@ struct GameOperations {
     /// The permissions of each mod.
     grants: BTreeMap<String, BTreeSet<String>>,
     tasks: Tasks,
+    /// The version and shape of what the mods save.
+    data: BTreeMap<String, (i32, Vec<Shape>)>,
 }
 
 impl HostOperations for GameOperations {
@@ -45,6 +48,15 @@ impl HostOperations for GameOperations {
         }
         let server = self.server.get().and_then(Weak::upgrade);
         let server = server.ok_or(Status::WrongScope)?;
+        if matches!(operation, data::READ | data::WRITE) {
+            let version = |name: &str, new: Option<&[u8]>| {
+                let (version, shape) = self.data.get(&format!("{id}:{name}"))?;
+                let fits = new.is_none_or(|new| Shape::fits(shape, new));
+                fits.then_some(*version)
+            };
+            let reply = data::call(&server, id, version, operation, request).map_err(status)?;
+            return (reply.len() <= most).then_some(reply).ok_or(Status::Limit);
+        }
         let grants = self.grants.get(id);
         let allowed = |name: &str| grants.is_some_and(|grants| grants.contains(name));
         let reply = match operations::read(&server, operation, request) {
@@ -100,6 +112,7 @@ pub fn load(
         server: OnceLock::new(),
         grants,
         tasks,
+        data: shapes(host.content()),
     });
     Ok(Some(Arc::new(LoadedMods {
         host,
@@ -144,6 +157,18 @@ fn read_key(digits: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(digits.get(index * 2..index * 2 + 2)?, 16).ok()?;
     }
     Some(key)
+}
+
+fn shapes(content: &[Declaration]) -> BTreeMap<String, (i32, Vec<Shape>)> {
+    let shapes = content.iter().filter_map(|declaration| match declaration {
+        Declaration::Data {
+            name,
+            version,
+            shape,
+        } => Some((name.clone(), (version.cast_signed(), shape.clone()))),
+        _ => None,
+    });
+    shapes.collect()
 }
 
 fn read_command(command: &Command) -> ModCommand {
