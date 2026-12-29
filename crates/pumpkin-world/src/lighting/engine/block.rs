@@ -93,7 +93,9 @@ impl BlockLightPropagator {
                     if y >= col.max_y {
                         break;
                     }
+                    let own = chunk.own_light.at(&BlockPos::new(col.x, y, col.z));
                     let emission = luminance_of(section.get(col.local_x, local_y, col.local_z));
+                    let emission = emission.max(own);
                     self.seed_cell(container, col, y, local_y, emission);
                 }
             }

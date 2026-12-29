@@ -41,15 +41,16 @@ impl GoalTimes {
     }
 
     /// Waits for a call, but not longer than the server can afford.
-    pub async fn run(
+    pub async fn run<T: Send + 'static>(
         &self,
         runtime: &Handle,
         goal: u32,
-        call: impl Future<Output = ()> + Send + 'static,
-    ) {
+        call: impl Future<Output = T> + Send + 'static,
+    ) -> Option<T> {
         let started = Instant::now();
         let mut call = runtime.spawn(call);
-        if tokio::time::timeout(LONGEST_WAIT, &mut call).await.is_err() {
+        let answer = tokio::time::timeout(LONGEST_WAIT, &mut call).await;
+        if answer.is_err() {
             tracing::error!(
                 plugin = self.plugin,
                 goal,
@@ -63,6 +64,7 @@ impl GoalTimes {
             });
         }
         self.count(goal, started.elapsed());
+        answer.ok()?.ok()
     }
 
     fn count(&self, goal: u32, took: Duration) {
