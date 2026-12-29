@@ -24,6 +24,7 @@ pub extern crate alloc;
 extern crate std;
 
 mod data;
+pub mod declare;
 #[cfg(target_family = "wasm")]
 #[allow(unsafe_code)]
 mod heap;
