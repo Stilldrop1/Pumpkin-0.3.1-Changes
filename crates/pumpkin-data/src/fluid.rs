@@ -1,4 +1,5 @@
 use crate::BlockStateId;
+use crate::mod_blocks;
 use crate::mod_fluids;
 use crate::tag::{RegistryKey, Tag, Taggable};
 use pumpkin_util::resource_location::{FromResourceLocation, ResourceLocation, ToResourceLocation};
@@ -119,7 +120,7 @@ impl Fluid {
         match Self::from_state_id(id) {
             Some(fluid) => fluid,
             // waterlogged, kelp, seagrass, bubble column
-            None => &Self::WATER,
+            None => mod_blocks::content(id).unwrap_or(&Self::WATER),
         }
     }
 

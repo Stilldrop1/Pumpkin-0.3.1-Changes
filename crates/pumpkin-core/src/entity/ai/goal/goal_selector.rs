@@ -174,6 +174,11 @@ impl GoalSelector {
         if !self.without.is_empty() && self.without.contains(&goal_name::<G>()) {
             return;
         }
+        self.add_own_goal(priority, goal);
+    }
+
+    /// Adds a goal that the mod of the mob asked for, even if the usual one is left out.
+    pub(crate) fn add_own_goal<G: Goal + 'static>(&self, priority: u8, goal: Box<G>) {
         let goal = PrioritizedGoal::new(TypeId::of::<G>(), priority, goal);
         Arc::make_mut(&mut Self::lock(self).goals).push(Arc::new(RegisteredGoal {
             type_id: goal.type_id,

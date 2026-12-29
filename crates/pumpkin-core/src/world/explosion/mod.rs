@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     block::{
-        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, finish_loot, roll_loot,
+        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, drop_explosion_experience,
+        finish_loot, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
@@ -238,7 +239,8 @@ impl<'a> Explosion<'a> {
         self.block_interaction == BlockInteraction::TriggerBlock
             && (self.source.is_none_or(|source| {
                 source.get_entity().entity_type != &EntityType::BREEZE_WIND_CHARGE
-            }) || world.level_info.load().game_rules.mob_griefing)
+                    || world.may_grief(source.get_entity())
+            }))
     }
 
     #[must_use]
@@ -652,12 +654,12 @@ impl<'a> Explosion<'a> {
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(source) = self.source else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let yield_rate = if self.power > 0.0 {
             1.0 / self.power
@@ -674,16 +676,17 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 
     fn fire_block_explode_event(
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let center_pos = BlockPos::floored(self.pos.x, self.pos.y, self.pos.z);
         let yield_rate = if self.power > 0.0 {
@@ -700,7 +703,18 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
+    }
+
+    /// Vanilla `onExplosionHit`: blocks only drop experience when a player caused the blast.
+    fn drop_experience(&self, world: &Arc<World>, block: &Block, pos: &BlockPos) {
+        if self
+            .indirect_source()
+            .is_some_and(|cause| cause.get_player().is_some())
+        {
+            drop_explosion_experience(world, block, pos);
+        }
     }
 
     fn trigger_blocks(&self, world: &Arc<World>, blocks: &[BlockPos]) {
@@ -725,7 +739,8 @@ impl<'a> Explosion<'a> {
         // Covers the rays (at most 1.74 × power long) and the entity search box (2 × power + 1).
         let chunks = ExplosionChunks::around(world, self.pos, f64::from(self.power) * 2.0 + 2.0);
         let candidate_blocks = self.get_blocks_to_destroy(world, &chunks);
-        let blocks = if self.source.is_some() {
+        // A plugin that changes how many blocks drop gives another radius for that.
+        let (blocks, radius) = if self.source.is_some() {
             self.fire_entity_explode_event(world, candidate_blocks)?
         } else {
             self.fire_block_explode_event(world, candidate_blocks)?
@@ -748,7 +763,7 @@ impl<'a> Explosion<'a> {
             BlockInteraction::Destroy | BlockInteraction::DestroyWithDecay => {
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let base_params = LootContextParameters {
-                    explosion_radius: decay_drops.then_some(self.power),
+                    explosion_radius: radius.or_else(|| decay_drops.then_some(self.power)),
                     world_time: world.level_info.load().day_time as u64,
                     is_raining: Some(world.is_raining()),
                     is_thundering: Some(world.is_thundering()),
@@ -766,9 +781,9 @@ impl<'a> Explosion<'a> {
                     }
                     let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
 
-                    // TODO vanilla `onExplosionHit`: blocks drop XP (`spawnAfterBreak`) when the indirect source is a player.
-                    let drop_items =
-                        pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion());
+                    let drop_items = pumpkin_block
+                        .is_none_or(|s| s.should_drop_items_on_explosion())
+                        && !world.has_live_tag(block, "#pumpkin:drops_nothing_when_exploded");
                     if drop_items
                         && !BeehiveBlock::evacuate_for_drop(world, pos, state.id, self.source, None)
                     {
@@ -804,6 +819,7 @@ impl<'a> Explosion<'a> {
                         continue;
                     }
                     if let Some(items) = items {
+                        self.drop_experience(world, block, pos);
                         for stack in finish_loot(world, block, pos, None, items) {
                             add_or_append_stack(&mut drops, stack, *pos);
                         }

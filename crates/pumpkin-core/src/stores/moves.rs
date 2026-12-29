@@ -663,6 +663,8 @@ impl Holders {
                 Key::Entity(id) => {
                     if let Some(player) = space.world.get_player_by_uuid(id) {
                         server.journal.player(&player);
+                    } else if let Some(entity) = space.world.get_entity_by_uuid(id) {
+                        server.journal.entity(&space.world, &entity);
                     }
                 }
                 Key::Slot(..) | Key::Loose(_) => {}
@@ -809,6 +811,8 @@ pub mod tests {
     use crate::mods::hooks::ItemHook;
     use crate::test_support::TestWorld;
     use pumpkin_data::Block;
+    use pumpkin_data::abilities::Ability;
+    use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::mod_stores::{FLUID, POWER, Store};
     use pumpkin_nbt::compound::NbtCompound;
@@ -825,6 +829,7 @@ pub mod tests {
                 components: NbtCompound::new(),
                 rules: mod_items::Rules {
                     hooks,
+                    abilities: (name == "test:bag").then_some(Ability::LeadTie.bit()),
                     ..mod_items::Rules::default()
                 },
                 stores: Stores::new(stores).unwrap(),
@@ -841,12 +846,44 @@ pub mod tests {
                 unit: POWER.to_owned(),
                 capacity: 500,
             };
-            let ice = item("test:ice", ItemHook::Ground.bit(), Vec::new());
+            let hooks = [ItemHook::Ground, ItemHook::Wear, ItemHook::Destroyed];
+            let hooks = hooks.iter().map(|hook| hook.bit()).sum();
+            let ice = item("test:ice", hooks, Vec::new());
             let bag = store("pocket", Holds::Items(2));
-            let bag = item("test:bag", 0, vec![bag, store("power", power)]);
+            let hooks = ItemHook::Landed.bit() | ItemHook::Worn.bit();
+            let mut bag = item("test:bag", hooks, vec![bag, store("power", power)]);
+            bag.rules.bonuses.push(mod_items::Bonus {
+                attribute: pumpkin_data::attributes::Attributes::MAX_HEALTH,
+                operation: pumpkin_data::data_component_impl::Operation::AddValue,
+                slot: &pumpkin_data::data_component_impl::EquipmentSlot::CHEST,
+                per: "power".to_owned(),
+                amount: 0.1,
+                most: None,
+            });
+            bag.rules.throw = Some(mod_items::Throw {
+                speed: 1.5,
+                gravity: 0.03,
+                drag: 0.99,
+                damage: 4.0,
+                explosion: None,
+                sound: pumpkin_data::sound::Sound::EntitySnowballThrow,
+            });
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let compass = item("test:compass", ItemHook::Carried.bit(), Vec::new());
+            let mut slingshot = item("test:slingshot", 0, Vec::new());
+            slingshot.like = &Item::BOW;
+            slingshot.rules.launcher = Some(mod_items::Launcher {
+                ammunition: vec!["minecraft:flint".to_owned()],
+                held_ammunition: vec!["minecraft:clay_ball".to_owned()],
+                draw_time: 5.0,
+                velocity: 2.0,
+                spread: 0.0,
+                projectile: Some(&EntityType::SNOWBALL),
+                creative_ammunition: &Item::FLINT,
+            });
+            let mut egg = item("test:egg", 0, Vec::new());
+            egg.like = &Item::COW_SPAWN_EGG;
         });
         Item::COUNT + 2
     }
