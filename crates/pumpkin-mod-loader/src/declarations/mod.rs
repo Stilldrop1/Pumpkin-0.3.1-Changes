@@ -70,6 +70,8 @@ pub struct Listener {
     /// counts more than the priority.
     pub before: Vec<String>,
     pub after: Vec<String>,
+    /// Whether this one is also asked after another mod said no.
+    pub hears_refused: bool,
 }
 
 /// How a statistic is shown.
@@ -129,6 +131,7 @@ impl Declaration {
                 priority: data.u32()?.cast_signed(),
                 before: data.list(MAX_LISTENER_LINKS, Reader::text)?,
                 after: data.list(MAX_LISTENER_LINKS, Reader::text)?,
+                hears_refused: data.flag()?,
             }),
             _ => return Err(Status::Unsupported),
         };
