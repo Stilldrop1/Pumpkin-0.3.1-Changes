@@ -16,6 +16,8 @@ pub type ServerLoadType = pumpkin_core::plugin::api::events::server::server_load
 pub type LoginResult =
     pumpkin_core::plugin::api::events::player::async_player_pre_login::LoginResult;
 #[api(import = "event", generate_from)]
+pub type RespawnPlace = pumpkin_core::plugin::api::events::player::player_respawn::RespawnPlace;
+#[api(import = "event", generate_from)]
 pub type TeleportCause = pumpkin_core::plugin::api::events::player::player_teleport::TeleportCause;
 #[api(import = "event")]
 pub type JavaConnectionState = pumpkin_protocol::ConnectionState;

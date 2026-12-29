@@ -13,6 +13,10 @@ pub(in crate::world) struct ActiveChunkTracker {
     pub players: FxHashMap<Uuid, ActivePlayerArea>,
     watcher_counts: FxHashMap<Vector2<i32>, u32>,
     forced_chunks: FxHashSet<Vector2<i32>>,
+    /// What players and tickets want to be active, loaded or not.
+    pub wanted: FxHashSet<Vector2<i32>>,
+    /// Whether `wanted` changed since the last look.
+    pub changed: bool,
 }
 
 impl ActiveChunkTracker {
@@ -26,6 +30,7 @@ impl ActiveChunkTracker {
         *count += 1;
         if *count == 1 {
             active_chunks.insert(pos);
+            self.changed = true;
             newly_active.push(pos);
         }
     }
@@ -38,6 +43,7 @@ impl ActiveChunkTracker {
         if *count == 0 {
             self.watcher_counts.remove(&pos);
             active_chunks.remove(&pos);
+            self.changed = true;
         }
     }
 
@@ -137,9 +143,36 @@ impl ActiveChunkTracker {
     }
 }
 
+/// Those of `wanted` that are loaded with all chunks up to two away.
+///
+/// Like in vanilla, what moves or changes in one can then reach over its edge without finding
+/// something that is not loaded.
+pub(in crate::world) fn with_neighbors(
+    wanted: &FxHashSet<Vector2<i32>>,
+    is_loaded: impl Fn(&Vector2<i32>) -> bool,
+) -> FxHashSet<Vector2<i32>> {
+    let mut known = FxHashMap::default();
+    let mut near = |pos| *known.entry(pos).or_insert_with(|| is_loaded(&pos));
+    let ready = wanted.iter().filter(|pos| {
+        let around = pumpkin_data::chunk_view_lut::get_chebyshev_square(2);
+        let mut around = around.iter();
+        around.all(|&(x, z)| near(pos.add_raw(i32::from(x), i32::from(z))))
+    });
+    ready.copied().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunk_waits_for_those_around_it() {
+        let wanted = FxHashSet::from_iter([Vector2::new(0, 0), Vector2::new(1, 0)]);
+        // The third column to the east is missing.
+        let ready = with_neighbors(&wanted, |pos| pos.x <= 2);
+        assert_eq!(ready, FxHashSet::from_iter([Vector2::new(0, 0)]));
+        assert_eq!(with_neighbors(&wanted, |_| true), wanted);
+    }
 
     fn area(x: i32, z: i32, simulation_distance: i32) -> ActivePlayerArea {
         ActivePlayerArea {

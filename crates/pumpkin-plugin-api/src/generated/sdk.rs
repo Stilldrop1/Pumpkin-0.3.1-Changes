@@ -357,9 +357,9 @@ macro_rules! sdk_exports {
         sdk_exports!(types java_packets);
     };
     (types player) => {
-        pub use $crate::host::player:: { PlayerWeather, ProjectileType, ClientGameEvent,
-        KnownServerLink, ServerLinkLabel, ServerLink, PlayerAbilities, PlayerSkin,
-        SkinParts, BedrockAbility, BedrockStatusFlag, JavaMinecraftVersion,
+        pub use $crate::host::player:: { PlayerWeather, ProjectileType, Station,
+        ClientGameEvent, KnownServerLink, ServerLinkLabel, ServerLink, PlayerAbilities,
+        PlayerSkin, SkinParts, BedrockAbility, BedrockStatusFlag, JavaMinecraftVersion,
         BedrockMinecraftVersion, ChatMode, JavaPlayerSettings, BedrockDeviceOs,
         BedrockInputMode, BedrockUiProfile, BedrockGraphicsMode, BedrockPlayerSettings,
         BedrockDisconnectReason, SocketTeardownPolicy, JavaKickOptions,
@@ -386,14 +386,17 @@ macro_rules! sdk_exports {
     };
     (types recipe) => {
         pub use $crate::host::recipe:: { RecipeCategory, Ingredient, ShapedRecipe,
-        ShapelessRecipe, CookingRecipe, CookingType, RecipeManager };
+        ShapelessRecipe, CookingRecipe, CookingType, StonecuttingRecipe,
+        SmithingTransformRecipe, SmithingTrimRecipe, BrewingRecipe, RecipeInfo,
+        RecipeManager };
     };
     (recipe) => {
         sdk_exports!(types recipe);
     };
     (types server) => {
         pub use $crate::host::server:: { CustomBiomeConfig, OpEntry, BannedPlayerEntry,
-        BannedIpEntry, WhitelistEntry, Difficulty, Dimension, SysInfo, ServerTickInfo,
+        BannedIpEntry, WhitelistEntry, Difficulty, Dimension, SysInfo, CommandOutput,
+        CommandInfo, ProcessInfo, SavedRespawn, OfflinePlayer, ServerTickInfo,
         SoundEntry, CommandSender, BanManager, OpManager, Server, WhitelistManager };
     };
     (server) => {
@@ -413,11 +416,12 @@ macro_rules! sdk_exports {
         pub use $crate::host::event:: { ServerboundPacket, ClientboundPacket,
         EventPriority, PlayerFishState, EntityInteractionAction, InteractAction,
         ServerListPingAddress, ServerLoadType, RawPacket, JavaConnectionState,
-        TargetReason, LoginResult, TeleportCause, EnchantmentOffer, EnchantmentValue,
-        PlayerJoinEvent, PlayerLeaveEvent, PlayerTransferEvent, PlayerLoginEvent,
-        PlayerChatEvent, PlayerCommandSendEvent, PlayerPermissionCheckEvent,
-        PlayerMoveEvent, PlayerTeleportEvent, TeleportDetails, PlayerChangeWorldEvent,
-        PlayerRespawnEvent, PlayerExpChangeEvent, PlayerItemHeldEvent,
+        TargetReason, LoginResult, TeleportCause, RespawnPlace, EnchantmentOffer,
+        EnchantmentValue, PlayerJoinEvent, PlayerLeaveEvent, PlayerTransferEvent,
+        PlayerLoginEvent, PlayerChatEvent, PlayerCommandSendEvent,
+        PlayerPermissionCheckEvent, PlayerMoveEvent, PlayerTeleportEvent,
+        TeleportDetails, TeleportWorlds, PlayerChangeWorldEvent, PlayerRespawnEvent,
+        RespawnDetails, PlayerExpChangeEvent, PlayerItemHeldEvent,
         PlayerChangedMainHandEvent, PlayerGamemodeChangeEvent, PlayerCustomPayloadEvent,
         PlayerFishEvent, PlayerEggThrowEvent, PlayerInteractUnknownEntityEvent,
         PlayerInteractEntityEvent, PlayerInteractEvent, PlayerToggleSneakEvent,
@@ -432,29 +436,29 @@ macro_rules! sdk_exports {
         JavaConnectionPacketReceivedEvent, JavaConnectionPacketSentEvent,
         BedrockConnectionPacketReceivedEvent, BedrockConnectionPacketSentEvent,
         ChunkLoadEvent, ChunkSaveEvent, ChunkSendEvent, EntityDamageEvent,
-        EntityDeathEvent, PlayerDeathEvent, EntitySpawnEvent, EntityCombustEvent,
-        EntityRegainHealthEvent, EntityAirChangeEvent, EntityBreedEvent,
-        EntityDismountEvent, EntityDyeEvent, EntityEnterLoveModeEvent,
+        EntityDeathEvent, EntityDeathDetails, PlayerDeathEvent, EntitySpawnEvent,
+        EntityCombustEvent, EntityRegainHealthEvent, EntityAirChangeEvent,
+        EntityBreedEvent, EntityDismountEvent, EntityDyeEvent, EntityEnterLoveModeEvent,
         EntityExplodeEvent, EntityMountEvent, EntityPickupItemEvent, EntityPortalEvent,
         EntityResurrectEvent, EntityShootBowEvent, EntityTameEvent, EntityTargetEvent,
         EntityTeleportEvent, EntityToggleGlideEvent, EntityTransformEvent,
         PlayerItemConsumeEvent, PlayerItemDamageEvent, PlayerDropItemEvent,
         PlayerBedEnterEvent, PlayerBedLeaveEvent, PlayerBucketEmptyEvent,
-        PlayerBucketFillEvent, BlockDamageEvent, BlockIgniteEvent, BlockFromToEvent,
-        BlockFormEvent, BlockFadeEvent, BlockDispenseEvent, BlockExplodeEvent,
-        BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
-        NotePlayEvent, SignChangeEvent, SpongeAbsorbEvent, TntPrimeEvent,
-        WeatherChangeEvent, ThunderChangeEvent, WorldLoadEvent, WorldUnloadEvent,
-        AsyncStructureGenerateEvent, AsyncStructureSpawnEvent, ChunkPopulateEvent,
-        ChunkUnloadEvent, EntitiesLoadEvent, EntitiesUnloadEvent, GenericGameEvent,
-        LootGenerateEvent, PortalCreateEvent, StructureGrowEvent, TimeSkipEvent,
-        WorldInitEvent, WorldSaveEvent, InventoryOpenEvent, InventoryDragEvent,
-        CraftItemEvent, FurnaceSmeltEvent, BrewEvent, BrewingStandFuelEvent,
-        FurnaceBurnEvent, FurnaceExtractEvent, FurnaceStartSmeltEvent,
-        HopperInventorySearchEvent, InventoryCreativeEvent, InventoryInteractEvent,
-        InventoryMoveItemEvent, InventoryPickupItemEvent, PrepareAnvilEvent,
-        PrepareGrindstoneEvent, PrepareInventoryResultEvent, PrepareItemCraftEvent,
-        PrepareSmithingEvent, SmithItemEvent, TradeSelectEvent,
+        BucketEmptyDetails, PlayerBucketFillEvent, BucketFillDetails, BlockDamageEvent,
+        BlockIgniteEvent, BlockFromToEvent, BlockFormEvent, BlockFadeEvent,
+        BlockDispenseEvent, BlockExplodeEvent, BlockPhysicsEvent, BlockPistonExtendEvent,
+        BlockPistonRetractEvent, NotePlayEvent, SignChangeEvent, SpongeAbsorbEvent,
+        TntPrimeEvent, WeatherChangeEvent, ThunderChangeEvent, WorldLoadEvent,
+        WorldUnloadEvent, AsyncStructureGenerateEvent, AsyncStructureSpawnEvent,
+        ChunkPopulateEvent, ChunkUnloadEvent, EntitiesLoadEvent, EntitiesUnloadEvent,
+        GenericGameEvent, LootGenerateEvent, LootDetails, PortalCreateEvent,
+        StructureGrowEvent, TimeSkipEvent, WorldInitEvent, WorldSaveEvent,
+        InventoryOpenEvent, InventoryDragEvent, CraftItemEvent, FurnaceSmeltEvent,
+        BrewEvent, BrewingStandFuelEvent, FurnaceBurnEvent, FurnaceExtractEvent,
+        FurnaceStartSmeltEvent, HopperInventorySearchEvent, InventoryCreativeEvent,
+        InventoryInteractEvent, InventoryMoveItemEvent, InventoryPickupItemEvent,
+        PrepareAnvilEvent, PrepareGrindstoneEvent, PrepareInventoryResultEvent,
+        PrepareItemCraftEvent, PrepareSmithingEvent, SmithItemEvent, TradeSelectEvent,
         VehicleBlockCollisionEvent, VehicleCollisionEvent, VehicleCreateEvent,
         VehicleDamageEvent, VehicleDestroyEvent, VehicleEnterEvent,
         VehicleEntityCollisionEvent, VehicleExitEvent, VehicleMoveEvent,
@@ -508,7 +512,8 @@ macro_rules! sdk_exports {
         sdk_exports!(types event);
     };
     (types context) => {
-        pub use $crate::host::context:: { MarketplaceMetadata, Context };
+        pub use $crate::host::context:: { MarketplaceMetadata, CommandConflict, Context
+        };
     };
     (context) => {
         sdk_exports!(types context);
@@ -552,7 +557,8 @@ macro_rules! sdk_exports {
     };
     (scheduler) => {
         sdk_exports!(types scheduler); pub use $crate::host::scheduler:: {
-        schedule_delayed_task, schedule_repeating_task, cancel_task };
+        schedule_delayed_task, schedule_repeating_task, cancel_task, schedule_saved_task,
+        cancel_saved_task, on_saved_task };
     };
     (types game_events) => {
         pub use $crate::host::game_events:: { GameEvent };
