@@ -236,6 +236,24 @@ pub(super) fn values<S: std::hash::BuildHasher>(
     values
 }
 
+/// The blocks of this tag need a netherite tool, so mods do not have to name every weaker tool.
+const NEEDS_NETHERITE: &str = "pumpkin:needs_netherite_tool";
+
+/// Adds [`NEEDS_NETHERITE`] to the tags of the weaker tools.
+pub(super) fn add_netherite_blocks<S: std::hash::BuildHasher>(
+    block_tags: &mut HashMap<String, DynamicTagEntry, S>,
+) {
+    if !block_tags.contains_key(NEEDS_NETHERITE) {
+        return;
+    }
+    for tool in ["wooden", "stone", "copper", "iron", "gold", "diamond"] {
+        let id = format!("minecraft:incorrect_for_{tool}_tool");
+        let tag = block_tags.entry(id.clone()).or_default();
+        tag.id = id;
+        tag.values.push(format!("#{NEEDS_NETHERITE}"));
+    }
+}
+
 /// The tags that are not the built-in ones with these packs, also through tags in them.
 pub(super) fn changed_tags<S1, S2>(
     tags: &HashMap<String, HashMap<String, DynamicTagEntry, S1>, S2>,
@@ -405,6 +423,27 @@ mod tests {
         assert!(!axe("minecraft:birch_log"));
         assert!(!axe("minecraft:dirt"));
         Ok(())
+    }
+
+    #[test]
+    fn one_tag_asks_for_a_netherite_tool() {
+        let mut tags = HashMap::new();
+        add_netherite_blocks(&mut tags);
+        assert!(tags.is_empty());
+        let own = DynamicTagEntry {
+            id: NEEDS_NETHERITE.to_owned(),
+            values: vec!["minecraft:sponge".to_owned()],
+            replace: false,
+        };
+        tags.insert(own.id.clone(), own);
+        add_netherite_blocks(&mut tags);
+        let too_weak = |tool: &str, block| {
+            let tag = format!("minecraft:incorrect_for_{tool}_tool");
+            is_in_tag(Some(&tags), RegistryKey::Block, &tag, block)
+        };
+        assert!(too_weak("diamond", "sponge") && too_weak("wooden", "sponge"));
+        assert!(!too_weak("netherite", "sponge") && !too_weak("diamond", "stone"));
+        assert!(too_weak("wooden", "obsidian"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
