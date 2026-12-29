@@ -480,3 +480,37 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::world::BlockFlags;
+
+    #[tokio::test]
+    async fn nothing_jumps_over_a_block_as_high_as_a_fence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        crate::block::mod_block::tests::add_test_blocks();
+        let world = crate::test_support::TestWorld::new();
+        let place = BlockPos::new(4, 64, 4);
+        let chunk = ChunkData::empty_sync(0, 0);
+        let chunks = &world.level.loaded_chunks;
+        chunks.insert(place.chunk_position(), chunk);
+        let press = Block::from_name("test:press").ok_or("no block")?;
+        world.set_block_state(&place, press.default_state.id, BlockFlags::empty());
+        let pig = crate::entity::r#type::from_type(
+            &pumpkin_data::entity::EntityType::PIG,
+            Vector3::new(4.5, 70.0, 4.5),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        // Both are above the cell of the block, so it has to be found from there.
+        for (height, expected) in [(65.4, 1), (65.6, 0)] {
+            let feet = Vector3::new(4.2, height, 4.2);
+            let body = BoundingBox::new(feet, feet.add_raw(0.6, 0.6, 0.6));
+            let (found, _) = world.get_block_collisions(body, pig.as_ref());
+            assert_eq!(found.len(), expected, "{height}");
+        }
+        Ok(())
+    }
+}

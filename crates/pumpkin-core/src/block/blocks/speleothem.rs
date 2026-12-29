@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use super::cauldron::takes_drip;
+use pumpkin_data::mod_fluids;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     block_properties::{SpeleothemThickness, VerticalDirection},
@@ -57,13 +59,21 @@ const REQUIRED_SPACE_TO_DRIP_THROUGH_NON_SOLID_BLOCK: BoundingBox =
 pub(crate) enum CauldronDripFluid {
     Water,
     Lava,
+    /// A fluid of a mod that has its own cauldron.
+    Mod(u16),
 }
 
 impl CauldronDripFluid {
-    const fn transfer_probability(self) -> f32 {
+    fn transfer_probability(self) -> f32 {
         match self {
             Self::Water => WATER_TRANSFER_PROBABILITY_PER_RANDOM_TICK,
             Self::Lava => LAVA_TRANSFER_PROBABILITY_PER_RANDOM_TICK,
+            Self::Mod(id) => {
+                let fluid = Fluid::from_id(id);
+                let rules = fluid.and_then(mod_fluids::rules);
+                let own = rules.and_then(|rules| rules.drip_chance);
+                own.unwrap_or(WATER_TRANSFER_PROBABILITY_PER_RANDOM_TICK)
+            }
         }
     }
 }
@@ -694,9 +704,9 @@ fn maybe_transfer_fluid(
     random_value: f32,
 ) {
     let block = &Block::POINTED_DRIPSTONE;
-    if random_value > WATER_TRANSFER_PROBABILITY_PER_RANDOM_TICK
-        || !is_stalactite_start_pos(world.as_ref(), block, state_id, pos)
-    {
+    let mods = mod_fluids::all().filter_map(|fluid| mod_fluids::rules(fluid)?.drip_chance);
+    let highest = mods.fold(WATER_TRANSFER_PROBABILITY_PER_RANDOM_TICK, f32::max);
+    if random_value > highest || !is_stalactite_start_pos(world.as_ref(), block, state_id, pos) {
         return;
     }
     let Some(fluid_info) = get_fluid_above_stalactite(world, block, pos, state_id) else {
@@ -779,6 +789,8 @@ fn get_fluid_above_stalactite(
         CauldronDripFluid::Water
     } else if fluid.matches_type(&Fluid::LAVA) {
         CauldronDripFluid::Lava
+    } else if mod_fluids::rules(fluid).is_some_and(|rules| rules.cauldron.is_some()) {
+        CauldronDripFluid::Mod(fluid.id)
     } else {
         return None;
     };
@@ -848,6 +860,9 @@ fn find_stalactite_tip_above_cauldron(world: &World, cauldron_pos: &BlockPos) ->
 }
 
 fn can_receive_stalactite_drip(block: &Block, fluid: CauldronDripFluid) -> bool {
+    if let CauldronDripFluid::Mod(fluid) = fluid {
+        return takes_drip(block, fluid);
+    }
     match block.id {
         BlockId::CAULDRON => true,
         BlockId::WATER_CAULDRON => fluid == CauldronDripFluid::Water,

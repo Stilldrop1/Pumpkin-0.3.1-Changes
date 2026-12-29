@@ -11,7 +11,7 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_data::tag::Enchantment as EnchantmentTag;
+use pumpkin_data::tag::{Enchantment as EnchantmentTag, Taggable};
 use pumpkin_util::random::{RandomImpl, legacy_rand::LegacyRand};
 
 use crate::{
@@ -21,35 +21,12 @@ use crate::{
     window_property::{EnchantmentTable, WindowProperty},
 };
 
-/// The slot for the item to enchant. It holds a single item.
-struct EnchantSlot(NormalSlot);
-
-impl Slot for EnchantSlot {
-    fn get_inventory(&self) -> Arc<dyn Inventory> {
-        self.0.get_inventory()
-    }
-
-    fn get_index(&self) -> usize {
-        self.0.get_index()
-    }
-
-    fn set_id(&self, id: usize) {
-        self.0.set_id(id);
-    }
-
-    fn mark_dirty(&self) {
-        self.0.mark_dirty();
-    }
-
-    fn get_max_item_count(&self) -> u8 {
-        1
-    }
-}
-
 struct LapisSlot(NormalSlot);
 
-fn is_lapis(stack: &ItemStack) -> bool {
+/// Data packs can add payments.
+fn pays(stack: &ItemStack) -> bool {
     stack.item == &Item::LAPIS_LAZULI
+        || stack.item.is_tagged_with("#pumpkin:pays_for_enchanting") == Some(true)
 }
 
 impl LapisSlot {
@@ -72,7 +49,32 @@ impl Slot for LapisSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        is_lapis(stack)
+        pays(stack)
+    }
+
+    fn mark_dirty(&self) {
+        self.0.mark_dirty();
+    }
+}
+
+/// Holds one item, so a stack of books is not enchanted at once.
+struct ItemSlot(NormalSlot);
+
+impl Slot for ItemSlot {
+    fn get_inventory(&self) -> Arc<dyn Inventory> {
+        self.0.get_inventory()
+    }
+
+    fn get_index(&self) -> usize {
+        self.0.get_index()
+    }
+
+    fn set_id(&self, id: usize) {
+        self.0.set_id(id);
+    }
+
+    fn get_max_item_count(&self) -> u8 {
+        1
     }
 
     fn mark_dirty(&self) {
@@ -106,7 +108,7 @@ impl EnchantingTableScreenHandler {
         };
 
         // Enchanting slots: 0 is item, 1 is lapis
-        handler.add_slot(Arc::new(EnchantSlot(NormalSlot::new(inventory.clone(), 0))));
+        handler.add_slot(Arc::new(ItemSlot(NormalSlot::new(inventory.clone(), 0))));
         handler.add_slot(Arc::new(LapisSlot::new(inventory.clone())));
 
         let player_inventory: Arc<dyn Inventory> = player_inventory.clone();
@@ -152,6 +154,7 @@ impl EnchantingTableScreenHandler {
                             &mut random,
                             &item,
                             self.level_requirements[i],
+                            player,
                         );
                         if enchantments.is_empty() {
                             self.enchantment_id[i] = -1;
@@ -209,6 +212,7 @@ impl EnchantingTableScreenHandler {
         random: &mut LegacyRand,
         item: &ItemStack,
         level: i32,
+        player: &dyn InventoryPlayer,
     ) -> Vec<(&'static Enchantment, i32)> {
         let enchantability = item
             .get_data_component::<EnchantableImpl>()
@@ -222,14 +226,21 @@ impl EnchantingTableScreenHandler {
         enchant_level = enchant_level.max(1);
 
         let is_book = item.item == &Item::BOOK;
+        let fits = |enchantment: &'static Enchantment| {
+            let usual = is_book || enchantment.is_primary_item(item.item);
+            player.accepts_enchantment(item, enchantment, true, usual)
+        };
         let mut available = Vec::new();
-        // The order of the tag decides which enchantment a seed picks.
-        for enchant in EnchantmentTag::MINECRAFT_IN_ENCHANTING_TABLE
-            .1
-            .iter()
+        // The order of the tag decides which enchantment a seed picks. Those of packs follow.
+        let tag = &EnchantmentTag::MINECRAFT_IN_ENCHANTING_TABLE;
+        let vanilla = tag.1.iter();
+        let vanilla: Vec<_> = vanilla
             .filter_map(|id| Enchantment::from_id(*id as u8))
-        {
-            if is_book || enchant.is_primary_item(item.item) {
+            .collect();
+        let mut others = pumpkin_data::pack_enchantments::all();
+        others.retain(|enchantment| !vanilla.contains(enchantment));
+        for enchant in vanilla.into_iter().chain(others) {
+            if enchant.has_tag(tag) && fits(enchant) {
                 for l in (1..=enchant.max_level).rev() {
                     if enchant_level >= enchant.min_cost.calculate(l)
                         && enchant_level <= enchant.max_cost.calculate(l)
@@ -292,7 +303,6 @@ impl EnchantingTableScreenHandler {
                 current_level /= 2;
             }
         }
-
         if is_book && result.len() > 1 {
             let removed = random.next_bounded_i32(result.len() as i32) as usize;
             result.remove(removed);
@@ -416,7 +426,7 @@ impl ScreenHandler for EnchantingTableScreenHandler {
 
         if !player.is_creative()
             && (lapis_stack.is_empty()
-                || !is_lapis(&lapis_stack)
+                || !pays(&lapis_stack)
                 || lapis_stack.item_count < lapis_cost)
         {
             return false;
@@ -430,7 +440,8 @@ impl ScreenHandler for EnchantingTableScreenHandler {
         }
 
         let mut random = self.create_enchantment_random(id as usize);
-        let mut enchantments = Self::get_enchantment_list(&mut random, &item_stack, level_req);
+        let mut enchantments =
+            Self::get_enchantment_list(&mut random, &item_stack, level_req, player);
 
         if enchantments.is_empty() {
             return false;
@@ -448,8 +459,9 @@ impl ScreenHandler for EnchantingTableScreenHandler {
             self.inventory.set_stack(1, lapis_stack);
         }
 
-        self.inventory
-            .set_stack(0, Self::apply_enchantments(item_stack, enchantments));
+        let item_stack = Self::apply_enchantments(item_stack, enchantments);
+        let item_stack = player.finish_enchanting(item_stack);
+        self.inventory.set_stack(0, item_stack);
 
         // Update seed
         player.set_enchantment_seed(rand::random());
@@ -493,8 +505,7 @@ impl ScreenHandler for EnchantingTableScreenHandler {
                 }
             } else {
                 // From player to enchanting
-                // Lapis check
-                if slot_stack.item == &Item::LAPIS_LAZULI {
+                if pays(&slot_stack) {
                     if !self.insert_item(&mut slot_stack, 1, 2, false) {
                         return ItemStack::EMPTY.clone();
                     }
@@ -537,8 +548,26 @@ impl ScreenHandler for EnchantingTableScreenHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity_equipment::EntityEquipment;
+    use crate::anvil::anvil_screen_handler::tests::DummyPlayer;
     use crate::inventory::SimpleInventory;
+
+    #[test]
+    fn the_table_offers_enchantments_on_their_main_items() {
+        let player = DummyPlayer::new(30, true);
+        let offered = |item: &'static Item| {
+            let item = ItemStack::new(1, item);
+            let lists = (0..300).map(|seed| {
+                let mut random = LegacyRand::from_seed(seed);
+                EnchantingTableScreenHandler::get_enchantment_list(&mut random, &item, 30, &player)
+            });
+            let mut all = lists.flatten();
+            all.any(|(enchantment, _)| enchantment == &Enchantment::SHARPNESS)
+        };
+        assert!(Enchantment::SHARPNESS.can_enchant(&Item::DIAMOND_AXE));
+        assert!(!offered(&Item::DIAMOND_AXE));
+        assert!(offered(&Item::DIAMOND_SWORD));
+    }
+    use crate::entity_equipment::EntityEquipment;
     use pumpkin_protocol::java::client::play::{
         CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem,
         CSetPlayerInventory, CSetSelectedSlot,
@@ -650,13 +679,14 @@ mod tests {
             &mut LegacyRand::from_seed(seed),
             &ItemStack::new(1, item),
             30,
+            &DummyPlayer::new(30, true),
         )
     }
 
     #[test]
     fn lapis_slot_only_accepts_lapis_lazuli() {
-        assert!(is_lapis(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
-        assert!(!is_lapis(&ItemStack::new(1, &Item::DIRT)));
+        assert!(pays(&ItemStack::new(1, &Item::LAPIS_LAZULI)));
+        assert!(!pays(&ItemStack::new(1, &Item::DIRT)));
     }
 
     /// Expected values come from the vanilla formula run with `java.util.Random`.

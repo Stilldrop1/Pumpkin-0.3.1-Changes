@@ -35,7 +35,9 @@ use crate::{
     inventory::{ComparableInventory, Inventory},
     window_property::PropertyDelegate,
 };
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
     Enchantment,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
@@ -127,6 +129,15 @@ impl ScreenProperty {
     }
 }
 
+/// Whether an item is in a tag.
+pub type ItemTagLookup = Arc<dyn Fn(&Item, &str) -> bool + Send + Sync>;
+
+/// The item tags without data packs.
+#[must_use]
+pub fn built_in_item_tags() -> ItemTagLookup {
+    Arc::new(|item, tag| item.is_tagged_with(tag).unwrap_or(false))
+}
+
 /// Interface for player interactions with containers.
 ///
 /// This trait abstracts the player's ability to:
@@ -138,6 +149,12 @@ impl ScreenProperty {
 /// Implementors are typically player entities that can open containers.
 pub trait InventoryPlayer: Send + Sync {
     fn as_any(&self) -> &dyn std::any::Any;
+
+    /// The item tags of the server the player is on, with the loaded data packs.
+    fn item_tags(&self) -> ItemTagLookup {
+        built_in_item_tags()
+    }
+
     /// Drops an item into the world.
     ///
     /// # Arguments
@@ -164,6 +181,17 @@ pub trait InventoryPlayer: Send + Sync {
 
     /// Adds or removes experience levels.
     fn add_experience_levels(&self, levels: i32);
+
+    /// What a click with the second stack on the first one makes of both. Nothing means that the
+    /// game goes on as usual.
+    fn combine_stacks(
+        &self,
+        _in_slot: &ItemStack,
+        _held: &ItemStack,
+        _right_click: bool,
+    ) -> Option<(ItemStack, ItemStack)> {
+        None
+    }
 
     /// Gets the player's enchantment seed.
     fn enchantment_seed(&self) -> i32;
@@ -242,6 +270,45 @@ pub trait InventoryPlayer: Send + Sync {
         false
     }
 
+    /// Whether an enchantment can go on an item, in the enchanting table or in an anvil.
+    fn accepts_enchantment(
+        &self,
+        _item: &ItemStack,
+        _enchantment: &'static Enchantment,
+        _in_table: bool,
+        usual: bool,
+    ) -> bool {
+        usual
+    }
+
+    /// What the enchanting table gives back for an item that it enchanted.
+    fn finish_enchanting(&self, stack: ItemStack) -> ItemStack {
+        stack
+    }
+
+    /// Called when the player takes what a station made: `crafting`, `smelting`, `smithing`,
+    /// `stonecutting`, `brewing`, `anvil` or `grindstone`.
+    fn on_result_taken(&self, _station: &'static str, _stack: &ItemStack) {}
+
+    /// Changes what an anvil makes of the items in its two slots.
+    fn change_anvil_work(
+        &self,
+        _inputs: [&ItemStack; 2],
+        _name: Option<&str>,
+        _work: &mut AnvilWork,
+    ) {
+    }
+
+    /// Changes what a grindstone makes of the items in its two slots.
+    fn change_grindstone_result(&self, _inputs: [&ItemStack; 2], result: ItemStack) -> ItemStack {
+        result
+    }
+
+    /// How much experience a grindstone gives for the items in its two slots.
+    fn grindstone_experience(&self, _inputs: [&ItemStack; 2], usual: i32) -> i32 {
+        usual
+    }
+
     /// Closes the player's current handled screen.
     fn close_screen_handler(&self) {}
 
@@ -273,6 +340,16 @@ pub trait InventoryPlayer: Send + Sync {
     }
 }
 
+/// What an anvil is about to do.
+#[derive(Clone)]
+pub struct AnvilWork {
+    pub result: ItemStack,
+    /// In levels. The result can only be taken if this is above 0.
+    pub cost: i32,
+    /// How many items of the second slot are used. With 0, all of them are.
+    pub materials: i32,
+}
+
 /// Gives a stack to the player or drops it if inventory is full.
 ///
 /// Tries to insert the stack into the player's inventory first,
@@ -280,6 +357,12 @@ pub trait InventoryPlayer: Send + Sync {
 pub fn offer_or_drop_stack(player: &dyn InventoryPlayer, stack: ItemStack) {
     // TODO: Super weird disconnect logic in vanilla, investigate this later
     player.get_inventory().offer_or_drop_stack(stack, player);
+}
+
+/// Items of mods can refuse to be thrown away.
+fn can_be_thrown(stack: &ItemStack) -> bool {
+    let rules = pumpkin_data::mod_items::rules(stack.item);
+    !stack.is_empty() && !rules.is_some_and(|rules| rules.no_throwing)
 }
 
 /// The main trait for container screen handlers.
@@ -800,6 +883,36 @@ pub trait ScreenHandler: Send + Sync {
         false
     }
 
+    /// Whether something else than the usual happened to the stack in the slot and the held one.
+    fn combine_with_cursor(
+        &self,
+        player: &dyn InventoryPlayer,
+        slot: &dyn Slot,
+        in_slot: &ItemStack,
+        click: &MouseClick,
+    ) -> bool {
+        let cursor = &self.get_behaviour().cursor_stack;
+        let lock = || {
+            cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let held = lock().clone();
+        if in_slot.is_empty() && held.is_empty() {
+            return false;
+        }
+        let right_click = *click == MouseClick::Right;
+        let Some((stack, new_held)) = player.combine_stacks(in_slot, &held, right_click) else {
+            return false;
+        };
+        if stack.is_empty() || slot.can_insert(&stack) {
+            slot.set_stack(stack);
+            slot.mark_dirty();
+            *lock() = new_held;
+        }
+        true
+    }
+
     /// Cancels any client-side changes and resynchronizes the state.
     fn cancel(&mut self) {
         self.sync_state();
@@ -964,7 +1077,7 @@ pub trait ScreenHandler: Send + Sync {
             {
                 let slot = self.get_behaviour().slots[slot_index as usize].clone();
                 let prev_stack = slot.get_cloned_stack();
-                if !prev_stack.is_empty() {
+                if can_be_thrown(&prev_stack) {
                     if button == 1 {
                         // Throw all
                         while slot
@@ -1034,7 +1147,7 @@ pub trait ScreenHandler: Send + Sync {
                     .cursor_stack
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !cursor_stack.is_empty() {
+                if can_be_thrown(&cursor_stack) {
                     if click_type == MouseClick::Left {
                         player.drop_item(cursor_stack.clone(), true);
                         *cursor_stack = ItemStack::EMPTY.clone();
@@ -1080,6 +1193,13 @@ pub trait ScreenHandler: Send + Sync {
                 let slot_stack = slot.get_cloned_stack();
                 let can_put = self.get_behaviour().can_put_in_slot(slot_index as usize);
                 let can_grab = self.get_behaviour().can_grab_from_slot(slot_index as usize);
+                if can_put
+                    && can_grab
+                    && slot.allow_modification(player)
+                    && self.combine_with_cursor(player, slot.as_ref(), &slot_stack, &click_type)
+                {
+                    return;
+                }
                 let mut cursor_stack = self
                     .get_behaviour()
                     .cursor_stack

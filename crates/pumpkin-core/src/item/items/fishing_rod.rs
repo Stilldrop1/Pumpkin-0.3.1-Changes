@@ -24,9 +24,10 @@ impl FishingRodItem {
     fn cast(player: &Player, yaw: f32, pitch: f32, hand: Hand) {
         let world = player.world();
         let rod = player.inventory().get_stack_in_hand(hand);
-        let lure_speed =
-            (EnchantmentHelper::modify_fishing_time_reduction(&rod, 0.0) * 20.0) as i32;
-        let luck = EnchantmentHelper::modify_fishing_luck_bonus(&rod, 0.0) as i32;
+        let params = EnchantmentHelper::user_context(&world, player);
+        let time_reduction = EnchantmentHelper::modify_fishing_time_reduction(&rod, 0.0, &params);
+        let lure_speed = (time_reduction * 20.0) as i32;
+        let luck = EnchantmentHelper::modify_fishing_luck_bonus(&rod, 0.0, &params) as i32;
         let bobber_entity = Entity::new(
             world.clone(),
             player.position(),

@@ -25,13 +25,17 @@ use crate::{
 
 const MIN_TADPOLES_SPAWN: u8 = 2;
 const MAX_TADPOLES_SPAWN: u8 = 5;
-/// Clamped to `u8::MAX` due to Pumpkin's block tick delay representation.
-const HATCH_DELAY: u8 = u8::MAX;
+const DEFAULT_MIN_HATCH_TICK_DELAY: i32 = 3600;
+const DEFAULT_MAX_HATCH_TICK_DELAY: i32 = 12000;
 
 #[pumpkin_block("minecraft:frogspawn")]
 pub struct FrogspawnBlock;
 
 impl FrogspawnBlock {
+    fn get_frogspawn_hatch_delay() -> i32 {
+        rand::rng().random_range(DEFAULT_MIN_HATCH_TICK_DELAY..DEFAULT_MAX_HATCH_TICK_DELAY)
+    }
+
     #[must_use]
     pub fn may_place_on_world(world: &World, pos: &BlockPos) -> bool {
         let below_pos = pos.down();
@@ -69,7 +73,7 @@ impl BlockBehaviour for FrogspawnBlock {
         args.world.schedule_block_tick(
             args.block,
             *args.position,
-            HATCH_DELAY,
+            Self::get_frogspawn_hatch_delay(),
             TickPriority::Normal,
         );
     }
@@ -86,12 +90,18 @@ impl BlockBehaviour for FrogspawnBlock {
 
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
         if !Self::may_place_on_world(args.world, args.position) {
-            args.world
-                .break_block(args.position, None, BlockFlags::SKIP_DROPS);
+            args.world.break_block(
+                args.position,
+                None,
+                BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
+            );
             return;
         }
-        args.world
-            .break_block(args.position, None, BlockFlags::SKIP_DROPS);
+        args.world.break_block(
+            args.position,
+            None,
+            BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
+        );
         args.world.play_sound(
             Sound::BlockFrogspawnHatch,
             SoundCategory::Blocks,
@@ -120,8 +130,11 @@ impl BlockBehaviour for FrogspawnBlock {
 
     fn on_entity_collision(&self, args: OnEntityCollisionArgs<'_>) {
         if args.entity.get_entity().entity_type == &EntityType::FALLING_BLOCK {
-            args.world
-                .break_block(args.position, None, BlockFlags::SKIP_DROPS);
+            args.world.break_block(
+                args.position,
+                None,
+                BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
+            );
         }
     }
 }

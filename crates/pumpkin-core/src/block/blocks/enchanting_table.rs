@@ -1,3 +1,4 @@
+use pumpkin_data::mod_blocks;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -54,6 +55,15 @@ impl BlockBehaviour for EnchantingTableBlock {
 }
 
 impl EnchantingTableBlock {
+    /// How many bookshelves the block counts as.
+    fn power(block: &Block) -> f32 {
+        let own = mod_blocks::rules(block.id).and_then(|rules| rules.enchanting_power);
+        own.unwrap_or_else(|| {
+            let provider = &tag::Block::MINECRAFT_ENCHANTMENT_POWER_PROVIDER;
+            f32::from(u8::from(block.has_tag(provider)))
+        })
+    }
+
     /// Counts the bookshelves in the ring around the table that have a free gap in front of them.
     pub fn count_bookshelves(world: &World, table: &BlockPos) -> i32 {
         Self::count_valid_bookshelves(|x, y, z| world.get_block(&table.add(x, y, z)))
@@ -61,22 +71,20 @@ impl EnchantingTableBlock {
 
     /// `get_block` returns the block at an offset from the table.
     fn count_valid_bookshelves(get_block: impl Fn(i32, i32, i32) -> &'static Block) -> i32 {
-        let mut count = 0;
+        let mut power = 0.0;
         for x in -2i32..=2 {
             for y in 0..=1 {
                 for z in -2i32..=2 {
                     if (x.abs() == 2 || z.abs() == 2)
-                        && get_block(x, y, z)
-                            .has_tag(&tag::Block::MINECRAFT_ENCHANTMENT_POWER_PROVIDER)
                         && get_block(x / 2, y, z / 2)
                             .has_tag(&tag::Block::MINECRAFT_ENCHANTMENT_POWER_TRANSMITTER)
                     {
-                        count += 1;
+                        power += Self::power(get_block(x, y, z));
                     }
                 }
             }
         }
-        count
+        power.max(0.0) as i32
     }
 }
 

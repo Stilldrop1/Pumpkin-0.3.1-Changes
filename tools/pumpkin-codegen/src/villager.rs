@@ -352,6 +352,8 @@ pub fn build() -> TokenStream {
 
     let mut profession_trade_sets = Vec::new();
     let mut profession_to_name = Vec::new();
+    let mut profession_to_i32 = Vec::new();
+    let count = i32::try_from(data.professions.len()).expect("too many professions");
     let mut profession_from_name = Vec::new();
 
     for (i, (name, prof_data)) in data.professions.iter().enumerate() {
@@ -418,7 +420,12 @@ pub fn build() -> TokenStream {
         let held = poi_idents(&prof_data.held_job_site);
         let acquirable = poi_idents(&prof_data.acquirable_job_site);
         held_job_sites.push(quote! { Self::#ident => &[#(#held),*] });
-        acquirable_job_sites.push(quote! { Self::#ident => &[#(#acquirable),*] });
+        // Whoever has no job yet can also take one of a mod.
+        acquirable_job_sites.push(if held.is_empty() && !acquirable.is_empty() {
+            quote! { Self::#ident => crate::mod_jobs::all_sites(&[#(#acquirable),*]) }
+        } else {
+            quote! { Self::#ident => &[#(#acquirable),*] }
+        });
         if !held.is_empty() {
             held_job_site_lookups.push(quote! {
                 Self::#ident,
@@ -430,6 +437,7 @@ pub fn build() -> TokenStream {
 
         let i = i as i32;
         profession_from_i32.push(quote! { #i => Some(Self::#ident) });
+        profession_to_i32.push(quote! { Self::#ident => #i });
 
         let mut level_matches = Vec::new();
         for (level_str, set_key) in &prof_data.trade_sets {
@@ -511,33 +519,45 @@ pub fn build() -> TokenStream {
         #(#trade_set_data)*
 
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-        #[repr(i32)]
         pub enum VillagerProfession {
-            #(#profession_variants),*
+            #(#profession_variants,)*
+            /// One of a mod, by its place in the list of them.
+            Own(u8),
         }
 
         impl VillagerProfession {
             #[must_use]
-            pub const fn from_i32(id: i32) -> Option<Self> {
+            pub fn from_i32(id: i32) -> Option<Self> {
                 match id {
                     #(#profession_from_i32,)*
-                    _ => None,
+                    id => crate::mod_jobs::by_number(id - #count).map(Self::Own),
                 }
             }
 
+            #[must_use]
+            pub fn to_i32(self) -> i32 {
+                match self {
+                    #(#profession_to_i32,)*
+                    Self::Own(number) => #count + i32::from(number),
+                }
+            }
+
+            /// The sound of a job of a mod is in `mod_jobs`.
             #[must_use]
             #[allow(clippy::match_same_arms)]
             pub const fn work_sound(&self) -> Option<crate::sound::Sound> {
                 match self {
-                    #(#work_sounds),*
+                    #(#work_sounds,)*
+                    Self::Own(_) => None,
                 }
             }
 
             #[must_use]
             #[allow(clippy::match_same_arms)]
-            pub const fn requested_items(&self) -> &'static [&'static crate::item::Item] {
+            pub fn requested_items(&self) -> &'static [&'static crate::item::Item] {
                 match self {
-                    #(#requested_items),*
+                    #(#requested_items,)*
+                    Self::Own(number) => crate::mod_jobs::wants(*number),
                 }
             }
 
@@ -545,44 +565,52 @@ pub fn build() -> TokenStream {
             #[allow(clippy::match_same_arms)]
             pub const fn secondary_poi(&self) -> &'static [&'static crate::Block] {
                 match self {
-                    #(#secondary_pois),*
+                    #(#secondary_pois,)*
+                    Self::Own(_) => &[],
                 }
             }
 
             #[must_use]
             #[allow(clippy::match_same_arms)]
-            pub const fn held_job_site(&self) -> &'static [crate::poi_type::PoiType] {
+            pub fn held_job_site(&self) -> &'static [crate::poi_type::PoiType] {
                 match self {
-                    #(#held_job_sites),*
+                    #(#held_job_sites,)*
+                    Self::Own(number) => crate::mod_jobs::site(*number),
                 }
             }
 
             #[must_use]
             #[allow(clippy::match_same_arms)]
-            pub const fn acquirable_job_site(&self) -> &'static [crate::poi_type::PoiType] {
+            pub fn acquirable_job_site(&self) -> &'static [crate::poi_type::PoiType] {
                 match self {
-                    #(#acquirable_job_sites),*
+                    #(#acquirable_job_sites,)*
+                    Self::Own(number) => crate::mod_jobs::site(*number),
                 }
             }
 
             #[must_use]
             pub fn from_held_job_site(poi_type: crate::poi_type::PoiType) -> Option<Self> {
+                if let crate::poi_type::PoiType::Own(number) = poi_type {
+                    return Some(Self::Own(number));
+                }
                 [#(#held_job_site_lookups)*]
                     .into_iter()
                     .find(|profession| profession.held_job_site().contains(&poi_type))
             }
 
             #[must_use]
-            pub const fn translation_key(&self) -> &'static str {
+            pub fn translation_key(&self) -> &'static str {
                 match self {
-                    #(#profession_names),*
+                    #(#profession_names,)*
+                    Self::Own(number) => crate::mod_jobs::translation_key(*number),
                 }
             }
 
             #[must_use]
-            pub const fn to_name(&self) -> &'static str {
+            pub fn to_name(&self) -> &'static str {
                 match self {
                     #(#profession_to_name,)*
+                    Self::Own(number) => crate::mod_jobs::name(*number),
                 }
             }
 
@@ -594,7 +622,7 @@ pub fn build() -> TokenStream {
                 };
                 match clean {
                     #(#profession_from_name,)*
-                    _ => None,
+                    name => crate::mod_jobs::by_name(name).map(Self::Own),
                 }
             }
 
@@ -603,6 +631,7 @@ pub fn build() -> TokenStream {
             pub const fn trade_set(&self, level: i32) -> Option<VillagerTradeSet> {
                 match self {
                     #(#profession_trade_sets,)*
+                    Self::Own(_) => None,
                 }
             }
         }

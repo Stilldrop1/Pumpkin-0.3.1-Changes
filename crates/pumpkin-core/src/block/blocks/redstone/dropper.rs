@@ -6,7 +6,7 @@ use crate::block::blocks::redstone::block_receives_redstone_power;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, NormalUseArgs,
-    OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs,
+    OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs, OnStateReplacedArgs,
 };
 use crate::entity::item::ItemEntity;
 use crate::entity::{Entity, EntityBase};
@@ -108,7 +108,7 @@ impl BlockBehaviour for DropperBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let block_entity = args.world.get_block_entity(args.position)?;
+        let block_entity = crate::block::blocks::chests::open_container(&args)?;
         let inventory = block_entity.get_inventory()?;
         Some(Box::new(DropperScreenFactory(inventory)))
     }
@@ -168,6 +168,7 @@ impl BlockBehaviour for DropperBlock {
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
         let (_block, state) = args.world.get_block_and_state(args.position);
         if let Some(block_entity) = args.world.get_block_entity(args.position) {
+            crate::block::blocks::chests::unpack_loot_table(args.world, &block_entity, None);
             let Some(dropper) = block_entity.as_any().downcast_ref::<DropperBlockEntity>() else {
                 return;
             };
@@ -250,6 +251,11 @@ impl BlockBehaviour for DropperBlock {
                     .sync_world_event(WorldEvent::SoundDispenserFail, *args.position, 0);
             }
         }
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {

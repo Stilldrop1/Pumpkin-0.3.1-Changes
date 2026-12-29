@@ -242,17 +242,12 @@ impl BlockBehaviour for DecoratedPotBlock {
     fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
         if may_interact(args.projectile, args.world, args.position)
             && may_break(args.projectile, args.world, args.position)
-            && let Some(broken) = args.world.break_block_if_state(
+        {
+            args.world.break_block_if_state(
                 args.position,
                 args.state.id,
                 BlockFlags::NOTIFY_ALL,
                 Some(args.projectile),
-            )
-        {
-            args.world.emit_game_event_with_context(
-                GameEvent::BlockDestroy.name(),
-                args.position.to_centered_f64(),
-                &GameEventContext::new(Some(args.projectile), Some(BlockState::from_id(broken))),
             );
         }
     }
