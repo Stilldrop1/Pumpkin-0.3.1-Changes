@@ -10,6 +10,7 @@ use crate::{
     entity::{EntityBase, player::Player},
     net::ClientPlatform,
 };
+use pumpkin_data::block_state::SoundType;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_protocol::codec::data_component::data_to_proto_sound;
 use pumpkin_protocol::{
@@ -322,6 +323,34 @@ impl World {
         });
 
         Self::broadcast_java_players(&packet, recipients);
+    }
+
+    /// Plays the place sound of vanilla `BlockItem.place`. The placer is skipped because its
+    /// client already played the sound while predicting the placement.
+    pub(crate) fn play_block_place_sound(
+        &self,
+        placer: Option<&Player>,
+        sound: Option<Sound>,
+        sound_type: &SoundType,
+        position: BlockPos,
+    ) {
+        let Some(sound) = sound else {
+            return;
+        };
+        let position = position.to_centered_f64();
+        let volume = f32::midpoint(sound_type.volume, 1.0);
+        let pitch = sound_type.pitch * 0.8;
+        match placer {
+            Some(placer) => self.play_sound_raw_expect(
+                placer,
+                sound as u16,
+                SoundCategory::Blocks,
+                &position,
+                volume,
+                pitch,
+            ),
+            None => self.play_sound_fine(sound, SoundCategory::Blocks, &position, volume, pitch),
+        }
     }
 
     pub(crate) fn play_block_toggle_sound(&self, sound: Sound, position: BlockPos) {
