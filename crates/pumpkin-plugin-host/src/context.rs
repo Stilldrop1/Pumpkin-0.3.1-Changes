@@ -1,5 +1,10 @@
 use crate::{HostResult, permission::Permission};
-use pumpkin_core::{command::argument_builder::ArgumentBuilder, plugin::DynEventHandler};
+use pumpkin_core::{
+    command::{
+        argument_builder::ArgumentBuilder, node::overlay::CommandConflict as CoreCommandConflict,
+    },
+    plugin::DynEventHandler,
+};
 use pumpkin_macros::api;
 use ref_cast::RefCast;
 use std::sync::{Arc, Weak};
@@ -41,6 +46,34 @@ pub struct MarketplaceMetadata {
     pub license_key: Option<String>,
     /// ISO-8601 timestamp of when this binary/license was issued.
     pub issued_at: String,
+}
+
+/// What happens when a command is registered under a name that is already in use.
+#[api(since = "0.2.1")]
+#[derive(Clone, Copy)]
+pub enum CommandConflict {
+    /// Both stay usable, each with its own permission. Where both define the same
+    /// input, the plugin's version runs for everyone who may use it.
+    Merge,
+    /// The plugin's command takes the name. A built-in command stays available as
+    /// `minecraft:<name>` and gets its name back when the plugin unloads.
+    Replace,
+    /// Nothing is registered if the name or an alias is in use.
+    Refuse,
+    /// The command that is there keeps the name. The plugin's command is called
+    /// `<plugin>:<name>` instead, and loses the aliases that are in use.
+    Keep,
+}
+
+impl From<CommandConflict> for CoreCommandConflict {
+    fn from(conflict: CommandConflict) -> Self {
+        match conflict {
+            CommandConflict::Merge => Self::Merge,
+            CommandConflict::Replace => Self::Replace,
+            CommandConflict::Refuse => Self::Refuse,
+            CommandConflict::Keep => Self::Keep,
+        }
+    }
 }
 
 /// Creates a handler that calls back into the plugin which owns this context.
@@ -116,6 +149,24 @@ impl Context {
         self.0
             .core
             .register_command_with_aliases(command.builder.build(), aliases, permission);
+    }
+
+    /// Registers a new command and decides what happens to names already in use.
+    /// `register-command` does the same with `merge`.
+    #[api(blocking, since = "0.2.1")]
+    pub fn register_command_with(
+        &self,
+        command: Command,
+        permission: String,
+        on_conflict: CommandConflict,
+    ) -> Result<(), String> {
+        let aliases = command.names.get(1..).unwrap_or_default();
+        self.0.core.register_command_with(
+            command.builder.build(),
+            aliases,
+            permission,
+            on_conflict.into(),
+        )
     }
 
     /// Resends the command tree to all currently connected players.
