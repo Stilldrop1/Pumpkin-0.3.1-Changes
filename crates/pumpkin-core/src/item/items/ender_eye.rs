@@ -15,7 +15,6 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::structures::StructureSet;
 use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockDirection};
 use pumpkin_util::Hand;
@@ -132,9 +131,8 @@ impl ItemBehaviour for EnderEyeItem {
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::LaunchedEyeOfEnder,
         );
-        let mut stack = player.inventory.get_stack_in_hand(hand);
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
-        player.inventory.set_stack_in_hand(hand, stack);
+        let stack = player.inventory.get_stack_in_hand(hand);
+        player.use_up(hand, &stack);
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
     }
 
@@ -147,7 +145,7 @@ fn find_stronghold(world: &Arc<World>, origin: BlockPos) -> Option<BlockPos> {
     let level = &world.level;
     let generator = level.world_gen();
 
-    let strongholds = StructureSet::get("strongholds")?;
+    let strongholds = pumpkin_data::pack_structures::set("strongholds")?;
 
     // Pending positions leave the eye unthrown and unconsumed, so the player can retry
     match find_nearest_structure(

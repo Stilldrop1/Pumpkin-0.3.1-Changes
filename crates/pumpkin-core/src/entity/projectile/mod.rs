@@ -1,6 +1,7 @@
 use super::{Entity, EntityBase, living::LivingEntity};
 use crate::block::blocks::bubble_column;
 use crate::entity::projectile_deflection::{ProjectileDeflection, deflect};
+use crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent;
 use crate::server::Server;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
@@ -70,6 +71,34 @@ pub struct ThrownItemEntity {
     pub gravity: f64,
 }
 
+impl Entity {
+    /// Lets it fly where a shooter with this rotation aims.
+    pub fn set_velocity_from(&self, pitch: f32, yaw: f32, roll: f32, speed: f32, divergence: f32) {
+        let (yaw, roll) = (yaw.to_radians(), (pitch + roll).to_radians());
+        let pitch = pitch.to_radians();
+        let way = Vector3::new(
+            f64::from(-yaw.sin() * pitch.cos()),
+            f64::from(-roll.sin()),
+            f64::from(yaw.cos() * pitch.cos()),
+        );
+        self.shoot_along(way, f64::from(speed), f64::from(divergence));
+    }
+
+    fn shoot_along(&self, way: Vector3<f64>, power: f64, uncertainty: f64) {
+        let stray = || (rand::random::<f64>() - rand::random::<f64>()) * 0.017_227_5 * uncertainty;
+        let velocity = way
+            .normalize()
+            .add_raw(stray(), stray(), stray())
+            .multiply(power, power, power);
+        self.velocity.store(velocity);
+        let len = velocity.horizontal_length();
+        self.set_rotation(
+            velocity.x.atan2(velocity.z) as f32 * 57.295_776,
+            velocity.y.atan2(len) as f32 * 57.295_776,
+        );
+    }
+}
+
 impl ThrownItemEntity {
     /// Starts at the shooter's eye.
     pub fn new(entity: Entity, owner: &Entity, gravity: f64) -> Self {
@@ -90,42 +119,13 @@ impl ThrownItemEntity {
     }
 
     pub fn set_velocity_from(&self, pitch: f32, yaw: f32, roll: f32, speed: f32, divergence: f32) {
-        let yaw_rad = yaw.to_radians();
-        let pitch_rad = pitch.to_radians();
-        let roll_rad = (pitch + roll).to_radians();
-
-        let x = -yaw_rad.sin() * pitch_rad.cos();
-        let y = -roll_rad.sin();
-        let z = yaw_rad.cos() * pitch_rad.cos();
-
-        self.set_velocity(
-            f64::from(x),
-            f64::from(y),
-            f64::from(z),
-            f64::from(speed),
-            f64::from(divergence),
-        );
+        self.entity
+            .set_velocity_from(pitch, yaw, roll, speed, divergence);
     }
 
     pub fn set_velocity(&self, x: f64, y: f64, z: f64, power: f64, uncertainty: f64) {
-        fn next_triangular(mode: f64, deviation: f64) -> f64 {
-            deviation.mul_add(rand::random::<f64>() - rand::random::<f64>(), mode)
-        }
-        let velocity = Vector3::new(x, y, z)
-            .normalize()
-            .add_raw(
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-                next_triangular(0.0, 0.017_227_5 * uncertainty),
-            )
-            .multiply(power, power, power);
-
-        self.entity.velocity.store(velocity);
-        let len = velocity.horizontal_length();
-        self.entity.set_rotation(
-            velocity.x.atan2(velocity.z) as f32 * 57.295_776,
-            velocity.y.atan2(len) as f32 * 57.295_776,
-        );
+        self.entity
+            .shoot_along(Vector3::new(x, y, z), power, uncertainty);
     }
 }
 
@@ -250,7 +250,7 @@ pub enum HitOutcome {
     Hit,
     /// The target turned the projectile away instead.
     Deflected,
-    /// The block was gone by the time the projectile got there.
+    /// The block was gone by the time the projectile got there, or a plugin was against the hit.
     Ignored,
 }
 
@@ -304,8 +304,30 @@ pub fn hit_target_or_deflect_self(
             }
         }
     }
+    if !may_hit(projectile, &hit) {
+        return HitOutcome::Ignored;
+    }
     on_hit(projectile, hit, server);
     HitOutcome::Hit
+}
+
+/// Asks the plugins. A projectile that may not hit flies on.
+fn may_hit(projectile: &dyn EntityBase, hit: &ProjectileHit) -> bool {
+    let (hit_pos, target) = match hit {
+        ProjectileHit::Block { hit_pos, .. } => (*hit_pos, None),
+        ProjectileHit::Entity {
+            entity, hit_pos, ..
+        } => (*hit_pos, Some(entity.get_entity().entity_id)),
+    };
+    let entity = projectile.get_entity();
+    let Some(server) = entity.world.load().server.upgrade() else {
+        return true;
+    };
+    let event = ProjectileHitEvent::new(entity.entity_id, hit_pos, target);
+    !server
+        .plugin_manager
+        .fire_blocking(&server, event)
+        .cancelled
 }
 
 fn on_hit(projectile: &dyn EntityBase, hit: ProjectileHit, server: &Server) {
@@ -538,9 +560,7 @@ pub fn may_interact(projectile: &dyn EntityBase, world: &World, pos: &BlockPos) 
                 .lock()
                 .is_ok_and(|border| border.is_within_bounds(x, z, 0.0));
     }
-    owner.uuid().is_none()
-        || owner.get(world).is_none()
-        || world.level_info.load().game_rules.mob_griefing
+    owner.uuid().is_none() || owner.get(world).is_none() || world.may_grief(projectile.get_entity())
 }
 
 /// Whether the projectile may break blocks it hits.
@@ -565,7 +585,7 @@ pub fn may_break(projectile: &dyn EntityBase, world: &World, pos: &BlockPos) -> 
     let owner = owner.and_then(|owner| owner.get(world));
     match owner.as_ref().map(|owner| owner.get_player()) {
         Some(Some(player)) => player.gamemode.load() != GameMode::Adventure,
-        Some(None) => world.level_info.load().game_rules.mob_griefing,
+        Some(None) => world.may_grief(projectile.get_entity()),
         None => !world.server.upgrade().is_some_and(|server| {
             server
                 .defaultgamemode
