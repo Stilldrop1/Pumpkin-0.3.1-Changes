@@ -671,6 +671,8 @@ impl DataComponentImpl for CushionColorImpl {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum BannerPatternHolder {
     Reference(BannerPattern),
+    /// One from a data pack.
+    Pack(&'static crate::pack_banner_patterns::PackPattern),
     Inline {
         asset_id: Identifier,
         translation_key: String,
@@ -700,7 +702,7 @@ impl BannerPatternsImpl {
         for tag in list {
             let layer = tag.extract_compound()?;
             let pattern = match layer.get("pattern")? {
-                NbtTag::String(id) => BannerPatternHolder::Reference(BannerPattern::from_name(id)?),
+                NbtTag::String(id) => crate::pack_banner_patterns::by_name(id)?,
                 NbtTag::Compound(value) => BannerPatternHolder::Inline {
                     asset_id: Identifier::parse(value.get_string("asset_id")?).ok()?,
                     translation_key: value.get_string("translation_key")?.to_owned(),
@@ -722,6 +724,9 @@ impl DataComponentImpl for BannerPatternsImpl {
             match &layer.pattern {
                 BannerPatternHolder::Reference(pattern) => {
                     compound.put_string("pattern", format!("minecraft:{}", pattern.to_name()));
+                }
+                BannerPatternHolder::Pack(own) => {
+                    compound.put_string("pattern", own.name.clone());
                 }
                 BannerPatternHolder::Inline {
                     asset_id,

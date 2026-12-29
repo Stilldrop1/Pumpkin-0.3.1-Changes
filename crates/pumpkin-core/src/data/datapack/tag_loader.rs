@@ -311,6 +311,7 @@ pub(super) fn entry_id(registry: RegistryKey, name: &str) -> Option<u16> {
         RegistryKey::DamageType => DamageType::from_name(name).map(|kind| kind.registry_id()),
         RegistryKey::PointOfInterestType => PoiType::from_name(name).map(|poi| poi.registry_id()),
         RegistryKey::GameEvent => GameEvent::from_name(name).and_then(GameEvent::id),
+        RegistryKey::BannerPattern => pumpkin_data::pack_banner_patterns::number(name),
         RegistryKey::Potion => Potion::from_name(name).map(|potion| u16::from(potion.id)),
         // The game only has numbers for the entries that built-in tags name.
         _ => {
