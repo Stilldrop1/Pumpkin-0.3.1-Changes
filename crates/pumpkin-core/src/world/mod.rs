@@ -34,7 +34,9 @@ use pumpkin_world::generation::proto_chunk::GenerationCache;
 use pumpkin_world::generation::structure::template::TURNED;
 use pumpkin_world::poi::{PoiStorage, SectionPos};
 use pumpkin_world::tick::OrderedTick;
-use pumpkin_world::world_info::data_files::{read_forced_chunks, read_raids};
+use pumpkin_world::world_info::data_files::{
+    read_forced_chunks, read_raids, write_forced_chunks, write_saved_data,
+};
 use rayon::prelude::*;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, RwLock, Weak};
@@ -44,6 +46,7 @@ use tracing::{debug, error, info, trace, warn};
 mod chunk_events;
 pub mod chunks;
 pub mod failing;
+use chunks::held_chunks::{self, HeldChunks};
 pub use chunks::{chunker, generation_cache};
 pub mod entities;
 pub(crate) use entities::EntityIndex;
@@ -571,6 +574,8 @@ pub struct World {
     pending_forced_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pending_entity_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pub forced_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
+    /// Chunks that plugins hold.
+    held_chunks: std::sync::Mutex<HeldChunks>,
     /// `GameTest` force leases, separate from persistent `/forceload` chunks.
     pub(crate) game_test_forced_chunks: std::sync::Mutex<FxHashMap<Vector2<i32>, usize>>,
     /// Mode changes temporarily replace the block entity, so the edit lock must outlive it.
@@ -720,12 +725,13 @@ impl World {
         let dragon_fight = dragon_fight::DragonFight::for_dimension(&level, &dimension);
         let forced_chunks: FxHashSet<_> =
             read_forced_chunks(dimension_folder).into_iter().collect();
+        let held_chunks = HeldChunks::read(dimension_folder);
         let raids = raid::Raids::from_save_data(read_raids(dimension_folder));
         let mut chunk_loading = level
             .chunk_loading
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for &pos in &forced_chunks {
+        for pos in forced_chunks.iter().copied().chain(held_chunks.chunks()) {
             chunk_loading.add_ticking_ticket(pos);
         }
         chunk_loading.send_change();
@@ -794,6 +800,7 @@ impl World {
             pending_forced_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
             pending_entity_chunks: std::sync::Mutex::new(FxHashSet::default()),
             forced_chunks: std::sync::Mutex::new(forced_chunks),
+            held_chunks: std::sync::Mutex::new(held_chunks),
             game_test_forced_chunks: std::sync::Mutex::new(FxHashMap::default()),
             server,
             command_block_edit_lock: std::sync::Mutex::new(()),
@@ -1095,6 +1102,12 @@ impl World {
         self.collect_portal_chunks(&mut forced_chunks);
         self.collect_mod_areas(&mut forced_chunks);
         forced_chunks.extend(
+            self.held_chunks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .chunks(),
+        );
+        forced_chunks.extend(
             self.game_test_forced_chunks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1259,6 +1272,12 @@ impl World {
                             .contains_key(&pos)
                         || world.has_portal_ticket(pos)
                         || world.is_held_by_mod(pos)
+                        || world
+                            .held_chunks
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .chunks()
+                            .any(|chunk| chunk == pos)
                         || world.dragon_fight.as_ref().is_some_and(|fight| {
                             let fight = fight
                                 .lock()
@@ -1890,6 +1909,7 @@ impl World {
         let packet_elapsed = t_packets.elapsed();
         // Vanilla `ServerLevel.tick` is handling the tick from its start through `runBlockEvents`.
         self.handling_tick.store(true, Ordering::Relaxed);
+        self.tick_held_chunks();
         self.update_active_chunks();
         self.tick_environment();
         {
@@ -7365,9 +7385,15 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let held_chunks = self
+            .held_chunks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .to_save_data();
         let folder = self.level.level_folder.dim_folder.clone();
         match tokio::task::spawn_blocking(move || {
-            pumpkin_world::world_info::data_files::write_forced_chunks(&folder, forced_chunks)
+            write_forced_chunks(&folder, forced_chunks)?;
+            write_saved_data(&folder, held_chunks::SAVE_FILE, held_chunks)
         })
         .await
         {
