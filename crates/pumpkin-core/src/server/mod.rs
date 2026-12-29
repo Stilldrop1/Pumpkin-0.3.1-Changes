@@ -2268,7 +2268,9 @@ impl Server {
 
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
+            let start = std::time::Instant::now();
             world.tick(self);
+            world.add_tick_time(start.elapsed());
         });
 
         self.journal.write(self);

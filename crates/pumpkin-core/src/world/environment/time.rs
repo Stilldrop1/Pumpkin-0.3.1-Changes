@@ -1,5 +1,6 @@
 use pumpkin_data::dimension::Dimension;
 use pumpkin_protocol::{bedrock::client::set_time::CSetTime, java::client::play::CUpdateTime};
+use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 
 use pumpkin_world::world_info::LevelData;
 use std::collections::BTreeMap;
@@ -112,6 +113,24 @@ pub struct LevelTime {
 impl Default for LevelTime {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl World {
+    /// Takes the time of a tick into the average, in which about the last 100 count.
+    pub fn add_tick_time(&self, time: Duration) {
+        let now = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+        let average = match self.tick_nanos.load(Relaxed) {
+            0 => now,
+            old => old - old / 100 + now / 100,
+        };
+        self.tick_nanos.store(average, Relaxed);
+    }
+
+    /// The milliseconds that a tick of this world takes.
+    #[must_use]
+    pub fn mspt(&self) -> f64 {
+        self.tick_nanos.load(Relaxed) as f64 / 1_000_000.0
     }
 }
 
@@ -539,5 +558,18 @@ mod tests {
             assert_eq!(goes_on(rules, false, false), without_rule);
             assert_eq!(goes_on(rules, true, true), while_paused);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worlds_know_how_long_their_ticks_take() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        world.add_tick_time(Duration::from_millis(10));
+        assert!((world.mspt() - 10.0).abs() < 0.01);
+        world.add_tick_time(Duration::from_millis(110));
+        assert!((world.mspt() - 11.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
     }
 }
