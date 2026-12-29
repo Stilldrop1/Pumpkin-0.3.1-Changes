@@ -288,6 +288,10 @@ impl Generator {
                     LootFunctionKind::Code { ref name, .. } => {
                         panic!("vanilla has no function {name}")
                     }
+                    LootFunctionKind::Data(ref function) => {
+                        let function = self.predicate(function);
+                        quote! { LootFunctionKind::Data(LootFunctionData::Static(#function)) }
+                    }
                     LootFunctionKind::SetPotion(ref potion) => {
                         let potion = potion.as_ref();
                         quote! { LootFunctionKind::SetPotion(std::borrow::Cow::Borrowed(#potion)) }

@@ -15529,6 +15529,228 @@ static LOOT_PREDICATE_564: std::sync::LazyLock<LootPredicateValue> =
 static LOOT_PREDICATE_565: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:bolt".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_566: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:bolt".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_567: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:flow".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_568: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:flow".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_569: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:flow".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_570: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "type".to_owned(),
+                    LootPredicateValue::String("minecraft:set_components".to_owned()),
+                ),
+                (
+                    "components".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "minecraft:trim".to_owned(),
+                            LootPredicateValue::Object(
+                                [
+                                    (
+                                        "material".to_owned(),
+                                        LootPredicateValue::String("minecraft:copper".to_owned()),
+                                    ),
+                                    (
+                                        "pattern".to_owned(),
+                                        LootPredicateValue::String("minecraft:flow".to_owned()),
+                                    ),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            ),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_571: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
             [(
                 "minecraft:components".to_owned(),
                 LootPredicateValue::Object(
@@ -15544,7 +15766,7 @@ static LOOT_PREDICATE_565: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_566: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_572: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15562,7 +15784,7 @@ static LOOT_PREDICATE_566: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_567: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_573: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15580,7 +15802,7 @@ static LOOT_PREDICATE_567: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_568: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_574: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15595,7 +15817,7 @@ static LOOT_PREDICATE_568: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_569: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_575: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15610,7 +15832,7 @@ static LOOT_PREDICATE_569: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_570: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_576: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15635,7 +15857,7 @@ static LOOT_PREDICATE_570: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_571: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_577: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15653,7 +15875,7 @@ static LOOT_PREDICATE_571: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_572: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_578: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [(
@@ -15671,7 +15893,7 @@ static LOOT_PREDICATE_572: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_573: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_579: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15699,7 +15921,7 @@ static LOOT_PREDICATE_573: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_574: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_580: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15727,7 +15949,7 @@ static LOOT_PREDICATE_574: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_575: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_581: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15755,7 +15977,7 @@ static LOOT_PREDICATE_575: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_576: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_582: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15783,7 +16005,7 @@ static LOOT_PREDICATE_576: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_577: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_583: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15811,7 +16033,7 @@ static LOOT_PREDICATE_577: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_578: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_584: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15839,7 +16061,7 @@ static LOOT_PREDICATE_578: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_579: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_585: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15867,7 +16089,7 @@ static LOOT_PREDICATE_579: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_580: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_586: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15895,7 +16117,7 @@ static LOOT_PREDICATE_580: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_581: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_587: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15923,7 +16145,7 @@ static LOOT_PREDICATE_581: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_582: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_588: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15951,7 +16173,7 @@ static LOOT_PREDICATE_582: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_583: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_589: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -15979,7 +16201,7 @@ static LOOT_PREDICATE_583: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_584: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_590: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -16007,7 +16229,7 @@ static LOOT_PREDICATE_584: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_585: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_591: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -16035,7 +16257,7 @@ static LOOT_PREDICATE_585: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_586: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_592: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -16063,7 +16285,7 @@ static LOOT_PREDICATE_586: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_587: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_593: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -16091,7 +16313,7 @@ static LOOT_PREDICATE_587: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_PREDICATE_588: std::sync::LazyLock<LootPredicateValue> =
+static LOOT_PREDICATE_594: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
             [
@@ -62483,31 +62705,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_565,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62520,31 +62753,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_566,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62568,31 +62812,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_567,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62605,31 +62860,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_568,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62653,31 +62919,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_569,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62690,31 +62967,42 @@ pub static EQUIPMENT_TRIAL_CHAMBER: LootTable = LootTable {
                                 weight: 1i32,
                                 quality: 0i32,
                                 condition: LootCondition::None,
-                                functions: &[LootFunction {
-                                    kind: LootFunctionKind::SetEnchantments {
-                                        enchantments: std::borrow::Cow::Borrowed(&[
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:fire_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed(
-                                                    "minecraft:projectile_protection",
-                                                ),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                            (
-                                                std::borrow::Cow::Borrowed("minecraft:protection"),
-                                                LootNumberProvider::Constant(4f64),
-                                            ),
-                                        ]),
-                                        add: false,
+                                functions: &[
+                                    LootFunction {
+                                        kind: LootFunctionKind::Data(LootFunctionData::Static(
+                                            &LOOT_PREDICATE_570,
+                                        )),
+                                        enchantment: None,
+                                        condition: LootCondition::None,
                                     },
-                                    enchantment: None,
-                                    condition: LootCondition::None,
-                                }],
+                                    LootFunction {
+                                        kind: LootFunctionKind::SetEnchantments {
+                                            enchantments: std::borrow::Cow::Borrowed(&[
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:fire_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:projectile_protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                                (
+                                                    std::borrow::Cow::Borrowed(
+                                                        "minecraft:protection",
+                                                    ),
+                                                    LootNumberProvider::Constant(4f64),
+                                                ),
+                                            ]),
+                                            add: false,
+                                        },
+                                        enchantment: None,
+                                        condition: LootCondition::None,
+                                    },
+                                ],
                             }],
                             rolls: LootNumberProvider::Constant(1f64),
                             bonus_rolls: LootNumberProvider::Constant(0f64),
@@ -62964,7 +63252,7 @@ pub static GAMEPLAY_CHICKEN_LAY: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_565,
+                        predicate: &LOOT_PREDICATE_571,
                     },
                     functions: &[],
                 },
@@ -62974,7 +63262,7 @@ pub static GAMEPLAY_CHICKEN_LAY: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_566,
+                        predicate: &LOOT_PREDICATE_572,
                     },
                     functions: &[],
                 },
@@ -62984,7 +63272,7 @@ pub static GAMEPLAY_CHICKEN_LAY: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_567,
+                        predicate: &LOOT_PREDICATE_573,
                     },
                     functions: &[],
                 },
@@ -63017,7 +63305,7 @@ pub static GAMEPLAY_FISHING: LootTable = LootTable {
                 quality: 2i32,
                 condition: LootCondition::EntityProperties {
                     target: LootEntityTarget::This,
-                    predicate: &LOOT_PREDICATE_568,
+                    predicate: &LOOT_PREDICATE_574,
                 },
                 functions: &[],
             },
@@ -63201,7 +63489,7 @@ pub static GAMEPLAY_FISHING_JUNK: LootTable = LootTable {
                 quality: 0i32,
                 condition: LootCondition::LocationCheck {
                     offset: [0i32, 0i32, 0i32],
-                    predicate: &LOOT_PREDICATE_569,
+                    predicate: &LOOT_PREDICATE_575,
                 },
                 functions: &[],
             },
@@ -64550,7 +64838,7 @@ pub static HARVEST_SWEET_BERRY_BUSH: LootTable = LootTable {
                 kind: LootEntryKind::Item("minecraft:sweet_berries"),
                 weight: 1i32,
                 quality: 0i32,
-                condition: LootCondition::MatchBlock(&LOOT_PREDICATE_570),
+                condition: LootCondition::MatchBlock(&LOOT_PREDICATE_576),
                 functions: &[LootFunction {
                     kind: LootFunctionKind::SetCount {
                         count: LootNumberProvider::Constant(1f64),
@@ -64768,7 +65056,7 @@ pub static SHEARING_MOOSHROOM: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_571,
+                        predicate: &LOOT_PREDICATE_577,
                     },
                     functions: &[],
                 },
@@ -64778,7 +65066,7 @@ pub static SHEARING_MOOSHROOM: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_572,
+                        predicate: &LOOT_PREDICATE_578,
                     },
                     functions: &[],
                 },
@@ -64837,7 +65125,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_573,
+                        predicate: &LOOT_PREDICATE_579,
                     },
                     functions: &[],
                 },
@@ -64847,7 +65135,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_574,
+                        predicate: &LOOT_PREDICATE_580,
                     },
                     functions: &[],
                 },
@@ -64857,7 +65145,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_575,
+                        predicate: &LOOT_PREDICATE_581,
                     },
                     functions: &[],
                 },
@@ -64867,7 +65155,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_576,
+                        predicate: &LOOT_PREDICATE_582,
                     },
                     functions: &[],
                 },
@@ -64877,7 +65165,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_577,
+                        predicate: &LOOT_PREDICATE_583,
                     },
                     functions: &[],
                 },
@@ -64887,7 +65175,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_578,
+                        predicate: &LOOT_PREDICATE_584,
                     },
                     functions: &[],
                 },
@@ -64897,7 +65185,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_579,
+                        predicate: &LOOT_PREDICATE_585,
                     },
                     functions: &[],
                 },
@@ -64907,7 +65195,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_580,
+                        predicate: &LOOT_PREDICATE_586,
                     },
                     functions: &[],
                 },
@@ -64917,7 +65205,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_581,
+                        predicate: &LOOT_PREDICATE_587,
                     },
                     functions: &[],
                 },
@@ -64927,7 +65215,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_582,
+                        predicate: &LOOT_PREDICATE_588,
                     },
                     functions: &[],
                 },
@@ -64937,7 +65225,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_583,
+                        predicate: &LOOT_PREDICATE_589,
                     },
                     functions: &[],
                 },
@@ -64947,7 +65235,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_584,
+                        predicate: &LOOT_PREDICATE_590,
                     },
                     functions: &[],
                 },
@@ -64957,7 +65245,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_585,
+                        predicate: &LOOT_PREDICATE_591,
                     },
                     functions: &[],
                 },
@@ -64967,7 +65255,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_586,
+                        predicate: &LOOT_PREDICATE_592,
                     },
                     functions: &[],
                 },
@@ -64977,7 +65265,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_587,
+                        predicate: &LOOT_PREDICATE_593,
                     },
                     functions: &[],
                 },
@@ -64987,7 +65275,7 @@ pub static SHEARING_SHEEP: LootTable = LootTable {
                     quality: 0i32,
                     condition: LootCondition::EntityProperties {
                         target: LootEntityTarget::This,
-                        predicate: &LOOT_PREDICATE_588,
+                        predicate: &LOOT_PREDICATE_594,
                     },
                     functions: &[],
                 },
