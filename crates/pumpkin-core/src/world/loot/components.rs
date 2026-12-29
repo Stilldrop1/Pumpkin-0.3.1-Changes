@@ -187,11 +187,7 @@ pub(super) fn contents(stack: &ItemStack, component: &str) -> Option<Vec<ItemSta
         "charged_projectiles" => {
             let charged = stack.get_data_component::<ChargedProjectilesImpl>()?;
             let items = charged.projectiles.iter();
-            Some(
-                items
-                    .filter_map(|item| ItemStack::read_item_stack(item))
-                    .collect(),
-            )
+            Some(items.filter_map(ItemStack::read_item_stack).collect())
         }
         _ => None,
     }
