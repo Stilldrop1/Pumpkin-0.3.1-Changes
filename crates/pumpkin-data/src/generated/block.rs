@@ -7372,12 +7372,15 @@ pub const fn is_air(id: BlockStateId) -> bool {
 }
 #[inline(always)]
 #[must_use]
-pub const fn is_liquid(id: BlockStateId) -> bool {
+pub fn is_liquid(id: BlockStateId) -> bool {
     BlockState::from_id(id).is_liquid()
 }
 #[inline(always)]
 #[must_use]
 pub fn has_random_ticks(id: BlockStateId) -> bool {
+    if id.as_u16() >= BlockStateId::STATE_COUNT {
+        return BlockState::from_id(id).has_random_ticks();
+    }
     __random_ticks_bitset::random_ticks_contains(id.as_u16())
 }
 #[must_use]
@@ -12818,29 +12821,32 @@ impl BlockState {
     #[doc = r" If you need access to the block use `BlockState::from_id_with_block` instead."]
     #[inline]
     #[must_use]
-    pub const fn from_id(id: BlockStateId) -> &'static Self {
-        unsafe { lookup(&mappings::BLOCK_STATES, id.as_u16()) }
+    pub fn from_id(id: BlockStateId) -> &'static Self {
+        mappings::BLOCK_STATES
+            .get(id.as_u16() as usize)
+            .unwrap_or_else(|| crate::mod_blocks::state(id))
     }
     #[doc = r" Get a block state from a state id and the corresponding block."]
     #[inline]
     #[must_use]
-    pub const fn from_id_with_block(id: BlockStateId) -> (&'static Block, &'static Self) {
+    pub fn from_id_with_block(id: BlockStateId) -> (&'static Block, &'static Self) {
         let block = Block::from_state_id(id);
         let state = Self::from_id(id);
         (block, state)
     }
     #[must_use]
-    pub const fn to_be_network_id(id: BlockStateId) -> u32 {
-        unsafe { *lookup(Self::STATE_ID_TO_BEDROCK, id.as_u16()) }
+    pub fn to_be_network_id(id: BlockStateId) -> u32 {
+        let table = Self::STATE_ID_TO_BEDROCK;
+        table.get(id.as_u16() as usize).copied().unwrap_or_else(|| {
+            let example = crate::mod_blocks::example(id.to_block_id());
+            let example = example.unwrap_or(&Block::AIR).default_state;
+            table[example.id.as_u16() as usize]
+        })
     }
 }
 impl BlockStateId {
     pub const AIR: Self = Block::AIR.default_state.id;
     pub(crate) const STATE_COUNT: u16 = mappings::BLOCK_STATES.len() as u16;
-}
-#[inline(always)]
-const unsafe fn lookup<T>(table: &'static [T], index: u16) -> &'static T {
-    unsafe { &*table.as_ptr().add(index as usize) }
 }
 const fn block_states(first: usize, len: usize) -> &'static [BlockState] {
     mappings::BLOCK_STATES.split_at(first).1.split_at(len).0
@@ -472751,33 +472757,39 @@ impl Block {
     #[inline]
     #[must_use]
     pub fn from_registry_key(name: &str) -> Option<&'static Self> {
-        mappings::BLOCK_FROM_NAME_MAP
-            .get(name)
-            .map(|id| Self::from_id(*id))
+        let vanilla = mappings::BLOCK_FROM_NAME_MAP.get(name);
+        vanilla.map_or_else(
+            || crate::mod_blocks::by_name(name),
+            |id| Some(Self::from_id(*id)),
+        )
     }
     #[doc = r" Try to get a block from a namespace prefixed name."]
     #[must_use]
     pub fn from_name(name: &str) -> Option<&'static Self> {
         let key = name.strip_prefix("minecraft:").unwrap_or(name);
-        mappings::BLOCK_FROM_NAME_MAP
-            .get(key)
-            .map(|id| Self::from_id(*id))
+        let vanilla = mappings::BLOCK_FROM_NAME_MAP.get(key);
+        vanilla.map_or_else(
+            || crate::mod_blocks::by_name(key),
+            |id| Some(Self::from_id(*id)),
+        )
     }
     #[doc = r" Get a [`Block`] from a [`BlockId`]"]
     #[inline]
     #[must_use]
-    pub const fn from_id(id: BlockId) -> &'static Self {
-        unsafe { lookup(&mappings::BLOCKS, id.as_u16()) }
+    pub fn from_id(id: BlockId) -> &'static Self {
+        mappings::BLOCKS
+            .get(id.as_u16() as usize)
+            .unwrap_or_else(|| crate::mod_blocks::block(id))
     }
     #[doc = r" Get a [`Block`] from a state id"]
     #[inline]
     #[must_use]
-    pub const fn from_state_id(id: BlockStateId) -> &'static Self {
+    pub fn from_state_id(id: BlockStateId) -> &'static Self {
         Self::from_id(BlockId::from_state_id(id))
     }
     #[doc = r" Try to parse a block from an item id."]
     #[must_use]
-    pub const fn from_item_id(id: u16) -> Option<&'static Self> {
+    pub fn from_item_id(id: u16) -> Option<&'static Self> {
         #[allow(unreachable_patterns)]
         match id {
             0u16 => Some(Self::from_id(BlockId::AIR)),
@@ -473947,7 +473959,7 @@ impl Block {
             312u16 => Some(Self::from_id(BlockId::OPEN_EYEBLOSSOM)),
             313u16 => Some(Self::from_id(BlockId::CLOSED_EYEBLOSSOM)),
             257u16 => Some(Self::from_id(BlockId::FIREFLY_BUSH)),
-            _ => None,
+            _ => crate::mod_blocks::by_item(id),
         }
     }
     #[track_caller]
@@ -474953,6 +474965,9 @@ impl Block {
             }
             BlockId::CAKE => Box::new(CakeLikeProperties::from_state_id(state_id)),
             BlockId::CHORUS_FLOWER => Box::new(ChorusFlowerLikeProperties::from_state_id(state_id)),
+            id if id.as_u16() >= BlockId::BLOCK_COUNT => {
+                return crate::mod_blocks::Values::of(self, state_id);
+            }
             _ => return None,
         })
     }
@@ -475959,6 +475974,9 @@ impl Block {
             }
             BlockId::CAKE => Box::new(CakeLikeProperties::from_props(props, self)),
             BlockId::CHORUS_FLOWER => Box::new(ChorusFlowerLikeProperties::from_props(props, self)),
+            id if id.as_u16() >= BlockId::BLOCK_COUNT => {
+                Box::new(crate::mod_blocks::Values(props.to_vec()))
+            }
             _ => panic!("Invalid props"),
         }
     }
@@ -477279,8 +477297,11 @@ impl BlockId {
     #[doc = r" Get a [`BlockId`] from a [`BlockStateId`]"]
     #[inline]
     #[must_use]
-    pub const fn from_state_id(id: BlockStateId) -> BlockId {
-        unsafe { *lookup(&mappings::BLOCK_ID_FROM_STATE_ID, id.as_u16()) }
+    pub fn from_state_id(id: BlockStateId) -> BlockId {
+        let vanilla = mappings::BLOCK_ID_FROM_STATE_ID.get(id.as_u16() as usize);
+        vanilla
+            .copied()
+            .unwrap_or_else(|| crate::mod_blocks::owner(id))
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -479545,7 +479566,7 @@ impl BlockProperties for CactusLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CACTUS | BlockId::SUGAR_CANE)
+        matches!(block_id.kind(), BlockId::CACTUS | BlockId::SUGAR_CANE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -479691,7 +479712,7 @@ impl BlockProperties for FireLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::FIRE)
+        matches!(block_id.kind(), BlockId::FIRE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -479820,7 +479841,7 @@ impl BlockProperties for HopperLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::HOPPER)
+        matches!(block_id.kind(), BlockId::HOPPER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -479988,7 +480009,7 @@ impl BlockProperties for ChiseledBookshelfLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CHISELED_BOOKSHELF)
+        matches!(block_id.kind(), BlockId::CHISELED_BOOKSHELF)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -480136,7 +480157,7 @@ impl BlockProperties for ScaffoldingLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SCAFFOLDING)
+        matches!(block_id.kind(), BlockId::SCAFFOLDING)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -480281,7 +480302,7 @@ impl BlockProperties for PaleMossCarpetLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::PALE_MOSS_CARPET)
+        matches!(block_id.kind(), BlockId::PALE_MOSS_CARPET)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -480444,7 +480465,7 @@ impl BlockProperties for WhiteBedLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WHITE_BED
                 | BlockId::ORANGE_BED
                 | BlockId::MAGENTA_BED
@@ -480594,7 +480615,7 @@ impl BlockProperties for TrialSpawnerLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TRIAL_SPAWNER)
+        matches!(block_id.kind(), BlockId::TRIAL_SPAWNER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -480721,7 +480742,7 @@ impl BlockProperties for VaultLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::VAULT)
+        matches!(block_id.kind(), BlockId::VAULT)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -480875,7 +480896,7 @@ impl BlockProperties for RedstoneWireLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::REDSTONE_WIRE)
+        matches!(block_id.kind(), BlockId::REDSTONE_WIRE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481022,7 +481043,7 @@ impl BlockProperties for SculkShriekerLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SCULK_SHRIEKER)
+        matches!(block_id.kind(), BlockId::SCULK_SHRIEKER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481137,7 +481158,7 @@ impl BlockProperties for PotentSulfurLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::POTENT_SULFUR)
+        matches!(block_id.kind(), BlockId::POTENT_SULFUR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481267,7 +481288,7 @@ impl BlockProperties for IcicleLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::ICICLE)
+        matches!(block_id.kind(), BlockId::ICICLE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481399,7 +481420,10 @@ impl BlockProperties for PointedDripstoneLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::POINTED_DRIPSTONE | BlockId::SULFUR_SPIKE)
+        matches!(
+            block_id.kind(),
+            BlockId::POINTED_DRIPSTONE | BlockId::SULFUR_SPIKE
+        )
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481535,7 +481559,7 @@ impl BlockProperties for RepeaterLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::REPEATER)
+        matches!(block_id.kind(), BlockId::REPEATER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481669,7 +481693,7 @@ impl BlockProperties for RespawnAnchorLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::RESPAWN_ANCHOR)
+        matches!(block_id.kind(), BlockId::RESPAWN_ANCHOR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481794,7 +481818,7 @@ impl BlockProperties for BrewingStandLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BREWING_STAND)
+        matches!(block_id.kind(), BlockId::BREWING_STAND)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -481909,7 +481933,7 @@ impl BlockProperties for SnowLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SNOW)
+        matches!(block_id.kind(), BlockId::SNOW)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -482038,7 +482062,7 @@ impl BlockProperties for CrafterLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CRAFTER)
+        matches!(block_id.kind(), BlockId::CRAFTER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -482160,7 +482184,7 @@ impl BlockProperties for DispenserLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::DISPENSER | BlockId::DROPPER)
+        matches!(block_id.kind(), BlockId::DISPENSER | BlockId::DROPPER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -482324,7 +482348,7 @@ impl BlockProperties for OakDoorLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_DOOR
                 | BlockId::IRON_DOOR
                 | BlockId::SPRUCE_DOOR
@@ -482491,7 +482515,7 @@ impl BlockProperties for BellLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BELL)
+        matches!(block_id.kind(), BlockId::BELL)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -482617,7 +482641,7 @@ impl BlockProperties for FarmlandLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::FARMLAND)
+        matches!(block_id.kind(), BlockId::FARMLAND)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -482730,7 +482754,7 @@ impl BlockProperties for SuspiciousSandLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::SUSPICIOUS_SAND | BlockId::SUSPICIOUS_GRAVEL
         )
     }
@@ -482887,7 +482911,7 @@ impl BlockProperties for WallTorchLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WALL_TORCH
                 | BlockId::SOUL_WALL_TORCH
                 | BlockId::COPPER_WALL_TORCH
@@ -483065,7 +483089,7 @@ impl BlockProperties for SkeletonWallSkullLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::SKELETON_WALL_SKULL
                 | BlockId::WITHER_SKELETON_WALL_SKULL
                 | BlockId::ZOMBIE_WALL_HEAD
@@ -483248,7 +483272,7 @@ impl BlockProperties for OakTrapdoorLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_TRAPDOOR
                 | BlockId::SPRUCE_TRAPDOOR
                 | BlockId::BIRCH_TRAPDOOR
@@ -483436,7 +483460,7 @@ impl BlockProperties for OakFenceGateLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_FENCE_GATE
                 | BlockId::SPRUCE_FENCE_GATE
                 | BlockId::BIRCH_FENCE_GATE
@@ -483592,7 +483616,7 @@ impl BlockProperties for LecternLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::LECTERN)
+        matches!(block_id.kind(), BlockId::LECTERN)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -483732,7 +483756,7 @@ impl BlockProperties for TripwireHookLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TRIPWIRE_HOOK)
+        matches!(block_id.kind(), BlockId::TRIPWIRE_HOOK)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -483870,7 +483894,7 @@ impl BlockProperties for ComparatorLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::COMPARATOR)
+        matches!(block_id.kind(), BlockId::COMPARATOR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -484031,7 +484055,7 @@ impl BlockProperties for AcaciaShelfLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::ACACIA_SHELF
                 | BlockId::BAMBOO_SHELF
                 | BlockId::BIRCH_SHELF
@@ -484201,7 +484225,7 @@ impl BlockProperties for LeverLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::LEVER
                 | BlockId::STONE_BUTTON
                 | BlockId::OAK_BUTTON
@@ -484358,7 +484382,7 @@ impl BlockProperties for SmallDripleafLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SMALL_DRIPLEAF)
+        matches!(block_id.kind(), BlockId::SMALL_DRIPLEAF)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -484490,7 +484514,7 @@ impl BlockProperties for EndPortalFrameLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::END_PORTAL_FRAME)
+        matches!(block_id.kind(), BlockId::END_PORTAL_FRAME)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -484624,7 +484648,7 @@ impl BlockProperties for FurnaceLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::FURNACE
                 | BlockId::REDSTONE_WALL_TORCH
                 | BlockId::SMOKER
@@ -484775,7 +484799,7 @@ impl BlockProperties for CampfireLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CAMPFIRE | BlockId::SOUL_CAMPFIRE)
+        matches!(block_id.kind(), BlockId::CAMPFIRE | BlockId::SOUL_CAMPFIRE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -484924,7 +484948,7 @@ impl BlockProperties for CalibratedSculkSensorLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CALIBRATED_SCULK_SENSOR)
+        matches!(block_id.kind(), BlockId::CALIBRATED_SCULK_SENSOR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -485178,7 +485202,7 @@ impl BlockProperties for WhiteWoolStairsLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WHITE_WOOL_STAIRS
                 | BlockId::ORANGE_WOOL_STAIRS
                 | BlockId::MAGENTA_WOOL_STAIRS
@@ -485433,7 +485457,7 @@ impl BlockProperties for ChestLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::CHEST
                 | BlockId::TRAPPED_CHEST
                 | BlockId::COPPER_CHEST
@@ -485577,7 +485601,7 @@ impl BlockProperties for BeeNestLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BEE_NEST | BlockId::BEEHIVE)
+        matches!(block_id.kind(), BlockId::BEE_NEST | BlockId::BEEHIVE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -485717,7 +485741,7 @@ impl BlockProperties for DecoratedPotLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::DECORATED_POT)
+        matches!(block_id.kind(), BlockId::DECORATED_POT)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -485888,7 +485912,7 @@ impl BlockProperties for LadderLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::LADDER
                 | BlockId::OAK_WALL_SIGN
                 | BlockId::SPRUCE_WALL_SIGN
@@ -486066,7 +486090,7 @@ impl BlockProperties for BigDripleafLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BIG_DRIPLEAF)
+        matches!(block_id.kind(), BlockId::BIG_DRIPLEAF)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -486214,7 +486238,7 @@ impl BlockProperties for CopperGolemStatueLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::COPPER_GOLEM_STATUE
                 | BlockId::EXPOSED_COPPER_GOLEM_STATUE
                 | BlockId::WEATHERED_COPPER_GOLEM_STATUE
@@ -486363,7 +486387,7 @@ impl BlockProperties for DriedGhastLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::DRIED_GHAST)
+        matches!(block_id.kind(), BlockId::DRIED_GHAST)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -486498,7 +486522,7 @@ impl BlockProperties for PinkPetalsLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::PINK_PETALS | BlockId::WILDFLOWERS)
+        matches!(block_id.kind(), BlockId::PINK_PETALS | BlockId::WILDFLOWERS)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -486634,7 +486658,7 @@ impl BlockProperties for GrindstoneLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::GRINDSTONE)
+        matches!(block_id.kind(), BlockId::GRINDSTONE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -486764,7 +486788,7 @@ impl BlockProperties for LeafLitterLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::LEAF_LITTER)
+        matches!(block_id.kind(), BlockId::LEAF_LITTER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -486900,7 +486924,7 @@ impl BlockProperties for ShelfMushroomLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SHELF_MUSHROOM)
+        matches!(block_id.kind(), BlockId::SHELF_MUSHROOM)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -487032,7 +487056,7 @@ impl BlockProperties for CocoaLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::COCOA)
+        matches!(block_id.kind(), BlockId::COCOA)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -487174,7 +487198,7 @@ impl BlockProperties for StonePressurePlateLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::STONE_PRESSURE_PLATE
                 | BlockId::OAK_PRESSURE_PLATE
                 | BlockId::SPRUCE_PRESSURE_PLATE
@@ -487313,7 +487337,7 @@ impl BlockProperties for CopperBulbLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::COPPER_BULB
                 | BlockId::EXPOSED_COPPER_BULB
                 | BlockId::WEATHERED_COPPER_BULB
@@ -487474,7 +487498,7 @@ impl BlockProperties for TripwireLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TRIPWIRE)
+        matches!(block_id.kind(), BlockId::TRIPWIRE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -487603,7 +487627,7 @@ impl BlockProperties for ObserverLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::OBSERVER)
+        matches!(block_id.kind(), BlockId::OBSERVER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -487738,7 +487762,7 @@ impl BlockProperties for LightningRodLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::LIGHTNING_ROD
                 | BlockId::EXPOSED_LIGHTNING_ROD
                 | BlockId::WEATHERED_LIGHTNING_ROD
@@ -487876,7 +487900,7 @@ impl BlockProperties for NoteBlockLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::NOTE_BLOCK)
+        matches!(block_id.kind(), BlockId::NOTE_BLOCK)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488011,7 +488035,7 @@ impl BlockProperties for PoweredRailLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::POWERED_RAIL | BlockId::DETECTOR_RAIL | BlockId::ACTIVATOR_RAIL
         )
     }
@@ -488164,7 +488188,7 @@ impl BlockProperties for SkeletonSkullLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::SKELETON_SKULL
                 | BlockId::WITHER_SKELETON_SKULL
                 | BlockId::ZOMBIE_HEAD
@@ -488301,7 +488325,7 @@ impl BlockProperties for CreakingHeartLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CREAKING_HEART)
+        matches!(block_id.kind(), BlockId::CREAKING_HEART)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488416,7 +488440,7 @@ impl BlockProperties for JigsawLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::JIGSAW)
+        matches!(block_id.kind(), BlockId::JIGSAW)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488525,7 +488549,7 @@ impl BlockProperties for ComposterLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::COMPOSTER)
+        matches!(block_id.kind(), BlockId::COMPOSTER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488636,7 +488660,7 @@ impl BlockProperties for CaveVinesPlantLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CAVE_VINES_PLANT)
+        matches!(block_id.kind(), BlockId::CAVE_VINES_PLANT)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488751,7 +488775,7 @@ impl BlockProperties for CaveVinesLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CAVE_VINES)
+        matches!(block_id.kind(), BlockId::CAVE_VINES)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -488871,7 +488895,7 @@ impl BlockProperties for TallSeagrassLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::TALL_SEAGRASS
                 | BlockId::SUNFLOWER
                 | BlockId::LILAC
@@ -488995,7 +489019,7 @@ impl BlockProperties for PitcherCropLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::PITCHER_CROP)
+        matches!(block_id.kind(), BlockId::PITCHER_CROP)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -489110,7 +489134,7 @@ impl BlockProperties for TntLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TNT)
+        matches!(block_id.kind(), BlockId::TNT)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -489258,7 +489282,7 @@ impl BlockProperties for BrownMushroomBlockLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::BROWN_MUSHROOM_BLOCK
                 | BlockId::RED_MUSHROOM_BLOCK
                 | BlockId::MUSHROOM_STEM
@@ -489429,7 +489453,7 @@ impl BlockProperties for GlowLichenLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::GLOW_LICHEN | BlockId::RESIN_CLUMP | BlockId::SCULK_VEIN
         )
     }
@@ -489582,7 +489606,7 @@ impl BlockProperties for VineLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::VINE)
+        matches!(block_id.kind(), BlockId::VINE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -489774,7 +489798,7 @@ impl BlockProperties for SnowBrickWallLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::SNOW_BRICK_WALL
                 | BlockId::RESIN_BRICK_WALL
                 | BlockId::COBBLESTONE_WALL
@@ -489966,7 +489990,7 @@ impl BlockProperties for RedstoneOreLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::REDSTONE_ORE
                 | BlockId::DEEPSLATE_REDSTONE_ORE
                 | BlockId::REDSTONE_TORCH
@@ -490128,7 +490152,7 @@ impl BlockProperties for CandleLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::CANDLE
                 | BlockId::WHITE_CANDLE
                 | BlockId::ORANGE_CANDLE
@@ -490267,7 +490291,7 @@ impl BlockProperties for PaleHangingMossLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::PALE_HANGING_MOSS)
+        matches!(block_id.kind(), BlockId::PALE_HANGING_MOSS)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -490376,7 +490400,7 @@ impl BlockProperties for BubbleColumnLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BUBBLE_COLUMN)
+        matches!(block_id.kind(), BlockId::BUBBLE_COLUMN)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -490553,7 +490577,7 @@ impl BlockProperties for OakFenceLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_FENCE
                 | BlockId::IRON_BARS
                 | BlockId::COPPER_BARS
@@ -490719,7 +490743,7 @@ impl BlockProperties for BarrelLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BARREL)
+        matches!(block_id.kind(), BlockId::BARREL)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -490834,7 +490858,7 @@ impl BlockProperties for RailLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::RAIL)
+        matches!(block_id.kind(), BlockId::RAIL)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -490947,7 +490971,7 @@ impl BlockProperties for SculkCatalystLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SCULK_CATALYST)
+        matches!(block_id.kind(), BlockId::SCULK_CATALYST)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -491068,7 +491092,7 @@ impl BlockProperties for PistonHeadLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::PISTON_HEAD)
+        matches!(block_id.kind(), BlockId::PISTON_HEAD)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -491186,7 +491210,7 @@ impl BlockProperties for GrassBlockLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::GRASS_BLOCK | BlockId::PODZOL | BlockId::MYCELIUM
         )
     }
@@ -491311,7 +491335,7 @@ impl BlockProperties for SculkSensorLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SCULK_SENSOR)
+        matches!(block_id.kind(), BlockId::SCULK_SENSOR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -491446,7 +491470,7 @@ impl BlockProperties for EndRodLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::END_ROD
                 | BlockId::SHULKER_BOX
                 | BlockId::WHITE_SHULKER_BOX
@@ -491585,7 +491609,7 @@ impl BlockProperties for IceCrystalLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::ICE_CRYSTAL
                 | BlockId::AMETHYST_CLUSTER
                 | BlockId::LARGE_AMETHYST_BUD
@@ -491713,7 +491737,7 @@ impl BlockProperties for CommandBlockLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::COMMAND_BLOCK
                 | BlockId::REPEATING_COMMAND_BLOCK
                 | BlockId::CHAIN_COMMAND_BLOCK
@@ -491836,7 +491860,7 @@ impl BlockProperties for MovingPistonLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::MOVING_PISTON)
+        matches!(block_id.kind(), BlockId::MOVING_PISTON)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -491956,7 +491980,7 @@ impl BlockProperties for StickyPistonLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::STICKY_PISTON | BlockId::PISTON)
+        matches!(block_id.kind(), BlockId::STICKY_PISTON | BlockId::PISTON)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492081,7 +492105,7 @@ impl BlockProperties for BambooLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::BAMBOO)
+        matches!(block_id.kind(), BlockId::BAMBOO)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492229,7 +492253,7 @@ impl BlockProperties for OakLeavesLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_LEAVES
                 | BlockId::SPRUCE_LEAVES
                 | BlockId::BIRCH_LEAVES
@@ -492365,7 +492389,7 @@ impl BlockProperties for SnifferEggLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SNIFFER_EGG)
+        matches!(block_id.kind(), BlockId::SNIFFER_EGG)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492482,7 +492506,7 @@ impl BlockProperties for TurtleEggLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TURTLE_EGG)
+        matches!(block_id.kind(), BlockId::TURTLE_EGG)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492600,7 +492624,7 @@ impl BlockProperties for NetherPortalLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::NETHER_PORTAL)
+        matches!(block_id.kind(), BlockId::NETHER_PORTAL)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492744,7 +492768,7 @@ impl BlockProperties for OakHangingSignLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_HANGING_SIGN
                 | BlockId::SPRUCE_HANGING_SIGN
                 | BlockId::BIRCH_HANGING_SIGN
@@ -492881,7 +492905,7 @@ impl BlockProperties for DaylightDetectorLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::DAYLIGHT_DETECTOR)
+        matches!(block_id.kind(), BlockId::DAYLIGHT_DETECTOR)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -492999,7 +493023,7 @@ impl BlockProperties for WaterCauldronLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WATER_CAULDRON | BlockId::POWDER_SNOW_CAULDRON
         )
     }
@@ -493137,7 +493161,7 @@ impl BlockProperties for MangrovePropaguleLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::MANGROVE_PROPAGULE)
+        matches!(block_id.kind(), BlockId::MANGROVE_PROPAGULE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -493274,7 +493298,7 @@ impl BlockProperties for LanternLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::LANTERN
                 | BlockId::SOUL_LANTERN
                 | BlockId::COPPER_LANTERN
@@ -493398,7 +493422,7 @@ impl BlockProperties for TestBlockLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TEST_BLOCK)
+        matches!(block_id.kind(), BlockId::TEST_BLOCK)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -493513,7 +493537,7 @@ impl BlockProperties for JukeboxLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::JUKEBOX)
+        matches!(block_id.kind(), BlockId::JUKEBOX)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -493636,7 +493660,7 @@ impl BlockProperties for OakSaplingLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_SAPLING
                 | BlockId::SPRUCE_SAPLING
                 | BlockId::BIRCH_SAPLING
@@ -493762,7 +493786,7 @@ impl BlockProperties for WheatLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WHEAT
                 | BlockId::PUMPKIN_STEM
                 | BlockId::MELON_STEM
@@ -493885,7 +493909,7 @@ impl BlockProperties for SeaPickleLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::SEA_PICKLE)
+        matches!(block_id.kind(), BlockId::SEA_PICKLE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -494037,7 +494061,7 @@ impl BlockProperties for MangroveRootsLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::MANGROVE_ROOTS
                 | BlockId::BARRIER
                 | BlockId::DEAD_TUBE_CORAL
@@ -494196,7 +494220,7 @@ impl BlockProperties for IronChainLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::IRON_CHAIN
                 | BlockId::COPPER_CHAIN
                 | BlockId::EXPOSED_COPPER_CHAIN
@@ -494339,7 +494363,7 @@ impl BlockProperties for OakSignLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::OAK_SIGN
                 | BlockId::SPRUCE_SIGN
                 | BlockId::BIRCH_SIGN
@@ -494474,7 +494498,7 @@ impl BlockProperties for LightLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::LIGHT)
+        matches!(block_id.kind(), BlockId::LIGHT)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -494702,7 +494726,7 @@ impl BlockProperties for WhiteWoolSlabLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WHITE_WOOL_SLAB
                 | BlockId::ORANGE_WOOL_SLAB
                 | BlockId::MAGENTA_WOOL_SLAB
@@ -494985,7 +495009,7 @@ impl BlockProperties for PaleOakWoodLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::PALE_OAK_WOOD
                 | BlockId::OAK_LOG
                 | BlockId::SPRUCE_LOG
@@ -495158,7 +495182,7 @@ impl BlockProperties for StructureBlockLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::STRUCTURE_BLOCK)
+        matches!(block_id.kind(), BlockId::STRUCTURE_BLOCK)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -495284,7 +495308,7 @@ impl BlockProperties for WhiteBannerLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::WHITE_BANNER
                 | BlockId::ORANGE_BANNER
                 | BlockId::MAGENTA_BANNER
@@ -495413,7 +495437,7 @@ impl BlockProperties for WaterLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::WATER | BlockId::LAVA)
+        matches!(block_id.kind(), BlockId::WATER | BlockId::LAVA)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -495527,7 +495551,7 @@ impl BlockProperties for KelpLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::KELP | BlockId::WEEPING_VINES | BlockId::TWISTING_VINES
         )
     }
@@ -495643,7 +495667,7 @@ impl BlockProperties for LightWeightedPressurePlateLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::LIGHT_WEIGHTED_PRESSURE_PLATE
                 | BlockId::HEAVY_WEIGHTED_PRESSURE_PLATE
                 | BlockId::TARGET
@@ -495758,7 +495782,7 @@ impl BlockProperties for TorchflowerCropLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::TORCHFLOWER_CROP)
+        matches!(block_id.kind(), BlockId::TORCHFLOWER_CROP)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -495874,7 +495898,7 @@ impl BlockProperties for NetherWartLikeProperties {
         Self: Sized,
     {
         matches!(
-            block_id,
+            block_id.kind(),
             BlockId::NETHER_WART
                 | BlockId::BEETROOTS
                 | BlockId::FROSTED_ICE
@@ -495991,7 +496015,7 @@ impl BlockProperties for CakeLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CAKE)
+        matches!(block_id.kind(), BlockId::CAKE)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
@@ -496102,7 +496126,7 @@ impl BlockProperties for ChorusFlowerLikeProperties {
     where
         Self: Sized,
     {
-        matches!(block_id, BlockId::CHORUS_FLOWER)
+        matches!(block_id.kind(), BlockId::CHORUS_FLOWER)
     }
     fn to_state_id(&self, block: &Block) -> BlockStateId {
         debug_assert!(
