@@ -57,13 +57,12 @@ pub fn register_dynamic_template_pool_json(
     let elements = raw
         .elements
         .into_iter()
-        .filter_map(|weighted| {
-            weighted.element.into_element().map(|(kind, projection)| {
-                Arc::new(PoolElement {
-                    weight: weighted.weight,
-                    projection,
-                    kind,
-                })
+        .map(|weighted| {
+            let (kind, projection) = weighted.element.into_element();
+            Arc::new(PoolElement {
+                weight: weighted.weight,
+                projection,
+                kind,
             })
         })
         .collect();
@@ -111,11 +110,15 @@ pub enum PoolElementKind {
     },
     List(Vec<Self>),
     Feature(pumpkin_data::placed_feature::PlacedFeature),
+    /// A feature of a data pack. Its number is not known yet when the pool is read.
+    PackFeature(String),
 }
 
 #[derive(Clone, Default)]
 pub enum ProcessorListRef {
     Named(String),
+    /// The processors are in the pool itself.
+    Inline(Arc<[StructureProcessor]>),
     #[default]
     Empty,
 }
@@ -174,7 +177,7 @@ enum RawPoolElement {
 #[serde(untagged)]
 enum RawProcessorList {
     Named(String),
-    Inline { processors: Vec<serde_json::Value> },
+    Inline(serde_json::Value),
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -202,9 +205,14 @@ impl RawPoolElement {
     ) -> (PoolElementKind, JigsawProjection) {
         let processors = match processors {
             RawProcessorList::Named(name) => ProcessorListRef::Named(name),
-            RawProcessorList::Inline { processors } => {
-                debug_assert!(processors.is_empty());
-                ProcessorListRef::Empty
+            RawProcessorList::Inline(list) => {
+                match crate::generation::structure::template::processor::read_processor_list(list) {
+                    Ok(processors) => ProcessorListRef::Inline(processors),
+                    Err(error) => {
+                        tracing::warn!("The processors of {location} are not used: {error}");
+                        ProcessorListRef::Empty
+                    }
+                }
             }
         };
         let resolved_template = crate::generation::structure::template::get_template(&location);
@@ -219,19 +227,19 @@ impl RawPoolElement {
         )
     }
 
-    fn into_element(self) -> Option<(PoolElementKind, JigsawProjection)> {
+    fn into_element(self) -> (PoolElementKind, JigsawProjection) {
         match self {
-            Self::Empty => Some((PoolElementKind::Empty, JigsawProjection::Rigid)),
+            Self::Empty => (PoolElementKind::Empty, JigsawProjection::Rigid),
             Self::Single {
                 location,
                 processors,
                 projection,
-            } => Some(Self::single(location, processors, projection, false)),
+            } => Self::single(location, processors, projection, false),
             Self::LegacySingle {
                 location,
                 processors,
                 projection,
-            } => Some(Self::single(location, processors, projection, true)),
+            } => Self::single(location, processors, projection, true),
             Self::List {
                 elements,
                 projection,
@@ -239,17 +247,21 @@ impl RawPoolElement {
                 let projection = projection.into();
                 let elements = elements
                     .into_iter()
-                    .filter_map(|element| element.into_element().map(|(kind, _)| kind))
+                    .map(|element| element.into_element().0)
                     .collect();
-                Some((PoolElementKind::List(elements), projection))
+                (PoolElementKind::List(elements), projection)
             }
             Self::Feature {
                 feature,
                 projection,
             } => {
-                let feature = feature.strip_prefix("minecraft:").unwrap_or(&feature);
-                pumpkin_data::placed_feature::PlacedFeature::from_name(feature)
-                    .map(|feature| (PoolElementKind::Feature(feature), projection.into()))
+                let name = feature.strip_prefix("minecraft:").unwrap_or(&feature);
+                let kind = pumpkin_data::placed_feature::PlacedFeature::from_name(name)
+                    .map_or_else(
+                        || PoolElementKind::PackFeature(name.to_owned()),
+                        PoolElementKind::Feature,
+                    );
+                (kind, projection.into())
             }
         }
     }
@@ -273,7 +285,9 @@ impl PoolElement {
                     .clone()
                     .or_else(|| crate::generation::structure::template::get_template(template)),
                 PoolElementKind::List(elements) => elements.iter().find_map(find),
-                PoolElementKind::Empty | PoolElementKind::Feature(_) => None,
+                PoolElementKind::Empty
+                | PoolElementKind::Feature(_)
+                | PoolElementKind::PackFeature(_) => None,
             }
         }
 
@@ -308,7 +322,9 @@ impl PoolElement {
                         visit(element, consumer);
                     }
                 }
-                PoolElementKind::Empty | PoolElementKind::Feature(_) => {}
+                PoolElementKind::Empty
+                | PoolElementKind::Feature(_)
+                | PoolElementKind::PackFeature(_) => {}
             }
         }
 
@@ -327,7 +343,7 @@ impl PoolElementKind {
         match self {
             Self::Single { .. } => 1,
             Self::List(elements) => elements.first().map_or(1, Self::get_ground_level_delta),
-            Self::Feature(_) | Self::Empty => 0,
+            Self::Feature(_) | Self::PackFeature(_) | Self::Empty => 0,
         }
     }
 
@@ -352,7 +368,7 @@ impl PoolElementKind {
                 |t| Some(t.size.y),
             ),
             Self::List(elements) => elements.iter().filter_map(Self::get_y_size).max(),
-            Self::Feature(_) => Some(1),
+            Self::Feature(_) | Self::PackFeature(_) => Some(1),
             Self::Empty => None,
         }
     }
@@ -407,7 +423,7 @@ impl PoolElementKind {
                     )
                 })
             }
-            Self::Feature(_) | Self::Empty => BlockBox::new(
+            Self::Feature(_) | Self::PackFeature(_) | Self::Empty => BlockBox::new(
                 offset.0.x, offset.0.y, offset.0.z, offset.0.x, offset.0.y, offset.0.z,
             ),
         }
@@ -457,7 +473,7 @@ impl PoolElementKind {
             Self::List(elements) => elements.first().map_or_else(Vec::new, |e| {
                 e.get_shuffled_jigsaw_blocks(offset, rotation, random)
             }),
-            Self::Feature(_) => vec![JigsawBlock {
+            Self::Feature(_) | Self::PackFeature(_) => vec![JigsawBlock {
                 pos: offset,
                 name: "minecraft:bottom".to_string(),
                 target: "minecraft:empty".to_string(),
@@ -482,6 +498,7 @@ impl PoolElement {
             ProcessorListRef::Named(name) => {
                 crate::generation::structure::template::processor::load_processor_list(name)
             }
+            ProcessorListRef::Inline(processors) => Arc::clone(processors),
             ProcessorListRef::Empty => Arc::from([]),
         };
         let projection_processors = self.projection.processors();
@@ -496,9 +513,12 @@ impl PoolElement {
     }
 
     #[must_use]
-    pub const fn feature(&self) -> Option<pumpkin_data::placed_feature::PlacedFeature> {
-        match self.kind {
-            PoolElementKind::Feature(feature) => Some(feature),
+    pub fn feature(&self) -> Option<pumpkin_data::placed_feature::PlacedFeature> {
+        match &self.kind {
+            PoolElementKind::Feature(feature) => Some(*feature),
+            PoolElementKind::PackFeature(name) => {
+                pumpkin_data::placed_feature::PlacedFeature::from_name(name)
+            }
             _ => None,
         }
     }
@@ -1234,7 +1254,9 @@ mod tests {
                     }
                 }
                 PoolElementKind::List(elements) => elements.iter().for_each(check),
-                PoolElementKind::Empty | PoolElementKind::Feature(_) => {}
+                PoolElementKind::Empty
+                | PoolElementKind::Feature(_)
+                | PoolElementKind::PackFeature(_) => {}
             }
         }
 

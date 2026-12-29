@@ -274,7 +274,8 @@ fn verify_dimension_structure_starts(seed: u64, dim: Dimension, dump: &Dimension
                                         crate::generation::structure::structures::jigsaw::PoolElementKind::Single { legacy: false, .. } => "minecraft:single_pool_element",
                                         crate::generation::structure::structures::jigsaw::PoolElementKind::Empty => "minecraft:empty_pool_element",
                                         crate::generation::structure::structures::jigsaw::PoolElementKind::List(_) => "minecraft:list_pool_element",
-                                        crate::generation::structure::structures::jigsaw::PoolElementKind::Feature(_) => "minecraft:feature_pool_element",
+                                        crate::generation::structure::structures::jigsaw::PoolElementKind::Feature(_)
+ | crate::generation::structure::structures::jigsaw::PoolElementKind::PackFeature(_) => "minecraft:feature_pool_element",
                                     };
                                     assert_eq!(
                                         act_type,

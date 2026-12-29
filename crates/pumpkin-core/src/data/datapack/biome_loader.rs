@@ -33,6 +33,7 @@ use tracing::{error, warn};
 use super::carver_loader;
 use super::dynamic_registry_loader::{json_to_nbt_tag, load_registry_dir_recursive};
 use super::dynamic_registry_manager::DynamicRegistryManager;
+use super::structure_files;
 use super::tag_loader::{self, DynamicTagEntry};
 
 pub(super) type Read<T> = Result<T, String>;
@@ -47,6 +48,8 @@ pub(super) struct WorldgenFiles {
     additions: BTreeMap<String, Value>,
     changes: BTreeMap<String, Value>,
     structures: BTreeMap<String, Value>,
+    own_structures: BTreeMap<String, Value>,
+    structure_sets: BTreeMap<String, Value>,
     features: pack_features::Files,
     carvers: BTreeMap<String, Value>,
 }
@@ -67,6 +70,10 @@ impl WorldgenFiles {
         load(namespace, &changes, &mut self.changes);
         let structures = path.join("pumpkin/structure_spawns");
         load(namespace, &structures, &mut self.structures);
+        let own = path.join("worldgen/structure");
+        load(namespace, &own, &mut self.own_structures);
+        let sets = path.join("worldgen/structure_set");
+        load(namespace, &sets, &mut self.structure_sets);
         for folder in ["worldgen/configured_carver", "worldgen/carver"] {
             load(namespace, &path.join(folder), &mut self.carvers);
         }
@@ -146,6 +153,15 @@ impl WorldgenFiles {
                 error!("{name} changes no biomes: {error}");
             }
         }
+        if (!self.own_structures.is_empty() || !self.structure_sets.is_empty())
+            && !pack_structures::publish(structure_files::read(
+                &reader,
+                self.own_structures,
+                self.structure_sets,
+            ))
+        {
+            warn!("Structures of data packs only change when the server restarts");
+        }
         let mut changed = HashMap::new();
         for (name, json) in self.structures {
             if let Err(error) = reader.change_structures(&mut changed, json) {
@@ -167,7 +183,7 @@ impl WorldgenFiles {
 /// A name, a tag with `#`, or a list of these.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Names {
+pub(super) enum Names {
     One(String),
     Many(Vec<String>),
 }
@@ -401,7 +417,7 @@ struct StructureForm {
 }
 
 /// The steps of generation, in order.
-const STEPS: [&str; 11] = [
+pub(super) const STEPS: [&str; 11] = [
     "raw_generation",
     "lakes",
     "local_modifications",
@@ -423,7 +439,7 @@ struct SpawnsForm {
 }
 
 #[derive(Deserialize)]
-struct SpawnerForm {
+pub(super) struct SpawnerForm {
     r#type: String,
     count: CountForm,
     weight: i32,
@@ -445,15 +461,15 @@ struct CostForm {
     charge: f64,
 }
 
-fn keep<T>(values: Vec<T>) -> &'static [T] {
+pub(super) fn keep<T>(values: Vec<T>) -> &'static [T] {
     Box::leak(values.into_boxed_slice())
 }
 
-fn plain(name: &str) -> &str {
+pub(super) fn plain(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
-fn known<T>(kind: &str, name: &str, found: Option<T>) -> Read<T> {
+pub(super) fn known<T>(kind: &str, name: &str, found: Option<T>) -> Read<T> {
     found.ok_or_else(|| format!("there is no {kind} {name}"))
 }
 
@@ -472,7 +488,7 @@ fn argument(value: &Value) -> &Value {
     value.get("argument").unwrap_or(value)
 }
 
-fn spawners(forms: Option<Vec<SpawnerForm>>) -> &'static [Spawner] {
+pub(super) fn spawners(forms: Option<Vec<SpawnerForm>>) -> &'static [Spawner] {
     let forms = forms.into_iter().flatten().map(|form| {
         let (min_count, max_count) = match form.count {
             CountForm::Same(count) => (count, count),
@@ -502,12 +518,12 @@ fn placed_features(names: &Names) -> Read<Vec<PlacedFeature>> {
 type Placed = (Biome, Vec<u8>, f32);
 
 /// Reads the biomes of one load of the data packs.
-struct Reader<'a> {
-    tags: &'a Tags,
+pub(super) struct Reader<'a> {
+    pub(super) tags: &'a Tags,
     /// The number of every biome, also of those that are not read yet.
-    numbers: &'a HashMap<String, u16>,
+    pub(super) numbers: &'a HashMap<String, u16>,
     /// Those of packs.
-    carvers: HashMap<String, &'static CarverConfig>,
+    pub(super) carvers: HashMap<String, &'static CarverConfig>,
 }
 
 impl Reader<'_> {
@@ -701,7 +717,7 @@ impl Reader<'_> {
         Ok(found)
     }
 
-    fn biomes(&self, names: &Names) -> Read<Vec<u8>> {
+    pub(super) fn biomes(&self, names: &Names) -> Read<Vec<u8>> {
         let names = names_with_tags(self.tags, names);
         let ids = names
             .iter()
@@ -754,7 +770,7 @@ fn without(spawners: &[Spawner], removed: &[String]) -> &'static [Spawner] {
     keep(stays.map(|spawner| Spawner { ..*spawner }).collect())
 }
 
-const CATEGORIES: [(&str, &MobCategory); 8] = [
+pub(super) const CATEGORIES: [(&str, &MobCategory); 8] = [
     ("monster", &MobCategory::MONSTER),
     ("ambient", &MobCategory::AMBIENT),
     ("axolotls", &MobCategory::AXOLOTLS),
