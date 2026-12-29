@@ -32,6 +32,7 @@ impl JavaClient {
                     let entity = &player.get_entity();
                     let world = entity.world.load_full();
                     let block = world.get_block(&position);
+                    let mut insta_break = false;
 
                     if let Some(server_arc) = world.server.upgrade() {
                         let mut interact_event = PlayerInteractEvent::new(
@@ -67,6 +68,7 @@ impl JavaClient {
                                 self.update_sequence(player_action.sequence.0);
                                 return;
                             }
+                            insta_break = event.insta_break;
                         }
                     }
                     // interact and damage events may move the player or change it
@@ -107,7 +109,7 @@ impl JavaClient {
                         }
                         let speed = block::calc_block_breaking(player, state, block);
                         // Instant break
-                        if speed >= 1.0 {
+                        if speed >= 1.0 || insta_break {
                             player.break_block(&world, &position);
                             player.sync_block_state(&world, position);
                         } else {

@@ -1,22 +1,28 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
+use super::mod_animations::ModAnimation;
+use super::mod_particles::ModParticles;
 use super::mod_things::ModAction;
 use crate::entity::living::INFINITE_DURATION;
+use crate::entity::own_mobs::MobOrder;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
 use crate::world::game_event::GameEventContext;
 use bytes::Bytes;
 use pumpkin_data::Advancement;
+use pumpkin_data::data_component_impl::{IdOr, SoundEvent};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
-use pumpkin_protocol::java::client::play::CCustomPayload;
+use pumpkin_protocol::codec::data_component::data_to_proto_sound;
+use pumpkin_protocol::java::client::play::{CCustomPayload, CSoundEffect};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::text::TextComponent;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
 use uuid::Uuid;
@@ -35,6 +41,15 @@ pub enum ModRequest {
     Spawn {
         kind: &'static EntityType,
         position: Vector3<f64>,
+    },
+    /// How fast the day goes. The usual speed is 1.
+    ClockRate {
+        rate: f32,
+    },
+    /// The entity does not tick for a time. With 0 it goes on. This is not for players.
+    Freeze {
+        target: Uuid,
+        ticks: i32,
     },
     Teleport {
         target: Uuid,
@@ -69,13 +84,18 @@ pub enum ModRequest {
         target: Uuid,
         effect: &'static StatusEffect,
     },
+    /// Whether a mob stays when no player is near.
+    KeepMob {
+        target: Uuid,
+        stays: bool,
+    },
     /// Adds to the movement of an entity.
     Push {
         target: Uuid,
         velocity: Vector3<f64>,
     },
     Sound {
-        sound: Sound,
+        sound: IdOr<SoundEvent>,
         category: SoundCategory,
         position: Vector3<f64>,
         volume: f32,
@@ -143,6 +163,17 @@ pub enum ModRequest {
         advancement: &'static Advancement,
         criterion: Option<String>,
     },
+    Particles(ModParticles),
+    Animation(ModAnimation),
+    /// Lets a place shine, whatever its block does by itself.
+    Light {
+        position: BlockPos,
+        light: u8,
+    },
+    Order {
+        mob: Uuid,
+        order: MobOrder,
+    },
     Action(ModAction),
 }
 
@@ -203,14 +234,17 @@ enum Checked {
         target: Arc<dyn EntityBase>,
         amount: f32,
     },
+    ClockRate(f32),
+    Freeze(Arc<dyn EntityBase>, i32),
     GiveEffect(Arc<dyn EntityBase>, Effect),
     TakeEffect(Arc<dyn EntityBase>, &'static StatusEffect),
+    KeepMob(Arc<dyn EntityBase>, bool),
     Push {
         target: Arc<dyn EntityBase>,
         velocity: Vector3<f64>,
     },
     Sound {
-        sound: Sound,
+        sound: IdOr<SoundEvent>,
         category: SoundCategory,
         position: Vector3<f64>,
         volume: f32,
@@ -218,6 +252,10 @@ enum Checked {
         players: Vec<Arc<Player>>,
     },
     Player(Arc<Player>, PlayerChange),
+    Particles(ModParticles),
+    Animation(Arc<dyn EntityBase>, ModAnimation),
+    Light(BlockPos, u8),
+    Order(Arc<dyn EntityBase>, MobOrder),
     Action(ModAction),
 }
 
@@ -289,10 +327,14 @@ impl World {
                                     server.journal.block(self, *position);
                                 }
                                 Checked::Player(player, _) => server.journal.player(player),
+                                Checked::Order(mob, _) => server.journal.entity(self, mob),
                                 _ => {}
                             }
                         }
                         self.run_mod_request(&group.owner, request);
+                    }
+                    if let Some(server) = &server {
+                        server.journal.keep_spawned(self);
                     }
                     (group.answer)(Ok(()));
                 }
@@ -336,6 +378,37 @@ impl World {
             ModRequest::Action(action) => {
                 self.check_mod_action(owner, &action)?;
                 Checked::Action(action)
+            }
+            ModRequest::Light { position, light } => {
+                if light > 15 {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                if !self.is_in_build_limit(position) || !self.is_loaded(&position) {
+                    return Err(RequestRefusal::NoPlace);
+                }
+                Checked::Light(position, light)
+            }
+            ModRequest::Order { mob, order } => {
+                let mob = entity(mob)?;
+                if mob.get_mob().is_none() {
+                    return Err(RequestRefusal::NoEntity);
+                }
+                if !order.is_possible() {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                if let MobOrder::Fight(Some(target)) = order {
+                    entity(target)?;
+                }
+                Checked::Order(mob, order)
+            }
+            ModRequest::Particles(particles) => {
+                particles.check(owner)?;
+                loaded(particles.position)?;
+                Checked::Particles(particles)
+            }
+            ModRequest::Animation(animation) => {
+                animation.check(owner)?;
+                Checked::Animation(entity(animation.entity)?, animation)
             }
             ModRequest::Damage {
                 target,
@@ -381,6 +454,18 @@ impl World {
                     pitch,
                 }
             }
+            // The same limits as in the command.
+            ModRequest::ClockRate { rate } => (1.0e-5..=1000.0)
+                .contains(&rate)
+                .then_some(Checked::ClockRate(rate))
+                .ok_or(RequestRefusal::BadNumber)?,
+            ModRequest::Freeze { target, ticks } => {
+                let target = entity(target)?;
+                if target.get_player().is_some() {
+                    return Err(RequestRefusal::NoEntity);
+                }
+                Checked::Freeze(target, ticks.max(0))
+            }
             ModRequest::SetBlock { position, state } => {
                 if !self.is_in_build_limit(position) || !self.is_loaded(&position) {
                     return Err(RequestRefusal::NoPlace);
@@ -411,6 +496,7 @@ impl World {
             ModRequest::TakeEffect { target, effect } => {
                 Checked::TakeEffect(entity(target)?, effect)
             }
+            ModRequest::KeepMob { target, stays } => Checked::KeepMob(entity(target)?, stays),
             ModRequest::Push { target, velocity } => {
                 let parts = [velocity.x, velocity.y, velocity.z];
                 if parts.iter().any(|part| !part.is_finite()) {
@@ -508,6 +594,14 @@ impl World {
     fn run_mod_request(self: &Arc<Self>, owner: &str, request: Checked) {
         match request {
             Checked::Action(action) => self.run_mod_action(owner, action),
+            Checked::Light(position, light) => {
+                if self.set_own_light(&position, light) {
+                    self.level.light_engine.update_lighting_at(position);
+                }
+            }
+            Checked::Order(mob, order) => order.run(mob.as_ref()),
+            Checked::Particles(particles) => self.show_mod_particles(&particles),
+            Checked::Animation(entity, played) => self.play_mod_animation(entity.as_ref(), &played),
             Checked::Damage {
                 target,
                 amount,
@@ -530,6 +624,10 @@ impl World {
                 yaw,
                 pitch,
             } => target.teleport(position, yaw, pitch, self.clone()),
+            Checked::ClockRate(rate) => self.set_clock_rate(rate),
+            Checked::Freeze(target, ticks) => {
+                target.get_entity().held_ticks.store(ticks, Relaxed);
+            }
             Checked::SetBlock { position, state } => {
                 self.set_block_state(&position, state, BlockFlags::NOTIFY_ALL);
             }
@@ -554,6 +652,12 @@ impl World {
                     living.remove_effect(effect);
                 }
             }
+            Checked::KeepMob(target, stays) => {
+                if let Some(mob) = target.get_mob() {
+                    let mob = mob.get_mob_entity();
+                    mob.persistence_required.store(stays, Relaxed);
+                }
+            }
             Checked::Push { target, velocity } => {
                 if let Some(player) = target.get_player() {
                     let now = player.living_entity.entity.velocity.load();
@@ -571,11 +675,13 @@ impl World {
                 players,
             } => {
                 if players.is_empty() {
-                    self.play_sound_fine(sound, category, &position, volume, pitch);
+                    self.play_any_sound(&sound, category, &position, volume, pitch);
                 }
+                let sound = data_to_proto_sound(&sound);
                 let seed = rand::random();
+                let packet = CSoundEffect::new(sound, category, &position, volume, pitch, seed);
                 for player in players {
-                    player.play_sound(sound as u16, category, &position, volume, pitch, seed);
+                    player.try_send_client_packet(&packet);
                 }
             }
             Checked::Player(player, change) => change.run(&player),
@@ -614,6 +720,51 @@ impl PlayerChange {
             }
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use crate::test_support::TestWorld;
+
+    #[tokio::test]
+    async fn mods_change_the_speed_of_the_day() {
+        let world = TestWorld::new();
+        for (rate, expected) in [(0.5, 0.5), (-1.0, 0.5), (f32::NAN, 0.5), (3.0, 3.0)] {
+            let request = ModRequest::ClockRate { rate };
+            world.queue_mod_requests("kit".to_owned(), vec![request], drop);
+            world.run_mod_requests();
+            let now = world.level_time.lock().unwrap().rate;
+            assert!((now - expected).abs() < 1e-6, "{rate}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod freeze_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_frozen_entity_does_not_tick() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let entity = crate::entity::r#type::from_type(
+            &EntityType::COW,
+            Vector3::new(0.0, 80.0, 0.0),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = entity.get_entity();
+        base.held_ticks.store(2, Relaxed);
+        for (left, ticks) in [(1, 0), (0, 0), (0, 1)] {
+            crate::world::tick_entity(entity.as_ref(), &server);
+            assert_eq!(base.held_ticks.load(Relaxed), left);
+            assert_eq!(base.tick_count.load(Relaxed), ticks);
+        }
+        server.shutdown().await;
+        Ok(())
     }
 }
 

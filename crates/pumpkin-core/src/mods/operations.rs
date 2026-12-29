@@ -1,9 +1,12 @@
 //! What mods can ask of the server while they run. The data has the form of the event fields.
 use super::fields::{EventField, Input, Value, write_choice, write_optional, write_part};
 use crate::entity::EntityBase;
+use crate::entity::own_mobs::MobOrder;
 use crate::server::Server;
 use crate::stores::menu::Layout;
 use crate::world::World;
+use crate::world::mod_animations::ModAnimation;
+use crate::world::mod_particles::ModParticles;
 use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
 use crate::world::mod_things::Place;
@@ -15,10 +18,10 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
-use pumpkin_inventory::crafting::own_recipes::{Grid, match_own};
+use pumpkin_inventory::crafting::own_recipes::{Grid, match_fluids, match_own};
 use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedRecipeIngredient};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{Arc, PoisonError};
@@ -50,6 +53,8 @@ const FIND_RECIPES: u32 = 72;
 /// the id, the file and the result of each recipe that fits, the one to use first. The mod has to
 /// do the tests of ingredients and computed results itself, as the file says.
 const MATCH_RECIPES: u32 = 73;
+/// How many tanks a recipe can take fluids from.
+const MAX_TANKS: usize = 64;
 /// Blocks and entities: what they hold.
 pub(super) const READ_STORES: u32 = 74;
 
@@ -71,6 +76,8 @@ pub const CHANGE_PLAYERS: &str = "pumpkin:change_players";
 pub const HOLD_AREAS: &str = "pumpkin:hold_areas";
 /// What a mod needs to make explosions.
 pub const EXPLODE: &str = "pumpkin:explode";
+/// What a mod needs to run commands.
+pub const RUN_COMMANDS: &str = "pumpkin:run_commands";
 /// The most changes of one request.
 const MAX_CHANGES: u32 = 1024;
 
@@ -165,7 +172,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
         2 => (
             CHANGE_WORLD,
             ModRequest::Sound {
-                sound: named(input, Sound::from_name)?,
+                sound: named(input, pumpkin_data::mod_sounds::find)?,
                 category: named(input, SoundCategory::from_name)?,
                 position: value(input)?,
                 volume: value(input)?,
@@ -189,7 +196,8 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 amount: value(input)?,
             },
         ),
-        33 => (CHANGE_WORLD, read_game_event(input)?),
+        kind @ (33 | 35 | 37) => (CHANGE_WORLD, read_effect(kind, input)?),
+        kind @ (36 | 39) => (CHANGE_ENTITIES, read_order(kind, input)?),
         5 => (
             CHANGE_ENTITIES,
             ModRequest::Teleport {
@@ -210,7 +218,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             let (position, delay) = (value(input)?, value(input)?);
             (CHANGE_WORLD, ModRequest::BlockTick { position, delay })
         }
-        kind @ (14..=21 | 24 | 34) => {
+        kind @ (14..=21 | 24 | 34 | 38) => {
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
         }
@@ -229,14 +237,32 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 },
             },
         ),
-        23 => (
+        kind @ (23 | 29) => (CHANGE_ENTITIES, read_entity_change(kind, input)?),
+        30 => (
+            CHANGE_WORLD,
+            ModRequest::ClockRate {
+                rate: value(input)?,
+            },
+        ),
+        26 => (
             CHANGE_ENTITIES,
-            ModRequest::TakeEffect {
+            ModRequest::KeepMob {
                 target: value(input)?,
-                effect: effect_kind(input)?,
+                stays: value(input)?,
             },
         ),
         kind => (CHANGE_PLAYERS, read_player_change(kind, input)?),
+    })
+}
+
+fn read_entity_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    let target = value(input)?;
+    Ok(if kind == 23 {
+        let effect = effect_kind(input)?;
+        ModRequest::TakeEffect { target, effect }
+    } else {
+        let ticks = value(input)?;
+        ModRequest::Freeze { target, ticks }
     })
 }
 
@@ -296,6 +322,13 @@ fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModActi
                 source: value(input)?,
             };
             (EXPLODE, action)
+        }
+        38 => {
+            let (text, position): (_, Vector3<f64>) = (value(input)?, value(input)?);
+            if !position.length_squared().is_finite() {
+                return Err(Refusal::Malformed);
+            }
+            (RUN_COMMANDS, ModAction::Command { text, position })
         }
         20 => {
             let action = ModAction::RollLoot {
@@ -411,7 +444,46 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
-fn read_game_event(input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+/// What a mob should do, or an animation of any entity.
+fn read_order(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    if kind == 39 {
+        return Ok(ModRequest::Animation(ModAnimation {
+            entity: value(input)?,
+            name: value(input)?,
+            speed: value(input)?,
+        }));
+    }
+    let mob = value(input)?;
+    let order = match value::<u8>(input)? {
+        0 => MobOrder::Walk(value(input)?, value(input)?),
+        1 => MobOrder::Look(value(input)?),
+        2 => MobOrder::Fight(value(input)?),
+        3 => MobOrder::Stand,
+        4 => MobOrder::Leave,
+        _ => return Err(Refusal::Malformed),
+    };
+    Ok(ModRequest::Order { mob, order })
+}
+
+/// A game event, particles or light.
+fn read_effect(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    if kind == 37 {
+        let (position, light) = (value(input)?, value(input)?);
+        return Ok(ModRequest::Light { position, light });
+    }
+    if kind == 35 {
+        return Ok(ModRequest::Particles(ModParticles {
+            name: value(input)?,
+            position: value(input)?,
+            count: value(input)?,
+            spread: value(input)?,
+            speed: value(input)?,
+            far: value(input)?,
+            color: value(input)?,
+            size: value(input)?,
+            ticks: value(input)?,
+        }));
+    }
     Ok(ModRequest::GameEvent {
         event: named(input, GameEvent::from_name)?,
         position: value(input)?,
@@ -449,16 +521,33 @@ fn match_recipes(server: &Server, input: &mut Input<'_>, out: &mut Vec<u8>) -> R
     let kind: String = value(input)?;
     let width: u32 = value(input)?;
     let items: Vec<ItemStack> = value(input)?;
+    // Without tanks, the mod does not expect to hear about fluids.
+    let tanks: Option<Vec<(String, u64)>> = match input.0 {
+        [] => None,
+        _ => Some(value(input)?),
+    };
     finish(input)?;
     let grid = Grid::new(&items, width as usize).ok_or(Refusal::Limit)?;
+    let given = tanks.as_deref().unwrap_or_default();
+    if given.len() > MAX_TANKS {
+        return Err(Refusal::Limit);
+    }
     let recipes = server.recipe_manager.get_dynamic_recipes_internal();
     let found = recipes.iter().filter_map(|recipe| match recipe {
         DynamicRecipe::Own(own) if own.kind == kind => {
-            match_own(own, grid, None).map(|found| ((found.id, own.json.clone()), found.result))
+            let taken = match_fluids(own, given)?;
+            let found = match_own(own, grid, None)?;
+            let found = ((found.id, own.json.clone()), found.result);
+            Some((found, (taken, own.made_fluids.clone())))
         }
         _ => None,
     });
-    Value::write(&found.collect::<Vec<_>>(), out);
+    if tanks.is_some() {
+        Value::write(&found.collect::<Vec<_>>(), out);
+    } else {
+        let found = found.filter(|(_, (_, made))| made.is_empty());
+        Value::write(&found.map(|(found, _)| found).collect::<Vec<_>>(), out);
+    }
     Ok(())
 }
 
@@ -852,6 +941,48 @@ mod tests {
         assert!(id == "kit:pressed" && file.contains("seconds") && result.is_empty());
         assert_eq!(ask(2, &[&Item::DIRT, &Item::DIRT]), Ok(vec![0; 4]));
         assert_eq!(ask(3, &[&Item::DIRT, &Item::DIRT]), Err(Refusal::Limit));
+    }
+
+    #[test]
+    fn a_recipe_takes_fluids() {
+        type Fluids = Vec<(String, u64)>;
+        type Found = Vec<(((String, String), ItemStack), (Fluids, Fluids))>;
+        let server = TestServer::new();
+        let json = r##"{
+            "type": "kit:mix",
+            "ingredients": ["stick"],
+            "fluids": [{"fluid": "#water", "amount": 500}, {"fluid": "lava", "amount": 20}],
+            "result_fluids": [{"fluid": "kit:mud", "amount": 520}]
+        }"##;
+        let recipes = &server.recipe_manager;
+        recipes.add_from_json("kit:mixed", json).unwrap();
+        let table = json.replace("kit:mix", "pumpkin:crafting");
+        assert!(recipes.add_from_json("kit:table", &table).is_err());
+        let ask = |tanks: Option<&[(&str, u64)]>| {
+            let mut request = Vec::new();
+            Value::write(&"kit:mix".to_owned(), &mut request);
+            Value::write(&1u32, &mut request);
+            Value::write(&vec![ItemStack::new(1, &Item::STICK)], &mut request);
+            if let Some(tanks) = tanks {
+                let tanks = tanks.iter();
+                let tanks = tanks.map(|(name, amount)| ((*name).to_owned(), *amount));
+                Value::write(&tanks.collect::<Vec<_>>(), &mut request);
+            }
+            read(&server, MATCH_RECIPES, &request).unwrap()
+        };
+        assert_eq!(ask(None), [0; 4]);
+        assert_eq!(
+            ask(Some(&[("minecraft:water", 499), ("minecraft:lava", 20)])),
+            [0; 4]
+        );
+        let found = ask(Some(&[("minecraft:lava", 30), ("minecraft:water", 500)]));
+        let mut input = Input(&found);
+        let found = Found::read(&mut input).unwrap();
+        let (taken, made) = &found[0].1;
+        let water = ("minecraft:water".to_owned(), 500);
+        assert_eq!(*taken, [water, ("minecraft:lava".to_owned(), 20)]);
+        assert_eq!(*made, [("kit:mud".to_owned(), 520)]);
+        assert_eq!((found.len(), input.0.len()), (1, 0));
     }
 
     #[test]

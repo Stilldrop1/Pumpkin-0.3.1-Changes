@@ -3,6 +3,7 @@ use pumpkin_util::math::vector3::Vector3;
 use std::sync::Arc;
 
 use crate::entity::player::Player;
+use crate::world::World;
 
 use super::PlayerEvent;
 
@@ -58,39 +59,14 @@ pub struct PlayerTeleportEvent {
     /// Why the player is teleported.
     #[event(extension = "teleport-details")]
     pub cause: TeleportCause,
-}
 
-impl PlayerTeleportEvent {
-    /// Creates a new instance of `PlayerTeleportEvent`.
-    ///
-    /// # Arguments
-    /// - `player`: A reference to the player who teleported.
-    /// - `from`: The position from which the player teleported.
-    /// - `to`: The position to which the player teleported.
-    /// - `yaw`: The new yaw, or `None` to keep the view.
-    /// - `pitch`: The new pitch, or `None` to keep the view.
-    /// - `cause`: Why the player is teleported.
-    ///
-    /// # Returns
-    /// A new instance of `PlayerTeleportEvent`.
-    pub const fn new(
-        player: Arc<Player>,
-        from: Vector3<f64>,
-        to: Vector3<f64>,
-        yaw: Option<f32>,
-        pitch: Option<f32>,
-        cause: TeleportCause,
-    ) -> Self {
-        Self {
-            player,
-            from,
-            to,
-            yaw,
-            pitch,
-            cause,
-            cancelled: false,
-        }
-    }
+    /// The world the player leaves. Changing it does nothing.
+    #[event(extension = "teleport-worlds")]
+    pub from_world: Arc<World>,
+
+    /// The world the player ends up in. Changing it does nothing.
+    #[event(extension = "teleport-worlds")]
+    pub to_world: Arc<World>,
 }
 
 impl PlayerEvent for PlayerTeleportEvent {
