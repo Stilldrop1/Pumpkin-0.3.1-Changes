@@ -138,6 +138,15 @@ impl Changes {
         })
     }
 
+    /// Like [`Self::animate`], but it plays again and again, also for players who come later. It
+    /// ends with another one that repeats, or with `animate` without a name. The server does not
+    /// save it.
+    pub fn repeat_animation(&mut self, entity: Id, name: &str, speed: f32) -> &mut Self {
+        self.add(40, |out| {
+            (entity, Some(String::from(name)), speed).write(out);
+        })
+    }
+
     pub fn heal(&mut self, target: Id, amount: f32) -> &mut Self {
         self.add(4, |out| (target, amount).write(out))
     }

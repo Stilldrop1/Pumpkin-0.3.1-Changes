@@ -27,9 +27,9 @@ use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::codec::var_long::VarLong;
 use pumpkin_protocol::codec::{var_uint::VarUInt, var_ulong::VarULong};
 use pumpkin_protocol::java::client::play::{
-    CEntityPositionSync, CEntityVelocity, CHeadRot, CMoveMinecartAlongTrack, CProjectilePower,
-    CRemoveEntities, CSetEntityMetadata, CSetEquipment, CSetPassengers, CUpdateEntityPos,
-    CUpdateEntityPosRot, CUpdateEntityRot, Metadata, MinecartStep,
+    CCustomPayload, CEntityPositionSync, CEntityVelocity, CHeadRot, CMoveMinecartAlongTrack,
+    CProjectilePower, CRemoveEntities, CSetEntityMetadata, CSetEquipment, CSetPassengers,
+    CUpdateEntityPos, CUpdateEntityPosRot, CUpdateEntityRot, Metadata, MinecartStep,
 };
 use pumpkin_protocol::ser::NetworkReadExt;
 use pumpkin_protocol::serial::{PacketRead, PacketWrite};
@@ -51,6 +51,7 @@ use crate::net::ClientPlatform;
 use crate::net::java::JavaClient;
 use crate::world::World;
 use crate::world::chunker::get_view_distance;
+use crate::world::mod_animations;
 
 /// Vanilla `ServerEntity.sendChanges`: framed maps are synced every 10 tracker ticks.
 const ITEM_FRAME_MAP_UPDATE_INTERVAL: u32 = 10;
@@ -921,6 +922,12 @@ impl TrackedEntity {
         match player.client.as_ref() {
             ClientPlatform::Java(client) => {
                 self.entity.send_java_spawn_packets(client, &mut enqueue);
+                if let Some(message) = mod_animations::message_on_sight(self.entity.get_entity())
+                    && let Ok(data) = client
+                        .serialize_packet(&CCustomPayload::new(mod_animations::CHANNEL, &message))
+                {
+                    enqueue(data);
+                }
             }
             ClientPlatform::Bedrock(client) => {
                 let target_player = self.entity.get_player();

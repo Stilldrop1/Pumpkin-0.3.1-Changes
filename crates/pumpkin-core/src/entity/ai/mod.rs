@@ -193,6 +193,25 @@ pub(crate) mod test_support {
         .await?
     }
 
+    /// What a new player is sent when this entity comes into view.
+    pub async fn packets_on_sight(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        entity: &Arc<dyn crate::entity::EntityBase>,
+    ) -> Result<Vec<pumpkin_protocol::RawPacket>, Box<dyn std::error::Error>> {
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use pumpkin_protocol::java::{client::play::CKeepAlive, packet_decoder::TCPNetworkDecoder};
+
+        let (viewer, peer) = java_sound_recipient(server, world, "Late")?;
+        let id = entity.get_entity().entity_id;
+        let tracked = world.entity_tracker.get_tracked_entity(id);
+        tracked.ok_or("Expected a tracker")?.add_pairing(&viewer);
+        let client = viewer.client.java().ok_or("Expected Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(5)));
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, 5).await
+    }
+
     pub async fn wait_for_java_packets(
         player: &crate::entity::player::Player,
         peer: &mut tokio::io::DuplexStream,
