@@ -4149,6 +4149,8 @@ impl World {
             player.set_experience(0, 0.0, 0);
             player.inventory.clear();
         }
+        // The client starts at zero after a respawn, so kept experience goes out again.
+        player.last_sent_xp.store(-1, Ordering::Relaxed);
 
         player.get_entity().set_pos(position);
         player.get_entity().set_rotation(yaw, pitch);
@@ -4160,7 +4162,7 @@ impl World {
 
         player.hunger_manager.restart();
 
-        // TODO: difficulty, exp bar, status effect
+        // TODO: difficulty, status effect
 
         // Registered after positioning; a same-dimension respawn keeps its client entities.
         if target_world.uuid == self.uuid {
