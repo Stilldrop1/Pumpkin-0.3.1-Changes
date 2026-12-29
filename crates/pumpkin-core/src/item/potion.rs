@@ -45,12 +45,8 @@ impl PotionContents {
         {
             // Custom effects present
             let mut out = Vec::new();
-            if let Some(potion) = pc
-                .potion_id
-                .and_then(|id| u8::try_from(id).ok())
-                .and_then(pumpkin_data::potion::Potion::from_id)
-            {
-                for e in potion.effects {
+            if let Some(id) = pc.potion_id {
+                for e in pumpkin_data::mod_potions::effects_of(id) {
                     out.push((
                         e.effect_type,
                         e.duration,

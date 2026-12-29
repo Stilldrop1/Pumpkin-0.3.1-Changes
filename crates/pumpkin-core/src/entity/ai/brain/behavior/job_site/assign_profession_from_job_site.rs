@@ -83,6 +83,9 @@ fn assign_profession(world: &Arc<World>, mob: &dyn Mob, site: GlobalPos) -> bool
     let Some(profession) = poi_type.and_then(VillagerProfession::from_held_job_site) else {
         return false;
     };
+    let Some(profession) = villager.approve_career_change(profession, "employed") else {
+        return false;
+    };
     villager.set_villager_data(VillagerData::new(
         data.type_enum(),
         profession,

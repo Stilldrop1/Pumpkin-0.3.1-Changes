@@ -1,5 +1,6 @@
 use fancy::FancyTrunkPlacer;
 use pumpkin_data::BlockState;
+use pumpkin_data::{Block, data_maps, tag::RegistryKey};
 use pumpkin_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -49,6 +50,10 @@ impl TrunkPlacer {
         pos: &BlockPos,
         below_trunk_provider: &BlockStateProvider,
     ) -> bool {
+        if let Some(soil) = soil_by_packs(chunk, pos) {
+            chunk.set_block_state(&pos.0, soil);
+            return true;
+        }
         below_trunk_provider
             .get_optional(block_registry, chunk, random, *pos)
             .is_some_and(|state| {
@@ -236,4 +241,23 @@ impl TrunkType {
             ),
         }
     }
+}
+
+/// What the data map `pumpkin:tree_soil` of blocks says that the ground here becomes when a tree
+/// stands on it, by name. A block can stay as it is by naming itself.
+pub(crate) fn soil_by_packs<T: GenerationCache>(
+    chunk: &T,
+    pos: &BlockPos,
+) -> Option<&'static BlockState> {
+    data_maps::with(RegistryKey::Block, "pumpkin:tree_soil", |values| {
+        let state = GenerationCache::get_block_state(chunk, &pos.0);
+        let block = state.to_block();
+        let (_, soil) = values.get(&block.id.as_u16())?;
+        let soil = Block::from_name(soil.as_str()?)?;
+        if soil.id == block.id {
+            Some(state.to_state())
+        } else {
+            Some(soil.default_state)
+        }
+    })?
 }

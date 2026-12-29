@@ -7,7 +7,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::entity_status::EntityStatus;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_protocol::{
     bedrock::{
         client::level_event::{CLevelEvent, LevelEvent},
@@ -100,7 +99,12 @@ impl CreakingEntity {
         cause: Option<&dyn EntityBase>,
     ) -> Option<bool> {
         let home_pos = self.get_home_pos()?;
-        if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY) {
+        if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:bypasses_invulnerability")
+        {
             return None;
         }
         let living = &self.mob_entity.living_entity;
