@@ -353,6 +353,18 @@ pub(super) fn hooks(names: &[String], bit: impl Fn(&str) -> Option<u32>) -> Resu
     })
 }
 
+/// Reads components that are written as in the give command. There can be none.
+pub fn read_components(text: &str) -> Result<NbtCompound, String> {
+    if text.is_empty() {
+        return Ok(NbtCompound::new());
+    }
+    let mut reader = StringReader::new(text);
+    let read = SnbtParser::parse_for_commands(&mut reader).ok();
+    let read = read.filter(|_| !reader.can_read_char());
+    let read = read.and_then(|components| components.extract_compound().cloned());
+    read.ok_or_else(|| "the components can not be read".to_owned())
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
     let like = Item::from_registry_key(&form.like);
@@ -360,15 +372,7 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         let known = DataComponent::try_from_name(component);
         known.ok_or_else(|| format!("there is no component {component}"))?;
     }
-    let components = if form.components.is_empty() {
-        NbtCompound::new()
-    } else {
-        let mut reader = StringReader::new(&form.components);
-        let read = SnbtParser::parse_for_commands(&mut reader).ok();
-        let read = read.filter(|_| !reader.can_read_char());
-        let read = read.and_then(|components| components.extract_compound().cloned());
-        read.ok_or("the components can not be read")?
-    };
+    let components = read_components(&form.components)?;
     let levels = |levels: &BTreeMap<String, i32>| {
         let levels = levels.iter().map(|(name, level)| {
             let found = Enchantment::from_name(name);

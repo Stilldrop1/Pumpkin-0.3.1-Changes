@@ -4,6 +4,7 @@ mod effects;
 mod mobs;
 
 use blocks::Content;
+pub use blocks::read_components;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
