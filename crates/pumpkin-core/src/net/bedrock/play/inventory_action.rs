@@ -3,7 +3,25 @@ use super::*;
 use crate::item::registry::should_try_block_placement;
 use pumpkin_data::item::Item;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_protocol::bedrock::server::inventory_transaction::HandSlot;
+use pumpkin_protocol::bedrock::server::inventory_transaction::{
+    HandSlot, InventoryAction, InventoryActionSource,
+};
+
+/// How many items a client that says `before` became `after` takes from the slot's real stack.
+fn taken_from(stack: &ItemStack, before: &ItemStack, after: &ItemStack) -> u8 {
+    let same_item = !stack.is_empty()
+        && before.item == stack.item
+        && (after.is_empty() || after.item == stack.item);
+    if !same_item {
+        return 0;
+    }
+    let left = if after.is_empty() {
+        0
+    } else {
+        after.item_count
+    };
+    before.item_count.saturating_sub(left).min(stack.item_count)
+}
 
 impl BedrockClient {
     fn correct_rejected_food_use(&self, player: &Player) {
@@ -28,6 +46,43 @@ impl BedrockClient {
         }
         player.living_entity.clear_active_hand();
         player.send_health();
+    }
+
+    /// Drops what the actions take out of the player's slots into the world.
+    fn drop_from_slots(player: &Player, actions: &[InventoryAction]) {
+        let into_world = |action: &InventoryAction| {
+            InventoryActionSource::from(action.source_type) == InventoryActionSource::World
+        };
+        if !actions.iter().any(into_world) {
+            return;
+        }
+        for action in actions.iter().filter(|action| !into_world(action)) {
+            let Some(screen_slot) = action.window_id.and_then(|window_id| {
+                map_bedrock_slot_to_screen_handler(window_id, action.inventory_slot)
+            }) else {
+                continue;
+            };
+            let mut handler = player
+                .player_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut stack = handler.get_slot(screen_slot).get_cloned_stack();
+            let taken = taken_from(
+                &stack,
+                &descriptor_to_stack(&action.old_item),
+                &descriptor_to_stack(&action.new_item),
+            );
+            if taken == 0 {
+                continue;
+            }
+            let dropped = stack.split(taken);
+            player.sync_screen_slot_equipment(screen_slot, &stack);
+            handler.get_slot(screen_slot).set_stack(stack.clone());
+            handler.set_received_stack(screen_slot, stack);
+            handler.send_content_updates();
+            drop(handler);
+            player.drop_item(dropped);
+        }
     }
 
     #[allow(clippy::too_many_lines, clippy::collapsible_if, clippy::unreachable)]
@@ -87,48 +142,12 @@ impl BedrockClient {
             drop(player_screen_handler);
         }
 
-        // Item descriptors in legacy actions are client claims; survival inventory changes go
-        // through the validated `ItemStackRequest` path.
-        let trust_client_items = player.gamemode.load() == GameMode::Creative;
-        for action in packet.actions.iter().filter(|_| trust_client_items) {
-            use pumpkin_protocol::bedrock::server::inventory_transaction::InventoryActionSource;
-            let source_type = InventoryActionSource::from(action.source_type);
-            if source_type == InventoryActionSource::World {
-                let old_stack = descriptor_to_stack(&action.old_item);
-                let new_stack = descriptor_to_stack(&action.new_item);
-                if old_stack.is_empty() && !new_stack.is_empty() {
-                    player.drop_item(new_stack);
-                }
-            } else if let Some(window_id) = action.window_id {
-                if let Some(screen_slot) =
-                    map_bedrock_slot_to_screen_handler(window_id, action.inventory_slot)
-                {
-                    let item_stack = descriptor_to_stack(&action.new_item);
-
-                    let mut player_screen_handler = player
-                        .player_screen_handler
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-                    let is_armor_equipped = player_screen_handler
-                        .get_slot(screen_slot)
-                        .get_stack()
-                        .are_equal(&item_stack);
-
-                    if !is_armor_equipped {
-                        player.sync_screen_slot_equipment(screen_slot, &item_stack);
-                    }
-
-                    player_screen_handler
-                        .get_slot(screen_slot)
-                        .set_stack(item_stack.clone());
-                    player_screen_handler.set_received_stack(screen_slot, item_stack);
-                    player_screen_handler.send_content_updates();
-                    drop(player_screen_handler);
-
-                    inventory_updated = true;
-                }
-            }
+        // Items in legacy actions are client claims, in creative mode too: items are only taken
+        // through the validated `ItemStackRequest` path. A creative player can still drop what is
+        // in a slot.
+        if player.gamemode.load() == GameMode::Creative {
+            inventory_updated |= !packet.actions.is_empty();
+            Self::drop_from_slots(player, &packet.actions);
         }
 
         if inventory_updated {
@@ -188,16 +207,7 @@ impl BedrockClient {
 
                 if data.action_type.0 == 0 {
                     // Click block
-                    let client_stack = descriptor_to_stack(&data.item_in_hand);
-
-                    // TODO: don't use the client's stack; it can name an item the player doesn't
-                    // hold. `used_hand_stack` keeps it out of the slot, but uses still run with it.
                     let mut held_item = player.inventory().held_item();
-                    if !client_stack.is_empty()
-                        && (held_item.is_empty() || held_item.item.id != client_stack.item.id)
-                    {
-                        held_item = client_stack;
-                    }
 
                     let before_use = held_item.clone();
                     let result = server.block_registry.use_with_item(
@@ -368,20 +378,11 @@ impl BedrockClient {
                     }
                 } else if data.action_type.0 == 1 {
                     // Click air / Use item
-                    let client_stack = descriptor_to_stack(&data.item_in_hand);
-
                     let hand = match data.hand {
                         HandSlot::Mainhand => Hand::Right,
                         HandSlot::Offhand => Hand::Left,
                     };
                     let mut held = player.inventory().get_stack_in_hand(hand);
-                    if trust_client_items
-                        && !client_stack.is_empty()
-                        && (held.is_empty() || held.item.id != client_stack.item.id)
-                    {
-                        held = client_stack;
-                        player.inventory().set_stack_in_hand(hand, held.clone());
-                    }
                     if !held.is_empty() {
                         crate::item::record_item_use(player, held.item);
                     }
@@ -635,5 +636,26 @@ impl BedrockClient {
                 }],
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::taken_from;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
+
+    #[test]
+    fn only_items_that_are_in_the_slot_can_be_dropped() {
+        let stone = |count| ItemStack::new(count, &Item::STONE);
+        let diamonds = ItemStack::new(64, &Item::DIAMOND);
+
+        assert_eq!(taken_from(&stone(5), &stone(5), &stone(4)), 1);
+        assert_eq!(taken_from(&stone(5), &stone(5), ItemStack::EMPTY), 5);
+        // More than there is
+        assert_eq!(taken_from(&stone(5), &stone(64), ItemStack::EMPTY), 5);
+        // An item the slot doesn't hold
+        assert_eq!(taken_from(&stone(5), &diamonds, ItemStack::EMPTY), 0);
+        assert_eq!(taken_from(ItemStack::EMPTY, &diamonds, ItemStack::EMPTY), 0);
     }
 }
