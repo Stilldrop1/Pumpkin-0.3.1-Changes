@@ -676,6 +676,28 @@
       }
     },
     {
+      "description": "Get the mods of the server",
+      "name": "pumpkin:mods",
+      "params": [],
+      "result": {
+        "name": "mods",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": ["string", "null"]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "description": "Save server state",
       "name": "minecraft:server/save",
       "params": [
