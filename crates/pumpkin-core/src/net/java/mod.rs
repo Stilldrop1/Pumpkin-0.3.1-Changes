@@ -16,7 +16,7 @@ use pumpkin_protocol::java::server::play::{
     SClientCommand, SClientInformationPlay, SClientTickEnd, SCloseContainer, SCommandSuggestion,
     SConfigurationAcknowledged, SConfirmTeleport, SContainerButtonClick,
     SContainerSlotStateChanged, SCookieResponse as SPCookieResponse, SCustomPayload,
-    SDebugSampleSubscription, SDebugSubscriptionRequest, SEditBook, SEntityTagQuery, SInteract,
+    SDebugSampleSubscription, SDebugSubscriptions, SEditBook, SEntityTagQuery, SInteract,
     SJigsawGenerate, SLockDifficulty, SMoveVehicle, SPaddleBoat, SPickItemFromBlock, SPlaceRecipe,
     SPlayPingRequest, SPlayPong, SPlayResourcePack, SPlayerAbilities, SPlayerAction,
     SPlayerCommand, SPlayerInput, SPlayerLoaded, SPlayerPosition, SPlayerPositionRotation,
@@ -89,7 +89,9 @@ use arc_swap::ArcSwap;
 use pending::PendingConnection;
 
 use crate::entity::player::Player;
-use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
+use crate::mods::clients::MessageLimit;
+use crate::mods::hooks::Call;
+use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure, encode_unchanged};
 use crate::net::{
     ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig, decrement_pending_bytes,
 };
@@ -173,6 +175,8 @@ pub struct JavaClient {
     pub config: ArcSwap<PlayerConfig>,
     /// The Address used to connect to the Server, Sent in the Handshake. Direct field.
     pub server_address: String,
+    /// Whether another server sent the client here.
+    pub transferred: bool,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub connection_state: AtomicCell<ConnectionState>,
     /// The client's IP address. Direct field (lock-free).
@@ -222,6 +226,7 @@ pub struct JavaClient {
     pub pending_block_entity_resync: std::sync::Mutex<Vec<pumpkin_util::math::position::BlockPos>>,
     /// Packet rate limiter for incoming client packets.
     pub packet_limiter: PacketRateLimiter,
+    mod_messages: std::sync::Mutex<MessageLimit>,
     /// ID of the last vehicle ridden by this player.
     pub last_vehicle_id: AtomicCell<Option<i32>>,
     /// Vanilla `dropSpamThrottler`: creative item drops, raised per drop and lowered each tick.
@@ -250,6 +255,27 @@ pub(crate) enum JoinEventState {
 }
 
 impl JavaClient {
+    /// Whether the message was for a mod.
+    fn pass_to_mod(&self, player: &Player, server: &Server, message: &SCustomPayload<'_>) -> bool {
+        let Some(mods) = &server.mods else {
+            return false;
+        };
+        let (channel, data) = (message.channel, message.data);
+        if !mods.client_needs().channels.contains_key(channel) {
+            return false;
+        }
+        let limit = self.mod_messages.lock();
+        let mut limit = limit.unwrap_or_else(std::sync::PoisonError::into_inner);
+        if limit.allows(&self.gameprofile.name, channel, data.len()) {
+            drop(limit);
+            let world = player.world();
+            let call = Call::new("message").with(world.as_ref()).with(player);
+            let call = call.with(&Bytes::copy_from_slice(data));
+            let _ = call.run(&world, channel);
+        }
+        true
+    }
+
     #[must_use]
     pub fn from_pending(
         pending: PendingConnection,
@@ -263,6 +289,7 @@ impl JavaClient {
             gameprofile,
             config: ArcSwap::from_pointee(config),
             server_address: pending.server_address,
+            transferred: pending.transferred,
             address: pending.address,
             connection_state: pending.connection_state,
             close_token: pending.close_token,
@@ -288,6 +315,7 @@ impl JavaClient {
             packet_sequence: AtomicI32::new(-1),
             pending_block_entity_resync: std::sync::Mutex::new(Vec::new()),
             packet_limiter: pending.packet_limiter,
+            mod_messages: std::sync::Mutex::default(),
             last_vehicle_id: AtomicCell::new(None),
             drop_spam_count: AtomicI32::new(0),
             vehicle_first_good_pos: AtomicCell::new(pumpkin_util::math::vector3::Vector3::default()),
@@ -540,15 +568,19 @@ impl JavaClient {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                let mut buf = Vec::with_capacity(32 * 1024);
                 let biomes = chunk_data::section_biomes(&chunk, &level);
                 let packet = CChunkData::new(&chunk, &biomes, has_skylight);
-                if let Err(err) = Self::write_packet(&packet, &mut buf) {
-                    error!("Failed to write chunk data: {err:?}");
-                    serialized.push((pos, None));
-                    continue;
+                let (revision, written) = encode_unchanged(&chunk, || {
+                    let mut buf = Vec::with_capacity(32 * 1024);
+                    Self::write_packet(&packet, &mut buf).map(|()| buf)
+                });
+                match written {
+                    Ok(buf) => serialized.push((pos, Some((chunk, revision, Bytes::from(buf))))),
+                    Err(err) => {
+                        error!("Failed to write chunk data: {err:?}");
+                        serialized.push((pos, None));
+                    }
                 }
-                serialized.push((pos, Some(Bytes::from(buf))));
             }
             let _ = tx.send(serialized);
         });
@@ -590,10 +622,14 @@ impl JavaClient {
 
         // One FIFO per connection: batch start/data/end stay in enqueue order.
         for (pos, chunk_data) in serialized {
-            let Some(chunk_data) = chunk_data else {
+            let Some((chunk, revision, chunk_data)) = chunk_data else {
                 outcome.failed.push((pos, DeliveryFailure::Unencodable));
                 continue;
             };
+            if chunk.section.revision() != revision {
+                outcome.failed.push((pos, DeliveryFailure::Deferred));
+                continue;
+            }
             match self.send_tracked_chunk_packet(chunk_data).await {
                 Ok(()) => outcome.sent.push(pos),
                 Err(failure) => outcome.failed.push((pos, failure)),
@@ -1252,7 +1288,7 @@ impl JavaClient {
                 let player_c = player.clone();
                 let server_c = server.clone();
                 // TODO: commands write the world off-tick, racing tick read-then-write, run them in the tick
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatCommand { command: &cmd };
                         client
@@ -1260,6 +1296,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SChatCommandSigned::to_id(version) => {
                 let mut signed_payload = payload;
@@ -1275,7 +1315,7 @@ impl JavaClient {
                 let player_c = player.clone();
                 let server_c = server.clone();
                 // TODO: commands write the world off-tick, racing tick read-then-write; run them in the tick
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatCommand { command: &cmd };
                         client
@@ -1283,6 +1323,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SChatMessage::to_id(version) => {
                 let packet = SChatMessage::read(&mut payload, &version)?;
@@ -1296,7 +1340,7 @@ impl JavaClient {
                 let client_platform = player.client.clone();
                 let player_c = player.clone();
                 let server_c = server.clone();
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatMessage {
                             message: &msg,
@@ -1312,6 +1356,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SClientInformationPlay::to_id(version) => {
                 self.handle_client_information(
@@ -1380,10 +1428,10 @@ impl JavaClient {
             id if id == SSetTestBlock::to_id(version) => {
                 self.handle_set_test_block(player, &SSetTestBlock::read(&mut payload, &version)?);
             }
-            id if id == SDebugSubscriptionRequest::to_id(version) => {
+            id if id == SDebugSubscriptions::to_id(version) => {
                 self.handle_debug_subscription_request(
                     player,
-                    &SDebugSubscriptionRequest::read(&mut payload, &version)?,
+                    &SDebugSubscriptions::read(&mut payload, &version)?,
                 );
             }
             id if id == SDebugSampleSubscription::to_id(version) => {
@@ -1555,6 +1603,9 @@ impl JavaClient {
             }
             id if id == SCustomPayload::to_id(version) => {
                 let payload = SCustomPayload::read(&mut payload, &version)?;
+                if self.pass_to_mod(player, server, &payload) {
+                    return Ok(());
+                }
                 let channel_str = payload.channel.to_string();
                 let event = PlayerCustomPayloadEvent::new(
                     player.clone(),

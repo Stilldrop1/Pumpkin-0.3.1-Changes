@@ -3,7 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use pumpkin_data::damage::{DamageEffects, DamageScaling, DamageType, DeathMessageType};
+use pumpkin_data::pack_damage::Rules;
 use pumpkin_data::registry::RegistryEntryData;
+use pumpkin_data::sound::Sound;
 use pumpkin_nbt::{Nbt, NbtCompound};
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +116,52 @@ pub struct DamageTypeDefinition {
     pub effects: Option<DamageEffectsWrapper>,
     #[serde(default)]
     pub death_message_type: Option<DeathMessageTypeWrapper>,
+    #[serde(flatten)]
+    pub rules: DamageRulesDefinition,
+}
+
+/// What vanilla's format has no place for. Vanilla skips these fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DamageRulesDefinition {
+    /// Heard instead of the usual sound of whoever is hurt.
+    #[serde(rename = "pumpkin:sound", default)]
+    pub sound: Option<String>,
+    /// For damage to players on peaceful, easy, normal and hard, instead of the scaling.
+    #[serde(rename = "pumpkin:difficulty_factors", default)]
+    pub difficulty_factors: Option<[f32; 4]>,
+    /// The message id if an entity is to blame.
+    #[serde(rename = "pumpkin:message_by_entity", default)]
+    pub message_by_entity: Option<String>,
+    /// The message id if an entity with a named item is to blame.
+    #[serde(rename = "pumpkin:message_with_item", default)]
+    pub message_with_item: Option<String>,
+}
+
+impl DamageRulesDefinition {
+    /// Drops what makes no sense, and names it in the log.
+    #[must_use]
+    pub fn read(&self, id: &str) -> Rules {
+        let sound = self.sound.as_ref().and_then(|name| {
+            let sound = Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+            if sound.is_none() {
+                tracing::warn!("The damage type {id} has the unknown sound {name}");
+            }
+            sound
+        });
+        let factors = self.difficulty_factors.filter(|factors| {
+            let usable = factors.iter().all(|factor| *factor >= 0.0);
+            if !usable {
+                tracing::warn!("The damage type {id} has a difficulty factor below zero");
+            }
+            usable
+        });
+        Rules {
+            sound,
+            difficulty_factors: factors,
+            message_by_entity: self.message_by_entity.clone(),
+            message_with_item: self.message_with_item.clone(),
+        }
+    }
 }
 
 /// A registered damage type in the runtime registry.
@@ -236,6 +284,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn own_rules_are_read_next_to_the_fields_of_vanilla() {
+        let json = r#"{
+            "message_id": "acid",
+            "scaling": "never",
+            "exhaustion": 0,
+            "pumpkin:sound": "minecraft:block.fire.extinguish",
+            "pumpkin:difficulty_factors": [0, 0.5, 1, 2],
+            "pumpkin:message_by_entity": "acid.thrown"
+        }"#;
+        let definition: DamageTypeDefinition = serde_json::from_str(json).unwrap();
+        let rules = definition.rules.read("kit:acid");
+        assert_eq!(rules.sound, Some(Sound::BlockFireExtinguish));
+        assert_eq!(rules.difficulty_factors, Some([0.0, 0.5, 1.0, 2.0]));
+        assert_eq!(rules.message_by_entity.as_deref(), Some("acid.thrown"));
+        assert_eq!(rules.message_with_item, None);
+        let wrong = DamageRulesDefinition {
+            sound: Some("none".into()),
+            difficulty_factors: Some([-1.0; 4]),
+            ..DamageRulesDefinition::default()
+        };
+        assert_eq!(wrong.read("kit:acid"), Rules::default());
+    }
+
+    #[test]
     fn parse_full_damage_type_json() {
         let json = r#"{
             "message_id": "bleed",
@@ -299,6 +371,7 @@ mod tests {
             exhaustion: 0.1,
             effects: Some(DamageEffectsWrapper::Freezing),
             death_message_type: Some(DeathMessageTypeWrapper::FallVariants),
+            rules: DamageRulesDefinition::default(),
         };
 
         let entry = to_registry_entry("custom:frost".to_string(), &def);
@@ -375,6 +448,7 @@ mod tests {
             exhaustion: 0.1,
             effects: None,
             death_message_type: None,
+            rules: DamageRulesDefinition::default(),
         };
         let bleed_entry = DamageTypeEntry {
             id: "custom:bleed".to_string(),
@@ -392,6 +466,7 @@ mod tests {
             exhaustion: 0.5,
             effects: None,
             death_message_type: None,
+            rules: DamageRulesDefinition::default(),
         };
         let arrow_override = DamageTypeEntry {
             id: "minecraft:arrow".to_string(),

@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_place::EntityPlaceEvent;
 use std::sync::Weak;
 
 use super::{Goal, to_goal_ticks};
@@ -12,6 +13,7 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::{Block, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
+use pumpkin_util::resource_location::ToResourceLocation;
 use pumpkin_world::world::BlockFlags;
 use rand::RngExt;
 
@@ -37,7 +39,7 @@ impl Goal for PlaceBlockGoal {
 
         let entity = &mob.get_mob_entity().living_entity.entity;
         let world = entity.world.load();
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return false;
         }
 
@@ -84,6 +86,13 @@ impl Goal for PlaceBlockGoal {
             return;
         }
 
+        let event = || {
+            let block = Block::from_state_id(carried).to_resource_location();
+            EntityPlaceEvent::new(entity.entity_id, target_pos, block)
+        };
+        if world.cancelled_by_plugin(event) {
+            return;
+        }
         world.set_block_state(&target_pos, carried, BlockFlags::NOTIFY_ALL);
         let source: &dyn EntityBase = enderman.as_ref();
         world.emit_game_event_with_context(
@@ -109,6 +118,7 @@ impl PlaceBlockGoal {
             || !below_state.is_solid()
             || !below_state.is_full_cube()
             || below_block == &Block::BEDROCK
+            || world.has_live_tag(below_block, "#pumpkin:enderman_place_on_blacklist")
         {
             return false;
         }

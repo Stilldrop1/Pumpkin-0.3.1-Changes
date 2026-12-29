@@ -26,6 +26,7 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::plugin::block::block_can_build::BlockCanBuildEvent;
+use crate::plugin::block::block_multi_place::BlockMultiPlaceEvent;
 use crate::plugin::block::block_place::BlockPlaceEvent;
 use crate::server::Server;
 use crate::world::World;
@@ -305,7 +306,7 @@ impl BlockRegistry {
             true,
         );
         event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled || !Arc::ptr_eq(&player.world(), &world) {
+        if event.cancelled || !event.can_build || !Arc::ptr_eq(&player.world(), &world) {
             return Ok(None);
         }
 
@@ -322,6 +323,10 @@ impl BlockRegistry {
             }
         }
 
+        if self.multi_place_cancelled(player, &world, new_state, final_block_pos) {
+            return Ok(None);
+        }
+
         // A placement callback may have replaced the validated target, even with the same block.
         if world
             .set_block_state_if(
@@ -334,6 +339,9 @@ impl BlockRegistry {
         {
             return Ok(None);
         }
+
+        // The write's callbacks can already have changed the block, such as a sponge or lit TNT.
+        let placed_state = world.get_block_state(&final_block_pos);
 
         world.play_bedrock_level_sound(
             "place",
@@ -394,9 +402,18 @@ impl BlockRegistry {
         );
 
         player.trigger_advancement(AdvancementTrigger::PlacedBlock {
-            block_id: format!("minecraft:{}", placed_block.name),
+            block_id: placed_block.key(),
         });
 
+        let sound_type = placed_state.get_sound_type();
+        world.play_block_place_sound(
+            Some(player),
+            server
+                .item_registry
+                .get_place_sound(held_stack.item, sound_type),
+            sound_type,
+            final_block_pos,
+        );
         world.emit_game_event_with_context(
             GameEvent::BlockPlace.name(),
             final_block_pos.to_centered_f64(),
@@ -406,6 +423,30 @@ impl BlockRegistry {
             ),
         );
         Ok(Some((final_block_pos, new_state)))
+    }
+
+    /// Whether a plugin stopped a block that places a second part next to it.
+    fn multi_place_cancelled(
+        &self,
+        player: &Arc<Player>,
+        world: &Arc<World>,
+        state_id: BlockStateId,
+        position: BlockPos,
+    ) -> bool {
+        let block = state_id.to_block();
+        let Some(second) = self
+            .get_pumpkin_block(block.id)
+            .and_then(|behaviour| behaviour.second_part(world, block, state_id, &position))
+        else {
+            return false;
+        };
+        world.cancelled_by_plugin(|| {
+            BlockMultiPlaceEvent::new(
+                player.clone(),
+                world.clone(),
+                vec![(position, state_id), second],
+            )
+        }) || !Arc::ptr_eq(&player.world(), world)
     }
 }
 
@@ -492,5 +533,228 @@ mod replacement_tests {
                 expected
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod multi_place_tests {
+    use std::sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+
+    use pumpkin_data::{
+        Block, BlockDirection, BlockId, dimension::Dimension, item::Item, item_stack::ItemStack,
+    };
+    use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    use crate::{
+        block::BlockPlaceContext,
+        entity::{EntityBase, ai::test_support::java_sound_recipient},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            block::block_multi_place::BlockMultiPlaceEvent,
+        },
+        server::Server,
+        test_support::TestServer,
+    };
+
+    #[derive(Default)]
+    struct Parts(AtomicBool, Mutex<Vec<BlockPos>>);
+
+    impl EventRwHandler<BlockMultiPlaceEvent> for Parts {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockMultiPlaceEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = !self.0.load(Relaxed);
+                *self.1.lock().unwrap_or_else(PoisonError::into_inner) =
+                    event.placed_blocks.iter().map(|(pos, _)| *pos).collect();
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_block_of_two_parts() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Builder")?;
+        player
+            .permission_lvl
+            .store(pumpkin_util::permission::PermissionLvl::Four);
+        // Facing south, so the head of a bed goes one block south.
+        player.get_entity().set_pos(Vector3::new(8.5, 64.0, 4.5));
+        player.get_entity().set_rotation(0.0, 0.0);
+        let parts = Arc::new(Parts::default());
+        server
+            .plugin_manager
+            .register_blocking(parts.clone(), EventPriority::Normal, None);
+        let pos = BlockPos::new(8, 64, 8);
+        for (block, item, second) in [
+            (&Block::OAK_DOOR, &Item::OAK_DOOR, pos.up()),
+            (&Block::SUNFLOWER, &Item::SUNFLOWER, pos.up()),
+            (&Block::RED_BED, &Item::RED_BED, pos.south()),
+        ] {
+            world
+                .level
+                .loaded_chunks
+                .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+            for floor in [pos.down(), pos.south().down()] {
+                world.set_block_state(
+                    &floor,
+                    Block::GRASS_BLOCK.default_state.id,
+                    BlockFlags::empty(),
+                );
+            }
+            for allowed in [false, true] {
+                parts.0.store(allowed, Relaxed);
+                let placed = server
+                    .block_registry
+                    .place_block(
+                        &player,
+                        block,
+                        &server,
+                        &BlockPlaceContext {
+                            clicked_pos: pos.down(),
+                            clicked_face: BlockDirection::Up,
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                        },
+                        &ItemStack::new(1, item),
+                    )
+                    .map_err(|_| "the placement was refused")?;
+                assert_eq!(placed.is_some(), allowed);
+                let expected = if allowed { block.id } else { BlockId::AIR };
+                for part in [pos, second] {
+                    assert_eq!(world.get_block(&part).id, expected, "{}", block.name);
+                }
+                let seen =
+                    std::mem::take(&mut *parts.1.lock().unwrap_or_else(PoisonError::into_inner));
+                assert_eq!(seen, [pos, second]);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod place_sound_tests {
+    use crate::{
+        block::BlockPlaceContext,
+        entity::{EntityBase, ai::test_support},
+        test_support::TestServer,
+    };
+    use pumpkin_data::{
+        Block, BlockDirection,
+        dimension::Dimension,
+        item::Item,
+        item_stack::ItemStack,
+        packet::{CURRENT_MC_VERSION, clientbound::play::SOUND},
+        sound::{Sound, SoundCategory},
+    };
+    use pumpkin_protocol::{
+        IdOr,
+        codec::var_int::VarInt,
+        java::{client::play::CKeepAlive, packet_decoder::TCPNetworkDecoder},
+        ser::NetworkReadExt,
+    };
+    use pumpkin_util::{
+        GameMode,
+        math::{position::BlockPos, vector3::Vector3},
+        permission::PermissionLvl,
+    };
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+    use tokio::io::BufReader;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_other_players_are_sent_the_place_sound() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let support = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(support.chunk_position(), ChunkData::empty_sync(0, 0));
+        world.set_block_state(&support, Block::STONE.default_state.id, BlockFlags::empty());
+        let (placer, placer_peer) = test_support::java_sound_recipient(&server, &world, "Placer")?;
+        let (other, other_peer) = test_support::java_sound_recipient(&server, &world, "Other")?;
+        for player in [&placer, &other] {
+            player.gamemode.store(GameMode::Creative);
+            player.get_entity().set_pos(support.add(0, 0, 3).to_f64());
+        }
+        // A random world spawn can put the target in the protected area.
+        placer.permission_lvl.store(PermissionLvl::Four);
+
+        let place_context = BlockPlaceContext {
+            clicked_pos: support,
+            clicked_face: BlockDirection::Up,
+            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+        };
+        for (block, item) in [
+            (&Block::STONE, &Item::STONE),
+            (&Block::ANVIL, &Item::ANVIL),
+            (&Block::POWDER_SNOW, &Item::POWDER_SNOW_BUCKET),
+        ] {
+            let placed = server.block_registry.place_block(
+                &placer,
+                block,
+                &server,
+                &place_context,
+                &ItemStack::new(1, item),
+            );
+            assert!(matches!(placed, Ok(Some(_))), "{}", block.name);
+            world.set_block_state(
+                &support.up(),
+                Block::AIR.default_state.id,
+                BlockFlags::empty(),
+            );
+        }
+
+        let mut heard = Vec::new();
+        for (player, peer) in [(&placer, placer_peer), (&other, other_peer)] {
+            let client = player.client.java().ok_or("missing Java client")?;
+            assert!(client.try_send_packet(&CKeepAlive::new(1)));
+            let mut decoder = TCPNetworkDecoder::new(BufReader::new(peer));
+            let packets =
+                test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, 1)
+                    .await?;
+            let mut sounds = Vec::new();
+            for packet in packets.iter().filter(|packet| packet.id == SOUND.0) {
+                let mut payload = packet.payload.as_ref();
+                let IdOr::Id(sound) = IdOr::<()>::read(&mut payload, |_| Ok(()))? else {
+                    return Err("sound was not sent by id".into());
+                };
+                assert_eq!(
+                    VarInt::decode(&mut payload)?,
+                    VarInt(SoundCategory::Blocks as i32)
+                );
+                // The block centre in eighths of a block.
+                assert_eq!(
+                    [
+                        payload.get_i32_be()?,
+                        payload.get_i32_be()?,
+                        payload.get_i32_be()?
+                    ],
+                    [68, 524, 68]
+                );
+                sounds.push((sound, payload.get_f32_be()?, payload.get_f32_be()?));
+            }
+            heard.push(sounds);
+        }
+        assert_eq!(
+            heard,
+            [
+                vec![],
+                vec![
+                    (Sound::BlockStonePlace as u16, 1.0, 0.8),
+                    (Sound::BlockAnvilPlace as u16, 0.65, 0.8),
+                    (Sound::ItemBucketEmptyPowderSnow as u16, 1.0, 0.8),
+                ]
+            ]
+        );
+        Ok(())
     }
 }

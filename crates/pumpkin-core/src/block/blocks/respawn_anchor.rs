@@ -65,7 +65,7 @@ impl BlockBehaviour for RespawnAnchorBlock {
         }
 
         if !args.world.dimension.respawn_anchor_works {
-            args.world.break_block(
+            args.world.remove_block(
                 args.position,
                 None,
                 BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
@@ -77,7 +77,8 @@ impl BlockBehaviour for RespawnAnchorBlock {
                 args.world
                     .get_block_interaction(ExplosionInteraction::Block),
             )
-            .with_damage_type(DamageType::BAD_RESPAWN_POINT);
+            .with_damage_type(DamageType::BAD_RESPAWN_POINT)
+            .with_fire(true);
             args.world.run_explosion(&explosion);
             return BlockActionResult::SuccessServer;
         }

@@ -94,24 +94,35 @@ impl BlockBehaviour for BedBlock {
         bed_props.to_state_id(args.block)
     }
 
+    fn second_part(
+        &self,
+        _world: &World,
+        block: &Block,
+        state_id: BlockStateId,
+        position: &BlockPos,
+    ) -> Option<(BlockPos, BlockStateId)> {
+        let mut head = BedProperties::default(block);
+        head.facing = BedProperties::from_state_id(state_id).facing;
+        head.part = BedPart::Head;
+        Some((
+            position.offset(head.facing.to_offset()),
+            head.to_state_id(block),
+        ))
+    }
+
     fn placed(&self, args: PlacedArgs<'_>) {
+        args.world
+            .add_block_entity(Arc::new(BedBlockEntity::new(*args.position)));
+        if let Some((position, state_id)) =
+            self.second_part(args.world, args.block, args.state_id, args.position)
         {
-            let bed_entity = BedBlockEntity::new(*args.position);
-            args.world.add_block_entity(Arc::new(bed_entity));
-
-            let mut bed_head_props = BedProperties::default(args.block);
-            bed_head_props.facing = BedProperties::from_state_id(args.state_id).facing;
-            bed_head_props.part = BedPart::Head;
-
-            let bed_head_pos = args.position.offset(bed_head_props.facing.to_offset());
             args.world.set_block_state(
-                &bed_head_pos,
-                bed_head_props.to_state_id(args.block),
+                &position,
+                state_id,
                 BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
             );
-
-            let bed_head_entity = BedBlockEntity::new(bed_head_pos);
-            args.world.add_block_entity(Arc::new(bed_head_entity));
+            args.world
+                .add_block_entity(Arc::new(BedBlockEntity::new(position)));
         }
     }
 
@@ -223,15 +234,16 @@ impl BedBlock {
 
         // BedRule.destroyOnUse: BedBlock explodes
         if world.dimension.bed_rule.destroy_on_use {
-            world.break_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
-            world.break_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
+            world.remove_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
+            world.remove_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
 
             let explosion = Explosion::new(
                 5.0,
                 bed_head_pos.to_centered_f64(),
                 world.get_block_interaction(ExplosionInteraction::Block),
             )
-            .with_damage_type(DamageType::BAD_RESPAWN_POINT);
+            .with_damage_type(DamageType::BAD_RESPAWN_POINT)
+            .with_fire(true);
             world.run_explosion(&explosion);
 
             return BlockActionResult::SuccessServer;
@@ -377,6 +389,9 @@ impl BedBlock {
             }
         }
 
+        if !player.mods_let_sleep(bed_head_pos) {
+            return BlockActionResult::SuccessServer;
+        }
         player.sleep(bed_head_pos);
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
@@ -440,6 +455,16 @@ impl BedBlock {
         }
     }
 
+    #[must_use]
+    pub fn other_half_pos(block_pos: &BlockPos, state_id: BlockStateId) -> BlockPos {
+        let bed_props = BedProperties::from_state_id(state_id);
+        if bed_props.part == BedPart::Head {
+            block_pos.offset(bed_props.facing.opposite().to_offset())
+        } else {
+            block_pos.offset(bed_props.facing.to_offset())
+        }
+    }
+
     /// Vanilla `AbstractBedBlock.getSleepHeight`: the top of the bed's shape, if it has one.
     pub(crate) fn get_sleep_height(state: &BlockState) -> Option<f64> {
         state
@@ -463,18 +488,13 @@ impl BedBlock {
             BlockFlags::NOTIFY_LISTENERS,
         );
 
-        let other_half_pos = if bed_props.part == BedPart::Head {
-            block_pos.offset(bed_props.facing.opposite().to_offset())
-        } else {
-            block_pos.offset(bed_props.facing.to_offset())
-        };
         bed_props.part = if bed_props.part == BedPart::Head {
             BedPart::Foot
         } else {
             BedPart::Head
         };
         world.set_block_state(
-            &other_half_pos,
+            &Self::other_half_pos(block_pos, state_id),
             bed_props.to_state_id(block),
             BlockFlags::NOTIFY_LISTENERS,
         );

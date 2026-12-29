@@ -21,12 +21,7 @@ use crate::entity::{
 };
 use crate::plugin::api::events::entity::{WardenAngerChangeEvent, entity_target::TargetReason};
 use anger::{AGITATED, ANGRY, AngerManagement};
-use pumpkin_data::{
-    BlockState,
-    damage::DamageType,
-    tag::{self, Taggable},
-    tracked_data,
-};
+use pumpkin_data::{BlockState, damage::DamageType, tracked_data};
 use pumpkin_data::{
     effect::StatusEffect,
     entity::{EntityPose, EntityType},
@@ -655,7 +650,11 @@ impl Mob for WardenEntity {
         cause: Option<&dyn EntityBase>,
     ) -> bool {
         (self.underground()
-            && !damage.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY))
+            && !self
+                .get_entity()
+                .world
+                .load()
+                .has_live_tag(damage, "minecraft:bypasses_invulnerability"))
             || self.get_entity().is_invulnerable_to(damage, cause)
     }
 
