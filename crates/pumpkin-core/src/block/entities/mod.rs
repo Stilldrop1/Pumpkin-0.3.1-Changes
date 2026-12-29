@@ -855,6 +855,9 @@ pub fn create_block_entity(
 }
 
 #[cfg(test)]
+mod start_event_tests;
+
+#[cfg(test)]
 mod test {
     use super::{
         BlockEntity, block_entity_from_nbt, create_block_entity, furnace::FurnaceBlockEntity,
