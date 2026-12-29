@@ -8321,6 +8321,9 @@ fn interact_with_shears(
 }
 
 #[cfg(test)]
+mod death_tests;
+
+#[cfg(test)]
 mod combust_event_tests;
 #[cfg(test)]
 mod teleport_tests;

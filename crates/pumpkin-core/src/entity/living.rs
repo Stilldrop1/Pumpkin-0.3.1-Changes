@@ -3688,8 +3688,10 @@ impl LivingEntity {
         else {
             return (drops, experience);
         };
+        // The killer can be in another dimension by now.
         let find = |entity: Option<&dyn EntityBase>| {
-            entity.and_then(|entity| world.get_entity_by_id(entity.get_entity().entity_id))
+            let entity = entity?.get_entity();
+            entity.world.load().get_entity_by_id(entity.entity_id)
         };
         let event = server.plugin_manager.fire_blocking(
             &server,
