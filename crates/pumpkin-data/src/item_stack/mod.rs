@@ -961,6 +961,12 @@ impl ItemStack {
     /// If no match is found, returns the tool's default mining speed or `1.0`.
     #[must_use]
     pub fn get_speed(&self, block: &'static Block) -> f32 {
+        self.get_speed_by(block, |tag| block.is_tagged_with(tag).unwrap_or(false))
+    }
+
+    /// [`Self::get_speed`] with `in_tag` deciding which tags the block is in.
+    #[must_use]
+    pub fn get_speed_by(&self, block: &'static Block, in_tag: impl Fn(&str) -> bool) -> f32 {
         // No tool? Use default speed
         if let Some(tool) = self.get_data_component::<ToolImpl>() {
             for rule in tool.rules.iter() {
@@ -970,7 +976,7 @@ impl ItemStack {
                 };
                 match &rule.blocks {
                     IDSet::Tag(tag) => {
-                        if block.is_tagged_with(tag).unwrap_or(false) {
+                        if in_tag(tag) {
                             return speed;
                         }
                     }
@@ -991,6 +997,16 @@ impl ItemStack {
     /// Direct matches return immediately, while tagged blocks are checked separately.
     #[must_use]
     pub fn is_correct_for_drops(&self, block: &'static Block) -> bool {
+        self.is_correct_for_drops_by(block, |tag| block.is_tagged_with(tag).unwrap_or(false))
+    }
+
+    /// [`Self::is_correct_for_drops`] with `in_tag` deciding which tags the block is in.
+    #[must_use]
+    pub fn is_correct_for_drops_by(
+        &self,
+        block: &'static Block,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
         if let Some(tool) = self.get_data_component::<ToolImpl>() {
             for rule in tool.rules.iter() {
                 // Skip if speed is not set
@@ -999,7 +1015,7 @@ impl ItemStack {
                 };
                 match &rule.blocks {
                     IDSet::Tag(tag) => {
-                        if block.is_tagged_with(tag).unwrap_or(false) {
+                        if in_tag(tag) {
                             return correct;
                         }
                     }
