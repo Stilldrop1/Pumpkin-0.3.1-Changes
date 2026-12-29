@@ -27,10 +27,11 @@ use crate::plugin::api::events::{
     entity::{
         BatToggleSleepEvent, EntityBreedEvent, EntityChangeBlockEvent, EntityMountEvent,
         EntityPortalEnterEvent, EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent,
-        EntitySpellCastEvent, EntityTargetEvent, EntityTargetLivingEntityEvent,
-        EntityToggleSitEvent, ExpBottleEvent, PigZapEvent, PigZombieAngerEvent,
-        SheepRegrowWoolEvent, StriderTemperatureChangeEvent, VillagerAcquireTradeEvent,
-        VillagerCareerChangeEvent, VillagerReplenishTradeEvent, VillagerReputationChangeEvent,
+        EntitySpellCastEvent, EntityTargetBlockEvent, EntityTargetEvent,
+        EntityTargetLivingEntityEvent, EntityToggleSitEvent, ExpBottleEvent, PigZapEvent,
+        PigZombieAngerEvent, SheepRegrowWoolEvent, StriderTemperatureChangeEvent,
+        VillagerAcquireTradeEvent, VillagerCareerChangeEvent, VillagerReplenishTradeEvent,
+        VillagerReputationChangeEvent,
     },
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
@@ -151,6 +152,7 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<EntityTargetBlockEvent>()
         || plugins.has_handlers::<EntitySpellCastEvent>()
         || plugins.has_handlers::<VillagerReputationChangeEvent>()
         || plugins.has_handlers::<VillagerReplenishTradeEvent>()
