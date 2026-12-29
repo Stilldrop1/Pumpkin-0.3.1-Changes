@@ -584,6 +584,40 @@ pub struct Flammable {
     pub burn_chance: u8,
 }
 
+/// What a value of the data map `pumpkin:flammable` of blocks can say. `null` is a block that
+/// does not burn.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct OwnFlammable {
+    ignite: u8,
+    burn: u8,
+}
+
+impl Block {
+    fn own_flammable(&self) -> Option<Flammable> {
+        let id = self.id.as_u16();
+        let own = crate::data_maps::value(RegistryKey::Block, "pumpkin:flammable", id)?;
+        let own = serde_json::from_value::<OwnFlammable>(own).unwrap_or_default();
+        Some(Flammable {
+            spread_chance: own.ignite,
+            burn_chance: own.burn,
+        })
+    }
+
+    /// How easily this block burns, which packs can change.
+    #[must_use]
+    pub fn burning(&self) -> Option<Flammable> {
+        self.own_flammable().or_else(|| self.flammable.clone())
+    }
+
+    /// Whether lava sets this state on fire.
+    #[must_use]
+    pub fn burns_from_lava(&self, state: &BlockState) -> bool {
+        self.own_flammable()
+            .map_or_else(|| state.burnable(), |own| own.spread_chance > 0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Block, BlockId, ShapeOffsetType};

@@ -61,7 +61,7 @@ impl FlowingLava {
     fn is_flammable(world: &Arc<World>, pos: &BlockPos) -> bool {
         world
             .get_block_state_if_loaded(pos)
-            .is_some_and(BlockState::burnable)
+            .is_some_and(|state| state.id.to_block().burns_from_lava(state))
     }
 
     fn has_flammable_neighbours(world: &Arc<World>, pos: &BlockPos) -> bool {
