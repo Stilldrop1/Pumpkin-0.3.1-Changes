@@ -18,6 +18,12 @@ pub struct BlockStateCodec {
     pub properties: Option<HashMap<String, String>>,
 }
 
+impl std::fmt::Debug for BlockStateCodec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.name.name, self.get_state_id().as_u16())
+    }
+}
+
 fn parse_block_name<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<&'static Block, D::Error> {

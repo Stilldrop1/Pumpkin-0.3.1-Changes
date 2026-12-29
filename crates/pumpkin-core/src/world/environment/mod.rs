@@ -269,8 +269,7 @@ impl<'a> EnvironmentAttributes<'a> {
         }
         self.world
             .get_biome(pos)
-            .spawn_costs
-            .get(entity_type.resource_name)
+            .spawn_cost(entity_type.resource_name)
     }
 
     /// Evaluates a `BedRule` environment attribute at a position.

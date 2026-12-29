@@ -262,18 +262,9 @@ impl BlockBehaviour for FireBlock {
         let block_below = world.get_block(&pos.down());
 
         // Check for infiniburn blocks (depending on dimension)
-        let infiniburn = match world.dimension.id {
-            id if id == Dimension::OVERWORLD.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_OVERWORLD)
-            }
-            id if id == Dimension::THE_NETHER.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_NETHER)
-            }
-            id if id == Dimension::THE_END.id => {
-                block_below.has_tag(&tag::Block::MINECRAFT_INFINIBURN_END)
-            }
-            _ => false,
-        };
+        let infiniburn = world.dimension.infiniburn.trim_start_matches('#');
+        let infiniburn = pumpkin_data::pack_tags::find(tag::RegistryKey::Block, infiniburn)
+            .is_some_and(|tag| block_below.has_tag(tag));
 
         let mut fire_props = FireProperties::from_state_id(block_state.id);
         let age = fire_props.age;

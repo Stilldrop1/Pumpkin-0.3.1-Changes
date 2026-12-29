@@ -53,7 +53,7 @@ impl ResourceOrTag {
     pub fn biome_ids(&self) -> Vec<u8> {
         use pumpkin_data::biome::Biome;
         match self {
-            Self::Resource(id) => Biome::from_name(id.path())
+            Self::Resource(id) => Biome::from_full_name(&id.to_string())
                 .map(|b| b.id)
                 .into_iter()
                 .collect(),
@@ -107,9 +107,7 @@ fn suggest_for_registry(registry: &Identifier, builder: SuggestionsBuilder) -> S
             .filter_and_suggest_iter(structures)
             .build()
     } else if *registry == BIOME_REGISTRY {
-        let biomes = pumpkin_data::biome::Biome::ALL
-            .iter()
-            .map(|biome| format!("minecraft:{}", biome.registry_id));
+        let biomes = pumpkin_data::pack_biomes::names();
         builder
             .filter_and_suggest_tags(tags(RegistryKey::WorldgenBiome))
             .filter_and_suggest_iter(biomes)
@@ -202,7 +200,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceOrTagArgument 
         match &value {
             ResourceOrTag::Resource(id) => {
                 let known = if self.0 == BIOME_REGISTRY {
-                    id.is_vanilla() && pumpkin_data::biome::Biome::from_name(id.path()).is_some()
+                    pumpkin_data::biome::Biome::from_full_name(&id.to_string()).is_some()
                 } else if self.0 == MOB_EFFECT_REGISTRY {
                     find_mob_effect(id).is_some()
                 } else {

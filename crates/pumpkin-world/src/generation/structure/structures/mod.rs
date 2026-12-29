@@ -743,7 +743,7 @@ impl StructurePiecesCollector {
                         @ pumpkin_data::placed_feature::PlacedFeature::SculkPatchAncientCity,
                     ) = pool.element.feature()
                     && let Some(placed) =
-                        crate::generation::feature::placed_features::PLACED_FEATURES.get(&feature)
+                        crate::generation::feature::pack_features::placed(&feature)
                 {
                     let center = cache.get_center_chunk();
                     placed.generate(
