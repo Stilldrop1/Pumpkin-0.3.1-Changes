@@ -32,7 +32,9 @@ use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_util::version::JavaMinecraftVersion;
-use pumpkin_world::generation::generator::{GeneratorInit, WorldGenerator};
+use pumpkin_world::generation::generator::{
+    GeneratorInit, HybridChunkGenerator, WorldGenerator, WorldgenOverlay,
+};
 use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
 use pumpkin_world::world_info::data_files::read_world_gen_settings;
@@ -248,6 +250,25 @@ fn worker_pool(
         .build()
         .map(Arc::new)
         .map_err(|e| WorldInfoError::IoError(std::io::Error::other(e)))
+}
+
+/// Lets the workers of mods change the new chunks of a world.
+fn add_workers(level: &Level, workers: Vec<WorldgenOverlay>) {
+    for worker in workers {
+        let current = level.world_gen.load();
+        let Some(generator) = HybridChunkGenerator::from_world_generator(&current) else {
+            tracing::warn!("A flat world can not have workers of mods");
+            return;
+        };
+        let (next, _) = generator.with_overlay(
+            worker.priority,
+            worker.owner,
+            worker.generator,
+            worker.phases,
+        );
+        let next = WorldGenerator::Hybrid(Box::new(next));
+        level.world_gen.store(Arc::new(next));
+    }
 }
 
 impl Server {
@@ -634,6 +655,9 @@ impl Server {
                 }
                 other => WorldInfoError::DeserializationError(other.to_string()),
             })?;
+            if let Some(mods) = &server.mods {
+                add_workers(&level, mods.world_workers(&dim, level.seed.0));
+            }
             let world = World::load(
                 level,
                 server.level_info.clone(),

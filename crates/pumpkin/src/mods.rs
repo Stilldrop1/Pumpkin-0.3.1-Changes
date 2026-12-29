@@ -1,6 +1,7 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
 use crate::mod_tasks::{self, Tasks};
+use crate::mod_workers;
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::calls;
 use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
@@ -10,6 +11,7 @@ use pumpkin_core::mods::operations::{self, Refusal};
 use pumpkin_core::mods::{Answer, ModPack, Mods, events, permissions};
 use pumpkin_core::server::Server;
 use pumpkin_data::Block;
+use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
@@ -21,6 +23,7 @@ use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use pumpkin_util::PermissionLvl;
+use pumpkin_world::generation::generator::WorldgenOverlay;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
@@ -333,6 +336,10 @@ impl Mods for LoadedMods {
             root: root.clone(),
         };
         self.data.iter().map(pack).collect()
+    }
+
+    fn world_workers(&self, dimension: &Dimension, seed: u64) -> Vec<WorldgenOverlay> {
+        mod_workers::load(&self.data_packs(), dimension, seed)
     }
 
     fn client_needs(&self) -> &ClientNeeds {
