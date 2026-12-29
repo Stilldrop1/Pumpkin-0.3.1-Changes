@@ -2,7 +2,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
-use pumpkin_data::{Block, dimension::Dimension};
+use pumpkin_data::{Block, BlockState, dimension::Dimension, item::Item, item_stack::ItemStack};
+use pumpkin_protocol::BClientPacket;
+use pumpkin_protocol::bedrock::client::CUpdateBlock;
 use pumpkin_protocol::bedrock::network_item::NetworkItemDescriptor;
 use pumpkin_protocol::bedrock::server::inventory_transaction::{
     HandSlot, SInventoryTransaction, TransactionData, UseItemTransactionData,
@@ -11,16 +13,20 @@ use pumpkin_protocol::bedrock::server::player_action::{PlayerActionType, SPlayer
 use pumpkin_protocol::codec::{var_int::VarInt, var_uint::VarUInt, var_ulong::VarULong};
 use pumpkin_util::GameMode;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+use pumpkin_util::permission::PermissionLvl;
 use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
 use crate::entity::{EntityBase, player::Player};
-use crate::net::bedrock::nethernet::test_client;
+use crate::net::bedrock::BedrockClient;
+use crate::net::bedrock::nethernet::{test_client, test_packets};
 use crate::net::{ClientPlatform, GameProfile, PlayerConfig};
 use crate::plugin::api::events::EventPriority;
+use crate::plugin::block::block_place::BlockPlaceEvent;
 use crate::plugin::player::player_interact_event::PlayerInteractEvent;
 use crate::plugin::{BoxFuture, EventRwHandler};
 use crate::server::Server;
 use crate::test_support::TestServer;
+use crate::world::World;
 
 #[derive(Default)]
 struct Guard {
@@ -65,6 +71,22 @@ fn click(position: BlockPos) -> SInventoryTransaction {
     }
 }
 
+fn bedrock_player(client: &Arc<BedrockClient>, world: &Arc<World>) -> Arc<Player> {
+    let profile = GameProfile {
+        id: uuid::Uuid::new_v4(),
+        name: "Clicker".to_owned(),
+        properties: arc_swap::ArcSwap::default(),
+        profile_actions: None,
+    };
+    Arc::new(Player::new(
+        Arc::new(ClientPlatform::Bedrock(client.clone())),
+        profile,
+        PlayerConfig::default(),
+        world,
+        GameMode::Survival,
+    ))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clicks_of_bedrock_players_can_be_stopped() -> Result<(), Box<dyn std::error::Error>> {
     let server = TestServer::new();
@@ -83,19 +105,7 @@ async fn clicks_of_bedrock_players_can_be_stopped() -> Result<(), Box<dyn std::e
         .plugin_manager
         .register_blocking(guard.clone(), EventPriority::Normal, None);
     let client = test_client(&server).await?;
-    let profile = GameProfile {
-        id: uuid::Uuid::new_v4(),
-        name: "Clicker".to_owned(),
-        properties: arc_swap::ArcSwap::default(),
-        profile_actions: None,
-    };
-    let player = Arc::new(Player::new(
-        Arc::new(ClientPlatform::Bedrock(client.clone())),
-        profile,
-        PlayerConfig::default(),
-        &world,
-        GameMode::Survival,
-    ));
+    let player = bedrock_player(&client, &world);
     player.set_client_loaded(true);
     let near = place.to_centered_f64().add_raw(1.0, 0.0, 0.0);
     player.get_entity().set_pos(near);
@@ -127,5 +137,54 @@ async fn clicks_of_bedrock_players_can_be_stopped() -> Result<(), Box<dyn std::e
         &dig(PlayerActionType::ContinueDestroyBlock),
     );
     assert_eq!(guard.asked.load(Relaxed), 4);
+    Ok(())
+}
+
+struct NoBlocks;
+
+impl EventRwHandler<BlockPlaceEvent> for NoBlocks {
+    fn handle<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut BlockPlaceEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move { event.cancelled = true })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_block_goes_away_for_bedrock_players() -> Result<(), Box<dyn std::error::Error>> {
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let place = BlockPos::new(8, 80, 8);
+    let chunk = ChunkData::empty_sync(0, 0);
+    let chunks = &world.level.loaded_chunks;
+    chunks.insert(place.chunk_position(), chunk);
+    let stone = Block::STONE.default_state.id;
+    world.set_block_state(&place, stone, BlockFlags::FORCE_STATE);
+    server
+        .plugin_manager
+        .register_blocking(Arc::new(NoBlocks), EventPriority::Normal, None);
+    let client = test_client(&server).await?;
+    let player = bedrock_player(&client, &world);
+    player.set_client_loaded(true);
+    player.permission_lvl.store(PermissionLvl::Four);
+    let near = place.to_centered_f64().add_raw(2.0, 0.0, 0.0);
+    player.get_entity().set_pos(near);
+    player
+        .inventory()
+        .set_held_item(ItemStack::new(5, &Item::DIRT));
+    test_packets(&client).await;
+
+    client.handle_inventory_action(&player, click(place));
+    assert!(world.get_block_state(&place.up()).is_air());
+    assert_eq!(player.inventory().held_item().item_count, 5);
+    let air = Block::AIR.default_state.id;
+    let update = CUpdateBlock::new(place.up(), BlockState::to_be_network_id(air));
+    let mut expected = Vec::new();
+    update.write_packet(&mut expected)?;
+    let packets = test_packets(&client).await;
+    let told = packets.iter().any(|packet| packet.ends_with(&expected));
+    assert!(told, "the client still shows the block");
     Ok(())
 }
