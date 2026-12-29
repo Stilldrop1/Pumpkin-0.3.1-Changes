@@ -1109,7 +1109,8 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    pub fn reload_datapacks(&self, server: &Arc<Self>) {
+    /// If a file of a mod is broken, everything stays as it is and the error names the file.
+    pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
         use crate::mods::clients::{DATA_MAPS, data_map_messages};
         use pumpkin_protocol::java::client::play::CCustomPayload;
 
@@ -1118,6 +1119,7 @@ impl Server {
         let had_maps = pumpkin_data::data_maps::all()
             .iter()
             .any(|map| map.for_clients);
+        self.datapack_manager.check_mods()?;
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
 
@@ -1151,6 +1153,7 @@ impl Server {
         }
         self.recipe_manager.take_changed();
         self.send_recipe_book();
+        Ok(())
     }
 
     /// Shows all players the recipes that are in use now.
