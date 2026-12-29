@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_interact::EntityInteractEvent;
 use pumpkin_data::{
     Block, BlockDirection, BlockState, block_properties::RedstoneWireLikeProperties,
 };
@@ -52,7 +53,7 @@ pub fn get_redstone_power(
     pos: &BlockPos,
     facing: BlockDirection,
 ) -> u8 {
-    if state.is_solid_block() {
+    if state.conducts_signals() {
         return std::cmp::max(
             get_max_strong_power(world, pos, true),
             get_weak_power(block, state, world, pos, facing, true),
@@ -68,7 +69,7 @@ pub fn get_redstone_power_no_dust(
     pos: BlockPos,
     facing: BlockDirection,
 ) -> u8 {
-    if state.is_solid_block() {
+    if state.conducts_signals() {
         return std::cmp::max(
             get_max_strong_power(world, &pos, false),
             get_weak_power(block, state, world, &pos, facing, false),
@@ -171,6 +172,15 @@ pub fn diode_get_input_strength(world: &World, pos: &BlockPos, facing: BlockDire
     })
 }
 
+/// Asks plugins whether an entity may trigger the block it touches. Players have an event of their
+/// own.
+pub(crate) fn may_trigger(args: &crate::block::OnEntityCollisionArgs<'_>) -> bool {
+    args.entity.get_player().is_some()
+        || !args.world.cancelled_by_plugin(|| {
+            EntityInteractEvent::new(args.entity.get_entity().entity_id, *args.position)
+        })
+}
+
 /// Fires `BlockRedstoneEvent` when a redstone-driven block changes powered state.
 /// Returns `None` if cancelled by a plugin, or `Some(new_powered)` otherwise.
 pub(crate) fn fire_block_redstone_event(
@@ -199,5 +209,31 @@ pub(crate) fn fire_block_redstone_event(
         None
     } else {
         Some(event.new_current > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_what_conducts_signals() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values =
+            serde_json::json!({ "values": { "tinted_glass": true, "purpur_block": false } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/conducts_signals.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        let conducts = |block: &Block| block.default_state.conducts_signals();
+        assert!(conducts(&Block::TINTED_GLASS) && conducts(&Block::DIRT));
+        assert!(!conducts(&Block::PURPUR_BLOCK) && !conducts(&Block::TORCH));
+        server.shutdown().await;
+        Ok(())
     }
 }

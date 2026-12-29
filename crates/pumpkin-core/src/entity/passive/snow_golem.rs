@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -218,7 +219,7 @@ impl Mob for SnowGolemEntity {
             self.damage(self, 1.0, DamageType::ON_FIRE);
         }
 
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return;
         }
 
@@ -284,7 +285,7 @@ impl Mob for SnowGolemEntity {
         item_stack: &mut ItemStack,
         hand: Hand,
     ) -> Option<bool> {
-        if item_stack.get_item() == &Item::SHEARS && self.ready_for_shearing() {
+        if item_stack.item.can(Ability::ShearsHarvest) && self.ready_for_shearing() {
             return Some(shear_by_player_in_hand(self, player, item_stack, hand));
         }
         None

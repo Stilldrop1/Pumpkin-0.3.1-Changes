@@ -4,6 +4,9 @@
 //! per thread and keep their capacity, so a cascade doesn't allocate once warm. Entries name
 //! their world by slot instead of holding an `Arc` each.
 
+use crate::mods::Answer;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, TELLING_NEIGHBORS};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
@@ -176,6 +179,7 @@ struct PhysicsListeners {
     /// The map `listening` was read from; held so its address can't be reused.
     seen: Option<Arc<HandlerMap>>,
     listening: bool,
+    mods_listen: bool,
 }
 
 struct CascadeGuard;
@@ -211,7 +215,7 @@ pub(super) fn physics_listeners() -> bool {
                 .is_some_and(|handlers| !handlers.is_empty());
             cache.seen = Some(Arc::clone(&current));
         }
-        cache.listening
+        cache.listening || cache.mods_listen
     })
 }
 
@@ -226,13 +230,21 @@ pub(super) fn update_neighbors_at(
     source_block: &Block,
     except: Option<BlockDirection>,
 ) {
+    let usual = BlockDirection::all().iter().fold(0u8, |sides, side| {
+        sides | (u8::from(except != Some(*side)) << *side as u8)
+    });
+    let data = |data: Call| data.with(position).with(&Block::from_id(source_block.id));
+    let (answer, sides) = questions::ask(world, TELLING_NEIGHBORS, data, usual);
+    if answer == Answer::No {
+        return;
+    }
     let source_block = source_block.id;
     let source_position = *position;
     submit(
         world,
         BlockDirection::update_order()
             .into_iter()
-            .filter(|direction| except != Some(*direction))
+            .filter(|direction| sides & (1 << *direction as u8) != 0)
             .map(|direction| UpdateKind::Neighbor {
                 source_position,
                 direction: Some(direction),
@@ -290,6 +302,7 @@ fn submit(world: &Arc<World>, updates: impl Iterator<Item = UpdateKind>) {
         let _guard = CascadeGuard;
         PHYSICS_LISTENERS.set(world.server.upgrade().map(|server| PhysicsListeners {
             handlers: server.plugin_manager.handlers.clone(),
+            mods_listen: server.plugin_manager.mods_listen::<BlockPhysicsEvent>(),
             seen: None,
             listening: false,
         }));
@@ -475,6 +488,7 @@ mod tests {
         let manager = PluginManager::new(Vec::new());
         PHYSICS_LISTENERS.set(Some(PhysicsListeners {
             handlers: manager.handlers.clone(),
+            mods_listen: false,
             seen: None,
             listening: false,
         }));

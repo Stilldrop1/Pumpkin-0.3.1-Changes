@@ -171,13 +171,15 @@ fn is_connected(
     other_block: &Block,
     other_block_state: &BlockState,
 ) -> bool {
+    let side = BlockDirection::from_cardinal_direction(direction.opposite());
+    if let Some(own) = super::own_connection(other_block_state.id, side) {
+        return own;
+    }
     let not_exception = !is_exception_for_connection(other_block);
     let mut connected = other_block == block
         || (not_exception
             && ((other_block_state.is_solid() && other_block_state.is_full_cube())
-                || other_block_state.is_side_solid(BlockDirection::from_cardinal_direction(
-                    direction.opposite(),
-                ))))
+                || other_block_state.is_side_solid(side)))
         || other_block.has_tag(&tag::Block::MINECRAFT_WALLS)
         || other_block.has_tag(&tag::Block::MINECRAFT_BARS)
         || other_block.has_tag(&tag::Block::C_GLASS_PANES);

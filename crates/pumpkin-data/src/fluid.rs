@@ -1,5 +1,7 @@
 use crate::BlockStateId;
-use crate::tag::{RegistryKey, Taggable};
+use crate::mod_blocks;
+use crate::mod_fluids;
+use crate::tag::{RegistryKey, Tag, Taggable};
 use pumpkin_util::resource_location::{FromResourceLocation, ResourceLocation, ToResourceLocation};
 use std::hash::{Hash, Hasher};
 
@@ -59,6 +61,28 @@ impl PartialEq for Fluid {
 impl Eq for Fluid {}
 
 impl Fluid {
+    /// Vanilla names have no namespace.
+    #[must_use]
+    pub fn from_registry_key(name: &str) -> Option<&'static Self> {
+        Self::vanilla_by_name(name).or_else(|| mod_fluids::by_name(name))
+    }
+
+    #[must_use]
+    pub fn from_id(id: u16) -> Option<&'static Self> {
+        Self::vanilla_by_id(id).or_else(|| mod_fluids::by_id(id))
+    }
+
+    /// The fluid of a liquid block.
+    #[must_use]
+    #[inline]
+    pub fn from_state_id(id: BlockStateId) -> Option<&'static Self> {
+        if id.as_u16() < BlockStateId::COUNT {
+            Self::vanilla_by_state(id)
+        } else {
+            mod_fluids::by_state(id)
+        }
+    }
+
     #[must_use]
     pub const fn same_fluid_type(a: u16, b: u16) -> bool {
         a == b
@@ -88,7 +112,7 @@ impl Fluid {
     /// Vanilla `BlockState.getFluidState().getType()`.
     #[must_use]
     #[inline]
-    pub const fn of_block_state(id: BlockStateId) -> &'static Self {
+    pub fn of_block_state(id: BlockStateId) -> &'static Self {
         // extractor IS_LIQUID: fluid state not empty
         if !id.to_state().is_liquid() {
             return &Self::EMPTY;
@@ -96,7 +120,7 @@ impl Fluid {
         match Self::from_state_id(id) {
             Some(fluid) => fluid,
             // waterlogged, kelp, seagrass, bubble column
-            None => &Self::WATER,
+            None => mod_blocks::content(id).unwrap_or(&Self::WATER),
         }
     }
 
@@ -128,6 +152,9 @@ impl Fluid {
 
 impl ToResourceLocation for &'static Fluid {
     fn to_resource_location(&self) -> ResourceLocation {
+        if self.name.contains(':') {
+            return self.name.to_owned();
+        }
         format!("minecraft:{}", self.name)
     }
 }
@@ -156,6 +183,13 @@ impl Taggable for Fluid {
     #[inline]
     fn registry_id(&self) -> u16 {
         self.id
+    }
+
+    /// Fluids of mods are also in the tags of their example.
+    fn has_tag(&self, tag: &'static Tag) -> bool {
+        let like = mod_fluids::by_id(self.id).map(Self::example);
+        let ids = crate::pack_tags::current(tag).1;
+        ids.contains(&self.id) || like.is_some_and(|like| ids.contains(&like.id))
     }
 }
 
@@ -256,9 +290,12 @@ impl FlowingFluidProperties {
 
     /// The liquid block state, for a fluid that has a liquid block.
     #[must_use]
-    pub const fn to_state_id(self, fluid: &Fluid) -> BlockStateId {
+    pub fn to_state_id(self, fluid: &Fluid) -> BlockStateId {
         match fluid.liquid_block_source {
-            Some(source) => BlockStateId::new_or_air(source.as_u16() + self.block_level()),
+            Some(source) => {
+                let state = source.as_u16() + self.block_level();
+                BlockStateId::from_number(state).unwrap_or(BlockStateId::AIR)
+            }
             None => fluid.default_state().block_state_id,
         }
     }
