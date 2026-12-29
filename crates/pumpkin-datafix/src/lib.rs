@@ -27,6 +27,8 @@ pub enum DataFixType {
     ItemStack,
     DataComponents,
     SavedData,
+    /// A structure template.
+    Structure,
 }
 
 /// Optional contextual metadata supplied to fixes that depend on the containing world/dimension.
@@ -366,6 +368,56 @@ mod tests {
         assert!(!comps.has("minecraft:block_transformer"));
         assert!(comps.has("minecraft:attack_animation"));
         assert!(comps.has("minecraft:interact_animation"));
+    }
+
+    #[test]
+    fn upgrades_a_structure_with_its_blocks_entities_and_items() {
+        let named = |key: &str, name: &str| {
+            let mut compound = NbtCompound::new();
+            compound.put_string(key, name.to_owned());
+            compound
+        };
+        let mut item = named("id", "minecraft:diamond");
+        let mut components = NbtCompound::new();
+        components.put_compound("minecraft:swing_animation", NbtCompound::new());
+        item.put_compound("components", components);
+        let mut chest = named("id", "minecraft:chest");
+        chest.put_list("Items", vec![NbtTag::Compound(item)]);
+        let holds = |nbt: NbtCompound| {
+            let mut holder = NbtCompound::new();
+            holder.put_compound("nbt", nbt);
+            NbtTag::Compound(holder)
+        };
+        let mut structure = NbtCompound::new();
+        structure.put_int("DataVersion", 4671);
+        let palette = vec![NbtTag::Compound(named("Name", "minecraft:chest"))];
+        structure.put_list("palettes", vec![NbtTag::List(palette.clone())]);
+        structure.put_list("palette", palette);
+        let bed = named("id", "minecraft:bed");
+        structure.put_list("blocks", vec![holds(chest), holds(bed)]);
+        structure.put_list("entities", vec![holds(named("id", "villager"))]);
+
+        let context = FixContext::default();
+        assert!(update_to_current(
+            DataFixType::Structure,
+            &mut structure,
+            4671,
+            &context
+        ));
+        let text = format!("{structure:?}");
+        assert!(
+            !text.contains("Properties")
+                && !text.contains("\"Name\"")
+                && !text.contains("swing_animation")
+        );
+        assert!(!text.contains("minecraft:bed"));
+        assert!(text.contains("VillagerDataFinalized") && text.contains("attack_animation"));
+        assert!(!update_to_current(
+            DataFixType::Structure,
+            &mut structure,
+            CURRENT_DATA_VERSION,
+            &context
+        ));
     }
 
     #[test]

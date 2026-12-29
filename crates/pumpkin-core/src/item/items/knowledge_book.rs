@@ -1,3 +1,4 @@
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use std::any::Any;
 use std::collections::BTreeSet;
 
@@ -98,11 +99,12 @@ impl ItemBehaviour for KnowledgeBookItem {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .give(&wanted);
 
+        let hidden = server.recipe_manager.hidden_recipes();
         if !given.is_empty() {
             player.try_send_client_packet(&ChosenRecipes {
                 replace: false,
                 dynamic_recipes: &all_recipes,
-                shown: &|name| given.contains(name),
+                shown: &|name| given.contains(name) && !hidden.contains(name),
                 highlighted: &|_| true,
             });
         }

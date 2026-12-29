@@ -118,22 +118,15 @@ impl ClientPacket for CRecipeBookAdd<'_> {
     }
 }
 
-pub use chosen::ChosenRecipes;
-
-/// Plugins see [`CRecipeBookAdd`]. The packets published for them are the types outside of modules.
-mod chosen {
-    use super::DynamicRecipe;
-
-    /// [`CRecipeBookAdd`](super::CRecipeBookAdd) with only some of the recipes. Each keeps the
-    /// display id it has in the full book.
-    pub struct ChosenRecipes<'a> {
-        pub replace: bool,
-        pub dynamic_recipes: &'a [DynamicRecipe],
-        /// Whether to send the recipe with this name.
-        pub shown: &'a (dyn Fn(&str) -> bool + Sync),
-        /// Whether the client marks the recipe with this name as new.
-        pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
-    }
+/// [`CRecipeBookAdd`] with only some of the recipes. Each keeps the display id it has
+/// in the full book.
+pub struct ChosenRecipes<'a> {
+    pub replace: bool,
+    pub dynamic_recipes: &'a [DynamicRecipe],
+    /// Whether to send the recipe with this name.
+    pub shown: &'a (dyn Fn(&str) -> bool + Sync),
+    /// Whether the client marks the recipe with this name as new.
+    pub highlighted: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
 impl MultiVersionJavaPacket for ChosenRecipes<'_> {
@@ -185,7 +178,7 @@ fn write_any_fuel_slot_display(
     Ok(())
 }
 
-fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
+fn resolve_item_tag(tag: &str, _version: JavaMinecraftVersion) -> Option<Vec<&'static Item>> {
     let tag = tag.strip_prefix('#').unwrap_or(tag);
     let full_tag = if tag.contains(':') {
         Cow::Borrowed(tag)
@@ -194,15 +187,7 @@ fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'st
     };
 
     let item_names =
-        pumpkin_data::tag::get_registry_key_tags(version, pumpkin_data::tag::RegistryKey::Item)
-            .and_then(|map| map.get(full_tag.as_ref()))
-            .map(|t| t.0)
-            .or_else(|| {
-                pumpkin_data::tag::get_tag_values(
-                    pumpkin_data::tag::RegistryKey::Item,
-                    full_tag.as_ref(),
-                )
-            })?;
+        pumpkin_data::tag::get_tag_values(pumpkin_data::tag::RegistryKey::Item, full_tag.as_ref())?;
 
     let mut items = Vec::new();
     for name in item_names {
@@ -773,7 +758,8 @@ impl ClientPacket for ChosenRecipes<'_> {
                 | DynamicRecipe::Stonecutting(_)
                 | DynamicRecipe::SmithingTransform(_)
                 | DynamicRecipe::SmithingTrim(_)
-                | DynamicRecipe::SpecialCrafting(_) => {
+                | DynamicRecipe::SpecialCrafting(_)
+                | DynamicRecipe::Own(_) => {
                     // Non-crafting/cooking recipes are not displayed in the recipe book
                     continue;
                 }

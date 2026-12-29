@@ -10,6 +10,7 @@ use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProvide
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
 use crate::entity::EntityBase;
 use pumpkin_data::translation;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::{CRecipeBookRemove, ChosenRecipes, recipe_displays};
@@ -96,6 +97,7 @@ impl CommandExecutor for RecipeGiveExecutor {
 
         let all_recipes = server.recipe_manager.get_dynamic_recipes_internal();
 
+        let hidden = server.recipe_manager.hidden_recipes();
         let names = chosen_names(&all_recipes, self.all, &recipe_str)?;
         let mut total = 0;
         for player in &targets {
@@ -111,7 +113,7 @@ impl CommandExecutor for RecipeGiveExecutor {
             player.try_send_client_packet(&ChosenRecipes {
                 replace: false,
                 dynamic_recipes: &all_recipes,
-                shown: &|name| given.contains(name),
+                shown: &|name| given.contains(name) && !hidden.contains(name),
                 highlighted: &|_| true,
             });
         }

@@ -121,14 +121,20 @@ impl RecipeBook {
         }
     }
 
-    /// The packet that replaces the client's book with this one.
+    /// The packet that replaces the client's book with this one, without recipes that were
+    /// removed or replaced.
     #[must_use]
-    pub fn encode(&self, dynamic_recipes: &[DynamicRecipe], client: &JavaClient) -> Option<Bytes> {
+    pub fn encode(
+        &self,
+        dynamic_recipes: &[DynamicRecipe],
+        hidden: &std::collections::HashSet<String>,
+        client: &JavaClient,
+    ) -> Option<Bytes> {
         client
             .serialize_packet(&ChosenRecipes {
                 replace: true,
                 dynamic_recipes,
-                shown: &|name| !self.taken.contains(name),
+                shown: &|name| !self.taken.contains(name) && !hidden.contains(name),
                 highlighted: &|name| self.unseen.contains(name),
             })
             .ok()
