@@ -6023,7 +6023,7 @@ impl World {
 
     fn drop_creative_hive(self: &Arc<Self>, position: &BlockPos, stack: ItemStack) {
         // The stack already owns the outgoing hive's components.
-        for item in crate::block::fire_block_drop_event(self, position, vec![stack]) {
+        for item in crate::block::fire_block_drop_event(self, position, None, vec![stack]) {
             self.spawn_item_at(position.to_f64(), item);
         }
     }
