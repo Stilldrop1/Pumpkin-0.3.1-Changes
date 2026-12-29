@@ -5,6 +5,7 @@ use crate::attributes::Attributes;
 use crate::biome::Spawner;
 use crate::chunk::Biome;
 use crate::entity::{EntityType, MobCategory};
+use crate::mod_stores::Stores;
 use crate::sound::Sound;
 use pumpkin_util::math::boundingbox::EntityDimensions;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,8 @@ pub struct Declaration {
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     pub without: Vec<String>,
     pub spawns: Vec<Spawn>,
+    /// What each one carries. The sides mean nothing here.
+    pub stores: Stores,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
 }
@@ -63,6 +66,7 @@ struct Table {
     examples: Vec<&'static EntityType>,
     without: Vec<Vec<String>>,
     retired: Vec<bool>,
+    stores: Vec<Stores>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -96,6 +100,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         examples: Vec::new(),
         without: Vec::new(),
         retired: Vec::new(),
+        stores: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -120,6 +125,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.examples.push(declared.like);
         table.without.push(declared.without);
         table.retired.push(declared.retired);
+        table.stores.push(declared.stores);
     }
     Ok(table)
 }
@@ -249,6 +255,14 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    /// What each mob of this type carries.
+    #[must_use]
+    pub fn stores(&self) -> Option<&'static Stores> {
+        let index = self.mod_index()?;
+        let stores = TABLE.get()?.stores.get(index)?;
+        (!stores.list().is_empty()).then_some(stores)
+    }
+
     /// Parts of the behavior that a mod took away.
     #[must_use]
     pub fn without(&self) -> &'static [String] {
@@ -317,6 +331,7 @@ mod tests {
                 min_count: 1,
                 max_count: 2,
             }],
+            stores: Stores::default(),
             retired: false,
         }
     }

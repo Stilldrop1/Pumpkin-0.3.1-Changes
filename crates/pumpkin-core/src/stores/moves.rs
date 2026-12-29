@@ -3,6 +3,7 @@
 //!
 //! All moves of a request are tried on copies first. What can not be done leaves everything as it
 //! was, and nothing gets lost or doubled if a hopper or a player is faster.
+use super::carried::Carried;
 use super::worn::Worn;
 use super::{Amount, Contents};
 use crate::block::blocks::cauldron;
@@ -63,6 +64,8 @@ enum Kind {
     /// A block of a mod.
     Block(Arc<dyn BlockEntity>),
     Plain(Arc<dyn Inventory>),
+    /// A mob of a mod.
+    Mob(Arc<Contents>),
     /// Its place and state.
     Cauldron(BlockPos, BlockStateId),
     /// The item in a slot of another space. Its changes are changes of that slot.
@@ -100,6 +103,7 @@ impl Space {
                 let entity = entity.as_any().downcast_ref::<StoresBlockEntity>();
                 entity.map(|entity| &entity.contents)
             }
+            Kind::Mob(contents) => Some(contents),
             _ => None,
         }
     }
@@ -108,6 +112,7 @@ impl Space {
         match &self.kind {
             Kind::Block(entity) => entity.clone().get_inventory(),
             Kind::Plain(inventory) => Some(inventory.clone()),
+            Kind::Mob(contents) => Some(Arc::new(Carried(contents.clone()))),
             _ => None,
         }
     }
@@ -317,7 +322,7 @@ impl Holders {
         let list = stores.list().iter().enumerate();
         let shown = list.filter(|(_, store)| {
             side.is_none_or(|side| {
-                if std::ptr::eq(stores, bucket()) {
+                if !matches!(self.spaces[space].kind, Kind::Block(_)) {
                     return true;
                 }
                 let access = store.sides[side.to_index() as usize];
@@ -463,9 +468,10 @@ impl Holders {
                 continue;
             };
             let named = spot.store.as_ref().is_none_or(|name| *name == store.name);
-            // Cauldrons are open to all sides.
+            // Only blocks of mods have sides.
+            let open = is_bucket || !matches!(self.spaces[space].kind, Kind::Block(_));
             let access = side
-                .filter(|_| !is_bucket)
+                .filter(|_| !open)
                 .map(|side| store.sides[side.to_index() as usize]);
             if own != unit || !named || !access.is_none_or(|access| way.fits(access)) {
                 continue;
@@ -720,6 +726,9 @@ impl Space {
 fn kind_of(entity: &Arc<dyn EntityBase>) -> Kind {
     if let Some(player) = entity.get_player() {
         return Kind::Plain(player.inventory().clone());
+    }
+    if let Some(carried) = &entity.get_entity().carried {
+        return Kind::Mob(carried.load_full());
     }
     if let Some(inventory) = entity.get_container_inventory() {
         return Kind::Plain(inventory);

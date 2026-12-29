@@ -1,8 +1,10 @@
 //! The mobs of mods.
+use super::blocks::{StoreForm, stores};
 use super::remember;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::mod_entities::{self, Declaration, Size, Spawn};
+use pumpkin_data::mod_stores::Stores;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{RegistryKey, get_tag_ids};
 use serde::Deserialize;
@@ -27,6 +29,9 @@ struct MobForm {
     without: Vec<String>,
     #[serde(default)]
     spawns: Vec<SpawnForm>,
+    /// What each one carries, by name. The sides mean nothing here.
+    #[serde(default)]
+    stores: BTreeMap<String, StoreForm>,
 }
 
 /// In blocks.
@@ -72,6 +77,7 @@ pub fn publish(mobs: &[(&str, &[u8])], world: &Path) -> Result<(), String> {
         ambient_sound: None,
         without: Vec::new(),
         spawns: Vec::new(),
+        stores: Stores::default(),
         retired: true,
     }));
     if all.is_empty() {
@@ -118,6 +124,7 @@ fn declaration(name: &str, form: MobForm) -> Result<Declaration, String> {
         ambient_sound: sound(form.ambient_sound)?,
         without: form.without,
         spawns: form.spawns.iter().map(spawn).collect::<Result<_, _>>()?,
+        stores: stores(&form.stores)?,
         retired: false,
     })
 }
@@ -178,11 +185,13 @@ mod tests {
             "size": {"width": 0.5, "height": 0.5, "eye_height": 0.3},
             "attributes": {"minecraft:max_health": 4},
             "without": ["tempt"],
+            "stores": {"cheeks": {"items": 2}},
             "spawns": [{"biomes": ["forest", "#minecraft:is_forest"], "weight": 8, "min": 1, "max": 2}]
         }"##;
         publish(&[("kit:mole", mole.as_bytes())], world.path()).unwrap();
         let mole = EntityType::from_name("kit:mole").unwrap();
         assert_eq!((mole.width(), mole.without().len()), (0.5, 1));
+        assert_eq!(mole.stores().unwrap().slots(), 2);
         assert!(EntityType::from_name("kit:lost").unwrap().is_retired());
         let forest = spawners(&Biome::FOREST, &MobCategory::CREATURE);
         let moles = forest.iter().filter(|spawner| spawner.r#type == "kit:mole");
