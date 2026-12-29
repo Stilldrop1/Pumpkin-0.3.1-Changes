@@ -2935,11 +2935,6 @@ pub trait Mob: EntityBase + Send + Sync {
         20
     }
 
-    /// Emits the death vibration before loot, then broadcasts the death status.
-    fn emits_entity_die_game_event(&self) -> bool {
-        false
-    }
-
     /// Lets a mob replace the default knockback; true when it applied its own.
     fn mob_knockback(
         &self,

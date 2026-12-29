@@ -1695,7 +1695,7 @@ impl Player {
                     .advancements
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                player.award_kill(adv, trigger);
+                Self::award_kill(adv, trigger);
             }
             storage.player_data_storage.handle_player_leave(&player)
         });

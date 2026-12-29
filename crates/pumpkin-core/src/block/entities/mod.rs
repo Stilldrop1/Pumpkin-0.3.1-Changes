@@ -932,6 +932,7 @@ mod test {
             "sculk_sensor",
             "calibrated_sculk_sensor",
             "sculk_shrieker",
+            "sculk_catalyst",
             "shulker_box",
             "sign",
             "hanging_sign",
