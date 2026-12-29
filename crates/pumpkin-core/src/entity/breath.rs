@@ -1,5 +1,7 @@
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, BREATHING};
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -50,19 +52,20 @@ impl BreathManager {
             return;
         }
 
-        let submerged = player.get_entity().is_submerged_in_water();
-        let has_water_breathing = player.living_entity.has_water_breathing();
-        if submerged
-            && has_water_breathing
-            && !player.living_entity.should_effects_refill_air_supply()
-        {
+        let living = &player.living_entity;
+        let water_breathing = living.has_water_breathing();
+        let under_water = player.get_entity().loses_air();
+        let data = |data: Call| data.with(player);
+        let breathes = water_breathing || !under_water;
+        let suffocates = !questions::decide(&player.world(), BREATHING, data, breathes);
+        // This keeps the air as it is, so it does not come back under water.
+        if !suffocates && under_water && !living.should_effects_refill_air_supply() {
             return;
         }
 
-        let in_water = submerged && !has_water_breathing;
         let prev = self.air_supply.load(Ordering::Relaxed);
 
-        if in_water {
+        if suffocates {
             let oxygen_bonus = player
                 .living_entity
                 .get_attribute_value(&Attributes::OXYGEN_BONUS);
