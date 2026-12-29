@@ -7273,6 +7273,14 @@ impl Player {
     }
 
     pub fn set_food_level(&self, food_level: u8) {
+        if let Some(food_level) = self.ask_food_level(food_level) {
+            self.hunger_manager.set_level(food_level);
+            self.send_health();
+        }
+    }
+
+    /// The food level after plugins had their say, and nothing if it has to stay.
+    pub(crate) fn ask_food_level(&self, food_level: u8) -> Option<u8> {
         let mut food_event =
             crate::plugin::api::events::entity::food_level_change::FoodLevelChangeEvent::new(
                 self.living_entity.entity.entity_id,
@@ -7281,11 +7289,7 @@ impl Player {
         if let Some(server) = self.world().server.upgrade() {
             food_event = server.plugin_manager.fire_blocking(&server, food_event);
         }
-        if food_event.cancelled {
-            return;
-        }
-        self.hunger_manager.set_level(food_event.food_level);
-        self.send_health();
+        (!food_event.cancelled).then_some(food_event.food_level)
     }
 
     pub fn get_saturation(&self) -> f32 {
