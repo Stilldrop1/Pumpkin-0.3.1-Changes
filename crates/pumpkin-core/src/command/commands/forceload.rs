@@ -84,7 +84,7 @@ impl CommandExecutor for ForceloadAddExecutor {
             for z in min_z..=max_z {
                 let pos = Vector2::new(x, z);
                 if forced.insert(pos) {
-                    chunk_loading.add_force_ticket(pos);
+                    chunk_loading.add_ticking_ticket(pos);
                 }
             }
         }
@@ -94,7 +94,7 @@ impl CommandExecutor for ForceloadAddExecutor {
 
         world.update_active_chunks();
 
-        let dimension_name = world.dimension.minecraft_name.to_string();
+        let dimension_name = world.display_name();
 
         let text = if total_chunks == 1 {
             TextComponent::translate_cross(
@@ -102,7 +102,7 @@ impl CommandExecutor for ForceloadAddExecutor {
                 translation::java::COMMANDS_FORCELOAD_ADDED_SINGLE,
                 [
                     TextComponent::text(format!("[{min_x}, {min_z}]")),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                 ],
             )
         } else {
@@ -111,7 +111,7 @@ impl CommandExecutor for ForceloadAddExecutor {
                 translation::java::COMMANDS_FORCELOAD_ADDED_MULTIPLE,
                 [
                     TextComponent::text(total_chunks.to_string()),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                     TextComponent::text(format!("[{min_x}, {min_z}]")),
                     TextComponent::text(format!("[{max_x}, {max_z}]")),
                 ],
@@ -176,7 +176,7 @@ impl CommandExecutor for ForceloadRemoveExecutor {
             for z in min_z..=max_z {
                 let pos = Vector2::new(x, z);
                 if forced.remove(&pos) {
-                    chunk_loading.remove_force_ticket(pos);
+                    chunk_loading.remove_ticking_ticket(pos);
                 }
             }
         }
@@ -186,7 +186,7 @@ impl CommandExecutor for ForceloadRemoveExecutor {
 
         world.update_active_chunks();
 
-        let dimension_name = world.dimension.minecraft_name.to_string();
+        let dimension_name = world.display_name();
 
         let text = if total_chunks == 1 {
             TextComponent::translate_cross(
@@ -194,7 +194,7 @@ impl CommandExecutor for ForceloadRemoveExecutor {
                 translation::java::COMMANDS_FORCELOAD_REMOVED_SINGLE,
                 [
                     TextComponent::text(format!("[{min_x}, {min_z}]")),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                 ],
             )
         } else {
@@ -203,7 +203,7 @@ impl CommandExecutor for ForceloadRemoveExecutor {
                 translation::java::COMMANDS_FORCELOAD_REMOVED_MULTIPLE,
                 [
                     TextComponent::text(total_chunks.to_string()),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                     TextComponent::text(format!("[{min_x}, {min_z}]")),
                     TextComponent::text(format!("[{max_x}, {max_z}]")),
                 ],
@@ -237,7 +237,7 @@ impl CommandExecutor for ForceloadRemoveAllExecutor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for pos in forced.drain() {
-                chunk_loading.remove_force_ticket(pos);
+                chunk_loading.remove_ticking_ticket(pos);
             }
             chunk_loading.send_change();
             count
@@ -245,12 +245,12 @@ impl CommandExecutor for ForceloadRemoveAllExecutor {
 
         world.update_active_chunks();
 
-        let dimension_name = world.dimension.minecraft_name.to_string();
+        let dimension_name = world.display_name();
 
         let text = TextComponent::translate_cross(
             translation::java::COMMANDS_FORCELOAD_REMOVED_ALL,
             translation::java::COMMANDS_FORCELOAD_REMOVED_ALL,
-            [TextComponent::text(dimension_name)],
+            [dimension_name],
         );
         context.source.send_feedback(text, true);
 
@@ -285,7 +285,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
             forced.contains(&chunk_pos)
         };
 
-        let dimension_name = world.dimension.minecraft_name.to_string();
+        let dimension_name = world.display_name();
 
         if is_forced {
             let text = TextComponent::translate_cross(
@@ -293,7 +293,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
                 translation::java::COMMANDS_FORCELOAD_QUERY_SUCCESS,
                 [
                     TextComponent::text(format!("[{}, {}]", chunk_pos.x, chunk_pos.y)),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                 ],
             );
             context.source.send_feedback(text, false);
@@ -303,7 +303,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
                 translation::java::COMMANDS_FORCELOAD_QUERY_FAILURE,
                 [
                     TextComponent::text(format!("[{}, {}]", chunk_pos.x, chunk_pos.y)),
-                    TextComponent::text(dimension_name),
+                    dimension_name,
                 ],
             );
             context.source.send_error(text);
@@ -324,9 +324,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
             let text = TextComponent::translate_cross(
                 translation::java::COMMANDS_FORCELOAD_ADDED_NONE,
                 translation::java::COMMANDS_FORCELOAD_ADDED_NONE,
-                [TextComponent::text(
-                    world.dimension.minecraft_name.to_string(),
-                )],
+                [world.display_name()],
             );
             context.source.send_error(text);
         } else {
@@ -335,10 +333,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
                 TextComponent::translate_cross(
                     translation::java::COMMANDS_FORCELOAD_LIST_SINGLE,
                     translation::java::COMMANDS_FORCELOAD_LIST_SINGLE,
-                    [
-                        TextComponent::text(world.dimension.minecraft_name.to_string()),
-                        TextComponent::text(list_str),
-                    ],
+                    [world.display_name(), TextComponent::text(list_str)],
                 )
             } else {
                 TextComponent::translate_cross(
@@ -346,7 +341,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
                     translation::java::COMMANDS_FORCELOAD_LIST_MULTIPLE,
                     [
                         TextComponent::text(all_forced.len().to_string()),
-                        TextComponent::text(world.dimension.minecraft_name.to_string()),
+                        world.display_name(),
                         TextComponent::text(list_str),
                     ],
                 )

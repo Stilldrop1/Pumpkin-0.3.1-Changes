@@ -243,10 +243,16 @@ impl EntityBase for FireworkRocketEntity {
     }
 
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
-        self.entity.process_tick(caller, server);
-
         let entity = self.get_entity();
         let world = entity.world.load();
+        // It starts from the one it pulls, or it would leave them and then hit them.
+        if let Some(id) = self.attached_to_entity
+            && let Some(pulled) = world.get_entity_by_id(id)
+        {
+            entity.set_pos(pulled.get_entity().pos.load());
+        }
+        self.entity.process_tick(caller, server);
+
         let mut velocity = entity.velocity.load();
 
         if let Some(shooter_id) = self.attached_to_entity {
@@ -277,11 +283,10 @@ impl EntityBase for FireworkRocketEntity {
                             shooter_vel + (rotation * 0.1 + (rotation * 1.5 - shooter_vel) * 0.5);
 
                         shooter.set_velocity(new_shooter_vel);
-
-                        entity.set_pos(shooter.pos.load());
-                        entity.set_velocity(new_shooter_vel);
                     }
                 }
+                entity.set_pos(shooter.pos.load());
+                entity.set_velocity(shooter.velocity.load());
             }
         } else if !self.shot_at_angle.load(Ordering::Relaxed) {
             velocity.x *= 1.15;
@@ -320,5 +325,42 @@ impl EntityBase for FireworkRocketEntity {
     fn on_hit(&self, _hit: crate::entity::projectile::ProjectileHit) {
         let world = self.get_entity().world.load();
         self.explode_and_remove(&world);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_attached_rocket_spares_the_one_it_pulls() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        use pumpkin_data::{dimension::Dimension, entity::EntityType};
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "flyer")?;
+        let flyer = player.get_entity();
+        let health = player.living_entity.health.load();
+        let rocket = Entity::new(
+            world.clone(),
+            flyer.pos.load(),
+            &EntityType::FIREWORK_ROCKET,
+        );
+        let rocket = FireworkRocketEntity::new_shot(rocket, flyer);
+        for _ in 0..8 {
+            flyer.set_pos(flyer.pos.load() + Vector3::new(3.0, 0.0, 0.0));
+            rocket.tick(&rocket, &server);
+            assert!(!rocket.get_entity().is_removed());
+            assert_eq!(rocket.get_entity().pos.load(), flyer.pos.load());
+        }
+        assert_eq!(
+            player.living_entity.health.load().to_bits(),
+            health.to_bits()
+        );
+        server.shutdown().await;
+        Ok(())
     }
 }
