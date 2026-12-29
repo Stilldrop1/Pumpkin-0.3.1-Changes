@@ -3,6 +3,7 @@ BatToggleSleepEvent
 AsyncPlayerChatEvent
 BlockDispenseArmorEvent
 BlockDispenseLootEvent
+BlockFadeEvent
 BlockMultiPlaceEvent
 BlockReceiveGameEvent
 EnderDragonChangePhaseEvent
