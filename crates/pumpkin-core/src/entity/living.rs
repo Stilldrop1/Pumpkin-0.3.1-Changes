@@ -3071,7 +3071,7 @@ impl LivingEntity {
             if trapdoor.open {
                 let below = pos.down();
                 let (below_block, below_id) = world.get_block_and_state_id(&below);
-                if below_block.is_tagged_with("#pumpkin:leads_through_trapdoors") == Some(true) {
+                if world.has_live_tag(below_block, "#pumpkin:leads_through_trapdoors") {
                     return true;
                 }
                 if below_block.id.kind() == BlockId::LADDER {
@@ -8516,5 +8516,80 @@ mod climbing_tests {
         let climbable: Vec<_> = climbable.collect();
         assert!(climbable.contains(&Some(true)) && climbable.contains(&Some(false)));
         assert_eq!(own_climbable(Block::STONE.default_state.id), None);
+    }
+}
+
+#[cfg(test)]
+mod pack_list_tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use crate::entity::r#type::from_type;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::world::BlockFlags;
+    use serde_json::json;
+
+    /// Riders of a horse stay on it in lava, and nobody climbs a trapdoor above stone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_choose_fluids_that_throw_riders_off_and_what_leads_through_trapdoors()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        let place = Vector3::new(8.5, 64.0, 8.5);
+        for up in 0..5 {
+            let lava = Block::LAVA.default_state.id;
+            world.set_block_state(&pos.up_height(up), lava, BlockFlags::empty());
+        }
+        let stays = || {
+            let make = |kind| from_type(kind, place, &world, uuid::Uuid::new_v4());
+            let (horse, cow) = (make(&EntityType::HORSE), make(&EntityType::COW));
+            assert!(horse.get_entity().add_passenger(horse.clone(), cow.clone()));
+            horse.get_entity().set_pos(place);
+            cow.get_entity().set_pos(place);
+            cow.get_entity().tick_fluids(cow.as_ref());
+            let living = cow.get_living_entity().unwrap();
+            living.leave_sunken_vehicle();
+            cow.get_entity().get_vehicle().is_some()
+        };
+        let door = BlockPos::new(3, 70, 3);
+        let mut trapdoor = OakTrapdoorLikeProperties::default(&Block::OAK_TRAPDOOR);
+        trapdoor.open = true;
+        let trapdoor = trapdoor.to_state_id(&Block::OAK_TRAPDOOR);
+        let climbs = |below: &Block| {
+            let below = below.default_state.id;
+            world.set_block_state(&door.down(), below, BlockFlags::empty());
+            world.set_block_state(&door, trapdoor, BlockFlags::empty());
+            let cow = from_type(
+                &EntityType::COW,
+                door.to_centered_f64().add_raw(0.0, -0.5, 0.0),
+                &world,
+                uuid::Uuid::new_v4(),
+            );
+            cow.get_living_entity().unwrap().on_climbable()
+        };
+        assert!(stays() && !climbs(&Block::TUFF) && !climbs(&Block::STONE));
+        let files = [
+            (
+                "pumpkin/tags/fluid/dismounts_entities.json",
+                json!({"values": ["lava"]}),
+            ),
+            (
+                "pumpkin/tags/block/leads_through_trapdoors.json",
+                json!({"values": ["tuff"]}),
+            ),
+        ];
+        load_pack(&server, &files)?;
+        assert!(!stays() && climbs(&Block::TUFF) && !climbs(&Block::STONE));
+        load_pack(&server, &[])?;
+        assert!(stays() && !climbs(&Block::TUFF));
+        server.shutdown().await;
+        Ok(())
     }
 }

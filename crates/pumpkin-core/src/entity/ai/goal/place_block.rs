@@ -149,3 +149,42 @@ impl PlaceBlockGoal {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::Entity;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use pumpkin_world::chunk::ChunkData;
+    use std::sync::Arc;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_say_where_an_enderman_puts_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        let place = pos.to_centered_f64();
+        let body = Entity::new(world.clone(), place, &EntityType::ENDERMAN);
+        let enderman = EndermanEntity::new(body);
+        let goal = PlaceBlockGoal::new(Arc::downgrade(&enderman));
+        let fits = |below: &Block| {
+            let (carried, air) = (Block::DIRT.default_state.id, Block::AIR.default_state.id);
+            goal.can_place_block(&world, &pos, carried, air, below, below.default_state)
+        };
+        assert!(fits(&Block::TUFF) && fits(&Block::STONE) && !fits(&Block::BEDROCK));
+        let list = "pumpkin/tags/block/enderman_place_on_blacklist.json";
+        load_pack(&server, &[(list, serde_json::json!({"values": ["tuff"]}))])?;
+        assert!(!fits(&Block::TUFF) && fits(&Block::STONE) && !fits(&Block::BEDROCK));
+        load_pack(&server, &[])?;
+        assert!(fits(&Block::TUFF));
+        server.shutdown().await;
+        Ok(())
+    }
+}

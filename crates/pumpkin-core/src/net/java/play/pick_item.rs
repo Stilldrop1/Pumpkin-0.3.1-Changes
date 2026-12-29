@@ -100,3 +100,32 @@ fn pick_stack(player: &Arc<Player>, stack: ItemStack) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .send_content_updates();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packs_choose_what_picking_a_block_gives() {
+        assert_eq!(picked_by_packs(&Block::TUFF), None);
+        let own = data_maps::DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:pick_items".to_owned(),
+            for_clients: false,
+            values: [(
+                Block::TUFF.id.as_u16(),
+                ("minecraft:tuff".to_owned(), "minecraft:stick".into()),
+            )]
+            .into(),
+        };
+        data_maps::add(vec![own.clone()]);
+        assert_eq!(picked_by_packs(&Block::TUFF), Some(&Item::STICK));
+        assert_eq!(picked_by_packs(&Block::STONE), None);
+        // A reload without the entry.
+        data_maps::add(vec![data_maps::DataMap {
+            values: std::collections::BTreeMap::new(),
+            ..own
+        }]);
+        assert_eq!(picked_by_packs(&Block::TUFF), None);
+    }
+}

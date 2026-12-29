@@ -279,3 +279,26 @@ fn valid_pos(block_pos: BlockPos, world: &World) -> bool {
     (is_crop_block(block) && is_max_age(block, state.id))
         || (state.is_air() && is_farmland(world, block_below))
 }
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    use crate::entity::ai::test_support::{load_pack, server};
+    use pumpkin_data::dimension::Dimension;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_add_farmland_for_villagers() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        assert!(is_farmland(&world, &Block::FARMLAND) && !is_farmland(&world, &Block::MUD));
+        let list = "pumpkin/tags/block/villager_farmland.json";
+        load_pack(&server, &[(list, serde_json::json!({"values": ["mud"]}))])?;
+        assert!(is_farmland(&world, &Block::FARMLAND) && is_farmland(&world, &Block::MUD));
+        assert!(!is_farmland(&world, &Block::DIRT));
+        load_pack(&server, &[])?;
+        assert!(!is_farmland(&world, &Block::MUD));
+        server.shutdown().await;
+        Ok(())
+    }
+}

@@ -899,6 +899,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packs_choose_the_color_of_a_block_on_maps() {
+        let (tuff, stone) = (&Block::TUFF, &Block::STONE);
+        assert_ne!(tuff.map_color, 31);
+        let own = data_maps::DataMap {
+            registry: RegistryKey::Block,
+            name: "pumpkin:map_colors".to_owned(),
+            for_clients: false,
+            values: [(
+                Block::TUFF.id.as_u16(),
+                ("minecraft:tuff".to_owned(), 31.into()),
+            )]
+            .into(),
+        };
+        data_maps::add(vec![own.clone()]);
+        assert_eq!(map_color(tuff), 31);
+        assert_eq!(map_color(stone), stone.map_color);
+        // A reload without the entry.
+        data_maps::add(vec![data_maps::DataMap {
+            values: std::collections::BTreeMap::new(),
+            ..own
+        }]);
+        assert_eq!(map_color(tuff), tuff.map_color);
+    }
+
+    #[test]
     fn a_new_map_never_replaces_a_saved_one() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let world = folder.path().to_path_buf();

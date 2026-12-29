@@ -525,6 +525,37 @@ pub trait FlowingFluid: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_keep_water_from_being_endless() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        let set = |pos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::empty())
+        };
+        set(pos.down(), &Block::STONE);
+        for side in [BlockDirection::West, BlockDirection::East] {
+            set(pos.offset(side.to_offset()), &Block::WATER);
+        }
+        let endless = || FlowingWater.check_infinite_source_formation(&world, &Fluid::WATER, &pos);
+        assert!(endless());
+        let biome = world.get_biome(&pos).registry_id;
+        let list = "pumpkin/tags/worldgen/biome/no_new_fluid_sources.json";
+        load_pack(&server, &[(list, serde_json::json!({"values": [biome]}))])?;
+        assert!(!endless());
+        load_pack(&server, &[])?;
+        assert!(endless());
+        server.shutdown().await;
+        Ok(())
+    }
     use crate::{
         block::fluid::water::FlowingWater,
         plugin::{BoxFuture, EventPriority, EventRwHandler},

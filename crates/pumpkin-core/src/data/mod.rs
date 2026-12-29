@@ -6,6 +6,8 @@ use tracing::{debug, error, warn};
 const DATA_FOLDER: &str = "data/";
 
 pub mod op;
+#[cfg(test)]
+mod shared_list_tests;
 
 pub mod advancement_data;
 pub mod banlist_serializer;

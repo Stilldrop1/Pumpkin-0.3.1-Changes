@@ -747,3 +747,44 @@ async fn a_plugin_lets_tnt_light_fires() -> Result<(), Box<dyn std::error::Error
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packs_say_which_blocks_a_blast_leaves_nothing_of() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::entity::ai::test_support::{load_pack, server};
+    let folder = tempfile::tempdir()?;
+    let server = server(&folder).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let pos = BlockPos::new(8, 64, 8);
+    let empty = ChunkData::empty_sync(0, 0);
+    world
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), empty);
+    let new_items = |block: &Block| {
+        let items = || {
+            let entities = world.entities.load();
+            let kinds = entities.iter().map(|own| own.get_entity().entity_type);
+            kinds.filter(|kind| *kind == &EntityType::ITEM).count()
+        };
+        let before = items();
+        world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        Explosion::new(4.0, pos.to_centered_f64(), BlockInteraction::Destroy).explode(&world);
+        assert_eq!(world.get_block_state_id(&pos), Block::AIR.default_state.id);
+        items() - before
+    };
+    assert_eq!(
+        (new_items(&Block::DIRT), new_items(&Block::OAK_PLANKS)),
+        (1, 1)
+    );
+    let list = "pumpkin/tags/block/drops_nothing_when_exploded.json";
+    load_pack(&server, &[(list, serde_json::json!({"values": ["dirt"]}))])?;
+    assert_eq!(
+        (new_items(&Block::DIRT), new_items(&Block::OAK_PLANKS)),
+        (0, 1)
+    );
+    load_pack(&server, &[])?;
+    assert_eq!(new_items(&Block::DIRT), 1);
+    server.shutdown().await;
+    Ok(())
+}
