@@ -9,6 +9,7 @@ mod dimension_type;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 mod enchantment_loader;
+mod function_check;
 pub mod function_loader;
 mod game_event_loader;
 mod initial_spawn;
