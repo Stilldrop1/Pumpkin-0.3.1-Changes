@@ -4,6 +4,7 @@ use crate::enchantment::EnchantmentHelper;
 use crate::entity::player::Player;
 use crate::entity::projectile::arrow::{ArrowEntity, ArrowPickup};
 use crate::entity::{Entity, EntityBase, r#type::from_type};
+use crate::item::is_like;
 use crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent;
 use crate::world::World;
 use pumpkin_data::entity::EntityType;
@@ -53,7 +54,7 @@ impl ProjectileWeaponItem {
         };
         let arrow =
             ArrowEntity::new_shot_with_weapon(arrow_entity, shooter, projectile, weapon, pickup);
-        if weapon.item.id == Item::CROSSBOW.id {
+        if is_like(weapon.item, &Item::CROSSBOW) {
             arrow.set_sound_event(Sound::ItemCrossbowHit);
         }
 

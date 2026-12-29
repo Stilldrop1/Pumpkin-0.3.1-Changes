@@ -292,8 +292,12 @@ fn apply_sulfur_cube_content(bucket_stack: &ItemStack, mob: &dyn EntityBase) {
     }
 }
 
-fn give_player_bucket_item(player: &Player, hand: Hand, item: &'static Item) {
+fn give_player_bucket_item(player: &Player, hand: Hand, used: &Item, item: &'static Item) {
     let mut held_stack = player.inventory.get_stack_in_hand(hand);
+    if held_stack.item != used {
+        // A plugin put something else there meanwhile, and that is not used up.
+        return;
+    }
     fill_bucket_stack(&mut held_stack, player, item);
     player.inventory.set_stack_in_hand(hand, held_stack);
 }
@@ -868,7 +872,7 @@ impl ItemBehaviour for EmptyBucketItem {
         world.emit_game_event(GameEvent::FluidPickup.name(), block_pos.to_f64());
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
 
-        give_player_bucket_item(player, hand, filled_item);
+        give_player_bucket_item(player, hand, item, filled_item);
     }
 
     fn use_on_entity(
@@ -930,6 +934,7 @@ impl ItemBehaviour for FilledBucketItem {
         let direction = hit.direction;
         let is_sneaking = player.get_entity().is_sneaking();
 
+        let used = player.inventory.get_stack_in_hand(hand);
         let Some(place_pos) = try_place_liquid(
             &world,
             item,
@@ -942,11 +947,12 @@ impl ItemBehaviour for FilledBucketItem {
         };
 
         let bucket_stack = player.inventory.get_stack_in_hand(hand);
-        finish_empty_filled_bucket(&world, &bucket_stack, place_pos, Some(player));
+        finish_empty_filled_bucket(&world, &used, place_pos, Some(player));
 
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
 
-        if player.gamemode.load() != GameMode::Creative {
+        // What a plugin put there meanwhile is not used up.
+        if bucket_stack.item == used.item && player.gamemode.load() != GameMode::Creative {
             let mut updated_stack = bucket_stack;
             give_filled_bucket_stack(
                 &mut updated_stack,

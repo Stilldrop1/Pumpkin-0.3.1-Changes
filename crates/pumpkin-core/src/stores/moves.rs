@@ -909,6 +909,15 @@ pub mod tests {
             let mut clipper = item("test:clipper", 0, Vec::new());
             clipper.rules.abilities = Some(Ability::ShearsHarvest.bit());
             items.push(clipper);
+            for (name, like) in [
+                ("test:longbow", &Item::BOW),
+                ("test:repeater", &Item::CROSSBOW),
+                ("test:harpoon", &Item::TRIDENT),
+            ] {
+                let mut weapon = item(name, 0, Vec::new());
+                weapon.like = like;
+                items.push(weapon);
+            }
             mod_items::publish(items).unwrap();
         });
         Item::COUNT + 2

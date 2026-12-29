@@ -7,7 +7,7 @@ use crate::entity::player::Player;
 use crate::entity::projectile::arrow::ArrowPickup;
 use crate::entity::projectile::trident::TridentEntity;
 use crate::entity::{Entity, EntityBase};
-use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::item::{ItemBehaviour, ItemMetadata, is_like};
 use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
@@ -181,7 +181,7 @@ impl ItemBehaviour for TridentItem {
         };
 
         let mut stack = inventory.get_stack_in_hand(hand);
-        if stack.is_empty() || stack.item.id != Item::TRIDENT.id {
+        if stack.is_empty() || !is_like(stack.item, &Item::TRIDENT) {
             player.living_entity.clear_active_hand();
             return;
         }
@@ -211,14 +211,16 @@ impl ItemBehaviour for TridentItem {
                     cancelled: false,
                 };
             event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
+            // A plugin can also have changed what is in the hand.
+            stack = inventory.get_stack_in_hand(hand);
+            if event.cancelled || !is_like(stack.item, &Item::TRIDENT) {
                 player.living_entity.clear_active_hand();
                 return;
             }
         }
 
         let sound = Self::trident_sound(&stack);
-        player.increment_stat(StatisticCategory::Used, i32::from(Item::TRIDENT.id), 1);
+        player.increment_stat(StatisticCategory::Used, i32::from(stack.item.id), 1);
         let is_creative = player.gamemode.load() == GameMode::Creative;
         let damage_result = player.hurt_item_stack_without_breaking(&mut stack, 1);
 

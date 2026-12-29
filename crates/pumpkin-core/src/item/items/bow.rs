@@ -140,6 +140,7 @@ impl BowItem {
         // Consume arrow (if not creative and no Infinity)
         if let Some(slot) = arrow_slot
             && !is_free
+            && player.inventory.get_slot(slot).item == projectile.item
         {
             player.consume_arrow(slot);
         }
@@ -155,7 +156,11 @@ impl BowItem {
         } else {
             pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND
         };
-        player.damage_item_in_slot(&slot, 1);
+        let hand = active_hand.unwrap_or(Hand::Right);
+        // Not what a plugin put there meanwhile.
+        if player.inventory.get_stack_in_hand(hand).item == weapon.item {
+            player.damage_item_in_slot(&slot, 1);
+        }
         player.increment_stat(StatisticCategory::Used, i32::from(weapon.item.id), 1);
     }
 
