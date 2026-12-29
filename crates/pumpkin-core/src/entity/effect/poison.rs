@@ -24,7 +24,7 @@ impl MobEffect for PoisonMobEffect {
                 .load()
                 .get_entity_by_id(living.entity.entity_id)
         {
-            dyn_self.damage(&*dyn_self, 1.0, DamageType::MAGIC);
+            dyn_self.damage(&*dyn_self, 1.0, DamageType::POISON);
         }
         true
     }

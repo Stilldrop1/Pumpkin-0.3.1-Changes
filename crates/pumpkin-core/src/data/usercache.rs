@@ -76,7 +76,9 @@ impl UserCache {
             return;
         };
 
-        if let Err(error) = fs::write(path, content) {
+        if let Err(error) =
+            pumpkin_world::chunk::io::write_file_atomically(&path, content.as_bytes(), false)
+        {
             warn!("Failed to save user cache: {error}");
         }
     }
