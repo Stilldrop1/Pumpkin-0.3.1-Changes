@@ -371,7 +371,7 @@ crate::impl_abstract_horse!(
         }
 
         fn handle_eating(&self, player: &Arc<Player>, stack: &ItemStack) -> bool {
-            if !self.is_food(stack) {
+            if !self.eats(stack) {
                 return false;
             }
             let living = &self.mob_entity.living_entity;
@@ -617,7 +617,7 @@ impl Mob for CamelEntity {
         if equip_on_target(self, player, item_stack) {
             return true;
         }
-        if self.is_food(item_stack) {
+        if self.eats(item_stack) {
             return self.fed_food(player, item_stack);
         }
         let entity = self.get_entity();

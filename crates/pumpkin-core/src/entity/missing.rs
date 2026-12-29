@@ -106,28 +106,58 @@ impl EntityBase for MissingEntity {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use crate::entity::ai::goal::active_target::ActiveTargetGoal;
+    use crate::entity::ai::goal::wander_around::WanderAroundGoal;
     use crate::entity::ai::goal::zombie_attack::ZombieAttackGoal;
     use crate::entity::ai::test_support::{load_pack, server};
     use crate::entity::shearable::shearing_loot;
     use crate::entity::r#type::{from_type, load_entity_from_nbt};
+    use crate::entity::vehicle::minecart::{AbstractMinecart, MinecartType};
+    use crate::item::items::boat::BoatItem;
+    use crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack;
     use crate::stores::moves::{Found, Goods, Holders, Spot, Step};
     use crate::test_support::TestWorld;
     use pumpkin_data::attributes::Attributes;
+    use pumpkin_data::data_component_impl::{EntityDataImpl, IdOr, SoundEvent};
     use pumpkin_data::dimension::Dimension;
     use pumpkin_data::entity::EntityType;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_entities::{Declaration, publish};
+    use pumpkin_data::mod_entities::{
+        Code, Declaration, Goal, GoalKind, Part, can_be_example, publish,
+    };
     use pumpkin_data::mod_stores::{Access, Holds, POWER, Store, Stores};
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_util::math::vector3::Vector3;
     use uuid::Uuid;
 
+    fn ram() -> Declaration {
+        let hunt = Goal {
+            kind: GoalKind::Hunt,
+            priority: 1,
+            speed: 1.0,
+            range: 8.0,
+            target: Some("minecraft:cow".to_owned()),
+        };
+        let wander = Goal {
+            kind: GoalKind::Wander,
+            ..hunt.clone()
+        };
+        Declaration {
+            like: &EntityType::SHEEP,
+            // Its own one stays when the one of the example is left out.
+            without: vec!["wander_around".to_owned()],
+            goals: vec![wander, hunt],
+            ..declaration("caves:ram", false)
+        }
+    }
+
     fn declaration(name: &str, retired: bool) -> Declaration {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: None,
             attributes: vec![(Attributes::MAX_HEALTH, 60.0)],
             fire_immune: None,
@@ -136,10 +166,71 @@ mod tests {
             death_sound: None,
             ambient_sound: None,
             without: vec!["zombie_attack".to_owned()],
+            goals: Vec::new(),
             spawns: Vec::new(),
             stores: Stores::default(),
+            code: Code::default(),
+            parts: Vec::new(),
             retired,
+            flag: None,
         }
+    }
+
+    /// The mobs of all tests, because they can only be added once.
+    pub fn add_test_mobs() {
+        static ADDED: std::sync::Once = std::sync::Once::new();
+        ADDED.call_once(|| {
+            let mut brute = declaration("caves:brute", false);
+            let store = |name: &str, holds| Store {
+                name: name.to_owned(),
+                holds,
+                only: Vec::new(),
+                sides: [Access::default(); 6],
+                by_hand: false,
+            };
+            let power = Holds::Amount {
+                unit: POWER.to_owned(),
+                capacity: 9,
+            };
+            let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
+            brute.stores = Stores::new(stores).unwrap();
+            let ram = Declaration {
+                like: &EntityType::SHEEP,
+                ..declaration("caves:ram", false)
+            };
+            let mut golem = declaration("own:golem", false);
+            golem.like = &EntityType::PIG;
+            golem.code = Code {
+                hooks: u32::MAX,
+                every: 1,
+            };
+            let mut hydra = declaration("own:hydra", false);
+            hydra.like = &EntityType::PIG;
+            hydra.hurt_sound = Some(IdOr::Value(SoundEvent {
+                sound_name: "own:hiss".to_owned(),
+                range: Some(40.0),
+            }));
+            hydra.parts = vec![Part {
+                name: "head".to_owned(),
+                offset: Vector3::new(1.0, 1.5, 3.0),
+                width: 1.0,
+                height: 1.0,
+                damage: 2.0,
+            }];
+            let gone = declaration("caves:gone", true);
+            let mut mobs = vec![brute, gone, ram, golem, hydra];
+            let bases = EntityType::ALL.iter().copied();
+            mobs.extend(bases.filter(|base| can_be_example(base)).map(|like| {
+                let name = format!("base:{}", like.resource_name);
+                Declaration {
+                    like,
+                    attributes: Vec::new(),
+                    without: Vec::new(),
+                    ..declaration(&name, false)
+                }
+            }));
+            publish(mobs).unwrap();
+        });
     }
 
     fn from_spawner(
@@ -155,25 +246,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mod_mobs_are_saved_and_kept_without_their_mod() {
-        let mut brute = declaration("caves:brute", false);
-        let store = |name: &str, holds| Store {
-            name: name.to_owned(),
-            holds,
-            only: Vec::new(),
-            sides: [Access::default(); 6],
-            by_hand: false,
-        };
-        let power = Holds::Amount {
-            unit: POWER.to_owned(),
-            capacity: 9,
-        };
-        let stores = vec![store("sack", Holds::Items(1)), store("power", power)];
-        brute.stores = Stores::new(stores).unwrap();
-        let ram = Declaration {
-            like: &EntityType::SHEEP,
-            ..declaration("caves:ram", false)
-        };
-        publish(vec![brute, declaration("caves:gone", true), ram]).unwrap();
+        add_test_mobs();
         let world = TestWorld::new();
         let kind = EntityType::from_name("caves:brute").unwrap();
         let brute = from_type(kind, Vector3::default(), &world, Uuid::new_v4());
@@ -211,6 +284,7 @@ mod tests {
         let mut saved = NbtCompound::new();
         brute.write_nbt(&mut saved);
         assert_eq!(saved.get_string("id"), Some("caves:brute"));
+        items_place_them(&world);
         saved.put_int("Mood", 3);
         let load = |nbt: &NbtCompound| {
             let entity = load_entity_from_nbt(nbt, Vector3::default(), &world);
@@ -249,10 +323,62 @@ mod tests {
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
         let ram = EntityType::from_name("caves:ram").unwrap();
         let ram = from_type(ram, Vector3::default(), &world, Uuid::new_v4());
+        let selectors = ram.get_mob().unwrap().get_mob_entity();
+        assert!(selectors.goals_selector.has::<WanderAroundGoal>());
+        assert!(selectors.target_selector.has::<ActiveTargetGoal>());
         let tool = ItemStack::new(1, &Item::SHEARS);
         let loot = shearing_loot(ram.as_ref(), "minecraft:shearing/sheep/white", &tool);
         assert_eq!(loot.len(), 1);
         assert_eq!(loot[0].item, &Item::DIAMOND);
         server.shutdown().await;
+    }
+
+    fn more() -> Vec<Declaration> {
+        let vehicle = |name: &str, like| Declaration {
+            like,
+            attributes: Vec::new(),
+            ..declaration(name, false)
+        };
+        vec![
+            vehicle("caves:raft", &EntityType::OAK_BOAT),
+            vehicle("caves:cart", &EntityType::CHEST_MINECART),
+            Declaration {
+                flag: Some("test:off"),
+                ..declaration("caves:shy", false)
+            },
+        ]
+    }
+
+    fn items_place_them(world: &std::sync::Arc<crate::world::World>) {
+        crate::stores::moves::tests::add_test_items();
+        let stack = |name: &str| ItemStack::new(1, Item::from_registry_key(name).unwrap());
+        let kind = |name: &str| EntityType::from_name(name).unwrap();
+
+        let raft = stack("test:raft").item;
+        assert_eq!(BoatItem::item_to_entity(raft), kind("caves:raft"));
+        let new = |kind| from_type(kind, Vector3::default(), world, Uuid::new_v4());
+        let placed = new(kind("caves:raft"));
+        assert_eq!(placed.get_pick_result().unwrap().item, raft);
+
+        let cart = stack("test:cart");
+        let like = MinecartType::from_item(cart.item).unwrap();
+        assert_eq!(like, MinecartType::Chest);
+        let place = Vector3::default();
+        let placed = AbstractMinecart::create(world.clone(), place, like, &cart, None);
+        assert_eq!(placed.vehicle.entity.entity_type, kind("caves:cart"));
+        assert!(placed.container_signal().is_some());
+        assert_eq!(kind("caves:cart").placed_by(|_| true), Some(cart.item));
+
+        // Without its flag it is only kept, like one whose mod is gone.
+        assert!(new(kind("caves:shy")).get_mob().is_none());
+
+        let mut egg = stack("test:brute_egg");
+        let of_egg = entity_type_from_spawn_egg_stack;
+        assert_eq!(of_egg(&egg), Some(kind("caves:brute")));
+        // What the stack itself says goes first.
+        let cow = ItemStack::new(1, &Item::COW_SPAWN_EGG);
+        let data = cow.get_data_component::<EntityDataImpl>().unwrap();
+        egg.set_data_component(data.clone());
+        assert_eq!(of_egg(&egg), Some(&EntityType::COW));
     }
 }
