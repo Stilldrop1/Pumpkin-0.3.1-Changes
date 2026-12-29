@@ -448,7 +448,8 @@ impl BlockBehaviour for DoorBlock {
                 args.world.break_block(
                     &other_half_pos,
                     None,
-                    BlockFlags::SKIP_DROPS | BlockFlags::NOTIFY_ALL,
+                    // Only the lower half has a drop, so a removal that drops has to pass it on.
+                    (args.flags & BlockFlags::SKIP_DROPS) | BlockFlags::NOTIFY_ALL,
                 );
             }
         }
@@ -475,4 +476,102 @@ fn has_support(world: &dyn BlockAccessor, block_pos: &BlockPos) -> bool {
     world
         .get_block_state(&block_pos.down())
         .is_side_solid(BlockDirection::Up)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use pumpkin_data::{dimension::Dimension, item::Item, item_stack::ItemStack};
+    use pumpkin_inventory::Inventory;
+    use pumpkin_util::GameMode;
+    use pumpkin_world::chunk::ChunkData;
+
+    use super::*;
+    use crate::{
+        entity::ai::test_support,
+        plugin::{
+            BoxFuture, EventRwHandler,
+            api::events::{EventPriority, entity::item_spawn::ItemSpawnEvent},
+        },
+        server::Server,
+        test_support::TestServer,
+    };
+
+    #[derive(Default)]
+    struct Drops(Mutex<Vec<String>>);
+
+    impl EventRwHandler<ItemSpawnEvent> for Drops {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut ItemSpawnEvent,
+        ) -> BoxFuture<'a, ()> {
+            if let Ok(mut drops) = self.0.lock() {
+                drops.push(event.item_name.clone());
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_door_drops_once_whichever_half_is_broken() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let lower = BlockPos::new(8, 64, 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(lower.chunk_position(), ChunkData::empty_sync(0, 0));
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Miner")?;
+        // Operators may build in the spawn protection.
+        player
+            .permission_lvl
+            .store(pumpkin_util::permission::PermissionLvl::Four);
+        let drops = Arc::new(Drops::default());
+        server
+            .plugin_manager
+            .register_blocking(drops.clone(), EventPriority::Normal, None);
+
+        // The tool and game mode of the player, or no player at all, then the drops. Vanilla
+        // iron doors drop with any tool.
+        let breakers = [
+            (Some((&Item::IRON_PICKAXE, GameMode::Survival)), 1),
+            (Some((&Item::STICK, GameMode::Survival)), 1),
+            (Some((&Item::IRON_PICKAXE, GameMode::Creative)), 0),
+            (None, 1),
+        ];
+        for (breaker, expected) in breakers {
+            for block in [&Block::OAK_DOOR, &Block::IRON_DOOR] {
+                let bottom = DoorProperties::default(block);
+                let mut top = bottom;
+                top.half = DoubleBlockHalf::Upper;
+                for broken in [lower, lower.up()] {
+                    let quiet = BlockFlags::NOTIFY_LISTENERS;
+                    world.set_block_state(&lower, bottom.to_state_id(block), quiet);
+                    world.set_block_state(&lower.up(), top.to_state_id(block), quiet);
+                    if let Some((tool, gamemode)) = breaker {
+                        player.gamemode.store(gamemode);
+                        let slot = usize::from(player.inventory().get_selected_slot());
+                        player.inventory().set_stack(slot, ItemStack::new(1, tool));
+                        assert!(player.break_block(&world, &broken));
+                    } else {
+                        world.break_block(&broken, None, BlockFlags::NOTIFY_ALL);
+                    }
+                    let dropped = std::mem::take(&mut *drops.0.lock().map_err(|_| "lock")?);
+                    assert_eq!(
+                        dropped.len(),
+                        expected,
+                        "{} at {broken:?} by {:?}: {dropped:?}",
+                        block.name,
+                        breaker.map(|(tool, gamemode)| (tool.registry_key, gamemode))
+                    );
+                    assert!(world.get_block_state(&lower).is_air());
+                    assert!(world.get_block_state(&lower.up()).is_air());
+                }
+            }
+        }
+        Ok(())
+    }
 }

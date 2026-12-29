@@ -156,7 +156,7 @@ impl ItemStack {
                     .map(|component| get::<T>(component.as_ref()));
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if id == to_get_id {
                 return Some(get::<T>(*component));
             }
@@ -174,7 +174,7 @@ impl ItemStack {
                 return component.as_deref();
             }
         }
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 return Some(*component);
             }
@@ -208,7 +208,7 @@ impl ItemStack {
 
         // If not in patch, clone from item to patch and return mut
         let mut cloned = None;
-        for (id, component) in self.item.components {
+        for (id, component) in self.item.defaults() {
             if *id == to_get_id {
                 cloned = Some((*id, Some(component.clone_dyn())));
                 break;
@@ -233,7 +233,7 @@ impl ItemStack {
                 return component.is_some();
             }
         }
-        for (id, _) in self.item.components {
+        for (id, _) in self.item.defaults() {
             if *id == to_get_id {
                 return true;
             }
@@ -286,7 +286,7 @@ impl ItemStack {
         let to_set_id = T::get_enum();
         if self
             .item
-            .components
+            .defaults()
             .iter()
             .any(|(id, default_val)| *id == to_set_id && component.equal(*default_val))
         {
@@ -419,7 +419,17 @@ impl ItemStack {
 
     pub fn set_damage(&mut self, damage: i32) {
         let damage = damage.max(0);
-        if damage == 0 {
+        if !self.wear_value(damage) {
+            self.write_damage(damage);
+        }
+    }
+
+    pub(crate) fn write_damage(&mut self, damage: i32) {
+        // What the item has without a word about it, which is 0 for those of vanilla.
+        let usual = self.item.components.iter();
+        let usual = usual.filter(|(id, _)| *id == DataComponent::Damage);
+        let mut usual = usual.filter_map(|(_, value)| value.as_any().downcast_ref::<DamageImpl>());
+        if damage == usual.next().map_or(0, |usual| usual.damage) {
             self.patch.retain(|(id, _)| *id != DataComponent::Damage);
             return;
         }
@@ -525,6 +535,9 @@ impl ItemStack {
         };
 
         let new_damage = self.get_damage().saturating_add(applied);
+        if self.wear_value(new_damage) {
+            return DamageResult::Damaged;
+        }
         if new_damage >= max_damage {
             // Vanilla behavior: breaking consumes one item from the stack and resets
             // durability to 0. A single damage call never breaks more than one item,
@@ -593,6 +606,15 @@ impl ItemStack {
     #[must_use]
     pub fn is_stackable(&self) -> bool {
         self.get_max_stack_size() > 1 // TODO: && (!this.isDamageable() || !this.isDamaged());
+    }
+
+    /// Whether it may go into bundles and shulker boxes.
+    #[must_use]
+    pub fn fits_into_items(&self) -> bool {
+        !self
+            .item
+            .has_tag(&crate::tag::Item::MINECRAFT_SHULKER_BOXES)
+            && self.item.is_tagged_with("#pumpkin:stays_out_of_items") != Some(true)
     }
 
     #[must_use]
@@ -717,7 +739,7 @@ impl ItemStack {
         match base {
             Rarity::Common | Rarity::Uncommon => Rarity::Rare,
             Rarity::Rare => Rarity::Epic,
-            Rarity::Epic => Rarity::Epic,
+            Rarity::Epic | Rarity::Own(_) => base,
         }
     }
 
@@ -1047,6 +1069,7 @@ impl ItemStack {
                 }
             }
         }
+        item_stack.settle_durability();
 
         Some(item_stack)
     }

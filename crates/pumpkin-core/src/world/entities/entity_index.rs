@@ -105,6 +105,7 @@ impl Index {
                     self.listeners.push(slot);
                 }
                 mob.collect_sub_entities(&mut self.parts);
+                mob.get_mob_entity().parts.collect(&mut self.parts);
             }
             let bounds = entity.bounding_box.load();
             self.bounds.push(AtomicCell::new(bounds));
