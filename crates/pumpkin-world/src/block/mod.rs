@@ -18,6 +18,12 @@ pub struct BlockStateCodec {
     pub properties: Option<HashMap<String, String>>,
 }
 
+impl std::fmt::Debug for BlockStateCodec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.name.name, self.get_state_id().as_u16())
+    }
+}
+
 fn parse_block_name<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<&'static Block, D::Error> {
@@ -66,7 +72,7 @@ impl BlockStateCodec {
     pub fn state_to_nbt(state_id: BlockStateId) -> NbtCompound {
         let block = Block::from_state_id(state_id);
         let mut nbt = NbtCompound::new();
-        nbt.put_string("Name", format!("minecraft:{}", block.name));
+        nbt.put_string("Name", block.key());
         if let Some(properties) = block.properties(state_id) {
             let properties = properties.to_props();
             if !properties.is_empty() {

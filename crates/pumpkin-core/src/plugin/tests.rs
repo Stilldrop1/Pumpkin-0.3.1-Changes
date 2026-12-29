@@ -3,6 +3,8 @@ use super::*;
 use crate::plugin::api::PluginFuture;
 use crate::test_support::TestServer;
 
+mod with_mods;
+
 type Hook = Box<dyn Fn(Arc<Context>) -> PluginFuture<'static, Result<(), String>> + Send + Sync>;
 
 fn hook<F>(f: impl Fn(Arc<Context>) -> F + Send + Sync + 'static) -> Hook
@@ -262,6 +264,13 @@ impl PluginManager {
 }
 
 fn test_server(loader: Arc<TestLoader>) -> TestServer {
+    test_server_with(loader, None)
+}
+
+fn test_server_with(
+    loader: Arc<TestLoader>,
+    mods: Option<Arc<dyn crate::mods::Mods>>,
+) -> TestServer {
     let world = tempfile::tempdir().unwrap();
     let basic = pumpkin_config::BasicConfiguration {
         default_level_name: world.path().to_string_lossy().into_owned(),
@@ -281,12 +290,13 @@ fn test_server(loader: Arc<TestLoader>) -> TestServer {
     advanced.networking.bedrock.online_mode = false;
     TestServer::for_plugins(
         world,
-        Server::new(
+        Server::with_mods(
             basic,
             advanced,
             pumpkin_config::TelemetryConfig::default(),
             vanilla_data,
             vec![loader],
+            mods,
         ),
     )
     .expect("a fresh world sets up")
@@ -336,6 +346,58 @@ fn cancelled_unload_still_releases_the_plugin() {
         eventually(|| !manager.is_plugin_loaded("a")).await;
         assert_eq!(loader.unloaded(), 1);
     });
+}
+
+/// Writes down the names in an event.
+struct Listen<E>(Arc<SyncMutex<Vec<String>>>, fn(&E) -> String);
+
+impl<E: Payload> EventRwHandler<E> for Listen<E> {
+    fn handle<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut E,
+    ) -> futures::future::BoxFuture<'a, ()> {
+        let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.push((self.1)(event));
+        Box::pin(std::future::ready(()))
+    }
+}
+
+#[test]
+fn plugins_and_services_are_announced() {
+    use api::events::server::{
+        plugin_disable::PluginDisableEvent, plugin_enable::PluginEnableEvent,
+        service_register::ServiceRegisterEvent, service_unregister::ServiceUnregisterEvent,
+    };
+    fn listen<E: Payload + 'static>(
+        manager: &PluginManager,
+        heard: &Arc<SyncMutex<Vec<String>>>,
+        name: fn(&E) -> String,
+    ) {
+        let listener = Arc::new(Listen(Arc::clone(heard), name));
+        manager.register_blocking::<E, _>(listener, EventPriority::Normal, None);
+    }
+    let loader = Arc::new(TestLoader::default());
+    let offer = hook(|context| async move {
+        context
+            .register_service("bank", Arc::new(TestService))
+            .await;
+        Ok(())
+    });
+    let path = loader.add("a", offer, ok());
+    let server = test_server(loader);
+    let manager = &server.plugin_manager;
+    let heard = Arc::default();
+    listen::<PluginEnableEvent>(manager, &heard, |event| format!("+{}", event.plugin_name));
+    listen::<PluginDisableEvent>(manager, &heard, |event| format!("-{}", event.plugin_name));
+    listen::<ServiceRegisterEvent>(manager, &heard, |event| format!("+{}", event.service_name));
+    listen::<ServiceUnregisterEvent>(manager, &heard, |event| format!("-{}", event.service_name));
+    server.runtime.block_on(async {
+        assert!(manager.try_load_plugin(&server, &path).await.is_ok());
+        assert!(manager.unload_plugin("a").await.is_ok());
+    });
+    let heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*heard, ["+bank", "+a", "-bank", "-a"]);
 }
 
 #[test]

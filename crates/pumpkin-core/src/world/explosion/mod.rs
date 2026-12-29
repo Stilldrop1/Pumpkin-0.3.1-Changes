@@ -1,4 +1,4 @@
-use crate::block::blocks::beehive::BeehiveBlock;
+use crate::block::blocks::{beehive::BeehiveBlock, fire::FireBlockBase};
 use std::sync::Arc;
 
 use pumpkin_data::{
@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     block::{
-        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, finish_loot, roll_loot,
+        ExplodeArgs, ExplosionRemoval, blocks::infested::InfestedBlock, drop_explosion_experience,
+        finish_loot, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
@@ -61,9 +62,7 @@ fn is_wind_charge(entity_type: &EntityType) -> bool {
 /// How a block slows a ray down.
 #[derive(Clone, Copy)]
 enum RayResistance {
-    /// Air without fluid: the ray only pays its step and never explodes it.
-    Empty,
-    /// A block the calculator gives no resistance: free, but it can explode.
+    /// Air, or a block the calculator gives no resistance: free, but it can explode.
     Free,
     Resists(f32),
 }
@@ -93,6 +92,7 @@ pub struct Explosion<'a> {
     large_particle: Particle,
     sound: Sound,
     from_wind_charge: bool,
+    fire: bool,
 }
 
 impl<'a> Explosion<'a> {
@@ -112,6 +112,7 @@ impl<'a> Explosion<'a> {
             large_particle: Particle::ExplosionEmitter,
             sound: Sound::EntityGenericExplode,
             from_wind_charge: false,
+            fire: false,
         }
     }
 
@@ -227,6 +228,13 @@ impl<'a> Explosion<'a> {
         self
     }
 
+    /// Also lights fires where the explosion reached air above a solid block.
+    #[must_use]
+    pub const fn with_fire(mut self, fire: bool) -> Self {
+        self.fire = fire;
+        self
+    }
+
     /// Mirrors `ServerExplosion.isSmall`.
     #[must_use]
     pub const fn is_small(&self) -> bool {
@@ -238,7 +246,8 @@ impl<'a> Explosion<'a> {
         self.block_interaction == BlockInteraction::TriggerBlock
             && (self.source.is_none_or(|source| {
                 source.get_entity().entity_type != &EntityType::BREEZE_WIND_CHARGE
-            }) || world.level_info.load().game_rules.mob_griefing)
+                    || world.may_grief(source.get_entity())
+            }))
     }
 
     #[must_use]
@@ -349,19 +358,17 @@ impl<'a> Explosion<'a> {
                             self.explosion_cell(world, blocks, calc, block_pos)
                         });
 
-                        if !matches!(cell.resistance, RayResistance::Empty) {
-                            if let RayResistance::Resists(resistance) = cell.resistance {
-                                h -= (resistance + 0.3) * 0.3;
-                            }
+                        if let RayResistance::Resists(resistance) = cell.resistance {
+                            h -= (resistance + 0.3) * 0.3;
+                        }
 
-                            if h > 0.0
-                                && !cell.added
-                                && !cell.protects_rail
-                                && calc.should_block_explode(self, world, &block_pos, cell.block, h)
-                            {
-                                positions.insert(block_pos);
-                                cell.added = true;
-                            }
+                        if h > 0.0
+                            && !cell.added
+                            && !cell.protects_rail
+                            && calc.should_block_explode(self, world, &block_pos, cell.block, h)
+                        {
+                            positions.insert(block_pos);
+                            cell.added = true;
                         }
 
                         pos_x += dir_x * 0.3;
@@ -393,8 +400,8 @@ impl<'a> Explosion<'a> {
             return RayCell {
                 pos: block_pos,
                 block,
-                resistance: RayResistance::Empty,
-                protects_rail: false,
+                resistance: RayResistance::Free,
+                protects_rail: self.protects_rail(world, &block_pos, block),
                 added: false,
             };
         }
@@ -652,12 +659,12 @@ impl<'a> Explosion<'a> {
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(source) = self.source else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let yield_rate = if self.power > 0.0 {
             1.0 / self.power
@@ -674,16 +681,17 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 
     fn fire_block_explode_event(
         &self,
         world: &Arc<World>,
         blocks: Vec<BlockPos>,
-    ) -> Option<Vec<BlockPos>> {
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
         let Some(server) = world.server.upgrade() else {
-            return Some(blocks);
+            return Some((blocks, None));
         };
         let center_pos = BlockPos::floored(self.pos.x, self.pos.y, self.pos.z);
         let yield_rate = if self.power > 0.0 {
@@ -700,7 +708,18 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        (!event.cancelled).then_some(event.affected_blocks)
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
+        (!event.cancelled).then_some((event.affected_blocks, radius))
+    }
+
+    /// Vanilla `onExplosionHit`: blocks only drop experience when a player caused the blast.
+    fn drop_experience(&self, world: &Arc<World>, block: &Block, pos: &BlockPos) {
+        if self
+            .indirect_source()
+            .is_some_and(|cause| cause.get_player().is_some())
+        {
+            drop_explosion_experience(world, block, pos);
+        }
     }
 
     fn trigger_blocks(&self, world: &Arc<World>, blocks: &[BlockPos]) {
@@ -718,18 +737,34 @@ impl<'a> Explosion<'a> {
         }
     }
 
+    /// The positions this explosion reaches, or `None` if a plugin cancelled it.
+    fn affected_positions(
+        &self,
+        world: &Arc<World>,
+        chunks: &ExplosionChunks<'_>,
+    ) -> Option<(Vec<BlockPos>, Option<f32>)> {
+        // Vanilla counts the air the rays reach and can light it, but plugins only see the blocks.
+        let (air, candidate_blocks): (Vec<_>, Vec<_>) = self
+            .get_blocks_to_destroy(world, chunks)
+            .into_iter()
+            .partition(|pos| BlockState::from_id(chunks.state_id(pos)).is_air());
+        // A plugin that changes how many blocks drop gives another radius for that.
+        let (mut blocks, radius) = if self.source.is_some() {
+            self.fire_entity_explode_event(world, candidate_blocks)?
+        } else {
+            self.fire_block_explode_event(world, candidate_blocks)?
+        };
+        blocks.extend(air);
+        Some((blocks, radius))
+    }
+
     /// Runs the explosion, returning `None` if cancelled by a plugin explosion event.
     pub(crate) fn explode_inner(&self, world: &Arc<World>) -> Option<u32> {
         // Vanilla collects the positions before `hurtEntities`: a crystal set off by the damage
         // must not change which blocks this explosion breaks. `Keep` counts them too, for the packet.
         // Covers the rays (at most 1.74 × power long) and the entity search box (2 × power + 1).
         let chunks = ExplosionChunks::around(world, self.pos, f64::from(self.power) * 2.0 + 2.0);
-        let candidate_blocks = self.get_blocks_to_destroy(world, &chunks);
-        let blocks = if self.source.is_some() {
-            self.fire_entity_explode_event(world, candidate_blocks)?
-        } else {
-            self.fire_block_explode_event(world, candidate_blocks)?
-        };
+        let (blocks, radius) = self.affected_positions(world, &chunks)?;
 
         world.emit_game_event_with_context(
             pumpkin_data::game_event::GameEvent::Explode.name(),
@@ -748,7 +783,7 @@ impl<'a> Explosion<'a> {
             BlockInteraction::Destroy | BlockInteraction::DestroyWithDecay => {
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let base_params = LootContextParameters {
-                    explosion_radius: decay_drops.then_some(self.power),
+                    explosion_radius: radius.or_else(|| decay_drops.then_some(self.power)),
                     world_time: world.level_info.load().day_time as u64,
                     is_raining: Some(world.is_raining()),
                     is_thundering: Some(world.is_thundering()),
@@ -766,9 +801,9 @@ impl<'a> Explosion<'a> {
                     }
                     let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
 
-                    // TODO vanilla `onExplosionHit`: blocks drop XP (`spawnAfterBreak`) when the indirect source is a player.
-                    let drop_items =
-                        pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion());
+                    let drop_items = pumpkin_block
+                        .is_none_or(|s| s.should_drop_items_on_explosion())
+                        && !world.has_live_tag(block, "#pumpkin:drops_nothing_when_exploded");
                     if drop_items
                         && !BeehiveBlock::evacuate_for_drop(world, pos, state.id, self.source, None)
                     {
@@ -804,6 +839,7 @@ impl<'a> Explosion<'a> {
                         continue;
                     }
                     if let Some(items) = items {
+                        self.drop_experience(world, block, pos);
                         for stack in finish_loot(world, block, pos, None, items) {
                             add_or_append_stack(&mut drops, stack, *pos);
                         }
@@ -824,11 +860,26 @@ impl<'a> Explosion<'a> {
                 for (pos, stack) in drops {
                     world.drop_stack(&pos, stack);
                 }
-                // TODO: fire
                 blocks.len() as u32
             }
         };
+        if self.fire {
+            Self::create_fire(world, &blocks);
+        }
         Some(count)
+    }
+
+    /// Vanilla `ServerExplosion.createFire`, which also runs when no blocks were broken.
+    fn create_fire(world: &Arc<World>, blocks: &[BlockPos]) {
+        for pos in blocks {
+            if rand::random_range(0..3) == 0
+                && world.get_block_state(pos).is_air()
+                && world.get_block_state(&pos.down()).is_solid_render()
+            {
+                let fire = FireBlockBase::get_fire_type(world, pos);
+                world.set_block_state(pos, fire.default_state.id, BlockFlags::NOTIFY_ALL);
+            }
+        }
     }
 }
 

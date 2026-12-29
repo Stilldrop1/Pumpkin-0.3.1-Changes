@@ -1,0 +1,16 @@
+{
+  "key": {
+    "i": "minecraft:iron_block",
+    "p": "minecraft:piston"
+  },
+  "pattern": [
+    "i",
+    "p",
+    "i"
+  ],
+  "result": {
+    "count": 1,
+    "id": "press:press"
+  },
+  "type": "minecraft:crafting_shaped"
+}
