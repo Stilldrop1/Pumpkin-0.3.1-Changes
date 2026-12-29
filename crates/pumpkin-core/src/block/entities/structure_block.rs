@@ -12,6 +12,7 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector2::Vector2;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::random::{RandomImpl, legacy_rand::LegacyRand};
+use pumpkin_world::chunk::io::write_file_atomically;
 use pumpkin_world::generation::structure::template::{
     BlockPlacer, BlockStateResolver, Palette, PaletteEntry, StructureBlockInfo, StructureTemplate,
     global_cache, mark_turned,
@@ -314,7 +315,7 @@ pub fn save_structure_from_world(
         {
             return false;
         }
-        if std::fs::write(file_path, &bytes).is_err() {
+        if write_file_atomically(&file_path, &bytes, true).is_err() {
             return false;
         }
     }

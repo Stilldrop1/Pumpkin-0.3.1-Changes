@@ -206,16 +206,31 @@ pub(crate) fn write_all_at(file: &File, buf: &[u8], offset: u64) -> std::io::Res
 /// Writes `bytes` next to `path` and renames it over `path`, so a crash leaves either the old or
 /// the new file.
 pub fn write_file_atomically(path: &Path, bytes: &[u8], sync: bool) -> std::io::Result<()> {
+    replace_file(path, sync, |file| std::io::Write::write_all(file, bytes))
+}
+
+/// [`write_file_atomically`] with the contents that `write` writes. If that fails, for example
+/// because the disk is full, the old file stays.
+pub fn replace_file(
+    path: &Path,
+    sync: bool,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let temp_path = path.with_extension("tmp");
     let mut file = File::create(&temp_path)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    if sync {
-        file.sync_data()?;
+    let mut result = write(&mut file);
+    if sync && result.is_ok() {
+        result = file.sync_data();
     }
     drop(file);
+    if result.is_err() {
+        // Half a file only takes up space.
+        let _ = std::fs::remove_file(&temp_path);
+        return result;
+    }
     std::fs::rename(temp_path, path)
 }
 

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chunk::io::write_file_atomically;
+
 use super::{MAXIMUM_SUPPORTED_WORLD_DATA_VERSION, WorldInfoError};
 
 /// Has to grow with every change after which older builds can't read a world any more.
@@ -41,13 +43,9 @@ pub(super) fn write(world: &Path) -> Result<(), WorldInfoError> {
     if read(world)? == Some(CURRENT) {
         return Ok(());
     }
-    let file = world.join(FILE);
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder)?;
-    }
     let text = serde_json::to_string(&CURRENT)
         .map_err(|error| WorldInfoError::SerializationError(error.to_string()))?;
-    fs::write(file, text)?;
+    write_file_atomically(&world.join(FILE), text.as_bytes(), true)?;
     Ok(())
 }
 
