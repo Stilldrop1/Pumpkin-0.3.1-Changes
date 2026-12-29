@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_enter_block::EntityEnterBlockEvent;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::sync::{Arc, Weak};
 
@@ -6,10 +7,9 @@ use pumpkin_data::entity::{EntityStatus, EntityType};
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
+use pumpkin_data::{BlockDirection, BlockState, BlockStateId};
 use pumpkin_protocol::bedrock::server::actor_event::ActorEventID;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
-use pumpkin_util::resource_location::ToResourceLocation;
 use pumpkin_world::world::BlockFlags;
 use rand::RngExt;
 
@@ -23,7 +23,6 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::target_match::TargetMatch;
 use crate::entity::mob::{Mob, MobEntity, spawn::SpawnRuleLevel};
 use crate::entity::{Entity, EntityBase};
-use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
 use crate::world::{World, game_event::GameEventContext};
 
 const SILVERFISH_HUNTS: &[Hunt] = &[Hunt::new(2, TargetMatch::Type(&EntityType::PLAYER), true)];
@@ -79,7 +78,7 @@ impl SilverfishEntity {
 
 impl Mob for SilverfishEntity {
     fn get_walk_target_value_in(&self, pos: &BlockPos, level: &dyn SpawnRuleLevel) -> f32 {
-        if level.get_block(&pos.down()).id.infested_by_host().is_some() {
+        if InfestedBlock::infested_by_host(level.get_block(&pos.down())).is_some() {
             10.0
         } else {
             crate::entity::mob::monster_walk_target_value(level, pos)
@@ -230,23 +229,29 @@ impl SilverfishWakeUpFriendsGoal {
             let Some(host) = InfestedBlock::host_state_by_infested(state) else {
                 continue;
             };
-            if world.level_info.load().game_rules.mob_griefing {
+            if world.may_grief(entity) {
                 let mut flags = BlockFlags::NOTIFY_ALL;
                 if !world.level_info.load().game_rules.block_drops {
                     flags.insert(BlockFlags::SKIP_DROPS);
                 }
-                if !cancelled_block_change(entity, world, pos, BlockStateId::AIR)
+                let left = world.entity_changes_block(entity, pos, BlockStateId::AIR);
+                if let Some(left) = left
                     && world
                         .break_block_if_state(&pos, state.id, flags, Some(mob))
                         .is_some()
                 {
+                    if left != BlockStateId::AIR {
+                        world.set_block_state_if(&pos, left, BlockFlags::NOTIFY_ALL, |id| {
+                            id == BlockStateId::AIR
+                        });
+                    }
                     world.emit_game_event_with_context(
                         GameEvent::BlockDestroy.name(),
                         pos.to_centered_f64(),
                         &GameEventContext::new(Some(mob), None),
                     );
                 }
-            } else if !cancelled_block_change(entity, world, pos, host) {
+            } else if let Some(host) = world.entity_changes_block(entity, pos, host) {
                 world.set_block_state_if(&pos, host, BlockFlags::NOTIFY_ALL, |id| id == state.id);
             }
             if mob.get_random().random::<bool>() {
@@ -279,7 +284,7 @@ impl Goal for SilverfishMergeWithStoneGoal {
             return false;
         }
         let world = mob.get_entity().world.load_full();
-        if world.level_info.load().game_rules.mob_griefing {
+        if world.may_grief(mob.get_entity()) {
             let direction = if let Some((pos, request)) = self.pending.take()
                 && let Some(direction) = self.merge_direction
                 && request.same_world(&world)
@@ -303,7 +308,7 @@ impl Goal for SilverfishMergeWithStoneGoal {
             if let Some(direction) = direction {
                 let pos = Self::host_position(mob, direction);
                 if let Some(state) = world.get_block_state_if_loaded(&pos) {
-                    if state.id.to_block().id.infested_by_host().is_some() {
+                    if InfestedBlock::infested_by_host(state.id.to_block()).is_some() {
                         self.merge_direction = Some(direction);
                         return true;
                     }
@@ -333,7 +338,8 @@ impl Goal for SilverfishMergeWithStoneGoal {
         let world = entity.world.load_full();
         let state = world.get_block_state(&pos);
         if let Some(infested) = InfestedBlock::infested_state_by_host(state)
-            && !cancelled_block_change(entity, &world, pos, infested)
+            && !world.cancelled_by_plugin(|| EntityEnterBlockEvent::new(entity.entity_id, pos))
+            && let Some(infested) = world.entity_changes_block(entity, pos, infested)
             && world
                 .set_block_state_if(&pos, infested, BlockFlags::NOTIFY_ALL, |id| id == state.id)
                 .is_some()
@@ -356,24 +362,10 @@ impl Goal for SilverfishMergeWithStoneGoal {
     }
 }
 
-fn cancelled_block_change(
-    entity: &Entity,
-    world: &World,
-    pos: BlockPos,
-    new: BlockStateId,
-) -> bool {
-    world.cancelled_by_plugin(|| {
-        EntityChangeBlockEvent::new(
-            entity.entity_id,
-            pos,
-            Block::from_state_id(new).to_resource_location(),
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pumpkin_data::Block;
 
     #[tokio::test]
     async fn riding_a_boat_turns_the_body_and_limits_the_head()

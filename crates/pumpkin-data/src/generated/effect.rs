@@ -834,7 +834,7 @@ impl StatusEffect {
             "minecraft:weaving" => Some(&Self::WEAVING),
             "minecraft:wind_charged" => Some(&Self::WIND_CHARGED),
             "minecraft:wither" => Some(&Self::WITHER),
-            _ => None,
+            _ => crate::mod_effects::by_name(name),
         }
     }
 }
@@ -885,7 +885,7 @@ impl IDSetContent for StatusEffect {
             36u16 => Some(&Self::WEAVING),
             35u16 => Some(&Self::WIND_CHARGED),
             19u16 => Some(&Self::WITHER),
-            _ => None,
+            _ => crate::mod_effects::by_id(id),
         }
     }
     fn from_str(name: &str) -> Option<&'static Self> {

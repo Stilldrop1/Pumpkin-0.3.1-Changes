@@ -3,9 +3,8 @@ use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use pumpkin_protocol::java::client::play::CSetContainerSlot;
+use pumpkin_protocol::java::client::play::CSetPlayerInventory;
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -50,14 +49,10 @@ impl SuggestionProvider for LootTableSuggestionProvider {
     fn suggest(
         &self,
         context: &CommandContext,
-        mut builder: SuggestionsBuilder,
+        builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let server = context.server();
-        let custom_names = server.datapack_manager.get_loot_table_names();
-        for name in custom_names {
-            builder = builder.suggest(name);
-        }
-        builder.build()
+        let names = context.server().datapack_manager.get_loot_table_names();
+        builder.filter_and_suggest_lowercase(names).build()
     }
 }
 
@@ -214,8 +209,9 @@ fn replace_entity_slots(
                     {
                         player_arc.inventory().set_stack(slot, item_stack.clone());
                         let stack_serializer = ItemStackSerializer::from(item_stack.clone());
-                        let packet = CSetContainerSlot::new(0, 0, slot as i16, &stack_serializer);
-                        player_arc.enqueue_slot_packet(&packet, None, 0);
+                        let packet =
+                            CSetPlayerInventory::new((slot as i32).into(), &stack_serializer);
+                        player_arc.try_send_slot_set_packet(&packet);
 
                         let eq_slot = if slot == 36 {
                             Some(EquipmentSlot::FEET)
@@ -438,8 +434,7 @@ impl CommandExecutor for LootExecutor {
 
                 let mut last_key = None;
                 for entity in &target_entities {
-                    let resource_name = entity.get_entity().entity_type.resource_name;
-                    let key = format!("minecraft:entities/{resource_name}");
+                    let key = entity.get_entity().entity_type.loot_table();
                     if let Some(loot_table) = context.server().datapack_manager.get_loot_table(&key)
                     {
                         let params = LootContextParameters {
@@ -557,6 +552,7 @@ impl CommandExecutor for LootExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                     )
                 })?;
+                crate::block::blocks::chests::unpack_loot_table(&world, &block_entity, None);
                 let inventory = block_entity.get_inventory().ok_or_else(|| {
                     ERROR_NOT_CONTAINER.create_without_context(
                         TextComponent::text(pos.0.x.to_string()),
@@ -591,6 +587,7 @@ impl CommandExecutor for LootExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                     )
                 })?;
+                crate::block::blocks::chests::unpack_loot_table(&world, &block_entity, None);
                 let inventory = block_entity.get_inventory().ok_or_else(|| {
                     ERROR_NOT_CONTAINER.create_without_context(
                         TextComponent::text(pos.0.x.to_string()),

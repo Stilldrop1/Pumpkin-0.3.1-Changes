@@ -1,12 +1,11 @@
 use pumpkin_data::{
-    Block, BlockDirection, BlockState, BlockStateId, Enchantment,
+    Block, BlockDirection, BlockState, BlockStateId,
     block_properties::CampfireLikeProperties,
     damage::DamageType,
-    data_component_impl::EquipmentSlot,
     effect::StatusEffect,
     fluid::Fluid,
     game_event::GameEvent,
-    recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient},
+    recipes::CookingRecipeKind,
     tag::{self, Taggable},
     world::WorldEvent,
 };
@@ -69,10 +68,9 @@ impl BlockBehaviour for CampfireBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         if let Some(block_entity) = args.world.get_block_entity(args.position)
             && let Some(campfire) = block_entity.as_any().downcast_ref::<CampfireBlockEntity>()
-            && let Some(recipe) = get_cooking_recipe_with_ingredient(
-                args.item_stack.item,
-                CookingRecipeKind::CampfireCooking,
-            )
+            && let Some(recipe) = args
+                .world
+                .find_cooking_recipe(args.item_stack.item, CookingRecipeKind::CampfireCooking)
         {
             for slot in 0..CampfireBlockEntity::SLOT_COUNT {
                 let mut stored = campfire.items[slot]
@@ -90,7 +88,7 @@ impl BlockBehaviour for CampfireBlock {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = 0;
                 *campfire.cooking_total_times[slot]
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = recipe.cookingtime;
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = recipe.cooking_time;
                 drop(stored);
 
                 args.player.increment_stat(
@@ -144,23 +142,10 @@ impl BlockBehaviour for CampfireBlock {
         if CampfireLikeProperties::from_state_id(args.state.id).lit
             && let Some(living_entity) = args.entity.get_living_entity()
         {
-            let has_frost_walker_enchantment = {
-                let equipment = living_entity
-                    .entity_equipment
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                equipment
-                    .equipment
-                    .get(&EquipmentSlot::FEET)
-                    .is_some_and(|boots| {
-                        boots.get_enchantment_level(&Enchantment::FROST_WALKER) != 0
-                    })
-            };
             let has_fire_res = living_entity
                 .get_effect(&StatusEffect::FIRE_RESISTANCE)
                 .is_some();
-            if has_frost_walker_enchantment || has_fire_res {
-                // Campfire damage is prevented by Frost Walker boots or fire resistance.
+            if has_fire_res {
                 return;
             }
             let damage_amount = if args.block == &Block::SOUL_CAMPFIRE {
