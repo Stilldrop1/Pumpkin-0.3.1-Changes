@@ -61,3 +61,21 @@ impl Display for Status {
 }
 
 impl core::error::Error for Status {}
+
+#[cfg(test)]
+mod tests {
+    use super::Status;
+
+    #[test]
+    fn every_error_is_explained() {
+        let guide = include_str!("../HOWTO.md");
+        for number in 1..=64 {
+            if let Err(status) = Status::read(number) {
+                assert!(
+                    guide.contains(&alloc::format!("| `{status:?}` |")),
+                    "{status:?}"
+                );
+            }
+        }
+    }
+}

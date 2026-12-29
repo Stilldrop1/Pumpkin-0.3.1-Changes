@@ -1,8 +1,11 @@
 use crate::entity::living::{LivingEntity, attributes_by_id};
+use crate::mods::fields::Value;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
+use pumpkin_data::{data_maps, tag::RegistryKey};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
+use pumpkin_protocol::java::client::play::CCustomPayload;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
@@ -193,6 +196,22 @@ impl AttributeInstance {
     }
 }
 
+/// The attributes that packs give a kind of entity, or change for it.
+///
+/// The data map `pumpkin:attributes` of entities has their names and values. Entities that are
+/// already there keep what they have.
+pub(super) fn own_attributes(kind: &EntityType) -> Vec<(Attributes, f64)> {
+    let own = data_maps::value(RegistryKey::EntityType, "pumpkin:attributes", kind.id);
+    let own = own.as_ref().and_then(serde_json::Value::as_object);
+    let own = own.into_iter().flatten().filter_map(|(name, base)| {
+        let attribute = pumpkin_data::mod_attributes::by_name(name)?;
+        let base = base.as_f64()?;
+        let base = base.clamp(attribute.min_value, attribute.max_value);
+        Some((attribute.clone(), base))
+    });
+    own.collect()
+}
+
 #[must_use]
 pub fn pack_attributes(living: &LivingEntity) -> Vec<NbtTag> {
     let attributes = living
@@ -233,6 +252,32 @@ pub fn apply_attributes(living: &LivingEntity, packed: &[NbtTag]) {
     }
 }
 
+/// Tells clients with mods the values of attributes that vanilla does not have: the entity, and
+/// pairs of a name and a value.
+const MOD_ATTRIBUTES: &str = "pumpkin:attributes";
+
+fn tell_mod_attributes(living: &LivingEntity, attributes: &[Attributes]) {
+    let own = attributes.iter().filter(|attribute| {
+        attribute.client_syncable && !pumpkin_data::mod_attributes::is_vanilla(attribute)
+    });
+    let values = own.map(|attribute| {
+        let value = living.get_attribute_value(attribute);
+        (attribute.name.to_owned(), value)
+    });
+    let values: Vec<_> = values.collect();
+    if values.is_empty() {
+        return;
+    }
+    let world = living.entity.world.load();
+    let server = world.server.upgrade();
+    let mods = server.as_ref().and_then(|server| server.mods.as_ref());
+    if mods.is_some_and(|mods| mods.client_needs().any()) {
+        let mut message = Vec::new();
+        Value::write(&(living.entity.entity_id, values), &mut message);
+        world.broadcast_packet_all(&CCustomPayload::new(MOD_ATTRIBUTES, &message));
+    }
+}
+
 /// Send updates for multiple attributes in a single packet for the given living entity.
 pub fn send_attribute_updates_for_living(
     living: &crate::entity::living::LivingEntity,
@@ -249,6 +294,7 @@ pub fn send_attribute_updates_for_living(
 
     let mut je_properties: Vec<JeProperty> = Vec::with_capacity(attributes.len());
     let mut be_attributes: Vec<BeAttribute> = Vec::with_capacity(attributes.len());
+    tell_mod_attributes(living, &attributes);
 
     for attribute in attributes {
         let base_value = living.get_attribute_base(&attribute);
@@ -528,5 +574,31 @@ mod tests {
         // NaN sanitizes to min_value (RangedAttribute::sanitizeValue)
         let nan_instance = AttributeInstance::new(f64::NAN);
         assert!((nan_instance.sanitized_value(&Attributes::MAX_HEALTH) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_give_entities_attributes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "panda": {
+            "minecraft:max_health": 30, "minecraft:attack_damage": 4, "kit:none": 1
+        } } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/entity_type/attributes.json", values)],
+        )?;
+        let living = |kind| {
+            let place = pumpkin_util::math::vector3::Vector3::new(0.0, 70.0, 0.0);
+            LivingEntity::new(crate::entity::Entity::new(world.clone(), place, kind))
+        };
+        let pig = living(&EntityType::PANDA);
+        assert_eq!(pig.health.load(), 30.0);
+        assert_eq!(pig.get_attribute_value(&Attributes::ATTACK_DAMAGE), 4.0);
+        assert_eq!(living(&EntityType::COW).health.load(), 10.0);
+        server.shutdown().await;
+        Ok(())
     }
 }

@@ -792,8 +792,8 @@ record! {
     pub struct ChunkLoad {
         /// The world in which the chunk is being loaded.
         pub world: Fixed<String>,
-        /// The chunk data being loaded, wrapped in a read-write lock for safe concurrent access.
-        pub chunk: Fixed<Option<(i32, i32)>>,
+        /// The chunk that was loaded.
+        pub chunk: Fixed<(i32, i32)>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -822,8 +822,8 @@ record! {
     pub struct ChunkSave {
         /// The world in which the chunk is being saved.
         pub world: Fixed<String>,
-        /// The chunk data being saved, wrapped in a read-write lock for safe concurrent access.
-        pub chunk: Fixed<Option<(i32, i32)>>,
+        /// The chunk that is being saved. The save goes on without waiting for plugins.
+        pub chunk: Fixed<(i32, i32)>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }

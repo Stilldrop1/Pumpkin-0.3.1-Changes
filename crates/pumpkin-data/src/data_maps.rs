@@ -2,6 +2,7 @@
 //!
 //! Each map has a name and belongs to one registry. The values are what the packs wrote, so
 //! whoever asks for one also decides what it can be.
+use crate::BlockStateId;
 use crate::tag::RegistryKey;
 use arc_swap::ArcSwap;
 use serde_json::Value;
@@ -59,6 +60,37 @@ pub fn value(registry: RegistryKey, map: &str, entry: u16) -> Option<Value> {
     with(registry, map, |values| {
         values.get(&entry).map(|(_, value)| value.clone())
     })?
+}
+
+/// What a map says about a state of a block.
+///
+/// A value with `states` is a list of rules: each has the properties that the state needs in
+/// `when`, and what holds then in `value`. The first one that fits counts, and `otherwise` if none
+/// does. Any other value counts for all states.
+#[must_use]
+pub fn state_value(map: &str, state: BlockStateId) -> Option<Value> {
+    let block = state.to_block();
+    let mut value = value(RegistryKey::Block, map, block.id.as_u16())?;
+    let Some(rules) = value.get_mut("states").map(Value::take) else {
+        return Some(value);
+    };
+    let properties = block.properties(state).map(|all| all.to_props());
+    let properties = properties.unwrap_or_default();
+    let fits = |rule: &&Value| {
+        let mut wanted = rule["when"].as_object().into_iter().flatten();
+        wanted.all(|(key, wanted)| {
+            let wanted = wanted
+                .as_str()
+                .map_or_else(|| wanted.to_string(), str::to_owned);
+            let mut own = properties.iter();
+            own.any(|own| own.key_str() == key.as_str() && own.value_str() == wanted.as_str())
+        })
+    };
+    let rule = rules.as_array()?.iter().find(fits);
+    match rule {
+        Some(rule) => rule.get("value").cloned(),
+        None => value.get("otherwise").cloned(),
+    }
 }
 
 /// Looks at all values of a map, if there is one.
