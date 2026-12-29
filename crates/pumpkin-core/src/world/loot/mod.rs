@@ -4,8 +4,9 @@ use pumpkin_data::abilities::Ability;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use pumpkin_data::recipes::CookingRecipeKind;
 use pumpkin_data::tag::Taggable;
+use pumpkin_inventory::crafting::recipe_provider::find_cooking_recipe;
 pub use pumpkin_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, LootBonusFormula, LootCondition, LootEntityTarget,
@@ -97,24 +98,21 @@ fn direct_attacker_weapon_has_enchantment(params: &LootContextParameters, tag: &
         })
 }
 
-fn smelt(item: &'static Item, count: i32) -> (&'static Item, i32) {
-    let result =
-        get_cooking_recipe_with_ingredient(item, CookingRecipeKind::Smelting).and_then(|recipe| {
-            let id = recipe
-                .result
-                .id
-                .strip_prefix("minecraft:")
-                .unwrap_or(recipe.result.id);
-            Item::from_registry_key(id).map(|item| (item, recipe.result.count))
-        });
-    let Some((result, multiplier)) = result else {
+fn smelt(item: &'static Item, count: i32, world: Option<&World>) -> (&'static Item, i32) {
+    let kind = CookingRecipeKind::Smelting;
+    let found = world.map_or_else(
+        || find_cooking_recipe(item, kind, None),
+        |world| world.find_cooking_recipe(item, kind),
+    );
+    let Some(recipe) = found else {
         tracing::warn!(
             "Couldn't smelt {} because there is no smelting recipe",
             item.registry_key
         );
         return (item, count);
     };
-    (result, count.saturating_mul(i32::from(multiplier)))
+    let made = recipe.result;
+    (made.item, count.saturating_mul(i32::from(made.item_count)))
 }
 
 fn weather_matches(

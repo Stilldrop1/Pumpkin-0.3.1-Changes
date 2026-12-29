@@ -624,7 +624,7 @@ impl<R: RandomImpl> Generator<'_, '_, R> {
                         if stack.count <= 0 {
                             continue;
                         }
-                        let (item, count) = smelt(stack.item, stack.count);
+                        let (item, count) = smelt(stack.item, stack.count, self.params.world);
                         stack.item = item;
                         stack.count = count;
                     }

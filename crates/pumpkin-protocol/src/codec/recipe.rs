@@ -73,6 +73,18 @@ pub enum OwnedCookingRecipeType {
     CampfireCooking(OwnedCookingRecipe),
 }
 
+impl OwnedCookingRecipeType {
+    #[must_use]
+    pub const fn recipe(&self) -> &OwnedCookingRecipe {
+        match self {
+            Self::Blasting(recipe)
+            | Self::Smelting(recipe)
+            | Self::Smoking(recipe)
+            | Self::CampfireCooking(recipe) => recipe,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OwnedBrewingRecipe {
     pub recipe_id: String,

@@ -1049,7 +1049,7 @@ pub fn match_crafting_recipe(
 
     if let Some(provider) = provider {
         let dynamic = provider.get_dynamic_recipes();
-        for recipe in &dynamic {
+        for recipe in dynamic.iter() {
             if let DynamicRecipe::Crafting(crafting) = recipe
                 && let Some(result) = recipe_matches(
                     GenericRecipe::Dynamic(crafting),

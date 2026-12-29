@@ -1066,7 +1066,19 @@ pub fn build() -> TokenStream {
             Smoking(CookingRecipe),
             CampfireCooking(CookingRecipe),
         }
-        #[derive(Clone, Debug, Serialize)]
+        impl CookingRecipeType {
+            #[must_use]
+            pub const fn recipe(&self) -> &CookingRecipe {
+                match self {
+                    Self::Blasting(recipe)
+                    | Self::Smelting(recipe)
+                    | Self::Smoking(recipe)
+                    | Self::CampfireCooking(recipe) => recipe,
+                }
+            }
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
         pub enum CookingRecipeKind {
             Blasting,
             Smelting,
