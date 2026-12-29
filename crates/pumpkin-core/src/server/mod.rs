@@ -714,6 +714,10 @@ impl Server {
             .datapack_manager
             .execute_function(&server, &source, "#minecraft:load");
 
+        let starting = crate::mods::SERVER_STARTING;
+        if let Some(mods) = server.mods.as_ref().filter(|mods| mods.listens(starting)) {
+            mods.notify(starting, &[]);
+        }
         Ok(server)
     }
 
