@@ -200,6 +200,7 @@ impl MerchantScreenHandler {
         };
         let cost_a = Self::adjusted_cost_a(offer).item_count;
         let cost_b = offer.cost_b.as_ref().map(|cost| cost.0.item_count);
+        let result = offer.output.0.clone().into_owned();
 
         self.consume_payment(usize::from(swapped), cost_a);
         if let Some(cost_b) = cost_b {
@@ -210,6 +211,7 @@ impl MerchantScreenHandler {
         if let Some(on_trade) = &self.on_trade {
             on_trade(offer_index);
         }
+        player.on_result_taken("trading", &result);
         player.increment_stat(
             StatisticCategory::Custom,
             CustomStatistic::TradedWithVillager as i32,

@@ -1,4 +1,5 @@
 pub mod absorption;
+pub mod changes;
 pub mod freezing;
 pub mod heal_or_harm;
 pub mod hunger;

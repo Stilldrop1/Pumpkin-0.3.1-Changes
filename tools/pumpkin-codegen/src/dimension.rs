@@ -381,6 +381,7 @@ pub fn build() -> TokenStream {
 
         #[derive(Debug, Clone)]
         pub struct Dimension {
+            /// The number of its type. Dimensions can share one.
             pub id: u8,
             pub minecraft_name: &'static str,
             pub fixed_time: Option<i64>,
@@ -422,7 +423,7 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #name_to_type
-                    _ => None
+                    _ => crate::pack_dimensions::by_name(name)
                 }
             }
 
@@ -440,7 +441,7 @@ pub fn build() -> TokenStream {
         }
         impl PartialEq for Dimension {
             fn eq(&self, other: &Self) -> bool {
-                 self.id == other.id
+                 self.minecraft_name == other.minecraft_name
             }
        }
         impl Eq for Dimension {}

@@ -25,6 +25,14 @@ pub fn apply(fix_type: DataFixType, nbt: &mut NbtCompound, _ctx: &FixContext<'_>
         }
     }
 
+    if fix_type == DataFixType::Structure {
+        for name in ["palette", "palettes"] {
+            if let Some(palette) = nbt.child_tags.get_mut(name) {
+                rename_palette(palette);
+            }
+        }
+    }
+
     visit_block_entities(fix_type, nbt, &mut |be| {
         if let Some(NbtTag::Compound(state)) = be.child_tags.get_mut("blockState") {
             rename_block_state_fields(state);
@@ -43,6 +51,15 @@ pub fn apply(fix_type: DataFixType, nbt: &mut NbtCompound, _ctx: &FixContext<'_>
             }
         }
     });
+}
+
+/// The palette of a structure, or a list of palettes.
+fn rename_palette(palette: &mut NbtTag) {
+    match palette {
+        NbtTag::List(entries) => entries.iter_mut().for_each(rename_palette),
+        NbtTag::Compound(state) => rename_block_state_fields(state),
+        _ => {}
+    }
 }
 
 fn rename_block_state_fields(state: &mut NbtCompound) {

@@ -231,7 +231,7 @@ impl Mob for PillagerEntity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&EquipmentSlot::MAIN_HAND);
-            if main_hand.item == &Item::CROSSBOW {
+            if crate::entity::mob::equipment::is_crossbow(main_hand.item) {
                 EnchantmentProvider::PILLAGER_SPAWN_CROSSBOW
                     .apply_to_stack(&mut main_hand, difficulty.special_multiplier);
                 self.mob_entity
@@ -300,7 +300,7 @@ impl Mob for PillagerEntity {
     }
 
     fn can_use_non_melee_weapon(&self, stack: &ItemStack) -> bool {
-        stack.item == &Item::CROSSBOW
+        crate::entity::mob::equipment::is_crossbow(stack.item)
     }
 
     fn get_preferred_weapon_type(&self) -> Option<&'static tag::Tag> {

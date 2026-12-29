@@ -13,7 +13,9 @@ use pumpkin_data::screen::WindowType;
 
 use crate::{
     player::player_inventory::PlayerInventory,
-    screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, offer_or_drop_stack},
+    screen_handler::{
+        AnvilWork, InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, offer_or_drop_stack,
+    },
     slot::{NormalSlot, Slot},
     window_property::{Anvil, WindowProperty},
 };
@@ -69,7 +71,7 @@ impl Slot for AnvilResultSlot {
         (player.has_infinite_materials() || player.experience_level() >= cost) && cost > 0
     }
 
-    fn on_take_item(&self, player: &dyn InventoryPlayer, _stack: &ItemStack) {
+    fn on_take_item(&self, player: &dyn InventoryPlayer, stack: &ItemStack) {
         let cost = self.cost.load(Ordering::Relaxed);
         if !player.has_infinite_materials() {
             player.add_experience_levels(-cost);
@@ -78,7 +80,7 @@ impl Slot for AnvilResultSlot {
         let repair_item_count_cost = self.repair_item_count_cost.load(Ordering::Relaxed);
         if repair_item_count_cost > 0 {
             let mut addition = self.inventory.get_stack(1);
-            if !addition.is_empty() && addition.item_count > repair_item_count_cost as u8 {
+            if !addition.is_empty() && i32::from(addition.item_count) > repair_item_count_cost {
                 addition.decrement(repair_item_count_cost as u8);
                 self.inventory.set_stack(1, addition);
             } else {
@@ -91,6 +93,7 @@ impl Slot for AnvilResultSlot {
         self.cost.store(0, Ordering::Relaxed);
         self.inventory.set_stack(0, ItemStack::EMPTY.clone());
         player.use_anvil();
+        player.on_result_taken("anvil", stack);
         self.mark_dirty();
     }
 
@@ -226,6 +229,7 @@ impl AnvilScreenHandler {
         handler
     }
 
+    /// Names the result. The caller makes the result again with [`Self::create_result_for`].
     pub fn set_item_name(&mut self, name: &str, has_infinite_materials: bool) -> bool {
         let validated_name = validate_name(name);
         if let Some(validated_name) = validated_name
@@ -275,8 +279,38 @@ impl AnvilScreenHandler {
         self.repair_cost.load(Ordering::Relaxed)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub fn create_result(&mut self, has_infinite_materials: bool) {
+        self.make_result(has_infinite_materials, None);
+    }
+
+    /// Like [`Self::create_result`], with what is special about a player.
+    pub fn create_result_for(&mut self, player: &dyn InventoryPlayer) {
+        self.make_result(player.has_infinite_materials(), Some(player));
+        let inputs = [self.inventory.get_stack(0), self.inventory.get_stack(1)];
+        if inputs[0].is_empty() {
+            return;
+        }
+        let usual = AnvilWork {
+            result: self.inventory.get_stack(2),
+            cost: self.get_cost(),
+            materials: self.repair_item_count_cost.load(Ordering::Relaxed),
+        };
+        let mut work = usual.clone();
+        let [first, second] = &inputs;
+        player.change_anvil_work([first, second], self.item_name.as_deref(), &mut work);
+        let same = work.result.are_equal(&usual.result);
+        if same && (work.cost, work.materials) == (usual.cost, usual.materials) {
+            return;
+        }
+        self.inventory.set_stack(2, work.result);
+        self.set_repair_cost(work.cost);
+        self.repair_item_count_cost
+            .store(work.materials, Ordering::Relaxed);
+        self.send_content_updates();
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn make_result(&mut self, has_infinite_materials: bool, player: Option<&dyn InventoryPlayer>) {
         let input = self.inventory.get_stack(0);
         self.only_renaming.store(false, Ordering::Relaxed);
         self.set_repair_cost(1);
@@ -360,7 +394,10 @@ impl AnvilScreenHandler {
                             if has_infinite_materials || input.item == &Item::ENCHANTED_BOOK {
                                 true
                             } else {
-                                enchantment.can_enchant(input.item)
+                                let usual = enchantment.can_enchant(input.item);
+                                player.map_or(usual, |player| {
+                                    player.accepts_enchantment(&input, enchantment, false, usual)
+                                })
                             };
 
                         for (other, _) in &enchantments {
@@ -514,7 +551,7 @@ impl ScreenHandler for AnvilScreenHandler {
                     }
                     slot.on_quick_move_crafted(slot_stack.clone(), stack_left.clone());
                     slot.on_take_item(player, &stack_left);
-                    self.create_result(player.has_infinite_materials());
+                    self.create_result_for(player);
                     self.send_content_updates();
                     return stack_left;
                 }
@@ -539,7 +576,7 @@ impl ScreenHandler for AnvilScreenHandler {
             slot.set_stack_prev(slot_stack.clone(), stack_left.clone());
             slot.on_take_item(player, &slot_stack);
             slot.mark_dirty();
-            self.create_result(player.has_infinite_materials());
+            self.create_result_for(player);
             self.send_content_updates();
         }
 
@@ -554,13 +591,13 @@ impl ScreenHandler for AnvilScreenHandler {
         player: &dyn InventoryPlayer,
     ) {
         self.internal_on_slot_click(slot_index, button, action_type, player);
-        self.create_result(player.has_infinite_materials());
+        self.create_result_for(player);
         self.send_content_updates();
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::entity_equipment::EntityEquipment;
     use crate::inventory::SimpleInventory;
@@ -571,14 +608,14 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicI32;
 
-    struct DummyPlayer {
+    pub struct DummyPlayer {
         pub exp_level: AtomicI32,
         pub creative: bool,
         pub inventory: Arc<PlayerInventory>,
     }
 
     impl DummyPlayer {
-        fn new(exp_level: i32, creative: bool) -> Self {
+        pub fn new(exp_level: i32, creative: bool) -> Self {
             Self {
                 exp_level: AtomicI32::new(exp_level),
                 creative,
