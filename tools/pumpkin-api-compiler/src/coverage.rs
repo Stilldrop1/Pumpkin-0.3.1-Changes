@@ -96,7 +96,7 @@ impl Evidence {
         let read = |field: &str| {
             let label = format!("({field})");
             let by_helper = |site: &String| {
-                ["cancell", "fire_block_event"]
+                ["cancelled", "cancellable", "fire_block_event"]
                     .iter()
                     .any(|name| site.contains(name))
             };
