@@ -735,6 +735,54 @@ mod view_tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signed_chat_goes_on_after_a_plugin_hid_its_sender() -> TestResult<()> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (sender, _sender_peer) = join_test_player(&server, &world, "Hidden")?;
+        let (viewer, peer) = join_test_player(&server, &world, "Viewer")?;
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let signed = CPlayerChatMessage::to_id(CURRENT_MC_VERSION);
+        let plain = CDisguisedChatMessage::to_id(CURRENT_MC_VERSION);
+        let entity: Arc<dyn EntityBase> = sender.clone();
+        let id = sender.gameprofile.id;
+        // The number that the viewer counts may not skip the message it got without a signature.
+        for (index, hidden, number) in [(0, false, Some(0)), (1, true, None), (2, false, Some(1))] {
+            if hidden {
+                viewer.hide_entity("test", &entity);
+            } else {
+                viewer.show_entity("test", &entity);
+            }
+            received_packets(&viewer, &mut decoder).await?;
+            let message = PlayerChatMessage::new(
+                SignedMessageLink::new(index, id, Uuid::nil()),
+                Some(Box::from([7; 256])),
+                SignedMessageBody::new("hello".into(), 0, 0, Vec::new()),
+                None,
+                FilterMask::PassThrough,
+            );
+            server.broadcast_chat_message(
+                &message,
+                Player::is_text_filtering_enabled,
+                Some(&sender),
+                (pumpkin_data::world::RAW + 1).into(),
+                &TextComponent::empty(),
+                None,
+            );
+            let packets = received_packets(&viewer, &mut decoder).await?;
+            let mut chat = packets
+                .iter()
+                .filter(|(id, _)| *id == signed || *id == plain);
+            let (kind, data) = chat.next().ok_or("no chat")?;
+            assert_eq!(*kind, if hidden { plain } else { signed });
+            if let Some(number) = number {
+                assert_eq!(data.as_slice().get_var_int()?.0, number);
+            }
+            assert!(chat.next().is_none());
+        }
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn signed_chat_packs_the_senders_history_for_a_cross_dimension_recipient()
     -> TestResult<()> {
@@ -981,6 +1029,27 @@ mod view_tests {
         confirm(&player, last_id, newer)?;
         assert!(player.awaiting_teleport.lock().unwrap().is_none());
         assert_eq!(player.get_entity().pos.load(), newer);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_time_of_the_end_goes_to_its_own_clock() -> TestResult<()> {
+        for (dimension, clock) in [(Dimension::THE_END, 1), (Dimension::OVERWORLD, 0)] {
+            let (_server, world, player, peer) = java_player_in(&dimension)?;
+            let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+            let time = world
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            time.send_time(&world);
+            let id = CUpdateTime::to_id(CURRENT_MC_VERSION);
+            let packets = received_packets(&player, &mut decoder).await?;
+            let sent = packets.iter().rfind(|(own, _)| *own == id);
+            let (_, sent) = sent.ok_or("no time")?;
+            // The age of the world, one clock, and which one.
+            assert_eq!(sent[8..10], [1, clock]);
+        }
         Ok(())
     }
 }

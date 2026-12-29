@@ -1547,6 +1547,20 @@ fn update_gamerule(
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_mods_are_listed() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::server;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let wrong = json!({ "a": 1 });
+        let good = execute_method("pumpkin:mods", None, &server).await;
+        assert_eq!(good.ok(), Some(json!([])));
+        let bad = execute_method("pumpkin:mods", Some(&wrong), &server).await;
+        assert_eq!(bad.err().map(|error| error.code), Some(-32602));
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[test]
     fn registries_give_full_names() {
         for (registry, name) in [

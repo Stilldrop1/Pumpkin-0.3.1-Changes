@@ -1211,3 +1211,57 @@ mod own_trigger_tests {
         assert!(!has_all(&fields, &json!({"player": {}})));
     }
 }
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eating_an_item_of_a_mod_counts() -> Result<(), Box<dyn std::error::Error>> {
+    use super::ActiveCriterionListener;
+    use super::predicate::ItemPredicate;
+    use crate::entity::ai::test_support;
+    use crate::test_support::TestServer;
+    use pumpkin_data::data_component_impl::ConsumableImpl;
+    use pumpkin_data::{Advancement, dimension::Dimension, item::Item};
+    use std::sync::{Arc, PoisonError};
+
+    crate::stores::moves::tests::add_test_items();
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Eater")?;
+    let apple = ItemStack::new(1, &Item::APPLE);
+    let food = apple.get_data_component::<ConsumableImpl>().cloned();
+    let bag = Item::from_registry_key("test:bag").ok_or("no bag")?;
+    let mut bag = ItemStack::new(1, bag);
+    bag.set_data_component(food.ok_or("an apple is not food")?);
+
+    let advancement = Advancement::HUSBANDRY_BALANCED_DIET;
+    let criterion = "apple";
+    let wanted = ItemPredicate::from_value(&serde_json::json!({ "items": "test:bag" }));
+    {
+        let mut own = player
+            .advancements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        own.set_player(&player);
+        own.active_listeners.clear();
+        let listener = ActiveCriterionListener {
+            advancement,
+            criterion,
+            conditions: Arc::new(CriterionConditions::ConsumeItem(wanted)),
+        };
+        let trigger = "minecraft:consume_item";
+        own.active_listeners.insert(trigger, vec![listener])
+    };
+    let done = || {
+        let mut own = player
+            .advancements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let progress = own.progress.get_mut_or_start_progress(advancement);
+        progress.is_criterion_done(criterion)
+    };
+    player.living_entity.finish_using(player.as_ref(), &apple);
+    assert!(!done());
+    player.living_entity.finish_using(player.as_ref(), &bag);
+    assert!(done());
+    Ok(())
+}

@@ -205,6 +205,8 @@ impl PumpkinError for ChatError {
     }
 }
 
+#[cfg(test)]
+mod answer_tests;
 pub mod attack;
 pub mod bundle_item_selected;
 pub mod change_difficulty;

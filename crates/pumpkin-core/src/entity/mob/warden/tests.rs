@@ -2827,3 +2827,39 @@ async fn anger_rejects_removal_during_the_callback_but_keeps_an_already_detached
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_game_event_of_a_mod_angers_a_warden() -> TestResult {
+    use crate::world::game_event::GameEventContext;
+    use pumpkin_data::{game_event::GameEvent, own_game_events};
+    use pumpkin_world::chunk::ChunkData;
+    let folder = tempfile::tempdir()?;
+    let world = test_support::world(&folder);
+    let chunk = BlockPos::new(8, 64, 8).chunk_position();
+    let chunks = &world.level.loaded_chunks;
+    chunks.insert(chunk, ChunkData::empty_sync(0, 0));
+    let body = warden(&world);
+    body.get_entity().set_pos(Vector3::new(8.5, 64.0, 8.5));
+    assert!(world.add_entity_silent(body.clone()));
+    let source = cow(&world, 11.5);
+    source.get_entity().set_pos(Vector3::new(11.5, 64.0, 8.5));
+    assert!(world.add_entity_silent(source.clone()));
+    let anger = || body.anger().active_anger(Some(source.as_ref()));
+    // The same as in the test of its files.
+    own_game_events::publish(vec![own_game_events::OwnGameEvent {
+        name: "bells:gong",
+        like: GameEvent::Step,
+        radius: 16,
+        frequency: 7,
+    }]);
+    let place = source.get_entity().pos.load();
+    let context = GameEventContext::from_source(Some(&source), None);
+    world.emit_game_event_with_context("bells:gong", place, &context);
+    assert_eq!(anger(), 0);
+    for _ in 0..10 {
+        advance_listener(&body, &world);
+    }
+    assert_eq!(anger(), 35);
+    world.level.shutdown().await;
+    Ok(())
+}
