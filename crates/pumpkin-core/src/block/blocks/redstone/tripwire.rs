@@ -45,6 +45,7 @@ impl BlockBehaviour for TripwireBlock {
             || args
                 .world
                 .is_block_tick_scheduled(args.position, args.block)
+            || !super::may_trigger(&args)
         {
             return;
         }

@@ -41,6 +41,19 @@ pub fn publish(biomes: Vec<(Biome, Vec<u8>, f32)>) -> bool {
     TABLE.set(table).is_ok()
 }
 
+/// The biomes whose spawns also have those of mods already, by number.
+static WHOLE_SPAWNS: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// Says which of the biomes also have the spawns of mods already. This works once.
+pub fn publish_whole_spawns(biomes: Vec<u8>) -> bool {
+    WHOLE_SPAWNS.set(biomes).is_ok()
+}
+
+pub(crate) fn has_whole_spawns(id: u8) -> bool {
+    let biomes = WHOLE_SPAWNS.get();
+    biomes.is_some_and(|biomes| biomes.contains(&id))
+}
+
 pub(crate) fn by_id(id: u8) -> Option<&'static Biome> {
     TABLE.get()?.by_id[usize::from(id)]
 }

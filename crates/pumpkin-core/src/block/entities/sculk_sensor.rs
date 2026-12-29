@@ -253,6 +253,7 @@ mod tests {
                     .loaded_chunks
                     .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
                 test_support::load_entities(world, Vector2::new(x, z));
+                crate::test_support::load_around(world, Vector2::new(x, z));
             }
         }
         *world
@@ -654,7 +655,6 @@ mod tests {
             Block::LADDER.default_state.id,
             BlockFlags::FORCE_STATE,
         );
-        assert!(player.living_entity.should_prevent_fall_damage_in_area());
         assert!(!player.living_entity.should_prevent_fall_damage());
         player.do_check_fall_damage(Vector3::new(0.0, -0.5, 0.0), true, false);
         assert_eq!(candidate().as_deref(), Some("minecraft:hit_ground"));

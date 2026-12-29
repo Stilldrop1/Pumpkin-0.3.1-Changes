@@ -130,6 +130,8 @@ fn load_context_providers_recursive(
                         );
                     }
                 },
+                // Its conditions do not hold.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     warn!(
                         "Failed to read context provider file '{}': {e}",

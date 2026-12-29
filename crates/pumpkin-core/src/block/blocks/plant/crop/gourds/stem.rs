@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use crate::block::{
     BlockBehaviour, BlockMetadata, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, RandomTickArgs,
     blocks::plant::{
@@ -118,11 +119,9 @@ impl BlockBehaviour for StemBlock {
             let props = StemProperties::from_state_id(state);
             let age = i32::from(props.age);
             if age < 7 {
-                args.world.set_block_state(
-                    args.position,
-                    Self::state_with_age(block, state, age + 1),
-                    BlockFlags::NOTIFY_LISTENERS,
-                );
+                let grown = Self::state_with_age(block, state, age + 1);
+                let flags = BlockFlags::NOTIFY_LISTENERS;
+                grow_to(args.world, args.position, grown, flags);
             } else {
                 let dir = BlockDirection::random_horizontal(&mut RandomGenerator::Xoroshiro(
                     Xoroshiro::from_seed(rand::rng().random()),
@@ -133,11 +132,10 @@ impl BlockBehaviour for StemBlock {
                 if plant_block_state.is_air() && Self::supports_fruit(block, under_block) {
                     let attached_stem = Self::get_attached_stem(dir, block);
                     let gourd = Self::get_gourd(block);
-                    args.world.set_block_state(
-                        &plant_block_pos,
-                        gourd.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                    let fruit = gourd.default_state.id;
+                    if !grow_to(args.world, &plant_block_pos, fruit, BlockFlags::NOTIFY_ALL) {
+                        return;
+                    }
                     args.world.set_block_state(
                         args.position,
                         attached_stem,
