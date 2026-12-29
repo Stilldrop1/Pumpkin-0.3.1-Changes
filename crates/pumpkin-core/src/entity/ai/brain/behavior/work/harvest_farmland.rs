@@ -144,7 +144,9 @@ impl Behavior for HarvestFarmland {
                         emit_crop_event(&world, farmland_pos, mob, GameEvent::BlockDestroy);
                     }
                 });
-            } else if state.is_air() && block_below == &Block::FARMLAND && villager.has_farm_seeds()
+            } else if state.is_air()
+                && is_farmland(&world, block_below)
+                && villager.has_farm_seeds()
             {
                 tick.defer(move |mob| {
                     if let Some(villager) = mob.cast_any().downcast_ref::<VillagerEntity>() {
@@ -205,7 +207,7 @@ fn plant_seed(world: &Arc<World>, pos: BlockPos, villager: &VillagerEntity) {
         return;
     };
 
-    if world.get_block(&pos.down()) != &Block::FARMLAND
+    if !is_farmland(world, world.get_block(&pos.down()))
         || world
             .set_block_state_if(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL, |id| {
                 Block::from_state_id(id).is_air()
@@ -271,9 +273,14 @@ fn max_age(block: &Block) -> Option<u8> {
         .max()
 }
 
+/// Whether farmers plant on this block.
+pub(in crate::entity::ai::brain) fn is_farmland(world: &World, block: &Block) -> bool {
+    block == &Block::FARMLAND || world.has_live_tag(block, "#pumpkin:villager_farmland")
+}
+
 fn valid_pos(block_pos: BlockPos, world: &World) -> bool {
     let (block, state) = world.get_block_and_state(&block_pos);
     let block_below = world.get_block(&block_pos.down());
     (is_crop_block(block) && is_max_age(block, state.id))
-        || (state.is_air() && block_below == &Block::FARMLAND)
+        || (state.is_air() && is_farmland(world, block_below))
 }
