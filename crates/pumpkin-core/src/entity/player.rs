@@ -2692,6 +2692,10 @@ impl Player {
 
         let (block, state_id) = world.get_block_and_state_id(pos);
 
+        let beside = |position| {
+            let yaw = super::dismount_helper::look_at_yaw(position, pos);
+            (position, yaw, 0.0)
+        };
         let (position, yaw, pitch) = if block == &Block::RESPAWN_ANCHOR
             && world.dimension.respawn_anchor_works
             && (respawn_point.force || AnchorProperties::from_state_id(state_id).charges > 0)
@@ -2706,11 +2710,7 @@ impl Player {
                     pumpkin_world::world::BlockFlags::NOTIFY_ALL,
                 );
             }
-            (
-                position,
-                super::dismount_helper::look_at_yaw(position, pos),
-                0.0,
-            )
+            beside(position)
         } else if block.has_tag(&tag::Block::MINECRAFT_BEDS)
             && world
                 .dimension
@@ -2727,11 +2727,9 @@ impl Player {
                 facing,
                 respawn_point.yaw,
             )?;
-            (
-                position,
-                super::dismount_helper::look_at_yaw(position, pos),
-                0.0,
-            )
+            beside(position)
+        } else if world.has_live_tag(block, "#pumpkin:respawn_places") {
+            beside(Self::find_anchor_spawn_position(&world, pos)?)
         } else if respawn_point.force
             && [*pos, pos.up()].into_iter().all(|at| {
                 let state = world.get_block_state(&at);
@@ -3063,7 +3061,9 @@ impl Player {
     fn check_bed_exists(&self) -> bool {
         self.sleeping_bed_pos.load().is_some_and(|bed_pos| {
             let (bed, state) = self.world().get_block_and_state(&bed_pos);
-            (bed == &Block::STRAW_BED || bed.has_tag(&tag::Block::MINECRAFT_BEDS))
+            (bed == &Block::STRAW_BED
+                || bed.has_tag(&tag::Block::MINECRAFT_BEDS)
+                || self.world().has_live_tag(bed, "#pumpkin:sleeping_places"))
                 && BedBlock::get_sleep_height(state).is_some()
         })
     }

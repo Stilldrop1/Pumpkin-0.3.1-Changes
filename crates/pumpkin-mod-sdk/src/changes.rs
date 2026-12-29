@@ -136,6 +136,18 @@ impl Changes {
         self.add(7, |out| (player, points).write(out))
     }
 
+    /// Lets a player respawn next to a block from now on. The block has to be in the tag
+    /// `pumpkin:respawn_places` now and at the time of the respawn.
+    pub fn respawn_place(&mut self, player: Id, position: Pos) -> &mut Self {
+        self.add(31, |out| (player, position).write(out))
+    }
+
+    /// Lets a player lie down on a block in the tag `pumpkin:sleeping_places`. The player gets up
+    /// when the block is gone. Whether it is dark enough is for you to check.
+    pub fn sleep(&mut self, player: Id, position: Pos) -> &mut Self {
+        self.add(32, |out| (player, position).write(out))
+    }
+
     /// Meets the criteria of advancements that have this trigger, such as `lamps:lit`. `fields` is a
     /// JSON object, which needs all conditions of the criterion with the same values.
     pub fn trigger(&mut self, player: Id, name: &str, fields: &str) -> &mut Self {
