@@ -8,8 +8,6 @@ BlockReceiveGameEvent
 EnderDragonChangePhaseEvent
 ChunkLoad
 ChunkSave
-EntityCombustByBlockEvent
-EntityCombustByEntityEvent
 EntityPortalExitEvent
 FluidLevelChangeEvent
 InventoryBlockStartEvent
