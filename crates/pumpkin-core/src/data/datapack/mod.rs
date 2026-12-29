@@ -1543,10 +1543,7 @@ impl DatapackManager {
         };
 
         self.visit_function_lines(name, |line| {
-            server
-                .command_dispatcher
-                .load()
-                .handle_command(source, line);
+            crate::command::run_command(server, source, line);
         })
     }
 
