@@ -4,6 +4,7 @@ use crate::world::{BlockEntityLookup, World};
 use dashmap::DashMap;
 use pumpkin_data::data_component_impl::{CustomNameImpl, DataComponentImpl, MapIdImpl};
 use pumpkin_data::map_decoration::MapDecorationType;
+use pumpkin_data::{Block, data_maps};
 use pumpkin_data::{
     dimension::Dimension,
     map_color::MapColor,
@@ -675,7 +676,7 @@ impl MapData {
                 let top_y = world.get_top_block(Vector2::new(world_x, world_z));
                 let block = world.get_block(&BlockPos::new(world_x, top_y, world_z));
 
-                let color_base = block.map_color;
+                let color_base = map_color(block);
 
                 let mut brightness = 2; // Normal
                 if prev_y != -1 {
@@ -705,6 +706,14 @@ pub struct MapDecoration {
     pub z: i8,
     pub direction: i8,
     pub display_name: Option<String>,
+}
+
+/// The number of the color of a block on maps. The data map `pumpkin:map_colors` of blocks can
+/// change it.
+fn map_color(block: &Block) -> u8 {
+    let own = data_maps::value(RegistryKey::Block, "pumpkin:map_colors", block.id.as_u16());
+    let own = own.and_then(|own| u8::try_from(own.as_u64()?).ok());
+    own.filter(|own| *own < 62).unwrap_or(block.map_color)
 }
 
 /// Finds the nearest structure matching a `#tag` or single structure ID for an exploration map.
@@ -881,7 +890,7 @@ mod tests {
     use super::*;
     use crate::test_support::TestServer;
     use crate::{block::registry::BlockActionResult, entity::ai::test_support};
-    use pumpkin_data::{Block, BlockDirection};
+    use pumpkin_data::BlockDirection;
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
