@@ -8,6 +8,8 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
+#[cfg(test)]
+pub(crate) use archive::tests;
 pub use archive::{VerifiedPackage, verify_zip, verify_zip_with_limits};
 
 const MAX_MANIFEST: u64 = 1 << 20;

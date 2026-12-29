@@ -3,3 +3,4 @@
 pub mod acquisition;
 pub mod package;
 pub mod profile_store;
+pub mod server_plan;
