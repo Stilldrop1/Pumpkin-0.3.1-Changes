@@ -240,7 +240,7 @@ impl AxolotlEntity {
             self,
             pre_tick_air_supply,
             self,
-            self.get_entity().is_in_water_or_rain(),
+            self.get_entity().is_kept_wet(),
             self.get_max_air_supply(),
             DRY_OUT_DAMAGE,
             DamageType::DRY_OUT,

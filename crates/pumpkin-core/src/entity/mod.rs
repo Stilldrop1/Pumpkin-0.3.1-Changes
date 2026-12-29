@@ -33,6 +33,7 @@ use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityAttachments, EntityStatus};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_fluids;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -1933,6 +1934,8 @@ pub struct Entity {
     pub touching_lava: AtomicBool,
     /// Indicates the fluid height
     pub lava_height: AtomicCell<f64>,
+    /// Of the fluid that it is in, if that is from a mod.
+    fluid_rules: AtomicCell<Option<&'static mod_fluids::Rules>>,
     /// The entity's yaw rotation (horizontal rotation) ← →
     pub yaw: AtomicCell<f32>,
     /// The entity's head yaw rotation (horizontal rotation of the head)
@@ -2305,6 +2308,7 @@ impl Entity {
             water_height: AtomicCell::new(0.0),
             touching_lava: AtomicBool::new(false),
             lava_height: AtomicCell::new(0.0),
+            fluid_rules: AtomicCell::new(None),
             horizontal_collision: AtomicBool::new(false),
             vertical_collision: AtomicBool::new(false),
             pos: AtomicCell::new(position),
@@ -3582,6 +3586,10 @@ impl Entity {
 
         let mut fluid_height: [f64; 2] = [0.0, 0.0];
 
+        // What the highest ones do if they are from mods
+
+        let mut rules = [None, None];
+
         let entity_box = self.bounding_box.load();
         let bounding_box = entity_box.expand(-0.001, -0.001, -0.001);
 
@@ -3605,6 +3613,10 @@ impl Entity {
                         if surface_y >= bounding_box.min.y {
                             let marginal_height = surface_y - entity_box.min.y;
                             let i = usize::from(fluid.example().matches_type(&Fluid::LAVA));
+
+                            if !in_fluid[i] || marginal_height > fluid_height[i] {
+                                rules[i] = mod_fluids::rules(fluid);
+                            }
 
                             fluid_height[i] = fluid_height[i].max(marginal_height);
 
@@ -3635,9 +3647,14 @@ impl Entity {
 
         let lava_speed = lava_push_speed(world.dimension.fast_lava);
 
-        self.push_by_fluid(WATER_PUSH_SPEED, fluid_push[0], fluid_n[0]);
+        for (i, usual) in [WATER_PUSH_SPEED, lava_speed].into_iter().enumerate() {
+            let speed = rules[i].and_then(|rules| rules.push).unwrap_or(usual);
 
-        self.push_by_fluid(lava_speed, fluid_push[1], fluid_n[1]);
+            self.push_by_fluid(speed, fluid_push[i], fluid_n[i]);
+        }
+
+        self.fluid_rules
+            .store(if in_fluid[0] { rules[0] } else { rules[1] });
 
         let water_height = fluid_height[0];
 
@@ -4817,6 +4834,29 @@ impl Entity {
         self.is_in_water() || self.touching_lava.load(Ordering::Relaxed)
     }
 
+    /// What the mod of the fluid around it said. There is nothing in it for vanilla fluids.
+    #[must_use]
+    pub fn fluid_rules(&self) -> mod_fluids::Rules {
+        self.fluid_rules.load().copied().unwrap_or_default()
+    }
+
+    /// Whether animals of the sea can stay here.
+    #[must_use]
+    pub fn is_kept_wet(&self) -> bool {
+        self.fluid_rules().hydrates.map_or_else(
+            || self.is_in_water_or_rain(),
+            |wet| {
+                let world = self.world.load();
+                wet || world.is_raining_at(&self.block_pos.load())
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tick_fluids(&self, caller: &dyn EntityBase) {
+        self.update_fluid_state(caller);
+    }
+
     pub fn is_in_water_or_rain(&self) -> bool {
         let world = self.world.load();
         let pos = self.block_pos.load();
@@ -4834,6 +4874,15 @@ impl Entity {
     pub fn is_submerged_in(&self, fluid_to_match: &Fluid) -> bool {
         let fluid = self.fluid_at_eyes();
         fluid.is_some_and(|fluid| fluid.example().matches_type(fluid_to_match))
+    }
+
+    /// Whether the fluid at the eyes makes mining slow.
+    #[must_use]
+    pub fn is_slowed_by_fluid(&self) -> bool {
+        self.fluid_at_eyes().is_some_and(|fluid| {
+            let own = mod_fluids::rules(fluid).and_then(|rules| rules.slows_mining);
+            own.unwrap_or_else(|| fluid.example().matches_type(&Fluid::WATER))
+        })
     }
 
     /// Whether the fluid at the eyes takes the air away.

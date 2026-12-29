@@ -4,6 +4,7 @@ use crate::mods::questions::{self, BREATHING, FALLING, JUMPED, VISIBILITY};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
+use pumpkin_data::mod_fluids;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::tag::{self, Taggable};
@@ -2730,19 +2731,21 @@ impl LivingEntity {
         falling: bool,
     ) -> f64 {
         let old_y = self.entity.pos.load().y;
+        let rules = self.entity.fluid_rules();
         let movement_input = self.movement_input.load();
         let effective_speed = if caller.get_mob().is_some() {
             f64::from(self.get_speed())
         } else {
             self.get_attribute_value(&Attributes::MOVEMENT_SPEED)
         };
-        let mut friction = if self.entity.sprinting.load(Relaxed) {
+        let usual = if self.entity.sprinting.load(Relaxed) {
             0.9
         } else {
             f64::from(self.water_movement_speed_multiplier)
         };
+        let mut friction = rules.friction.unwrap_or(usual);
 
-        let mut speed = 0.02;
+        let mut speed = rules.swim_speed.unwrap_or(0.02);
 
         // Apply water movement efficiency attribute
         let mut water_movement_efficiency =
@@ -2773,7 +2776,7 @@ impl LivingEntity {
 
         velo = velo.multiply(friction, 0.8, friction);
 
-        self.apply_fluid_moving_speed(&mut velo.y, gravity, falling);
+        self.apply_fluid_moving_speed(&mut velo.y, sinking(gravity, &rules), falling);
         self.entity.velocity.store(velo);
         self.jump_out_of_fluid(caller, old_y);
         friction
@@ -2796,24 +2799,28 @@ impl LivingEntity {
         }
 
         let old_y = self.entity.pos.load().y;
-        self.entity.update_velocity_from_input(movement_input, 0.02);
+        let rules = self.entity.fluid_rules();
+        let friction = rules.friction.unwrap_or(0.5);
+        let speed = rules.swim_speed.unwrap_or(0.02);
+        self.entity
+            .update_velocity_from_input(movement_input, speed);
 
         self.make_move(caller);
 
         let mut velo = self.entity.velocity.load();
 
         if self.entity.lava_height.load() <= self.get_swim_height() {
-            velo.x *= 0.5;
-            velo.z *= 0.5;
+            velo.x *= friction;
+            velo.z *= friction;
             velo.y *= 0.8;
 
             self.apply_fluid_moving_speed(&mut velo.y, gravity, falling);
         } else {
-            velo = velo * 0.5;
+            velo = velo * friction;
         }
 
         if gravity != 0.0 {
-            velo.y -= gravity / 4.0; // Negative gravity = buoyancy
+            velo.y -= rules.sink.map_or(gravity / 4.0, |sink| gravity * sink); // Negative gravity = buoyancy
         }
 
         self.entity.velocity.store(velo);
@@ -2821,7 +2828,7 @@ impl LivingEntity {
         if let Some(mob) = caller.get_mob() {
             mob.mob_travel_in_fluid(caller);
         }
-        0.5
+        friction
     }
 
     fn jump_out_of_fluid(&self, caller: &dyn EntityBase, old_y: f64) {
@@ -6308,6 +6315,11 @@ pub fn source_weapon_item(source: Option<&dyn EntityBase>) -> Option<ItemStack> 
     source
         .get_living_entity()
         .map(|living| living.weapon_item(source))
+}
+
+/// The gravity that sinks one like the rules say, as water takes a sixteenth of it.
+fn sinking(gravity: f64, rules: &mod_fluids::Rules) -> f64 {
+    rules.sink.map_or(gravity, |sink| gravity * sink * 16.0)
 }
 
 #[cfg(test)]

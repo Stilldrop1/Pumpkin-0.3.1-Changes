@@ -72,6 +72,13 @@ struct FluidForm {
     infinite: Option<bool>,
     extinguishes: Option<bool>,
     drowns: Option<bool>,
+    push: Option<f64>,
+    friction: Option<f64>,
+    swim_speed: Option<f64>,
+    sink: Option<f64>,
+    item_friction: Option<f64>,
+    slows_mining: Option<bool>,
+    hydrates: Option<bool>,
     #[serde(default)]
     no_bucket: bool,
 }
@@ -391,7 +398,15 @@ fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
     let good = flow.tick_delay > 0
         && (1..=8).contains(&flow.drop_off)
         && flow.slope_find_distance <= Fluid::MAX_SLOPE_FIND_DISTANCE;
-    if !good {
+    let moves = [
+        form.push,
+        form.friction,
+        form.swim_speed,
+        form.item_friction,
+    ];
+    let mut moves = moves.into_iter().flatten();
+    let sinks = form.sink.is_none_or(|sink| (-1.0..=1.0).contains(&sink));
+    if !good || !sinks || !moves.all(|part| (0.0..=1.0).contains(&part)) {
         return Err("the fluid can not flow like that".to_owned());
     }
     let changed = form.tick_delay.or(form.drop_off).or(form.slope_distance);
@@ -400,6 +415,13 @@ fn fluid(form: &FluidForm, like: &Block) -> Result<mod_fluids::Rules, String> {
         infinite: form.infinite,
         extinguishes: form.extinguishes,
         drowns: form.drowns,
+        push: form.push,
+        friction: form.friction,
+        swim_speed: form.swim_speed,
+        sink: form.sink,
+        item_friction: form.item_friction,
+        slows_mining: form.slows_mining,
+        hydrates: form.hydrates,
         bucket: 0,
     })
 }

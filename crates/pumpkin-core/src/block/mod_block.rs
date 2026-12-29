@@ -394,6 +394,8 @@ pub mod tests {
                 }),
                 extinguishes: Some(false),
                 drowns: Some(false),
+                friction: Some(0.25),
+                hydrates: Some(false),
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
