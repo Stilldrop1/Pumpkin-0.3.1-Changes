@@ -641,6 +641,8 @@ fn match_special_recipe(
             }
             let (first, second) = (first?, second?);
             if first.item.id != second.item.id
+                || pumpkin_data::mod_items::rules(first.item)
+                    .is_some_and(|rules| rules.no_combining)
                 || first.item_count != 1
                 || second.item_count != 1
                 || !first.has_data_component(DataComponent::MaxDamage)

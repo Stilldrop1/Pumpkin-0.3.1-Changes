@@ -294,7 +294,7 @@ use pumpkin_data::HorizontalFacingExt;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageScaling;
 use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{AttributeModifiersImpl, EnchantmentsImpl, Operation};
+use pumpkin_data::data_component_impl::{AttributeModifiersImpl, Operation};
 use pumpkin_data::data_component_impl::{
     EquipmentSlot, EquippableImpl, GliderImpl, ToolImpl, WeaponImpl,
 };
@@ -1935,7 +1935,7 @@ impl Player {
             }
             knockback_level +=
                 crate::enchantment::EnchantmentHelper::modify_melee_knockback(stack, 0.0) as u32;
-            if let Some(enchantments) = stack.get_data_component::<EnchantmentsImpl>() {
+            if let Some(enchantments) = stack.active_enchantments() {
                 for (enchantment, level) in enchantments.enchantment.iter() {
                     enchantment.modify_damage_against(
                         *level,
@@ -2007,7 +2007,7 @@ impl Player {
         if is_mace_smash {
             let fall_distance = self.living_entity.entity.fall_distance.load();
             let mut smash_bonus_per_block = 0.0f64;
-            if let Some(enchantments) = item_stack.get_data_component::<EnchantmentsImpl>() {
+            if let Some(enchantments) = item_stack.active_enchantments() {
                 for (enchantment, level) in enchantments.enchantment.iter() {
                     enchantment.modify_fall_based_damage(*level, &mut smash_bonus_per_block);
                 }
@@ -8224,13 +8224,12 @@ impl Player {
                 if stack.get_damage() > 0
                     && stack.is_damageable()
                     && !stack.is_unbreakable()
-                    && stack
-                        .get_data_component::<EnchantmentsImpl>()
-                        .is_some_and(|enchantments| {
-                            enchantments.enchantment.iter().any(|(enchantment, _)| {
-                                !enchantment.effects.repair_with_xp.is_empty()
-                            })
-                        })
+                    && stack.active_enchantments().is_some_and(|enchantments| {
+                        enchantments
+                            .enchantment
+                            .iter()
+                            .any(|(enchantment, _)| !enchantment.effects.repair_with_xp.is_empty())
+                    })
                 {
                     candidates.push((slot_index, equipment_slot, stack));
                 }

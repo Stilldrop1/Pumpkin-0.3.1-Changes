@@ -9,6 +9,7 @@ use pumpkin_data::data_component_impl::{EnchantmentsImpl, MaxDamageImpl, StoredE
 use pumpkin_data::enchantment::Enchantment;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::tag::Enchantment as EnchantmentTag;
 use pumpkin_data::tag::Taggable;
@@ -52,7 +53,8 @@ impl Slot for GrindstoneInputSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        stack.is_damageable() || has_any_enchantments(stack)
+        let refused = mod_items::rules(stack.item).is_some_and(|rules| rules.no_grindstone);
+        !refused && (stack.is_damageable() || has_any_enchantments(stack))
     }
 
     fn mark_dirty(&self) {

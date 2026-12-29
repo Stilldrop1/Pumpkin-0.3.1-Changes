@@ -1116,7 +1116,7 @@ impl LivingEntity {
             }
         }
 
-        if let Some(enchantments) = stack.get_data_component::<EnchantmentsImpl>() {
+        if let Some(enchantments) = stack.active_enchantments() {
             for (enchantment, level) in enchantments.enchantment.iter() {
                 if !enchantment
                     .slots
@@ -4740,7 +4740,7 @@ impl LivingEntity {
             ] {
                 if let Some(stack) = equipment_lock.equipment.get(&slot)
                     && !stack.is_empty()
-                    && let Some(enchantments) = stack.get_data_component::<EnchantmentsImpl>()
+                    && let Some(enchantments) = stack.active_enchantments()
                 {
                     for (enchantment, level) in enchantments.enchantment.iter() {
                         enchantment.modify_damage_protection_against(*level, damage_type, &mut epf);
@@ -6197,24 +6197,21 @@ mod consumable_effect_tests {
     }
 }
 pub(crate) fn prevents_armor_change(stack: &ItemStack) -> bool {
-    stack
-        .get_data_component::<EnchantmentsImpl>()
-        .is_some_and(|enchantments| {
-            enchantments
-                .enchantment
-                .iter()
-                .any(|(enchantment, level)| *level > 0 && enchantment.effects.prevent_armor_change)
-        })
+    stack.active_enchantments().is_some_and(|enchantments| {
+        enchantments
+            .enchantment
+            .iter()
+            .any(|(enchantment, level)| *level > 0 && enchantment.effects.prevent_armor_change)
+    })
 }
 
 pub(crate) fn prevents_equipment_drop(stack: &ItemStack) -> bool {
-    stack
-        .get_data_component::<EnchantmentsImpl>()
-        .is_some_and(|enchantments| {
-            enchantments.enchantment.iter().any(|(enchantment, level)| {
-                *level > 0 && enchantment.effects.prevent_equipment_drop
-            })
-        })
+    stack.active_enchantments().is_some_and(|enchantments| {
+        enchantments
+            .enchantment
+            .iter()
+            .any(|(enchantment, level)| *level > 0 && enchantment.effects.prevent_equipment_drop)
+    })
 }
 
 #[must_use]
