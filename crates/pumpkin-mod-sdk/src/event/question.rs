@@ -63,6 +63,16 @@ events! {
         new_state: State,
     }
 
+    /// A player is about to sleep, and nothing of the game is against it. With no, or with a text,
+    /// the player stays awake.
+    Sleeping = "sleeping" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        bed: Fixed<Pos>,
+        /// Tells the player why not.
+        refusal: Option<crate::types::Text>,
+    }
+
     /// A player breaks a block, or starts to.
     Harvesting = "harvesting" {
         world: Fixed<String>,
