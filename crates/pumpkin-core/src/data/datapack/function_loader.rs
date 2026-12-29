@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use pumpkin_command::string_reader::StringReader;
 use tracing::warn;
 
 pub fn load_test_functions<S: std::hash::BuildHasher>(
@@ -25,20 +26,20 @@ pub fn load_test_functions<S: std::hash::BuildHasher>(
 
 const MAX_COMMAND_LENGTH: usize = 2_000_000;
 
+/// The commands of a function, or why vanilla `CommandFunction.fromLines` refuses it.
 fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
     let mut pending_utf16_len: usize = 0;
     let mut joining = false;
-    for raw in content.lines() {
+    // Vanilla names the first physical line of a continued command.
+    let mut command_line = 1;
+    for (index, raw) in content.lines().enumerate() {
+        if !joining {
+            command_line = index + 1;
+        }
         // Java's String.trim() removes only chars <= U+0020, unlike Rust's Unicode trim().
-        let line = raw.trim_matches(|c: char| c <= '\u{20}');
-        // Strip a leading slash only from the first physical line of a logical command.
-        let chunk = if joining {
-            line
-        } else {
-            line.strip_prefix('/').unwrap_or(line)
-        };
+        let chunk = raw.trim_matches(|c: char| c <= '\u{20}');
         pending.push_str(chunk);
         pending_utf16_len += chunk.encode_utf16().count();
         // Vanilla checks the accumulated length after each append. For a continuation on the
@@ -47,7 +48,7 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
         // line is accepted. Defer only that initial case.
         if pending_utf16_len > MAX_COMMAND_LENGTH && (joining || !pending.ends_with('\\')) {
             return Err(format!(
-                "Command too long: {pending_utf16_len} > {MAX_COMMAND_LENGTH}"
+                "Command too long on line {command_line}: {pending_utf16_len} > {MAX_COMMAND_LENGTH}"
             ));
         }
         // Vanilla tests the whole accumulated line, not just the current physical line.
@@ -66,13 +67,30 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
             if command.is_empty() || command.starts_with('#') {
                 continue;
             }
+            if let Some(rest) = command.strip_prefix('/') {
+                return Err(leading_slash_error(&command, rest, command_line));
+            }
             commands.push(command);
         }
     }
     if joining {
-        return Err("Line continuation at end of file".to_string());
+        return Err(format!(
+            "Line continuation at end of file, started on line {command_line}"
+        ));
     }
     Ok(commands)
+}
+
+fn leading_slash_error(command: &str, rest: &str, line: usize) -> String {
+    if rest.starts_with('/') {
+        return format!(
+            "Unknown or invalid command '{command}' on line {line} (if you intended to make a comment, use '#' not '//')"
+        );
+    }
+    let name = StringReader::new(rest).read_unquoted_string();
+    format!(
+        "Unknown or invalid command '{command}' on line {line} (did you mean '{name}'? Do not use a preceding forwards slash.)"
+    )
 }
 
 pub fn load_functions_from_dir<S: std::hash::BuildHasher>(
@@ -190,7 +208,7 @@ fn load_tags_recursive<S: std::hash::BuildHasher>(
 mod tests {
     #[test]
     fn parse_mcfunction_content() {
-        let content = "# This is a comment\nsay Hello world\n/give @p diamond 1\n\n# Another comment\ngive @p stick 5\n";
+        let content = "# This is a comment\nsay Hello world\ngive @p diamond 1\n\n# Another comment\ngive @p stick 5\n";
         let lines = super::parse_function_content(content).unwrap();
 
         assert_eq!(
@@ -218,14 +236,14 @@ mod tests {
     fn parse_mcfunction_line_continuation_at_eof_errors() {
         let content = "say before\nsay unfinished\\\n";
         let err = super::parse_function_content(content).unwrap_err();
-        assert_eq!(err, "Line continuation at end of file");
+        assert_eq!(err, "Line continuation at end of file, started on line 2");
     }
 
     #[test]
     fn parse_mcfunction_line_continuation_at_eof_without_newline_errors() {
         let content = "say unfinished\\";
         let err = super::parse_function_content(content).unwrap_err();
-        assert_eq!(err, "Line continuation at end of file");
+        assert_eq!(err, "Line continuation at end of file, started on line 1");
     }
 
     #[test]
@@ -301,6 +319,23 @@ mod tests {
         let content = "say \u{00A0}hi\u{00A0}\n";
         let lines = super::parse_function_content(content).unwrap();
         assert_eq!(lines, vec!["say \u{00A0}hi\u{00A0}".to_string()]);
+    }
+
+    #[test]
+    fn wrong_lines_are_named_like_in_vanilla() {
+        let error = |content| super::parse_function_content(content).err();
+        assert_eq!(
+            error("# a\r\nsay \\\r\n  hi\r\n/give @s stick").as_deref(),
+            Some(
+                "Unknown or invalid command '/give @s stick' on line 4 (did you mean 'give'? Do not use a preceding forwards slash.)"
+            )
+        );
+        assert_eq!(
+            error("say hi\n// \\\nnote").as_deref(),
+            Some(
+                "Unknown or invalid command '// note' on line 2 (if you intended to make a comment, use '#' not '//')"
+            )
+        );
     }
 
     #[test]
