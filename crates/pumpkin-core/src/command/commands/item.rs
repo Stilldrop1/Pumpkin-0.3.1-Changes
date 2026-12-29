@@ -7,9 +7,8 @@ use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use pumpkin_protocol::java::client::play::CSetContainerSlot;
+use pumpkin_protocol::java::client::play::CSetPlayerInventory;
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
@@ -79,6 +78,7 @@ impl CommandExecutor for BlockReplaceExecutor {
             )
         })?;
 
+        crate::block::blocks::chests::unpack_loot_table(world, &block_entity, None);
         let inventory = block_entity.get_inventory().ok_or_else(|| {
             ERROR_NOT_CONTAINER.create_without_context(
                 TextComponent::text(pos.0.x.to_string()),
@@ -181,8 +181,8 @@ fn set_slot(target: &dyn EntityBase, mojang_slot: usize, item_stack: &ItemStack)
                     player_arc.inventory().set_stack(slot, item_stack.clone());
 
                     let stack_serializer = ItemStackSerializer::from(item_stack.clone());
-                    let packet = CSetContainerSlot::new(0, 0, slot as i16, &stack_serializer);
-                    player_arc.enqueue_slot_packet(&packet, None, 0);
+                    let packet = CSetPlayerInventory::new((slot as i32).into(), &stack_serializer);
+                    player_arc.try_send_slot_set_packet(&packet);
 
                     let eq_slot = if slot == 36 {
                         Some(EquipmentSlot::FEET)
