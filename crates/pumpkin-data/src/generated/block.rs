@@ -7367,8 +7367,9 @@ pub const BLOCK_ENTITY_TYPES: &[&str] = &[
 ];
 #[inline(always)]
 #[must_use]
-pub const fn is_air(id: BlockStateId) -> bool {
+pub fn is_air(id: BlockStateId) -> bool {
     matches!(id.as_u16(), 0 | 19478..=19479)
+        || (id.as_u16() >= BlockStateId::COUNT && BlockState::from_id(id).is_air())
 }
 #[inline(always)]
 #[must_use]
