@@ -897,13 +897,40 @@ pub trait ScreenHandler: Send + Sync {
         false
     }
 
+    /// Lets mods combine `held` with the stack in a slot. Returns what is held then, or nothing if
+    /// the usual should happen.
+    fn combine(
+        &self,
+        player: &dyn InventoryPlayer,
+        index: usize,
+        held: &ItemStack,
+        right_click: bool,
+    ) -> Option<ItemStack> {
+        let behaviour = self.get_behaviour();
+        let slot = behaviour.slots.get(index)?;
+        let in_slot = slot.get_cloned_stack();
+        if (in_slot.is_empty() && held.is_empty())
+            || !behaviour.can_put_in_slot(index)
+            || !behaviour.can_grab_from_slot(index)
+            || !slot.allow_modification(player)
+        {
+            return None;
+        }
+        let (stack, new_held) = player.combine_stacks(&in_slot, held, right_click)?;
+        if !stack.is_empty() && !slot.can_insert(&stack) {
+            return Some(held.clone());
+        }
+        slot.set_stack(stack);
+        slot.mark_dirty();
+        Some(new_held)
+    }
+
     /// Whether something else than the usual happened to the stack in the slot and the held one.
     fn combine_with_cursor(
         &self,
         player: &dyn InventoryPlayer,
-        slot: &dyn Slot,
-        in_slot: &ItemStack,
-        click: &MouseClick,
+        index: usize,
+        right_click: bool,
     ) -> bool {
         let cursor = &self.get_behaviour().cursor_stack;
         let lock = || {
@@ -912,19 +939,12 @@ pub trait ScreenHandler: Send + Sync {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
         let held = lock().clone();
-        if in_slot.is_empty() && held.is_empty() {
-            return false;
+        let new = self.combine(player, index, &held, right_click);
+        let combined = new.is_some();
+        if let Some(new) = new {
+            *lock() = new;
         }
-        let right_click = *click == MouseClick::Right;
-        let Some((stack, new_held)) = player.combine_stacks(in_slot, &held, right_click) else {
-            return false;
-        };
-        if stack.is_empty() || slot.can_insert(&stack) {
-            slot.set_stack(stack);
-            slot.mark_dirty();
-            *lock() = new_held;
-        }
-        true
+        combined
     }
 
     /// Cancels any client-side changes and resynchronizes the state.
@@ -955,34 +975,34 @@ pub trait ScreenHandler: Send + Sync {
         player: &dyn InventoryPlayer,
     ) {
         if action_type == SlotActionType::PickupAll && button == 0 {
-            let behavior = self.get_behaviour_mut();
-            let mut cursor_stack = behavior
-                .cursor_stack
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut to_pick_up = cursor_stack.get_max_stack_size() - cursor_stack.item_count;
-
-            for (index, slot) in behavior.slots.iter().enumerate() {
-                if to_pick_up == 0 {
+            for index in 0..self.get_behaviour().slots.len() {
+                let behaviour = self.get_behaviour();
+                let held = behaviour
+                    .cursor_stack
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                let room = held.get_max_stack_size().saturating_sub(held.item_count);
+                if held.is_empty() || room == 0 {
                     break;
                 }
 
-                let item_stack = slot.get_cloned_stack();
-                if !item_stack.are_items_and_components_equal(&cursor_stack) {
+                let slot = behaviour.slots[index].clone();
+                let in_slot = slot.get_cloned_stack();
+                if !in_slot.are_items_and_components_equal(&held)
+                    || !behaviour.can_grab_from_slot(index)
+                    || !slot.allow_modification(player)
+                    || self.combine_with_cursor(player, index, false)
+                {
                     continue;
                 }
 
-                if !behavior.can_grab_from_slot(index) || !slot.allow_modification(player) {
-                    continue;
-                }
-
-                let taken_stack = slot.safe_take(
-                    item_stack.item_count.min(to_pick_up),
-                    cursor_stack.get_max_stack_size() - cursor_stack.item_count,
-                    player,
-                );
-                to_pick_up -= taken_stack.item_count;
-                cursor_stack.increment(taken_stack.item_count);
+                let taken = slot.safe_take(in_slot.item_count.min(room), room, player);
+                self.get_behaviour()
+                    .cursor_stack
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .increment(taken.item_count);
             }
         } else if action_type == SlotActionType::QuickCraft {
             let drag_type = button & 3;
@@ -1023,13 +1043,20 @@ pub trait ScreenHandler: Send + Sync {
                     return; // Only creative
                 }
 
+                let mut drag_slots = std::mem::take(&mut behaviour.drag_slots);
+                if drag_button != 2 {
+                    drag_slots.retain(|index| {
+                        !self.combine_with_cursor(player, *index as usize, drag_button == 1)
+                    });
+                }
+                let behaviour = self.get_behaviour_mut();
                 let mut cursor_stack = behaviour
                     .cursor_stack
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let initial_count = cursor_stack.item_count;
-                let slots_count = behaviour.drag_slots.len();
-                for slot_index in &behaviour.drag_slots {
+                let slots_count = drag_slots.len();
+                for slot_index in &drag_slots {
                     let Some(slot) = behaviour.slots.get(*slot_index as usize).cloned() else {
                         continue;
                     };
@@ -1077,7 +1104,6 @@ pub trait ScreenHandler: Send + Sync {
                 if drag_button == 2 {
                     *cursor_stack = ItemStack::EMPTY.clone();
                 }
-                behaviour.drag_slots.clear();
             }
         } else if action_type == SlotActionType::Throw {
             if slot_index >= 0
@@ -1181,6 +1207,9 @@ pub trait ScreenHandler: Send + Sync {
                 {
                     return;
                 }
+                if self.combine_with_cursor(player, slot_index as usize, button == 1) {
+                    return;
+                }
 
                 let mut moved_stack = self.quick_move(player, slot_index);
 
@@ -1207,11 +1236,8 @@ pub trait ScreenHandler: Send + Sync {
                 let slot_stack = slot.get_cloned_stack();
                 let can_put = self.get_behaviour().can_put_in_slot(slot_index as usize);
                 let can_grab = self.get_behaviour().can_grab_from_slot(slot_index as usize);
-                if can_put
-                    && can_grab
-                    && slot.allow_modification(player)
-                    && self.combine_with_cursor(player, slot.as_ref(), &slot_stack, &click_type)
-                {
+                let right_click = click_type == MouseClick::Right;
+                if self.combine_with_cursor(player, slot_index as usize, right_click) {
                     return;
                 }
                 let mut cursor_stack = self
@@ -1474,6 +1500,19 @@ pub trait ScreenHandler: Send + Sync {
             let source_stack = source_slot.get_cloned_stack();
             let can_put = self.get_behaviour().can_put_in_slot(slot_index as usize);
             let can_grab = self.get_behaviour().can_grab_from_slot(slot_index as usize);
+
+            // The key of the slot that was clicked does nothing.
+            let same_slot = source_slot.get_index() == button as usize
+                && std::ptr::addr_eq(
+                    Arc::as_ptr(&source_slot.get_inventory()),
+                    Arc::as_ptr(&player_inventory),
+                );
+            if !same_slot
+                && let Some(new) = self.combine(player, slot_index as usize, &button_stack, false)
+            {
+                player_inventory.set_stack(button as usize, new);
+                return;
+            }
 
             if !button_stack.is_empty() || !source_stack.is_empty() {
                 if button_stack.is_empty() {
