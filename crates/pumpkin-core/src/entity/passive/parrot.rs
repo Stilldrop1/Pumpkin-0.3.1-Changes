@@ -4,11 +4,13 @@ use std::sync::{Arc, Weak, atomic::Ordering};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::BlockState;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::data_maps;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::entity_variant::ParrotVariant;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
+use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -59,21 +61,16 @@ impl ParrotEntity {
             .filter(|m| {
                 m.get_mob().is_some()
                     && !m.get_entity().is_silent()
-                    && IMITATIONS
-                        .iter()
-                        .any(|(kind, _)| *kind == m.get_entity().entity_type)
+                    && imitation(m.get_entity().entity_type).is_some()
             })
             .collect();
         if candidates.is_empty() {
             return false;
         }
         let target = &candidates[rand::rng().random_range(0..candidates.len())];
-        if let Some((_, sound)) = IMITATIONS
-            .iter()
-            .find(|(kind, _)| *kind == target.get_entity().entity_type)
-        {
+        if let Some(sound) = imitation(target.get_entity().entity_type) {
             e.world.load().play_sound_fine(
-                *sound,
+                sound,
                 entity.sound_source(),
                 &e.pos.load(),
                 IMITATION_VOLUME,
@@ -94,7 +91,8 @@ impl ParrotEntity {
         if world.level_info.load().difficulty != pumpkin_util::Difficulty::Peaceful
             && rng.random_range(0..AMBIENT_IMITATION_INTERVAL) == 0
         {
-            IMITATIONS[rng.random_range(0..IMITATIONS.len())].1
+            let all = imitations();
+            all[rng.random_range(0..all.len())]
         } else {
             Sound::EntityParrotAmbient
         }
@@ -424,6 +422,36 @@ impl Mob for ParrotEntity {
     }
 }
 
+/// Sounds by mob, from packs. `null` is a mob that parrots do not imitate.
+const IMITATIONS_MAP: &str = "pumpkin:parrot_imitations";
+
+fn sound_of(value: &serde_json::Value) -> Option<Sound> {
+    let name = value.as_str()?;
+    Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name))
+}
+
+fn imitation(kind: &EntityType) -> Option<Sound> {
+    if let Some(own) = data_maps::value(RegistryKey::EntityType, IMITATIONS_MAP, kind.id) {
+        return sound_of(&own);
+    }
+    let mut all = IMITATIONS.iter();
+    all.find(|(own, _)| *own == kind).map(|(_, sound)| *sound)
+}
+
+/// Every sound of another mob that a parrot can make. There is always at least one.
+fn imitations() -> Vec<Sound> {
+    let vanilla = || IMITATIONS.iter().map(|(_, sound)| *sound).collect();
+    let all = data_maps::with(RegistryKey::EntityType, IMITATIONS_MAP, |values| {
+        let kept = IMITATIONS
+            .iter()
+            .filter(|(kind, _)| !values.contains_key(&kind.id))
+            .map(|(_, sound)| *sound);
+        let own = values.values().filter_map(|(_, value)| sound_of(value));
+        kept.chain(own).collect::<Vec<_>>()
+    });
+    all.filter(|all| !all.is_empty()).unwrap_or_else(vanilla)
+}
+
 // Vanilla Parrot.MOB_SOUND_MAP
 const IMITATIONS: &[(&EntityType, Sound)] = &[
     (&EntityType::BLAZE, Sound::EntityParrotImitateBlaze),
@@ -591,6 +619,27 @@ mod tests {
         EntityBase::write_nbt(parrot.as_ref(), &mut saved);
         assert!(saved.get("Age").is_none());
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn packs_change_what_parrots_imitate() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let load = |sound: serde_json::Value| {
+            let map = "pumpkin/data_maps/entity_type/parrot_imitations.json";
+            let values = serde_json::json!({ "values": { "sniffer": sound, "zoglin": null } });
+            crate::entity::ai::test_support::load_pack(&server, &[(map, values)])
+        };
+        load("minecraft:entity.cow.ambient".into())?;
+        let cow = Sound::from_name("entity.cow.ambient");
+        assert_eq!(imitation(&EntityType::SNIFFER), cow);
+        assert_eq!(imitation(&EntityType::ZOGLIN), None);
+        assert!(imitations().contains(&cow.ok_or("no sound")?));
+        assert!(!imitations().contains(&Sound::EntityParrotImitateZoglin));
+        load(serde_json::Value::Null)?;
+        assert_eq!(imitation(&EntityType::SNIFFER), None);
+        server.shutdown().await;
         Ok(())
     }
 }
