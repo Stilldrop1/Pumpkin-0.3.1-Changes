@@ -5,6 +5,7 @@
 use crate::fluid::{Fluid, FluidFlow, FluidState};
 use crate::item::Item;
 use crate::mod_blocks;
+use crate::sound::Sound;
 use crate::tag::{self, Taggable};
 use crate::{Block, BlockId, BlockStateId};
 
@@ -35,6 +36,13 @@ pub struct Rules {
     pub slows_mining: Option<bool>,
     /// Whether it keeps farmland, coral and animals of the sea wet.
     pub hydrates: Option<bool>,
+    pub fill_sound: Option<Sound>,
+    pub empty_sound: Option<Sound>,
+    pub vaporize_sound: Option<Sound>,
+    /// Whether it turns to steam where water does.
+    pub vaporizes: Option<bool>,
+    /// Whether boats float on it.
+    pub boats: Option<bool>,
     /// The number of the item that holds a source of it, or 0.
     pub bucket: u16,
 }
@@ -147,6 +155,13 @@ impl Fluid {
     #[must_use]
     pub fn example(&self) -> &Self {
         entry(self).map_or(self, |entry| entry.like)
+    }
+
+    /// Whether boats float on it.
+    #[must_use]
+    pub fn carries_boats(&self) -> bool {
+        let own = entry(self).and_then(|entry| entry.rules.boats);
+        own.unwrap_or_else(|| self.has_tag(&tag::Fluid::MINECRAFT_WATER))
     }
 
     /// Whether it keeps farmland and coral wet.

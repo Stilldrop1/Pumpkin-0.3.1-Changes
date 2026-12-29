@@ -17,7 +17,6 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
 use pumpkin_nbt::compound::NbtCompound;
@@ -192,10 +191,10 @@ impl BoatEntity {
 
     /// Vanilla `getFluidState(pos).is(FluidTags.WATER)`, then its height and `isSource`.
     fn water_at(world: &World, pos: &BlockPos) -> Option<(f32, bool)> {
-        if !world.fluid_state_has_tag(pos, &tag::Fluid::MINECRAFT_WATER) {
+        let (fluid, state) = world.get_fluid_and_fluid_state(pos);
+        if !fluid.carries_boats() {
             return None;
         }
-        let (fluid, state) = world.get_fluid_and_fluid_state(pos);
         Some((world.get_fluid_height(pos, fluid, &state), state.is_source))
     }
 
@@ -506,10 +505,8 @@ impl EntityBase for BoatEntity {
             entity.fall_distance.store(0.0);
             return;
         }
-        let water_below = entity.world.load().fluid_state_has_tag(
-            &entity.block_pos.load().down(),
-            &pumpkin_data::tag::Fluid::MINECRAFT_WATER,
-        );
+        let below = entity.block_pos.load().down();
+        let water_below = entity.world.load().get_fluid(&below).carries_boats();
         if !water_below && y_motion < 0.0 {
             entity
                 .fall_distance
