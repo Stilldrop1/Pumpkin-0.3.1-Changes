@@ -622,9 +622,12 @@ impl Server {
             server.accept_initial_spawn()?;
         }
         let mut generators = level_data.world_gen_settings.dimensions.clone();
-        let own = server
-            .datapack_manager
-            .own_dimensions(&mut dimension_definitions, &mut generators);
+        let mut seeds = std::collections::HashMap::new();
+        let own = server.datapack_manager.own_dimensions(
+            &mut dimension_definitions,
+            &mut generators,
+            &mut seeds,
+        );
         let dimensions = DatapackManager::resolve_dimensions(
             generators,
             dimension_definitions,
@@ -649,7 +652,7 @@ impl Server {
             let level = Level::from_root_folder_with_generator(
                 &config,
                 world_path.clone(),
-                seed,
+                seeds.get(dim.minecraft_name).copied().unwrap_or(seed),
                 dim.clone(),
                 generator,
             )
