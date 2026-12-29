@@ -723,10 +723,9 @@ impl Mob for WolfEntity {
                     return false;
                 }
                 if item.has_tag(&tag::Item::MINECRAFT_WOLF_COLLAR_DYES) {
-                    if let Some(dye) = item_stack
-                        .get_data_component::<pumpkin_data::data_component_impl::DyeImpl>()
-                        && dye.color.id() != self.get_collar_color()
-                        && let Some(color) = ask_dye(self.get_entity(), dye.color.id(), player)
+                    if let Some(dye) = item_stack.dye_color()
+                        && dye.id() != self.get_collar_color()
+                        && let Some(color) = ask_dye(self.get_entity(), dye.id(), player)
                     {
                         let entity = self.get_entity();
                         entity.world.load().play_sound_expect(

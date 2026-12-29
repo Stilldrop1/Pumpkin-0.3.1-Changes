@@ -7,7 +7,6 @@ use std::sync::{
 use pumpkin_data::block_properties::WhiteBedLikeProperties;
 use pumpkin_data::cat_sound_variant::CatSoundVariant;
 use pumpkin_data::cat_variant::{CatSpawnCondition, CatVariant};
-use pumpkin_data::data_component_impl::DyeImpl;
 use pumpkin_data::dye_color::DyeColor;
 use pumpkin_data::entity::{EntityStatus, EntityType};
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
@@ -564,9 +563,9 @@ impl Mob for CatEntity {
                     .get_item()
                     .has_tag(&tag::Item::MINECRAFT_CAT_COLLAR_DYES)
                 {
-                    if let Some(dye) = item_stack.get_data_component::<DyeImpl>()
-                        && dye.color.id() != self.get_collar_color()
-                        && let Some(color) = ask_dye(self.get_entity(), dye.color.id(), player)
+                    if let Some(dye) = item_stack.dye_color()
+                        && dye.id() != self.get_collar_color()
+                        && let Some(color) = ask_dye(self.get_entity(), dye.id(), player)
                     {
                         self.set_collar_color(color);
                         item_stack.decrement_unless_creative(player.gamemode.load(), 1);

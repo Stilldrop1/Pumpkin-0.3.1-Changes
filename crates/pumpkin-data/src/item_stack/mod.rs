@@ -1,11 +1,13 @@
 use crate::damage::DamageType;
 use crate::data_component::DataComponent;
+use crate::data_component_impl::DyeImpl;
 use crate::data_component_impl::{
     BlocksAttacksImpl, ConsumableImpl, CustomDataImpl, DamageImpl, DamageResistantImpl,
     DataComponentImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, IDSet,
     MAX_ENCHANTMENT_LEVEL, MaxDamageImpl, MaxStackSizeImpl, Rarity, RarityImpl, SwingAnimationImpl,
     ToolImpl, UnbreakableImpl, UseCooldownImpl, get, get_mut, read_data,
 };
+use crate::dye_color::DyeColor;
 use crate::mod_items;
 
 use crate::item::Item;
@@ -144,6 +146,19 @@ impl ItemStack {
                 None => panic!("1 is non-zero"),
             },
         }
+    }
+
+    /// The color this dyes with. Items without one of their own can be in a tag like `c:dyes/red`.
+    #[must_use]
+    pub fn dye_color(&self) -> Option<DyeColor> {
+        let own = self.get_data_component::<DyeImpl>().map(|dye| dye.color);
+        own.or_else(|| {
+            let mut colors = (0..16).filter_map(DyeColor::by_id);
+            colors.find(|color| {
+                let tag = format!("c:dyes/{}", color.name());
+                self.item.is_tagged_with(&tag) == Some(true)
+            })
+        })
     }
 
     #[must_use]
