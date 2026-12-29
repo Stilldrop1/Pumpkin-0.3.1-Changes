@@ -9920,6 +9920,7 @@ impl EntityBase for Player {
             // Same world
             let (position, yaw, pitch) =
                 self.fire_teleport_event(&world, position, yaw, pitch, cause)?;
+            self.get_entity().leave_vehicle_for_teleport();
             // Vanilla `ServerPlayer.teleportTo`.
             if self.is_sleeping() {
                 self.stop_sleep_in_bed(true, true);

@@ -460,7 +460,7 @@ impl ShulkerEntity {
         let old_pos = entity.block_pos.load();
         let world = entity.world.load();
         for _ in 0..5 {
-            let candidate = {
+            let mut candidate = {
                 let mut random = self.random();
                 old_pos.offset(Vector3::new(
                     random.next_bounded_i32(MAX_TELEPORT_DISTANCE * 2 + 1) - MAX_TELEPORT_DISTANCE,
@@ -468,7 +468,7 @@ impl ShulkerEntity {
                     random.next_bounded_i32(MAX_TELEPORT_DISTANCE * 2 + 1) - MAX_TELEPORT_DISTANCE,
                 ))
             };
-            let Some(face) = self.find_teleport_attachment(&candidate) else {
+            let Some(mut face) = self.find_teleport_attachment(&candidate) else {
                 continue;
             };
             let new_pos = Vector3::new(
@@ -476,18 +476,14 @@ impl ShulkerEntity {
                 f64::from(candidate.0.y),
                 f64::from(candidate.0.z) + 0.5,
             );
-            if let Some(server) = world.server.upgrade() {
-                let mut event =
-                    crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent::new(
-                        entity.entity_id,
-                        entity.pos.load(),
-                        new_pos,
-                    );
-                event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
-                    return false;
-                }
+            let Some(chosen) = entity.fire_teleport_event(new_pos) else {
+                return false;
+            };
+            if chosen != new_pos {
+                candidate = BlockPos::floored_v(chosen);
+                face = self.find_attachable_face(&candidate).unwrap_or(face);
             }
+            let new_pos = chosen;
             let passengers = entity
                 .passengers
                 .lock()

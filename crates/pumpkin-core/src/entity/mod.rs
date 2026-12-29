@@ -2082,6 +2082,8 @@ pub struct Entity {
     pub(crate) told_section: AtomicCell<Option<Vector3<i32>>>,
 
     pub portal_cooldown: AtomicU32,
+    /// Its vehicle teleports right now and takes it along.
+    moved_by_vehicle: AtomicBool,
 
     pub portal_manager: std::sync::Mutex<Option<PortalProcessor>>,
     /// Custom name for the entity
@@ -2503,6 +2505,7 @@ impl Entity {
             last_biome_update_pos: AtomicCell::new(BlockPos::new(floor_x, floor_y, floor_z)),
             told_section: AtomicCell::new(None),
             portal_cooldown: AtomicU32::new(0),
+            moved_by_vehicle: AtomicBool::new(false),
             portal_manager: std::sync::Mutex::new(None),
             custom_name: ArcSwap::new(Arc::new(None)),
             custom_name_visible: AtomicBool::new(false),
@@ -4649,13 +4652,16 @@ impl Entity {
         for passenger in passengers {
             let passenger_entity = passenger.get_entity();
             let passenger_old_position = passenger_entity.pos.load();
-            let Some(passenger_position) = passenger.teleport_with_cause(
+            passenger_entity.moved_by_vehicle.store(true, Relaxed);
+            let moved = passenger.teleport_with_cause(
                 position + (passenger_old_position - old_position),
                 yaw_delta.map(|delta| passenger_entity.yaw.load() + delta),
                 pitch_delta.map(|delta| passenger_entity.pitch.load() + delta),
                 world.clone(),
                 cause,
-            ) else {
+            );
+            passenger_entity.moved_by_vehicle.store(false, Relaxed);
+            let Some(passenger_position) = moved else {
                 if !entity.remove_passenger_before_teleport(passenger_entity.entity_id) {
                     entity.remove_passenger_on_disconnect(passenger_entity.entity_id);
                 }
@@ -5867,8 +5873,24 @@ impl Entity {
         cause: TeleportCause,
     ) -> Option<Vector3<f64>> {
         let position = self.fire_teleport_event(position)?;
+        if Arc::ptr_eq(&self.world.load(), world) {
+            self.leave_vehicle_for_teleport();
+        }
         self.teleport_and_return(position, yaw, pitch, world, cause)?;
         Some(position)
+    }
+
+    /// Vanilla `Entity.teleport`: one that teleports alone leaves its vehicle.
+    pub(crate) fn leave_vehicle_for_teleport(&self) {
+        if self.moved_by_vehicle.load(Relaxed) {
+            return;
+        }
+        if let Some(vehicle) = self.get_vehicle() {
+            let vehicle = vehicle.get_entity();
+            if !vehicle.remove_passenger_before_teleport(self.entity_id) {
+                vehicle.remove_passenger_on_disconnect(self.entity_id);
+            }
+        }
     }
 
     /// Fires `EntityTeleportEvent` for a move to `position`. Returns the position the
@@ -8294,6 +8316,8 @@ fn interact_with_shears(
 
 #[cfg(test)]
 mod combust_event_tests;
+#[cfg(test)]
+mod teleport_tests;
 
 #[cfg(test)]
 mod tests {
