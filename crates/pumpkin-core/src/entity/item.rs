@@ -1,6 +1,8 @@
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::entity::player::statistics::StatisticCategory;
-use crate::mods::hooks::{ItemHook, change_item, destroy_item};
+use crate::mods::Answer;
+use crate::mods::hooks::{Call, ItemHook, change_item, destroy_item};
+use crate::mods::questions::{self, PICKING_UP};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::server::Server;
 use crate::world::World;
@@ -105,6 +107,21 @@ const MERGE_DISTANCE: f64 = 0.5;
 
 impl ItemEntity {
     pub const DEFAULT_PICKUP_DELAY: u8 = 10;
+
+    /// What a mod keeps of a stack is saved together with what is left of it.
+    fn keep_in_journal(&self, player: &Arc<Player>, world: &Arc<World>, shared: bool) {
+        let server = world.server.upgrade();
+        if let Some(server) = server.filter(|server| server.mods.is_some())
+            && let Some(entity) = world.get_entity_by_id(self.entity.entity_id)
+        {
+            if shared {
+                server.journal.player(player);
+                server.journal.entity(world, &entity);
+            } else {
+                server.journal.picked(player, world, entity);
+            }
+        }
+    }
 
     pub fn new(entity: Entity, item_stack: ItemStack) -> Self {
         // TODO: vanilla rolls velocity and yaw from the entity `random`; not seed-reproducible.
@@ -894,18 +911,21 @@ impl EntityBase for ItemEntity {
         }
 
         // No event while the pickup cannot happen, this runs every tick of contact.
-        let (item_name, count) = {
+        let world = self.entity.world.load_full();
+        let asks_mods = questions::has_listeners(&world, PICKING_UP);
+        let asked = {
             let stack = self
                 .item_stack
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if stack.is_empty() || !(player.is_creative() || player.inventory.can_hold_any(&stack))
-            {
+            let fits = || player.is_creative() || player.inventory.can_hold_any(&stack);
+            if stack.is_empty() || !(asks_mods || fits()) {
                 return;
             }
-            (stack.item.registry_key.to_string(), stack.item_count)
+            stack.clone()
         };
-        if self.entity.world.load().cancelled_by_plugin(|| {
+        let (item_name, count) = (asked.item.registry_key.to_string(), asked.item_count);
+        if world.cancelled_by_plugin(|| {
             crate::plugin::api::events::entity::entity_pickup_item::EntityPickupItemEvent::new(
                 player.entity_id(),
                 item_name,
@@ -914,6 +934,13 @@ impl EntityBase for ItemEntity {
         }) {
             return;
         }
+
+        let data = |data: Call| data.with(player).with(&self.entity.entity_uuid);
+        let (answer, left) = questions::ask(&world, PICKING_UP, data, asked.clone());
+        if answer == Answer::No {
+            return;
+        }
+        let taken = asked.item_count.saturating_sub(left.item_count);
 
         // Inserted in place under the lock; an empty stack was already destroyed or merged away.
         let (item_id, count_before, inserted, count_after, is_empty) = {
@@ -926,6 +953,13 @@ impl EntityBase for ItemEntity {
                 return;
             }
             let (item_id, count_before) = (stack.item.id, stack.item_count);
+            if !left.are_equal(&asked) {
+                // The answer was for another stack.
+                if !stack.are_equal(&asked) {
+                    return;
+                }
+                *stack = left;
+            }
             let inserted = player.inventory.insert_stack_anywhere(&mut stack);
             // Vanilla `Inventory.add`: the loop ends on a pass that inserts nothing, so creative
             // voids whatever is left of a stack that did not fully fit, even after a partial insert.
@@ -941,24 +975,16 @@ impl EntityBase for ItemEntity {
             )
         };
 
-        if inserted || player.is_creative() {
+        if inserted || taken > 0 || player.is_creative() {
             player.inventory_changed.store(true, Ordering::Relaxed);
 
             // TODO: vanilla `playerTouch` reports the full original count (stat and pickup animation) even when
             // only part fit, so the rest is counted again on the next touch. Here only the removed part counts.
             // A creative stack that fit nowhere is voided, so `count_after` is already 0.
-            let amount_picked_up = count_before - count_after;
+            let amount_picked_up = count_before.saturating_sub(count_after);
 
             if amount_picked_up > 0 {
-                let world = self.entity.world.load_full();
-                if let Some(server) = world
-                    .server
-                    .upgrade()
-                    .filter(|server| server.mods.is_some())
-                    && let Some(entity) = world.get_entity_by_id(self.entity.entity_id)
-                {
-                    server.journal.picked(player, &world, entity);
-                }
+                self.keep_in_journal(player, &world, taken > 0);
                 if inserted
                     && let Some(thrower) = self
                         .thrower

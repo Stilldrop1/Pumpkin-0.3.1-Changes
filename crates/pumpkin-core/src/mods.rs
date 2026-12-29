@@ -15,7 +15,7 @@ mod our_calls;
 mod permission_tests;
 pub mod permissions;
 #[cfg(test)]
-mod player_tests;
+pub(crate) mod player_tests;
 pub mod questions;
 #[cfg(test)]
 pub(crate) mod rule_tests;

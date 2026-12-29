@@ -232,6 +232,13 @@ names! {
     /// The data is the player and the entity. The value is whether the hit is critical, whether it
     /// sweeps, and what a critical one multiplies the damage with. A critical one does not sweep.
     HITTING = "pumpkin:hitting";
+    /// A player touches an item on the ground and can pick it up.
+    ///
+    /// The data is the player and the UUID of the entity. The value is the stack, and what is left
+    /// of it goes to the inventory. Take a part of it for a bag, and save your data with the
+    /// player or in an item it has. Both are then saved together. With no, nothing happens. This
+    /// also comes when the inventory is full.
+    PICKING_UP = "pumpkin:picking_up";
     /// A player touches an experience orb.
     ///
     /// The data is the player and the orb. The value is how
