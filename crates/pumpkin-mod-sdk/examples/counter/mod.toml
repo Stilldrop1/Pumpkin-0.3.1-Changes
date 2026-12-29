@@ -1,0 +1,13 @@
+format = 2
+id = "counter"
+version = "1.0.0"
+host_api = "^0.2"
+client_requirement = "server-only"
+
+[modules.server]
+path = "server.wasm"
+world = "pumpkin:mod/server@0.2.0"
+
+# The owner of the server has to allow this in the configuration.
+[permissions]
+"pumpkin:change_players" = "required"

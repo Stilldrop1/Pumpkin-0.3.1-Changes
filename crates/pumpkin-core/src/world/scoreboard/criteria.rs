@@ -35,7 +35,10 @@ impl Display for ObjectiveCriterion {
             Self::Statistic(category, id) => {
                 let key = category.registry_key();
                 let path = statistic_path(category, id).ok_or(fmt::Error)?;
-                write!(f, "minecraft.{key}:minecraft.{path}")
+                match path.split_once(':') {
+                    Some((owner, path)) => write!(f, "minecraft.{key}:{owner}.{path}"),
+                    None => write!(f, "minecraft.{key}:minecraft.{path}"),
+                }
             }
             builtin => {
                 let (name, _) = Self::BUILTIN_NAMES
@@ -52,7 +55,7 @@ impl Display for ObjectiveCriterion {
 fn statistic_path(category: StatisticCategory, id: i32) -> Option<&'static str> {
     let raw = u16::try_from(id).ok()?;
     match category {
-        StatisticCategory::Mined => BlockId::new(raw).map(|id| Block::from_id(id).name),
+        StatisticCategory::Mined => BlockId::from_number(raw).map(|id| Block::from_id(id).name),
         StatisticCategory::Killed | StatisticCategory::KilledBy => {
             EntityType::from_raw(raw).map(|entity| entity.resource_name)
         }
@@ -91,6 +94,11 @@ impl ObjectiveCriterion {
         }
         let (category, value) = name.split_once(':')?;
         let category = StatisticCategory::from_registry_key(vanilla_path(category)?)?;
+        if category == StatisticCategory::Mined
+            && let Some(block) = Block::from_name(&value.replacen('.', ":", 1))
+        {
+            return Some(Self::Statistic(category, i32::from(block.id.as_u16())));
+        }
         let value = vanilla_path(value)?;
         let id = match category {
             StatisticCategory::Mined => i32::from(Block::from_registry_key(value)?.id.as_u16()),
@@ -130,8 +138,8 @@ impl ObjectiveCriterion {
     ) -> Box<dyn Iterator<Item = &'static str>> {
         match category {
             StatisticCategory::Mined => Box::new(
-                (0..BlockId::COUNT)
-                    .filter_map(BlockId::new)
+                (0..BlockId::total())
+                    .filter_map(BlockId::from_number)
                     .map(|id| Block::from_id(id).name),
             ),
             StatisticCategory::Killed | StatisticCategory::KilledBy => {
