@@ -52,14 +52,20 @@ pub mod wither_rose;
 /// Puts the next state of a growing plant at `pos`, unless a plugin is against it. Returns whether
 /// it grew.
 fn grow_to(world: &Arc<World>, pos: &BlockPos, state: BlockStateId, flags: BlockFlags) -> bool {
+    let grown = ask_to_grow(world, pos, state);
+    if let Some(state) = grown {
+        world.set_block_state(pos, state, flags);
+    }
+    grown.is_some()
+}
+
+/// What plugins make of the next state of a growing plant. Nothing if it may not grow.
+fn ask_to_grow(world: &Arc<World>, pos: &BlockPos, state: BlockStateId) -> Option<BlockStateId> {
     let (block, old_state) = world.get_block_and_state_id(pos);
     let new_block = Block::from_state_id(state);
     let event = BlockGrowEvent::new(world.clone(), block, old_state, new_block, state, *pos);
-    let Some(event) = world.fire_block_event(pos, block, event) else {
-        return false;
-    };
-    world.set_block_state(pos, event.new_state_id, flags);
-    true
+    let event = world.fire_block_event(pos, block, event)?;
+    Some(event.new_state_id)
 }
 
 trait PlantBlockBase {
@@ -88,6 +94,7 @@ trait PlantBlockBase {
 #[cfg(test)]
 mod tests {
     use super::grow_to;
+    use crate::block::{BlockBehaviour, RandomTickArgs};
     use crate::entity::ai::test_support;
     use crate::plugin::api::events::block::block_grow::BlockGrowEvent;
     use crate::plugin::{EventPriority, EventRwHandler};
@@ -108,7 +115,8 @@ mod tests {
             event: &'a mut BlockGrowEvent,
         ) -> BoxFuture<'a, ()> {
             Box::pin(async move {
-                event.cancelled = event.new_block == &Block::SUGAR_CANE;
+                let refused = [&Block::SUGAR_CANE, &Block::BAMBOO, &Block::CHORUS_FLOWER];
+                event.cancelled = refused.contains(&event.new_block);
                 if event.new_block == &Block::KELP {
                     event.new_state_id = Block::SEAGRASS.default_state.id;
                 }
@@ -144,6 +152,34 @@ mod tests {
         assert_eq!(world.get_block(&pos), &Block::SEAGRASS);
         assert!(grow(&Block::COCOA));
         assert_eq!(world.get_block(&pos), &Block::COCOA);
+
+        // Nothing else changes if they do not grow.
+        for (place, block) in [
+            (pos.down(), &Block::END_STONE),
+            (pos, &Block::CHORUS_FLOWER),
+        ] {
+            let state = block.default_state.id;
+            world.set_block_state(&place, state, BlockFlags::FORCE_STATE);
+        }
+        let flower = world.get_block_state_id(&pos);
+        super::chorus_flower::ChorusFlowerBlock.random_tick(RandomTickArgs {
+            world: &world,
+            block: &Block::CHORUS_FLOWER,
+            state_id: flower,
+            position: &pos,
+        });
+        assert_eq!(world.get_block_state_id(&pos), flower);
+        let stalk = [pos.down(), pos];
+        for place in &stalk {
+            let state = Block::BAMBOO.default_state.id;
+            world.set_block_state(place, state, BlockFlags::FORCE_STATE);
+        }
+        super::bamboo::update_leaves_and_grow(&world, &pos);
+        for place in &stalk {
+            let state = world.get_block_state_id(place);
+            assert_eq!(state, Block::BAMBOO.default_state.id);
+        }
+        assert!(world.get_block_state(&pos.up()).is_air());
         server.shutdown().await;
         Ok(())
     }
