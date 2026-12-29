@@ -193,6 +193,7 @@ pub use environment::{EnvironmentAttributes, brightness, sleep_status, time, wea
 pub use pumpkin_data::environment_attribute::{Activity, MoonPhase};
 
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::server::timings::{Place, Timed};
 use crate::world::natural_spawner::{SpawnState, spawn_for_chunk};
 use crate::world::players::player_touch::{pickup_body, touch_entities};
 use pumpkin_world::chunk::ChunkHeightmapType;
@@ -224,7 +225,31 @@ fn tick_entity(entity: &dyn EntityBase, server: &Server) {
     if base.has_vehicle() {
         base.velocity.store(Vector3::default());
     }
+    let begun = server.timings.begin();
     entity.tick(entity, server);
+    server.timings.end(begun, || {
+        let place = Place {
+            dimension: base.world.load().dimension.minecraft_name,
+            position: base.block_pos.load(),
+        };
+        let name = base.entity_type.resource_name;
+        (Timed::Entity(name, base.entity_id), Some(place))
+    });
+}
+
+fn tick_block_entity(world: &Arc<World>, block_entity: &dyn BlockEntity, server: Option<&Server>) {
+    let begun = server.and_then(|server| server.timings.begin());
+    block_entity.tick(world);
+    if let Some(server) = server {
+        server.timings.end(begun, || {
+            let place = Place {
+                dimension: world.dimension.minecraft_name,
+                position: block_entity.get_position(),
+            };
+            let name = block_entity.resource_location();
+            (Timed::BlockEntity(name), Some(place))
+        });
+    }
 }
 
 fn tick_passengers(vehicle: &dyn EntityBase, ticking: &FxHashSet<i32>, server: &Server) {
@@ -1954,7 +1979,7 @@ impl World {
             ticking_block_entities.par_chunks(16).for_each(|batch| {
                 for be in batch {
                     if !be.requires_serial_tick() {
-                        be.tick(self);
+                        tick_block_entity(self, be.as_ref(), Some(server));
                     }
                 }
             });
@@ -1965,7 +1990,7 @@ impl World {
             other_block_entities.par_chunks(16).for_each(|batch| {
                 for be in batch {
                     if !be.requires_serial_tick() {
-                        be.tick(self);
+                        tick_block_entity(self, be.as_ref(), Some(server));
                     }
                 }
             });
@@ -1974,7 +1999,7 @@ impl World {
         }
         for be in &ticking_block_entities {
             if be.requires_serial_tick() {
-                be.tick(self);
+                tick_block_entity(self, be.as_ref(), Some(server));
             }
         }
         // Drained after all ticks, so changes (hopper -> chest) land in the same tick.

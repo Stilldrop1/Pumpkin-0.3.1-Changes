@@ -16,7 +16,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::block::entities::BlockEntity;
 use crate::block::entities::piston::PistonBlockEntity;
-use crate::world::World;
+use crate::world::{World, tick_block_entity};
 
 /// Restored from a save: created before everything this run, order unknown.
 const RESTORED: u64 = 0;
@@ -205,6 +205,7 @@ impl MovingBlocks {
                 self.track_restored(pos);
             }
         }
+        let server = world.server.upgrade();
         for block_entity in moving {
             // Vanilla skips a block entity removed earlier in the same tick.
             let live = world
@@ -213,7 +214,7 @@ impl MovingBlocks {
                     std::ptr::addr_eq(Arc::as_ptr(&live), Arc::as_ptr(block_entity))
                 });
             if live {
-                block_entity.tick(world);
+                tick_block_entity(world, block_entity.as_ref(), server.as_deref());
             }
         }
     }

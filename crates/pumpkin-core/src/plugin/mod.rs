@@ -147,6 +147,23 @@ pub trait DynEventHandler: Send + Sync {
     }
 }
 
+/// Runs a handler. `/pumpkin timings` shows how long that takes.
+async fn handle_timed<E: Payload>(
+    handler: &dyn DynEventHandler,
+    server: &Arc<Server>,
+    event: QueuedEvent,
+) {
+    let begun = server.timings.begin();
+    handler.handle_dyn(server, event).await;
+    server.timings.end(begun, || {
+        let plugin = handler.source().map(str::to_owned);
+        (
+            crate::server::timings::Timed::Plugin(plugin, E::get_name_static()),
+            None,
+        )
+    });
+}
+
 /// A trait for handling specific events.
 ///
 /// These handlers are the non-blocking variant (ran concurrently), and
@@ -2466,13 +2483,8 @@ impl PluginManager {
 
         for handler in handlers.iter().filter(|handler| handler.is_blocking()) {
             let slot_clone: Arc<RwLock<dyn EventSlot>> = slot.clone();
-
-            handler
-                .handle_dyn(
-                    server,
-                    QueuedEvent(QueuedEventInner::ReadWrite(slot_clone.write_owned().await)),
-                )
-                .await;
+            let event = QueuedEventInner::ReadWrite(slot_clone.write_owned().await);
+            handle_timed::<E>(handler.as_ref(), server, QueuedEvent(event)).await;
         }
 
         join_all(
@@ -2482,14 +2494,8 @@ impl PluginManager {
                 .map(|handler| {
                     let slot_clone: Arc<RwLock<dyn EventSlot>> = slot.clone();
                     async {
-                        handler
-                            .handle_dyn(
-                                server,
-                                QueuedEvent(QueuedEventInner::ReadOnly(
-                                    slot_clone.read_owned().await,
-                                )),
-                            )
-                            .await;
+                        let event = QueuedEventInner::ReadOnly(slot_clone.read_owned().await);
+                        handle_timed::<E>(handler.as_ref(), server, QueuedEvent(event)).await;
                     }
                 }),
         )
