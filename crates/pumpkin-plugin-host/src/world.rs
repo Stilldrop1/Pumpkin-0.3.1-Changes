@@ -11,6 +11,8 @@ use pumpkin_core::{
         experience_orb::ExperienceOrbEntity,
         item::ItemEntity,
         mob::spawn::{EntitySpawnReason, finalize_spawn},
+        passive::tamable::change_owner,
+        saved_data,
     },
     plugin::player::player_teleport::TeleportCause,
     server::Server,
@@ -350,7 +352,7 @@ impl EntityHandle {
     }
 
     pub fn get_type(&self) -> HostResult<EntityType, String> {
-        EntityTypeIndex::try_from(self.0.get_entity().entity_type.resource_name)
+        EntityTypeIndex::try_from(self.0.get_entity().entity_type.example().resource_name)
     }
 
     #[must_use]
@@ -842,6 +844,57 @@ impl EntityHandle {
         tags.contains(tag)
     }
 
+    /// Returns the saved data of this entity, as `/data get entity` shows it.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_nbt(&self) -> NbtOutput {
+        pumpkin_nbt::tag::NbtTag::Compound(saved_data::read(self.0.as_ref()))
+    }
+
+    /// Merges a compound into the saved data, like `/data merge entity`. Players are refused.
+    #[api(blocking, since = "0.2.1")]
+    pub fn merge_nbt(&self, data: NbtInput) -> HostResult<Result<(), String>, String> {
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        if saved_data::merge(self.0.as_ref(), &data) {
+            Ok(Ok(()))
+        } else {
+            Ok(Err("The data of players cannot be changed".to_string()))
+        }
+    }
+
+    /// Returns the owner of a tame pet, such as a wolf, cat or parrot.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_owner(&self) -> Option<Uuid> {
+        let pet = self.0.get_mob()?.as_tamable()?;
+        pet.get_owner().map(Into::into)
+    }
+
+    /// Gives a pet to a player, which tames it, or sets it free.
+    /// Returns false for entities that can't be tamed this way.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_owner(&self, owner: Option<Uuid>) -> bool {
+        change_owner(self.0.as_ref(), owner.map(Into::into))
+    }
+
+    /// Returns the kind of cat, horse, villager and so on, as vanilla saves it.
+    /// This is a name such as `minecraft:ashen`, or a number for parrots and horses.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_variant(&self) -> Option<String> {
+        saved_data::variant(self.0.as_ref())
+    }
+
+    /// Changes the kind of an animal. Returns false if it has no such kind.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn set_variant(&self, variant: &str) -> bool {
+        saved_data::set_variant(self.0.as_ref(), variant)
+    }
+
     pub fn remove(&self) {
         self.0.get_entity().remove();
     }
@@ -1161,14 +1214,37 @@ impl WorldHandle {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if forced {
-                loading.add_force_ticket(pos);
+                loading.add_ticking_ticket(pos);
             } else {
-                loading.remove_force_ticket(pos);
+                loading.remove_ticking_ticket(pos);
             }
             loading.send_change();
             drop(loading);
             self.0.update_active_chunks();
         }
+    }
+
+    /// Keeps a chunk loaded and ticking for this plugin, for a number of ticks or, without one,
+    /// until it is released. Holding it again replaces the time. This lasts through a restart, and
+    /// ends when the plugin is unloaded.
+    #[api(since = "0.2.1")]
+    pub fn hold_chunk(
+        &self,
+        ctx: &HostContext<'_>,
+        x: i32,
+        z: i32,
+        ticks: Option<u32>,
+    ) -> HostResult<()> {
+        let owner = ctx.name.ok_or("Plugin name not available")?;
+        self.0.hold_chunk(owner, Vector2::new(x, z), ticks);
+        Ok(())
+    }
+
+    /// Releases a chunk that this plugin holds. Returns whether it held the chunk.
+    #[api(since = "0.2.1")]
+    pub fn release_chunk(&self, ctx: &HostContext<'_>, x: i32, z: i32) -> HostResult<bool> {
+        let owner = ctx.name.ok_or("Plugin name not available")?;
+        Ok(self.0.release_chunk(owner, Vector2::new(x, z)))
     }
 
     /// Returns the coordinates `(x, z)` of all force-loaded chunks in this world.
@@ -1204,7 +1280,7 @@ impl WorldHandle {
         state: u16,
         update_flags: BlockFlags,
     ) -> HostResult<()> {
-        let state_id = BlockStateId::new(state).ok_or("Invalid BlockStateId")?;
+        let state_id = BlockStateId::from_number(state).ok_or("Invalid BlockStateId")?;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());
         Ok(())
@@ -1307,7 +1383,7 @@ impl WorldHandle {
         reason = "the WIT signature takes ownership"
     )]
     pub fn set_block(&self, pos: BlockPos, block: Block, update_flags: BlockFlags) {
-        let block_id = BlockId::new_or_air(block.id);
+        let block_id = BlockId::from_number(block.id).unwrap_or(BlockId::AIR);
         let state_id = pumpkin_data::Block::from_id(block_id).default_state.id;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());
@@ -1321,7 +1397,7 @@ impl WorldHandle {
         block_id: u16,
         update_flags: BlockFlags,
     ) -> HostResult<()> {
-        let id = BlockId::new(block_id).ok_or("Invalid BlockId")?;
+        let id = BlockId::from_number(block_id).ok_or("Invalid BlockId")?;
         let state_id = pumpkin_data::Block::from_id(id).default_state.id;
         self.0
             .set_block_state(&pos.into(), state_id, update_flags.into());
@@ -1664,6 +1740,24 @@ impl WorldHandle {
         Ok(entity)
     }
 
+    /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+    #[api(blocking, since = "0.2.1")]
+    pub fn spawn_entity_with_data(
+        &self,
+        entity_type: EntityType,
+        pos: Position,
+        data: NbtInput,
+    ) -> HostResult<Result<Entity, String>, String> {
+        let entity_type = entity_type.try_into()?;
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        Ok(
+            saved_data::summon(&self.0, entity_type, pos.into(), Some(&data))
+                .map_err(|error| error.to_string()),
+        )
+    }
+
     /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
     #[api(blocking)]
     #[must_use]
@@ -1820,6 +1914,21 @@ impl WorldHandle {
             .into_iter()
             .map(Into::into)
             .collect()
+    }
+
+    /// Places a configured feature, such as `minecraft:oak` or `minecraft:ore_iron`.
+    ///
+    /// Returns false when it does not fit, and an error when the feature is unknown or the
+    /// chunks around the position are not loaded.
+    #[api(blocking, since = "0.2.1")]
+    pub fn place_feature(&self, pos: BlockPos, feature: &str) -> Result<bool, String> {
+        let pos = pos.into();
+        let key = pumpkin_data::configured_feature::ConfiguredFeature::from_name(feature)
+            .ok_or_else(|| format!("There is no feature {feature}"))?;
+        if !self.0.is_feature_area_loaded(&pos) {
+            return Err("The chunks around the position are not loaded".to_string());
+        }
+        Ok(self.0.place_feature(key, pos))
     }
 
     /// Returns the block entity at the specified position, if any.
