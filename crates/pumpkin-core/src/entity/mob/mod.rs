@@ -3830,6 +3830,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
 
         self.mob_tick(caller);
+        super::own_mobs::tick(caller);
         if mob_entity.living_entity.entity.is_removed() {
             return;
         }
@@ -3936,6 +3937,9 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         let entity = self.get_entity();
         if !self.get_mob_entity().living_entity.is_alive() {
             return Some(false);
+        }
+        if let Some(handled) = super::own_mobs::click(self, player, item_stack, hand) {
+            return Some(handled);
         }
         if item_stack.item.can(Ability::NameTagName)
             && entity.entity_type.saveable

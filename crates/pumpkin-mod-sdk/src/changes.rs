@@ -109,6 +109,21 @@ impl Changes {
         })
     }
 
+    /// Tells a mob what to do. Goals of its own that it still has can decide something else later,
+    /// so take those away in its description.
+    pub fn order(&mut self, mob: Id, order: Order) -> &mut Self {
+        self.add(36, |out| {
+            mob.write(out);
+            match order {
+                Order::Walk(place, speed) => (0u8, place, speed).write(out),
+                Order::Look(place) => (1u8, place).write(out),
+                Order::Fight(target) => (2u8, target).write(out),
+                Order::Stand => 3u8.write(out),
+                Order::Leave => 4u8.write(out),
+            }
+        })
+    }
+
     pub fn heal(&mut self, target: Id, amount: f32) -> &mut Self {
         self.add(4, |out| (target, amount).write(out))
     }
@@ -478,4 +493,19 @@ impl<'a> Particles<'a> {
             ticks: None,
         }
     }
+}
+
+/// What a mob can be told with [`Changes::order`].
+#[derive(Clone, Copy, Debug)]
+pub enum Order {
+    /// Walks to a place. A speed of 1 is its usual one.
+    Walk(Vec3, f64),
+    Look(Vec3),
+    /// Has this entity as its target, or none. It needs a goal that attacks, such as those of a
+    /// zombie. [`Changes::damage`] with the mob as the attacker is a single hit.
+    Fight(Option<Id>),
+    /// Stops to walk.
+    Stand,
+    /// Goes away without a trace.
+    Leave,
 }

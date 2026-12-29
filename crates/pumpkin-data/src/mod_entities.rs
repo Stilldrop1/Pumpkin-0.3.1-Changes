@@ -30,8 +30,18 @@ pub struct Declaration {
     pub spawns: Vec<Spawn>,
     /// What each one carries. The sides mean nothing here.
     pub stores: Stores,
+    pub code: Code,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
+}
+
+/// What its mod has code for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Code {
+    /// One bit for each hook.
+    pub hooks: u32,
+    /// The code for a tick only runs once in this many.
+    pub every: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +77,7 @@ struct Table {
     without: Vec<Vec<String>>,
     retired: Vec<bool>,
     stores: Vec<Stores>,
+    code: Vec<Code>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -101,6 +112,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         without: Vec::new(),
         retired: Vec::new(),
         stores: Vec::new(),
+        code: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -126,6 +138,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.without.push(declared.without);
         table.retired.push(declared.retired);
         table.stores.push(declared.stores);
+        table.code.push(declared.code);
     }
     Ok(table)
 }
@@ -263,6 +276,13 @@ impl EntityType {
         (!stores.list().is_empty()).then_some(stores)
     }
 
+    #[must_use]
+    pub fn code(&self) -> Code {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.code.get(index).copied())
+            .unwrap_or_default()
+    }
+
     /// Parts of the behavior that a mod took away.
     #[must_use]
     pub fn without(&self) -> &'static [String] {
@@ -332,6 +352,7 @@ mod tests {
                 max_count: 2,
             }],
             stores: Stores::default(),
+            code: Code::default(),
             retired: false,
         }
     }

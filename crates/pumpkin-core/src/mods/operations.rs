@@ -1,6 +1,7 @@
 //! What mods can ask of the server while they run. The data has the form of the event fields.
 use super::fields::{EventField, Input, Value, write_choice, write_optional, write_part};
 use crate::entity::EntityBase;
+use crate::entity::own_mobs::MobOrder;
 use crate::server::Server;
 use crate::stores::menu::Layout;
 use crate::world::World;
@@ -192,6 +193,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             },
         ),
         kind @ (33 | 35) => (CHANGE_WORLD, read_effect(kind, input)?),
+        36 => (CHANGE_ENTITIES, read_order(input)?),
         5 => (
             CHANGE_ENTITIES,
             ModRequest::Teleport {
@@ -410,6 +412,19 @@ fn read_player_change(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Ref
 fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T, Refusal> {
     let name: String = value(input)?;
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
+}
+
+fn read_order(input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    let mob = value(input)?;
+    let order = match value::<u8>(input)? {
+        0 => MobOrder::Walk(value(input)?, value(input)?),
+        1 => MobOrder::Look(value(input)?),
+        2 => MobOrder::Fight(value(input)?),
+        3 => MobOrder::Stand,
+        4 => MobOrder::Leave,
+        _ => return Err(Refusal::Malformed),
+    };
+    Ok(ModRequest::Order { mob, order })
 }
 
 /// A game event or particles.
