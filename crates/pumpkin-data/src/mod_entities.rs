@@ -19,6 +19,8 @@ pub struct Declaration {
     pub name: String,
     /// The vanilla mob that decides everything which is not said here.
     pub like: &'static EntityType,
+    /// Its group, if it has not the one of the vanilla mob.
+    pub group: Option<&'static MobCategory>,
     pub size: Option<Size>,
     /// These replace the values of the vanilla mob.
     pub attributes: Vec<(Attributes, f64)>,
@@ -159,7 +161,8 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         // These stay for as long as the server runs, like the vanilla types.
         let name: &'static str = Box::leak(name.into_boxed_str());
         for spawn in &declared.spawns {
-            add_spawn(&mut table.spawners, name, declared.like.category, spawn);
+            let group = declared.group.unwrap_or(declared.like.category);
+            add_spawn(&mut table.spawners, name, group, spawn);
         }
         table.kinds.push(kind(id, name, &declared));
         table.examples.push(declared.like);
@@ -205,6 +208,7 @@ fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
             eye_height: size.eye_height / 2.0,
         });
     }
+    kind.category = declared.group.unwrap_or(like.category);
     kind.fire_immune = declared.fire_immune.unwrap_or(like.fire_immune);
     kind.experience_reward = declared.experience.unwrap_or(like.experience_reward);
     kind.hurt_sound = vanilla_sound(declared.hurt_sound.as_ref()).or(like.hurt_sound);
@@ -253,7 +257,8 @@ fn vanilla_spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner]
         }
         id if id == MobCategory::WATER_CREATURE.id => spawners.water_creature,
         id if id == MobCategory::WATER_AMBIENT.id => spawners.water_ambient,
-        _ => spawners.misc,
+        id if id == MobCategory::MISC.id => spawners.misc,
+        _ => &[],
     }
 }
 
@@ -389,6 +394,7 @@ mod tests {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: Some(Size {
                 width: 1.0,
                 height: 3.0,

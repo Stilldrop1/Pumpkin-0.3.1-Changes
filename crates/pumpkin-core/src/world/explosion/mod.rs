@@ -674,7 +674,7 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        let radius = (event.yield_rate != yield_rate).then(|| 1.0 / event.yield_rate);
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
         (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 
@@ -701,7 +701,7 @@ impl<'a> Explosion<'a> {
                 blocks,
             ),
         );
-        let radius = (event.yield_rate != yield_rate).then(|| 1.0 / event.yield_rate);
+        let radius = (event.yield_rate != yield_rate).then_some(1.0 / event.yield_rate);
         (!event.cancelled).then_some((event.affected_blocks, radius))
     }
 

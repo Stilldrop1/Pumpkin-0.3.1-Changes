@@ -62,6 +62,7 @@ A mod can always read the game, answer events and use its own blocks and data. I
 | `pumpkin:change_players` | The same for players, and their screens, experience and texts |
 | `pumpkin:hold_areas` | Keeping chunks loaded |
 | `pumpkin:explode` | Explosions |
+| `pumpkin:run_commands` | Commands, with the rights of a data pack function |
 
 The server asks its owner for each of them in the console, and asks again when the files of the mod changed. The owner can also allow them in the configuration, which is needed for a server without a console. Without a `required` one, the server does not start and says so. Without an `optional` one, only the call fails with `Status::Denied`.
 
@@ -69,6 +70,10 @@ The server asks its owner for each of them in the console, and asks again when t
 [mods.permissions]
 lamps = ["pumpkin:change_world"]
 ```
+
+## Mods and plugins together
+
+Both can run on one server. A plugin calls a mod with a command that the mod declared, and a mod calls a plugin with `Changes::command`. Both hear the events of plugins: plugins decide first, then mods.
 
 ## The code
 
@@ -124,7 +129,7 @@ These parts are the ones used most. The files in `crates/pumpkin/src/mod_content
 |---|---|
 | Block | `like`, `inherit`, `properties`, `hardness`, `blast_resistance`, `slipperiness`, `flammable`, `push`, `needs_support`, `scaffolding`, `random_ticks`, `no_item`, `states`, `hooks`, `stores`, `fluid` |
 | Item | `like`, `components`, `abilities`, `mending`, `combine`, `grindstone`, `enchantments`, `hooks`, `stores` |
-| Mob | `like`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every`, `parts`, `rider_stands`, `rider_can_click` |
+| Mob | `like`, `group`, `size`, `attributes`, `fire_immune`, `experience`, `without`, `spawns`, `stores`, `hooks`, `every`, `parts`, `rider_stands`, `rider_can_click` |
 | Effect | `category`, `color`, `modifiers`, `sound`, `immune`, `every`, `hooks` |
 
 A block can take several fluids with a state for each: `"properties": {"level": ["0", "1", "2"]}` and `"states": [{"when": {"level": "1"}, "fluid": "minecraft:water"}, {"when": {"level": "2"}, "fluid": "lamps:oil"}]`. Buckets fill and empty it, and the fluid flows out of it like out of a waterlogged block.
@@ -132,6 +137,10 @@ A block can take several fluids with a state for each: `"properties": {"level": 
 `hooks` are the names in the documentation of `hook::BlockEvent`, `hook::ItemEvent` and `hook::MobEvent`, and `effect_start`, `effect_tick` and `effect_end`. The code only runs for those that are listed.
 
 The server adds four attributes for mods, which items, effects and mobs can use like those of vanilla: `pumpkin:swim_speed` (usually 1), `pumpkin:nametag_distance` (64), `pumpkin:creative_flight` and `pumpkin:gliding` (0, and above that it works).
+
+`declare::rarity` adds a rarity with a color, for the `rarity` component of items. `declare::mob_group` adds a `group` for mobs with a limit of its own for how many appear by themselves.
+
+`declare::job` adds a job for villagers, with the blocks where they do it. Their trades are in the data files: `data/kit/trade_set/baker/level_1.json` up to level 5 for `kit:baker`. Without the mod they keep the job, but can not do it.
 
 `declare::sound` adds a sound, which a mob can use as its `hurt_sound`, `death_sound` or `ambient_sound`. The files for it are in the client half of the mod.
 

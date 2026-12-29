@@ -33,6 +33,8 @@ pub fn build() -> TokenStream {
 
     let mut variants = TokenStream::new();
     let mut all = TokenStream::new();
+    let mut id_match = TokenStream::new();
+    let count = u8::try_from(poi_types.len()).expect("too many poi types");
     let mut name_match = TokenStream::new();
     let mut from_name_match = TokenStream::new();
     let mut max_tickets_match = TokenStream::new();
@@ -45,7 +47,8 @@ pub fn build() -> TokenStream {
         let id = definition.id;
         let max_tickets = definition.max_tickets;
         let valid_range = definition.valid_range;
-        variants.extend(quote! { #ident = #id, });
+        variants.extend(quote! { #ident, });
+        id_match.extend(quote! { Self::#ident => #id, });
         all.extend(quote! { Self::#ident, });
         name_match.extend(quote! { Self::#ident => #name, });
         from_name_match.extend(quote! { #name | #namespaced => Some(Self::#ident), });
@@ -60,9 +63,10 @@ pub fn build() -> TokenStream {
         use crate::tag::{RegistryKey, Taggable};
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr(u8)]
         pub enum PoiType {
             #variants
+            /// Where villagers do a job of a mod, by the number of the job.
+            Own(u8),
         }
 
         static POI_TYPE_BY_STATE: phf::Map<u16, PoiType> = phf::phf_map! {
@@ -74,13 +78,17 @@ pub fn build() -> TokenStream {
 
             #[must_use]
             pub const fn id(self) -> u8 {
-                self as u8
+                match self {
+                    #id_match
+                    Self::Own(number) => number.saturating_add(#count),
+                }
             }
 
             #[must_use]
-            pub const fn name(self) -> &'static str {
+            pub fn name(self) -> &'static str {
                 match self {
                     #name_match
+                    Self::Own(number) => crate::mod_jobs::name(number),
                 }
             }
 
@@ -88,7 +96,7 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     #from_name_match
-                    _ => None,
+                    name => crate::mod_jobs::by_name(name).map(Self::Own),
                 }
             }
 
@@ -96,6 +104,7 @@ pub fn build() -> TokenStream {
             pub const fn max_tickets(self) -> i32 {
                 match self {
                     #max_tickets_match
+                    Self::Own(_) => 1,
                 }
             }
 
@@ -103,12 +112,18 @@ pub fn build() -> TokenStream {
             pub const fn valid_range(self) -> i32 {
                 match self {
                     #valid_range_match
+                    Self::Own(_) => 1,
                 }
+            }
+
+            pub(crate) fn vanilla_from_state_id(state_id: u16) -> Option<Self> {
+                POI_TYPE_BY_STATE.get(&state_id).copied()
             }
 
             #[must_use]
             pub fn from_state_id(state_id: u16) -> Option<Self> {
-                POI_TYPE_BY_STATE.get(&state_id).copied()
+                Self::vanilla_from_state_id(state_id)
+                    .or_else(|| crate::mod_jobs::by_site(state_id).map(Self::Own))
             }
         }
 

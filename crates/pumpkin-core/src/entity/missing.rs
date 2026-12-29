@@ -129,6 +129,7 @@ pub mod tests {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: None,
             attributes: vec![(Attributes::MAX_HEALTH, 60.0)],
             fire_immune: None,
