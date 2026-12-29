@@ -6,6 +6,8 @@ BlockDispenseLootEvent
 BlockMultiPlaceEvent
 BlockReceiveGameEvent
 EnderDragonChangePhaseEvent
+ChunkLoad
+ChunkSave
 EntityCombustByBlockEvent
 EntityCombustByEntityEvent
 EntityPortalExitEvent
