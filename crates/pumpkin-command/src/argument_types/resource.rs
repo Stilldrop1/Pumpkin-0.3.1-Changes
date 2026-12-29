@@ -211,8 +211,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
     }
 
     fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
-        // Clients do not know the effects of mods either.
-        if self.0 == MOB_EFFECT_REGISTRY && !pumpkin_data::mod_effects::all().is_empty() {
+        // Clients do not know the effects and mobs of mods.
+        let ask = (self.0 == MOB_EFFECT_REGISTRY && !pumpkin_data::mod_effects::all().is_empty())
+            || (self.0 == ENTITY_TYPE_REGISTRY
+                && pumpkin_data::mod_entities::all().next().is_some());
+        if ask {
             return Some(SuggestionProviders::AskServer);
         }
         (self.0 == ENTITY_TYPE_REGISTRY).then_some(SuggestionProviders::SummonableEntities)

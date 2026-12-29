@@ -4,6 +4,7 @@ use pumpkin_data::{
     Block, BlockId,
     entity::EntityType,
     item::Item,
+    mod_entities, mod_items,
     statistic::{CustomStatistic, StatisticCategory},
 };
 use pumpkin_protocol::java::client::play::RenderType;
@@ -94,14 +95,19 @@ impl ObjectiveCriterion {
         }
         let (category, value) = name.split_once(':')?;
         let category = StatisticCategory::from_registry_key(vanilla_path(category)?)?;
-        if category == StatisticCategory::Mined
-            && let Some(block) = Block::from_name(&value.replacen('.', ":", 1))
-        {
-            return Some(Self::Statistic(category, i32::from(block.id.as_u16())));
-        }
-        let value = vanilla_path(value)?;
+        // What mods add keeps its own namespace.
+        let own = match value.split_once('.') {
+            Some((owner, path)) if !matches!(owner, "minecraft" | "") => {
+                (!value.contains(':')).then(|| format!("{owner}:{path}"))
+            }
+            _ => None,
+        };
+        let value = match &own {
+            Some(name) => name,
+            None => vanilla_path(value)?,
+        };
         let id = match category {
-            StatisticCategory::Mined => i32::from(Block::from_registry_key(value)?.id.as_u16()),
+            StatisticCategory::Mined => i32::from(Block::from_name(value)?.id.as_u16()),
             StatisticCategory::Killed | StatisticCategory::KilledBy => {
                 i32::from(EntityType::from_name(value)?.id)
             }
@@ -143,10 +149,15 @@ impl ObjectiveCriterion {
                     .map(|id| Block::from_id(id).name),
             ),
             StatisticCategory::Killed | StatisticCategory::KilledBy => {
-                Box::new(EntityType::ALL.iter().map(|entity| entity.resource_name))
+                let all = EntityType::ALL.iter().copied().chain(mod_entities::all());
+                Box::new(all.map(|entity| entity.resource_name))
             }
             StatisticCategory::Custom => Box::new(CustomStatistic::REGISTRY_KEYS.iter().copied()),
-            _ => Box::new((0..).map_while(Item::from_id).map(|item| item.registry_key)),
+            _ => {
+                let vanilla = (0..Item::COUNT).filter_map(Item::from_id);
+                let names = vanilla.map(|item| item.registry_key);
+                Box::new(names.chain(mod_items::names()))
+            }
         }
     }
 }

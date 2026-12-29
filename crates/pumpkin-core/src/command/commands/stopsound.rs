@@ -7,6 +7,7 @@ use pumpkin_util::text::TextComponent;
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
 use crate::command::argument_types::entity::EntityArgumentType;
 use crate::command::argument_types::identifier::IdentifierArgumentType;
+use crate::command::argument_types::registry_id::RegistryIdArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
@@ -104,7 +105,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                     .executes(StopSoundExecutor(StopSoundMode::All))
                     .then(
                         literal("*").then(
-                            argument("sound", IdentifierArgumentType)
+                            argument("sound", RegistryIdArgumentType::sound())
                                 .executes(StopSoundExecutor(StopSoundMode::Sound)),
                         ),
                     ),
@@ -112,7 +113,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                     targets.then(
                         literal(name)
                             .executes(StopSoundExecutor(StopSoundMode::Category(category)))
-                            .then(argument("sound", IdentifierArgumentType).executes(
+                            .then(argument("sound", RegistryIdArgumentType::sound()).executes(
                                 StopSoundExecutor(StopSoundMode::CategoryAndSound(category)),
                             )),
                     )

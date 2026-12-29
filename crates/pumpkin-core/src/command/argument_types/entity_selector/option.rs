@@ -286,6 +286,7 @@ impl EntitySelectorOption {
                 }
             }
             Self::Type => {
+                parser.suggestions = EntitySelectorParserSuggestions::EntityType;
                 let start = parser.reader.cursor();
                 let invert = parser.consume_inverted_start();
                 if parser.has_flag(Flags::ENTITY_TYPE_INVERTED) && !invert {

@@ -13,6 +13,7 @@ use crate::command::suggestion::SuggestionText;
 use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use bitflags::bitflags;
 use pumpkin_data::entity::EntityType;
+use pumpkin_data::mod_entities;
 use pumpkin_data::translation;
 use pumpkin_util::GameMode;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -486,6 +487,7 @@ pub(crate) enum EntitySelectorParserSuggestions {
     NameOrSelector,
     Sort,
     Gamemode,
+    EntityType,
 }
 
 impl EntitySelectorParserSuggestions {
@@ -528,6 +530,24 @@ impl EntitySelectorParserSuggestions {
             Self::Sort => {
                 builder =
                     builder.filter_and_suggest(&["nearest", "furthest", "random", "arbitrary"]);
+            }
+            Self::EntityType => {
+                let names = || {
+                    let all = EntityType::ALL.iter().copied().chain(mod_entities::all());
+                    all.map(EntityType::key)
+                };
+                let typed = builder.remaining_lowercase().to_owned();
+                if typed.is_empty() {
+                    for name in names() {
+                        builder = builder.suggest(format!("!{name}"));
+                    }
+                }
+                if typed.starts_with('!') {
+                    let sub = builder.create_offset(builder.start + 1);
+                    builder = builder.append(sub.filter_and_suggest_iter(names()));
+                } else if !parser.has_flag(Flags::ENTITY_TYPE_INVERTED) {
+                    builder = builder.filter_and_suggest_iter(names());
+                }
             }
             Self::Gamemode => {
                 let mut prefix = builder.remaining_lowercase();

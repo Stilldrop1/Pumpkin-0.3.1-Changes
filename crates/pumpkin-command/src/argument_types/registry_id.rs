@@ -1,3 +1,4 @@
+use pumpkin_data::{mod_sounds, sound::Sound};
 use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::identifier::Identifier;
 
@@ -16,6 +17,8 @@ use crate::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 pub struct RegistryIdArgumentType {
     client: JavaClientArgumentType,
     names: Option<fn() -> Vec<String>>,
+    /// Who completes the names, if `names` are given.
+    provider: fn() -> SuggestionProviders,
     examples: &'static [&'static str],
 }
 
@@ -25,6 +28,7 @@ impl RegistryIdArgumentType {
         Self {
             client,
             names: None,
+            provider: || SuggestionProviders::AskServer,
             examples: &["foo", "foo:bar"],
         }
     }
@@ -39,7 +43,28 @@ impl RegistryIdArgumentType {
         Self {
             client,
             names: Some(names),
+            provider: || SuggestionProviders::AskServer,
             examples,
+        }
+    }
+
+    /// Sounds. Clients list their own, so they only ask the server if mods add some.
+    #[must_use]
+    pub const fn sound() -> Self {
+        Self {
+            client: JavaClientArgumentType::ResourceLocation,
+            names: Some(|| {
+                let vanilla = Sound::NAMES.iter().map(|name| format!("minecraft:{name}"));
+                vanilla.chain(mod_sounds::names()).collect()
+            }),
+            provider: || {
+                if mod_sounds::names().is_empty() {
+                    SuggestionProviders::AvailableSounds
+                } else {
+                    SuggestionProviders::AskServer
+                }
+            },
+            examples: &["foo", "foo:bar"],
         }
     }
 
@@ -116,7 +141,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for RegistryIdArgumentType
     }
 
     fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
-        self.names.map(|_| SuggestionProviders::AskServer)
+        self.names.map(|_| (self.provider)())
     }
 
     fn examples(&self) -> Vec<String> {

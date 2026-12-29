@@ -10,6 +10,7 @@ use crate::{
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::mod_attributes;
 use pumpkin_data::translation;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::text::TextComponent;
 
@@ -41,6 +42,11 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for AttributeArgumentType 
         JavaClientArgumentType::Resource {
             identifier: Identifier::vanilla_static("attribute"),
         }
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        // Clients only know the attributes of vanilla.
+        (!mod_attributes::declared().is_empty()).then_some(SuggestionProviders::AskServer)
     }
 
     fn list_suggestions(

@@ -12,6 +12,13 @@ pub fn publish(sounds: BTreeMap<String, Option<f32>>) {
     *PUBLISHED.write().unwrap_or_else(PoisonError::into_inner) = sounds;
 }
 
+/// The names of the sounds of mods.
+#[must_use]
+pub fn names() -> Vec<String> {
+    let published = PUBLISHED.read().unwrap_or_else(PoisonError::into_inner);
+    published.keys().cloned().collect()
+}
+
 /// A sound of vanilla or of a mod.
 #[must_use]
 pub fn find(name: &str) -> Option<IdOr<SoundEvent>> {
