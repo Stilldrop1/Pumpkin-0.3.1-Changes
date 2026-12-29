@@ -17,7 +17,8 @@
 //! export_mod!(Lamps);
 //! ```
 //!
-//! `GUIDE.md` shows how to get from there to a mod on a server.
+//! `GUIDE.md` shows how to get from there to a mod on a server. The module `how_to` has short
+//! answers for common things, and says what each error means.
 #![no_std]
 
 #[doc(hidden)]
@@ -28,6 +29,9 @@ extern crate std;
 pub mod changes;
 mod data;
 pub mod declare;
+/// How to do common things, and what the errors mean.
+#[doc = include_str!("../HOWTO.md")]
+pub mod how_to {}
 pub mod event;
 #[cfg(target_family = "wasm")]
 #[allow(unsafe_code)]
