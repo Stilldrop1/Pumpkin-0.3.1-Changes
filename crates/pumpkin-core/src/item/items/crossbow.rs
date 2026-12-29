@@ -1,3 +1,4 @@
+use crate::enchantment::EnchantmentHelper;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -665,6 +666,7 @@ impl CrossbowItem {
 
         if let Some(slot) = arrow_slot
             && !is_creative
+            && !EnchantmentHelper::keeps_ammo(&projectile)
         {
             player.consume_arrow(slot);
         }
