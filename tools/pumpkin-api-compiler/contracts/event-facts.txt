@@ -144,12 +144,8 @@ TabCompleteEvent: buffer cancelled completions
 ThunderChangeEvent: world
 TradeSelectEvent: player
 VehicleBlockCollisionEvent: block_pos cancelled
-VehicleCollisionEvent: cancelled
-VehicleCreateEvent: cancelled
 VehicleDamageEvent: attacker_id
 VehicleDestroyEvent: attacker_id
-VehicleEntityCollisionEvent: cancelled
-VehicleMoveEvent: cancelled from to
 VehicleUpdateEvent: cancelled
 WeatherChangeEvent: world
 WorldInitEvent: world
