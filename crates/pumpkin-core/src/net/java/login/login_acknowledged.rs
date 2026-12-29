@@ -134,6 +134,7 @@ impl PendingConnection {
             self.send_known_packs(server).await;
         } else {
             let features = server.get_enabled_features();
+            let features: Vec<_> = features.iter().map(String::as_str).collect();
             self.send_packet_now(&CFeatureFlags::new(&features)).await;
             self.handle_known_packs(server).await;
         }
@@ -256,6 +257,7 @@ impl PendingConnection {
 
     pub async fn send_known_packs(&mut self, server: &Server) {
         let features = server.get_enabled_features();
+        let features: Vec<_> = features.iter().map(String::as_str).collect();
         self.send_packet_now(&CFeatureFlags::new(&features)).await;
         let version_str = CURRENT_MC_VERSION.to_string();
         let loaded_packs = server.datapack_manager.get_loaded_packs();

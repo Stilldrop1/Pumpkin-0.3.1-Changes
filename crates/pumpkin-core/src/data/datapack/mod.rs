@@ -1269,16 +1269,17 @@ impl DatapackManager {
         known_packs
     }
 
-    /// Vanilla `WorldDataConfiguration.enabledFeatures`: fixed when the world loads.
+    /// Vanilla `WorldDataConfiguration.enabledFeatures`: fixed when the world loads. Those of mods
+    /// are only here if clients need mods.
     #[must_use]
-    pub fn get_enabled_features(server: &Server) -> Vec<&'static str> {
-        server
-            .level_info
-            .load()
-            .enabled_features
-            .iter()
-            .filter_map(|feature| feature_flags::ALL.iter().find(|flag| **flag == feature))
-            .copied()
+    pub fn get_enabled_features(server: &Server) -> Vec<String> {
+        let mods = server.mods.as_ref();
+        let has_mods = mods.is_some_and(|mods| mods.client_needs().any());
+        let level = server.level_info.load();
+        let features = level.enabled_features.iter();
+        features
+            .filter(|feature| has_mods || feature_flags::ALL.contains(&feature.as_str()))
+            .cloned()
             .collect()
     }
 

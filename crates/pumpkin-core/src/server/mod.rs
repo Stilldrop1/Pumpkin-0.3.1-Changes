@@ -1303,7 +1303,7 @@ impl Server {
     }
 
     #[must_use]
-    pub fn get_enabled_features(&self) -> Vec<&'static str> {
+    pub fn get_enabled_features(&self) -> Vec<String> {
         DatapackManager::get_enabled_features(self)
     }
 
