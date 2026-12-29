@@ -420,6 +420,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:magma_cube_leaps_in_lava" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/magma_cube_leaps_in_lava.json"
         )),
+        "pumpkin:menu_items_drop_on_disconnect" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/menu_items_drop_on_disconnect.json"
+        )),
         "pumpkin:menus_close_without_their_block" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/menus_close_without_their_block.json"
         )),
@@ -1177,6 +1180,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:list_counts_visible_simulated_players",
         "pumpkin:loot_entity_context_and_nested_tables",
         "pumpkin:magma_cube_leaps_in_lava",
+        "pumpkin:menu_items_drop_on_disconnect",
         "pumpkin:menus_close_without_their_block",
         "pumpkin:minecart_carries_chest_boat_to_hopper",
         "pumpkin:minecart_dismounts_beside_its_motion",
