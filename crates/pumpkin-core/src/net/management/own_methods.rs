@@ -1,9 +1,23 @@
 //! Methods of the remote control that mods answer.
 use super::rpc::RpcError;
 use crate::mods::hooks::Call;
-use crate::mods::questions::{REMOTE_CALL, ask_mods};
+use crate::mods::questions::{REMOTE_CALL, REMOTE_METHODS, ask_mods};
 use crate::mods::{Answer, Mods};
 use serde_json::Value;
+
+/// The description of all methods, with those of mods.
+pub(super) fn add_to(schema: &Value, mods: Option<&dyn Mods>) -> Value {
+    let mut schema = schema.clone();
+    let (_, own) = ask_mods(mods, REMOTE_METHODS, |data| data, Vec::<String>::new());
+    let own = own.iter().filter_map(|text| {
+        let method: Value = serde_json::from_str(text).ok()?;
+        method["name"].as_str()?.contains(':').then_some(method)
+    });
+    if let Some(methods) = schema["methods"].as_array_mut() {
+        methods.extend(own);
+    }
+    schema
+}
 
 /// Calls a method that the server does not have. It can belong to a mod if it is not from Minecraft.
 pub(super) fn call(
@@ -56,5 +70,19 @@ mod tests {
         assert_eq!(error(ask(Answer::Usual, "", "shop:prices")), Some(-32601));
         assert_eq!(error(ask(Answer::Yes, "1", "minecraft:no")), Some(-32601));
         assert_eq!(error(call(None, "shop:prices", None)), Some(-32601));
+    }
+
+    #[test]
+    fn methods_of_mods_are_listed() {
+        let own = [r#"{"name": "shop:prices"}"#, r#"{"name": "bad"}"#, "{"].map(str::to_owned);
+        let mods = Answers {
+            answers: vec![(REMOTE_METHODS, Answer::Usual, bytes(&own.to_vec()))],
+            news: std::sync::Mutex::default(),
+        };
+        let schema = json!({"methods": [{"name": "minecraft:players"}]});
+        let listed = add_to(&schema, Some(&mods));
+        let expected = json!([{"name": "minecraft:players"}, {"name": "shop:prices"}]);
+        assert_eq!(listed["methods"], expected);
+        assert_eq!(add_to(&schema, None), schema);
     }
 }

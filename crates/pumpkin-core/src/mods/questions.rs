@@ -145,6 +145,9 @@ names! {
     /// The data is the name of the method and its parameters as JSON, without a world. The value is
     /// the result as JSON. Say yes for your own methods. With no, the value says what is wrong.
     REMOTE_CALL = "pumpkin:remote_call";
+    /// Which methods mods answer in `remote_call`, for the list that `rpc.discover` gives. This comes
+    /// without a world. The value is a list of JSON objects as in `OpenRPC`, to which mods add theirs.
+    REMOTE_METHODS = "pumpkin:remote_methods";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
