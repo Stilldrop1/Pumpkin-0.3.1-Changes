@@ -242,6 +242,8 @@ pub mod show_credits;
 pub mod stonecutter;
 
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod tests {
     use super::{
         ContainerName, OFF_HAND_BEDROCK_SLOT, WINDOW_ID_ARMOUR, WINDOW_ID_OFF_HAND,
