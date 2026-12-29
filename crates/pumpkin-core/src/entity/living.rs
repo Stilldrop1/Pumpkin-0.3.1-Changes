@@ -2414,15 +2414,6 @@ impl LivingEntity {
             .cloned()
     }
 
-    pub fn is_in_fall_damage_resetting(&self) -> (bool, &Block) {
-        let block_pos = self.entity.block_pos.load();
-        let block = self.entity.world.load().get_block(&block_pos);
-        (
-            block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING),
-            block,
-        )
-    }
-
     // Check if the entity is in water
     pub fn is_in_water(&self) -> bool {
         self.entity.touching_water.load(Ordering::Relaxed)
@@ -2434,13 +2425,22 @@ impl LivingEntity {
     }
 
     pub fn should_prevent_fall_damage(&self) -> bool {
-        let (prevents, block) = self.is_in_fall_damage_resetting();
+        let block = self
+            .entity
+            .world
+            .load()
+            .get_block(&self.entity.block_pos.load());
 
         let scaffolding = block.moves_like_scaffolding();
         if scaffolding && !self.entity.is_sneaking() {
             return false;
         }
 
+        self.is_fall_resetting_block(block)
+    }
+
+    /// Whether being inside `block` ends the current fall.
+    pub(crate) fn is_fall_resetting_block(&self, block: &Block) -> bool {
         if block == &Block::WATER {
             return true;
         }
@@ -2458,7 +2458,7 @@ impl LivingEntity {
             }
         }
 
-        prevents || scaffolding
+        block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING)
     }
 
     pub fn is_immune_to_fall_damage(&self) -> bool {
@@ -7601,6 +7601,40 @@ mod fall_damage_tests {
             assert_eq!(living.entity.fall_distance.load(), 0.0);
         }
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_passing_a_ladder_cancels_a_fall() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        world.level.loaded_chunks.insert(
+            pumpkin_util::math::vector2::Vector2::new(0, 0),
+            pumpkin_world::chunk::ChunkData::empty_sync(0, 0),
+        );
+        let flags = BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE;
+        let stone = pumpkin_data::Block::STONE.default_state.id;
+        let ladder = pumpkin_data::Block::LADDER.default_state.id;
+        world.set_block_state(&BlockPos::new(4, 63, 4), stone, flags);
+        // Beside the landing block, like the top of a shaft.
+        world.set_block_state(&BlockPos::new(5, 63, 4), ladder, flags);
+        world.set_block_state(&BlockPos::new(8, 63, 8), stone, flags);
+        world.set_block_state(&BlockPos::new(8, 65, 8), ladder, flags);
+        let (player, _peer) =
+            crate::entity::ai::test_support::java_sound_recipient(&server, &world, "Faller")?;
+        player.set_client_loaded(true);
+
+        for (x, expected_health) in [(8.5, 20.0), (4.5, 10.0)] {
+            player.living_entity.entity.fall_distance.store(10.0);
+            player
+                .living_entity
+                .entity
+                .set_pos(Vector3::new(x, 64.0, x));
+            player.do_check_fall_damage(Vector3::new(0.0, -3.0, 0.0), true, false);
+            assert_eq!(player.living_entity.health.load(), expected_health, "{x}");
+        }
+        server.shutdown().await;
         Ok(())
     }
 }
