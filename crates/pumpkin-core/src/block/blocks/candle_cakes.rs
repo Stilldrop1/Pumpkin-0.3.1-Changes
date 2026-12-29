@@ -1,3 +1,4 @@
+use pumpkin_data::abilities::Ability;
 use std::sync::Arc;
 
 use pumpkin_data::{
@@ -85,8 +86,8 @@ impl CandleCakeBlock {
 
 impl BlockBehaviour for CandleCakeBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
-        let item_id = args.item_stack.item.id;
-        if item_id == Item::FIRE_CHARGE.id || item_id == Item::FLINT_AND_STEEL.id {
+        let item = args.item_stack.item;
+        if item == &Item::FIRE_CHARGE || item.can(Ability::FirestarterLight) {
             return BlockActionResult::Pass;
         }
         let state_id = args.world.get_block_state_id(args.position);

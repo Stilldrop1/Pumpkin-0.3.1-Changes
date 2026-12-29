@@ -20,6 +20,11 @@ use crate::{
         mob::{Mob, spawn::EntitySpawnReason},
         passive::villager::VillagerEntity,
     },
+    plugin::{
+        BoxFuture, EventPriority, EventRwHandler,
+        api::events::entity::entity_spell_cast::EntitySpellCastEvent,
+    },
+    server::Server,
     world::World,
 };
 
@@ -223,4 +228,42 @@ async fn blindness_remembers_the_target_at_warmup_but_hits_the_current_target()
     assert!(!first.has_effect(&StatusEffect::BLINDNESS));
     world.level.shutdown().await;
     Ok(())
+}
+
+/// Cancels the spell with this name.
+struct Forbid(&'static str);
+
+impl EventRwHandler<EntitySpellCastEvent> for Forbid {
+    fn handle<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut EntitySpellCastEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move { event.cancelled = event.spell == self.0 })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_can_stop_an_illusioner_spell() {
+    for (forbidden, invisible, blind) in [("disappear", false, true), ("blindness", true, false)] {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        world.set_difficulty(Difficulty::Hard);
+        server.plugin_manager.register_blocking(
+            Arc::new(Forbid(forbidden)),
+            EventPriority::Normal,
+            None,
+        );
+        let mob = illusioner(&world);
+        let enemy = target(&world);
+        mob.mob_entity.set_target(Some(enemy.clone()));
+        run_ai(&mob, 60);
+        assert_eq!(
+            mob.mob_entity
+                .living_entity
+                .has_effect(&StatusEffect::INVISIBILITY),
+            invisible
+        );
+        assert_eq!(enemy.has_effect(&StatusEffect::BLINDNESS), blind);
+    }
 }

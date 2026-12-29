@@ -1,0 +1,28 @@
+[package]
+name = "pumpkin-mod-sdk"
+description = "What mods are written with"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[build-dependencies]
+wit-component.workspace = true
+wit-parser.workspace = true
+
+[[example]]
+name = "kit"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "counter"
+path = "examples/counter/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "press"
+path = "examples/press/lib.rs"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
