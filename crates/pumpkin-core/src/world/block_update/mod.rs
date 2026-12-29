@@ -11,6 +11,9 @@
 
 mod updater;
 
+#[cfg(test)]
+mod edge_tests;
+
 use pumpkin_data::tag::Taggable;
 use std::sync::Arc;
 
@@ -101,6 +104,9 @@ impl World {
         source_block: &Block,
         include_fluid: bool,
     ) {
+        if self.waits_for_chunk(position) {
+            return;
+        }
         let (block, state_id) = self.get_block_and_state_id(position);
         let fluid = include_fluid.then(|| Fluid::of_block_state(state_id));
 
@@ -148,7 +154,7 @@ impl World {
                     || block.is_tagged_with("#pumpkin:notices_comparator_signals") == Some(true)
                 {
                     self.update_neighbor(&relative_pos, changed_block);
-                } else if state.is_solid_block() {
+                } else if state.conducts_signals() {
                     relative_pos = relative_pos.offset(direction.to_offset());
                     if self.is_loaded(&relative_pos) {
                         let second_state = self.get_block_state(&relative_pos);
@@ -171,6 +177,9 @@ impl World {
         for direction in BlockDirection::abstract_block_update_order() {
             let block = Block::from_state_id(current_state_id);
             let neighbor_pos = pos.offset(direction.to_offset());
+            if !self.is_loaded_around(&neighbor_pos, 0) {
+                continue;
+            }
             let neighbor_state_id = self.get_block_state_id(&neighbor_pos);
             current_state_id = self.block_registry.get_state_for_neighbor_update(
                 self,
@@ -202,6 +211,9 @@ impl World {
         neighbor_state_id: BlockStateId,
         flags: BlockFlags,
     ) {
+        if self.waits_for_chunk(block_pos) {
+            return;
+        }
         let (block, block_state_id) = self.get_block_and_state_id(block_pos);
 
         if flags.contains(BlockFlags::SKIP_REDSTONE_WIRE_STATE_REPLACEMENT)

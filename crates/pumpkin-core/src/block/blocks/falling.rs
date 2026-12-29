@@ -46,9 +46,7 @@ impl FallingBlock {
 
     #[must_use]
     pub fn can_solidify(state: &BlockState) -> bool {
-        state.is_waterlogged()
-            || Fluid::from_state_id(state.id)
-                .is_some_and(|f| f.has_tag(&tag::Fluid::MINECRAFT_WATER))
+        state.is_waterlogged() || Fluid::from_state_id(state.id).is_some_and(Fluid::hydrates)
     }
 
     #[must_use]

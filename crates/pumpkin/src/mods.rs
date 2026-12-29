@@ -1,18 +1,23 @@
 //! Loads the mods and connects them to the game.
 use crate::mod_content::publish;
+use crate::mod_item_changes;
 use crate::mod_tasks::{self, Tasks};
+use crate::mod_workers;
 use pumpkin_config::ModsConfig;
 use pumpkin_core::mods::calls;
 use pumpkin_core::mods::clients::{ClientMod, ClientNeeds};
 use pumpkin_core::mods::commands::{Kind, ModCommand, Part};
 use pumpkin_core::mods::data;
 use pumpkin_core::mods::operations::{self, Refusal};
-use pumpkin_core::mods::{Answer, ModPack, Mods, events};
+use pumpkin_core::mods::{Answer, ModPack, Mods, events, permissions};
 use pumpkin_core::server::Server;
 use pumpkin_data::Block;
+use pumpkin_data::data_component_impl::Rarity;
+use pumpkin_data::dimension::Dimension;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
+use pumpkin_data::villager::VillagerProfession;
 use pumpkin_mod_loader::declarations::{
     ArgumentKind, Command, CommandPart, ContentKind, Declaration, Shape,
 };
@@ -21,10 +26,12 @@ use pumpkin_mod_loader::runtime::{HostOperations, RunError, Status};
 use pumpkin_mod_loader::server_plan::HostProfile;
 use pumpkin_mod_loader::startup::{LoadedFolder, load_folder};
 use pumpkin_util::PermissionLvl;
+use pumpkin_world::generation::generator::WorldgenOverlay;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
 /// The version of the interface between this server and mods.
 const INTERFACE: semver::Version = semver::Version::new(0, 2, 0);
@@ -39,6 +46,17 @@ struct GameOperations {
     data: BTreeMap<String, (i32, Vec<Shape>)>,
 }
 
+impl GameOperations {
+    fn has_entity(&self, id: Uuid) -> bool {
+        let server = self.server.get().and_then(Weak::upgrade);
+        server.is_some_and(|server| {
+            let worlds = server.worlds.load();
+            let mut worlds = worlds.iter();
+            worlds.any(|world| world.get_entity_by_uuid(id).is_some())
+        })
+    }
+}
+
 impl HostOperations for GameOperations {
     fn call(&self, _: u32, _: &[u8], _: usize) -> Result<Vec<u8>, Status> {
         Err(Status::WrongScope)
@@ -51,8 +69,9 @@ impl HostOperations for GameOperations {
         request: &[u8],
         most: usize,
     ) -> Result<Vec<u8>, Status> {
-        if matches!(operation, mod_tasks::PLAN | mod_tasks::DROP) {
-            return self.tasks.change(id, operation, request);
+        if matches!(operation, mod_tasks::PLAN..=mod_tasks::DROP_FOR) {
+            let here = |entity| self.has_entity(entity);
+            return self.tasks.change(id, operation, request, here);
         }
         if operation == calls::NOTE {
             return calls::note(id, request)
@@ -136,7 +155,13 @@ pub fn load(
     let Some(loaded) = loaded else {
         return Ok(None);
     };
-    let needs = client_needs(&loaded);
+    let mut needs = client_needs(&loaded);
+    let roots = loaded.data.iter().map(|(_, root)| root.as_path());
+    let changed = mod_item_changes::publish(roots)
+        .map_err(|error| format!("The mods could not be loaded: {error}"))?;
+    for (item, components) in changed {
+        needs.add_item_change(item.id, &components);
+    }
     let LoadedFolder {
         host,
         versions,
@@ -144,6 +169,7 @@ pub fn load(
         grants,
         ..
     } = loaded;
+    mod_workers::publish_steps(data.iter().map(|(_, root)| root.as_path()));
     let versions = versions.into_iter();
     calls::list(versions.map(|(id, version)| (id, version.to_string())));
     let ids: Vec<_> = host.ids().collect();
@@ -176,7 +202,15 @@ fn start(directory: &Path, config: &ModsConfig) -> Result<Option<LoadedFolder>, 
         .permissions
         .iter()
         .map(|(id, permissions)| (id.clone(), permissions.iter().cloned().collect()));
+    let answers = directory.join("mods/.permissions");
     let profile = HostProfile {
+        ask: Some(Box::new(move |package, missing| {
+            let manifest = package.manifest();
+            let version = manifest.version.to_string();
+            permissions::decide(&answers, package.digest(), missing, |open| {
+                permissions::ask(&manifest.id, &version, open)
+            })
+        })),
         abi_versions: BTreeSet::from([INTERFACE]),
         grants: grants.collect(),
         trusted_keys: keys.collect::<Result<_, _>>()?,
@@ -237,12 +271,30 @@ fn client_needs(loaded: &LoadedFolder) -> ClientNeeds {
                         let effect = StatusEffect::from_minecraft_name(name);
                         ("effect", effect.map_or(0, |effect| effect.id.into()), 0)
                     }
+                    ContentKind::Rarity => {
+                        let rarity = Rarity::from_name(name).unwrap_or_default();
+                        ("rarity", u16::try_from(rarity.to_id()).unwrap_or(0), 0)
+                    }
+                    ContentKind::Job => {
+                        let job = VillagerProfession::from_name(name);
+                        let number = job.map_or(0, VillagerProfession::to_i32);
+                        ("job", u16::try_from(number).unwrap_or(0), 0)
+                    }
+                    // Only the server counts mobs.
+                    ContentKind::MobGroup => continue,
                 };
                 needs.add_content(kind, name, number, state, description);
             }
             _ => {}
         }
     }
+    let blocks = loaded.host.content().iter().filter_map(|declaration| {
+        let Declaration::Content { kind, name, .. } = declaration else {
+            return None;
+        };
+        matches!(kind, ContentKind::Block).then(|| Block::from_name(name))?
+    });
+    needs.add_replaceable(blocks);
     needs
 }
 
@@ -320,12 +372,17 @@ impl Mods for LoadedMods {
         self.data.iter().map(pack).collect()
     }
 
+    fn world_workers(&self, dimension: &Dimension, seed: u64) -> Vec<WorldgenOverlay> {
+        mod_workers::load(&self.data_packs(), dimension, seed)
+    }
+
     fn client_needs(&self) -> &ClientNeeds {
         &self.needs
     }
 
     fn tick(&self, time: i64) {
-        for task in self.game.tasks.take_due(time) {
+        let here = |entity| self.game.has_entity(entity);
+        for task in self.game.tasks.take_due(time, here) {
             let (owner, name) = (&task.owner, &task.name);
             report(
                 &self
@@ -334,6 +391,10 @@ impl Mods for LoadedMods {
             );
         }
         self.game.tasks.save();
+    }
+
+    fn entity_gone(&self, id: Uuid) {
+        self.game.tasks.forget(id);
     }
 
     fn commands(&self) -> Vec<ModCommand> {

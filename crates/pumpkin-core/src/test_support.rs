@@ -415,3 +415,14 @@ async fn server_drains_queued_generation_before_removing_the_world() {
     assert_eq!(completed.try_recv(), Ok(true));
     assert!(!directory.exists());
 }
+
+/// Puts empty chunks around this one where there are none, so that it can tick.
+pub fn load_around(world: &crate::world::World, chunk: pumpkin_util::math::vector2::Vector2<i32>) {
+    for x in -2..=2 {
+        for z in -2..=2 {
+            let pos = chunk.add_raw(x, z);
+            let empty = || pumpkin_world::chunk::ChunkData::empty_sync(pos.x, pos.y);
+            world.level.loaded_chunks.entry(pos).or_insert_with(empty);
+        }
+    }
+}
