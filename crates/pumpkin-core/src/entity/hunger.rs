@@ -48,7 +48,10 @@ impl HungerManager {
             if saturation > 0.0 {
                 saturation = (saturation - 1.0).max(0.0);
             } else if difficulty != Difficulty::Peaceful {
-                level = level.saturating_sub(1);
+                let less = level.saturating_sub(1);
+                if less != level {
+                    level = player.ask_food_level(less).unwrap_or(level);
+                }
             }
             needs_sync = true;
         }
@@ -108,7 +111,15 @@ impl HungerManager {
     }
 
     pub fn eat(&self, player: &Player, food: u8, saturation: f32) {
-        let new_level = self.level.load().saturating_add(food).min(MAX_FOOD);
+        let level = self.level.load();
+        let mut new_level = level.saturating_add(food).min(MAX_FOOD);
+        if new_level != level {
+            let Some(chosen) = player.ask_food_level(new_level) else {
+                player.send_health();
+                return;
+            };
+            new_level = chosen;
+        }
         let new_sat = (self.saturation.load() + saturation).clamp(0.0, f32::from(new_level));
 
         self.level.store(new_level);
