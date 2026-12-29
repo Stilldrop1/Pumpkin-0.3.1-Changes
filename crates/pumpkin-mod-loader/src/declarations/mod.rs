@@ -18,6 +18,7 @@ const STATISTIC: u32 = FIRST_OPERATION + 27;
 const ATTRIBUTE: u32 = FIRST_OPERATION + 31;
 const POTION: u32 = FIRST_OPERATION + 33;
 pub(crate) const LISTENER: u32 = FIRST_OPERATION + 34;
+pub(crate) const FUNCTION: u32 = FIRST_OPERATION + 35;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -57,6 +58,10 @@ pub enum Declaration {
         effects: Vec<PotionEffect>,
     },
     Listener(Listener),
+    /// Something that the mods which load after this one can call.
+    Function {
+        name: String,
+    },
 }
 
 /// Code of a mod that runs when something happens.
@@ -133,6 +138,7 @@ impl Declaration {
                 after: data.list(MAX_LISTENER_LINKS, Reader::text)?,
                 hears_refused: data.flag()?,
             }),
+            FUNCTION => Self::Function { name },
             _ => return Err(Status::Unsupported),
         };
         data.finish()?;
@@ -145,7 +151,8 @@ impl Declaration {
             Self::Statistic { name, .. }
             | Self::Attribute { name, .. }
             | Self::Potion { name, .. }
-            | Self::Listener(Listener { name, .. }) => name,
+            | Self::Listener(Listener { name, .. })
+            | Self::Function { name } => name,
         }
     }
 
@@ -155,13 +162,14 @@ impl Declaration {
             Self::Attribute { .. } => "attribute",
             Self::Potion { .. } => "potion",
             Self::Listener(_) => "listener",
+            Self::Function { .. } => "function",
         }
     }
 
     /// What is wrong with the values.
     fn problem(&self) -> Option<&'static str> {
         match self {
-            Self::Statistic { .. } | Self::Listener(_) => None,
+            Self::Statistic { .. } | Self::Listener(_) | Self::Function { .. } => None,
             Self::Attribute {
                 default, min, max, ..
             } => (min > default || default > max)
