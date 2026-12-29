@@ -3,6 +3,7 @@ use pumpkin_data::{
     tag::{self},
 };
 
+#[derive(Debug)]
 pub struct TagMatchRuleTest {
     pub tag: tag::Tag,
 }

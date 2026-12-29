@@ -18,11 +18,14 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::living::prevents_armor_change;
 use crate::entity::mob::spawn::SpawnRuleLevel;
+use crate::entity::mob_parts::MobParts;
 use crate::entity::player::Player;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflection};
 use crate::entity::vehicle::boat::BoatEntity;
+use crate::item::ItemBehaviour;
+use crate::item::items::name_tag::NameTagItem;
 use crate::plugin::api::events::entity::{
     entity_target::{EntityTargetEvent, TargetReason},
     entity_target_living_entity::EntityTargetLivingEntityEvent,
@@ -35,6 +38,7 @@ use crate::world::entity_islands::{self, AuditedReach};
 use crate::world::game_event::notified_area;
 use crate::world::natural_spawner::is_valid_spawn_floor;
 use crossbeam::atomic::AtomicCell;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::{AttackRangeImpl, EquipmentSlot, EquippableImpl};
@@ -42,6 +46,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_entities::Voice;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -195,6 +200,7 @@ pub struct MobEntity {
     pending_riders: std::sync::Mutex<Vec<Arc<dyn EntityBase>>>,
     pending_vehicle: std::sync::Mutex<Option<Arc<dyn EntityBase>>>,
     mob_flags: AtomicU8,
+    pub parts: MobParts,
 }
 /// Vanilla `Mob.DEFAULT_ATTACK_REACH`: `Math.sqrt(2.04F) - 0.6F`, from floats
 const DEFAULT_ATTACK_REACH: f64 = 0.828_285_648_512_600_4;
@@ -389,10 +395,12 @@ impl MobEntity {
 
     #[must_use]
     pub fn new(entity: Entity) -> Self {
+        let without = entity.entity_type.without();
         Self {
+            parts: MobParts::new(&entity),
             living_entity: LivingEntity::new(entity),
-            goals_selector: GoalSelector::default(),
-            target_selector: GoalSelector::default(),
+            goals_selector: GoalSelector::without(without),
+            target_selector: GoalSelector::without(without),
             navigator: std::sync::Mutex::new(Navigator::default()),
             pending_navigation_updates: crossbeam::queue::SegQueue::new(),
             target: std::sync::Mutex::new(None),
@@ -1391,11 +1399,19 @@ impl MobEntity {
         }
 
         let weapon = self.living_entity.weapon_item(caller);
+        let world = target.get_entity().world.load_full();
+        let hit = crate::enchantment::EnchantmentHelper::hit_context(
+            &world,
+            target,
+            Some(caller),
+            Some(caller),
+            DamageType::MOB_ATTACK,
+        );
         let attack_damage = crate::enchantment::EnchantmentHelper::modify_damage_against(
             &weapon,
             self.living_entity
                 .get_attribute_value(&Attributes::ATTACK_DAMAGE),
-            Some(target.get_entity().entity_type),
+            &hit,
         ) as f32;
 
         let damaged = target.damage_with_context(
@@ -1413,6 +1429,7 @@ impl MobEntity {
                 &weapon,
                 self.living_entity
                     .get_attribute_value(&Attributes::ATTACK_KNOCKBACK) as f32,
+                &hit,
             );
             if knockback > 0.0 && target.get_living_entity().is_some() {
                 crate::entity::combat::handle_knockback(
@@ -1528,7 +1545,7 @@ impl MobEntity {
                 return Some(false);
             }
             if player.gamemode.load() != pumpkin_util::GameMode::Creative {
-                entity.spawn_at_location(ItemStack::new(1, &Item::LEAD));
+                entity.drop_lead();
             }
             emit_entity_interact(entity, player);
             entity.world.load().play_sound(
@@ -1539,7 +1556,7 @@ impl MobEntity {
             return Some(true);
         }
 
-        if item_stack.get_item() == &Item::LEAD
+        if item_stack.item.can(Ability::LeadTie)
             && can_be_leashed
             && holder
                 .as_ref()
@@ -1562,6 +1579,7 @@ impl MobEntity {
                 if !entity.attach_leash_if_free(&new_holder) {
                     return Some(false);
                 }
+                entity.tied_with(item_stack.item);
                 if player.gamemode.load() != pumpkin_util::GameMode::Creative {
                     item_stack.decrement(1);
                 }
@@ -1718,7 +1736,7 @@ pub(crate) fn drop_from_gift_loot_table(
         let mut drop_event =
             crate::plugin::api::events::entity::entity_drop_item::EntityDropItemEvent::new(
                 entity.entity_id,
-                format!("minecraft:{}", stack.item.registry_key),
+                stack.item.key(),
                 stack.item_count,
             );
         if let Some(server) = world.server.upgrade() {
@@ -1733,6 +1751,18 @@ pub(crate) fn drop_from_gift_loot_table(
     dropped
 }
 
+/// Whether the data map `pumpkin:safe_from` of blocks keeps this kind of mob from taking the block
+/// away. It gives a kind, a tag or a list of them.
+#[must_use]
+pub fn is_safe_from(block: &pumpkin_data::Block, kind: &EntityType) -> bool {
+    use crate::entity::player::advancement::predicate::matches_any_tag_or_id;
+    use pumpkin_data::{data_maps, tag::RegistryKey};
+
+    data_maps::value(RegistryKey::Block, "pumpkin:safe_from", block.id.as_u16()).is_some_and(
+        |kinds| matches_any_tag_or_id(RegistryKey::EntityType, &kinds, kind.resource_name),
+    )
+}
+
 pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     let living = &mob.get_mob_entity().living_entity;
     let entity = &living.entity;
@@ -1740,7 +1770,7 @@ pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     if !mob.can_pick_up_loot(None)
         || !living.is_alive()
         || living.dead.load(Relaxed)
-        || !world.level_info.load().game_rules.mob_griefing
+        || !world.may_grief(entity)
     {
         return;
     }
@@ -1827,6 +1857,7 @@ impl MobEntity {
             || entity.has_vehicle()
             || entity.has_passengers()
             || entity.is_leashed()
+            || !self.parts.all().is_empty()
         {
             return None;
         }
@@ -2427,7 +2458,7 @@ pub trait Mob: EntityBase + Send + Sync {
         if dropped {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerShearedEquipment {
-                    entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+                    entity_type: entity.entity_type.key(),
                     item_id,
                 },
             );
@@ -2632,6 +2663,11 @@ pub trait Mob: EntityBase + Send + Sync {
     fn post_tick(&self) {}
 
     fn base_tick(&self) {}
+
+    /// Whether `base_tick` runs the air rules itself, like for mobs that dry out on land.
+    fn handles_own_air_supply(&self) -> bool {
+        false
+    }
 
     fn travel(&self, _caller: &dyn EntityBase) -> bool {
         false
@@ -2945,11 +2981,6 @@ pub trait Mob: EntityBase + Send + Sync {
         20
     }
 
-    /// Emits the death vibration before loot, then broadcasts the death status.
-    fn emits_entity_die_game_event(&self) -> bool {
-        false
-    }
-
     /// Lets a mob replace the default knockback; true when it applied its own.
     fn mob_knockback(
         &self,
@@ -3043,14 +3074,19 @@ pub trait Mob: EntityBase + Send + Sync {
             .store(-self.get_ambient_sound_interval(), Relaxed);
     }
 
-    fn tick_ambient_sound(&self) {
+    fn tick_ambient_sound(&self, caller: &dyn EntityBase) {
         let mob = self.get_mob_entity();
         if mob.living_entity.is_alive()
             && self.get_random().random_range(0..1000)
                 < mob.ambient_sound_time.fetch_add(1, Relaxed)
         {
             self.reset_ambient_sound_time();
-            self.play_ambient_sound();
+            let kind = mob.living_entity.entity.entity_type;
+            if let Some(sound) = kind.own_sound(Voice::Ambient) {
+                mob.living_entity.make_voice_sound(caller, sound);
+            } else {
+                self.play_ambient_sound();
+            }
         }
     }
 
@@ -3244,7 +3280,7 @@ pub trait Mob: EntityBase + Send + Sync {
     ) -> Option<spawn::SpawnGroupData> {
         let entity = self.get_entity();
         if equipment::EQUIPMENT_REGISTRY
-            .get(entity.entity_type.resource_name)
+            .get(entity.entity_type.example().resource_name)
             .is_some_and(|def| def.can_pick_up_loot)
         {
             let difficulty = equipment::RegionalDifficulty::at(world, entity.pos.load());
@@ -3459,22 +3495,6 @@ pub trait Mob: EntityBase + Send + Sync {
         (!event.cancelled).then_some(event.experience)
     }
 
-    fn dye(
-        &self,
-        color: crate::plugin::api::events::entity::entity_dye::DyeColor,
-        player: Option<&Arc<Player>>,
-    ) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_dye::EntityDyeEvent::new(
-            mob.living_entity.entity.entity_id,
-            color,
-            player.cloned(),
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
     /// Fires `EntityEnterLoveModeEvent`. `None`: a plugin cancelled, else the love ticks.
     fn approve_love(&self, human_entity_id: Option<i32>, ticks_in_love: i32) -> Option<i32> {
         let mob = self.get_mob_entity();
@@ -3488,65 +3508,6 @@ pub trait Mob: EntityBase + Send + Sync {
         );
         event = server.plugin_manager.fire_blocking(&server, event);
         (!event.cancelled).then_some(event.ticks_in_love)
-    }
-
-    fn transform(&self, new_entity_id: i32, transform_reason: String) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_transform::EntityTransformEvent::new(
-            mob.living_entity.entity.entity_id,
-            new_entity_id,
-            transform_reason,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn break_door(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event =
-            crate::plugin::api::events::entity::entity_break_door::EntityBreakDoorEvent::new(
-                mob.living_entity.entity.entity_id,
-                block_pos,
-            );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn enter_block(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event =
-            crate::plugin::api::events::entity::entity_enter_block::EntityEnterBlockEvent::new(
-                mob.living_entity.entity.entity_id,
-                block_pos,
-            );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn interact(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_interact::EntityInteractEvent::new(
-            mob.living_entity.entity.entity_id,
-            block_pos,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn place_block(&self, block_pos: BlockPos, block_name: String) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_place::EntityPlaceEvent::new(
-            mob.living_entity.entity.entity_id,
-            block_pos,
-            block_name,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
     }
 
     fn mob_player_collision(&self, _player: &Arc<Player>) {}
@@ -3916,6 +3877,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
 
         self.mob_tick(caller);
+        super::own_mobs::tick(caller);
         if mob_entity.living_entity.entity.is_removed() {
             return;
         }
@@ -3925,6 +3887,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
         mob_entity.living_entity.tick(caller, server);
         self.post_tick();
+        mob_entity.parts.follow(&mob_entity.living_entity.entity);
         if mob_entity.living_entity.entity.tick_count.load(Relaxed)
             % MobEntity::CONTROL_FLAGS_UPDATE_INTERVAL
             == 0
@@ -4023,19 +3986,18 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         if !self.get_mob_entity().living_entity.is_alive() {
             return Some(false);
         }
-        if item_stack.item == &Item::NAME_TAG
+        if let Some(handled) = super::own_mobs::click(self, player, item_stack, hand) {
+            return Some(handled);
+        }
+        if item_stack.item.can(Ability::NameTagName)
             && entity.entity_type.saveable
             && item_stack
                 .get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
                 .is_some()
         {
             let world = entity.world.load();
-            let server = world.server.upgrade()?;
             let target = world.get_entity_by_id(entity.entity_id)?;
-            server
-                .item_registry
-                .get_pumpkin_item(item_stack.item.id)?
-                .use_on_entity(item_stack, player, target);
+            NameTagItem.use_on_entity(item_stack, player, target);
             emit_entity_interact(entity, player);
             return Some(true);
         }
@@ -4208,7 +4170,6 @@ impl<T: Mob + Send + 'static> EntityBase for T {
     }
 
     fn get_experience_reward(&self, _killer: Option<&dyn EntityBase>) -> u32 {
-        // TODO: apply enchantment processing like in vanilla
         Mob::get_base_experience_reward(self)
     }
 
@@ -5113,6 +5074,28 @@ mod lifecycle_tests {
         assert!(adult_in_love);
         assert!(!cooldown_in_love);
         assert!(!baby_in_love);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_protect_blocks_from_chosen_mobs() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::Block;
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "stone": ["wither", "enderman"], "dirt": "#minecraft:undead" } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/safe_from.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert!(is_safe_from(&Block::STONE, &EntityType::WITHER));
+        assert!(!is_safe_from(&Block::STONE, &EntityType::ENDER_DRAGON));
+        assert!(is_safe_from(&Block::DIRT, &EntityType::ZOMBIE));
+        assert!(!is_safe_from(&Block::GRAVEL, &EntityType::WITHER));
+        server.shutdown().await;
         Ok(())
     }
 }

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use pumpkin_command::string_reader::StringReader;
 use tracing::warn;
 
 pub fn load_test_functions<S: std::hash::BuildHasher>(
@@ -25,20 +26,34 @@ pub fn load_test_functions<S: std::hash::BuildHasher>(
 
 const MAX_COMMAND_LENGTH: usize = 2_000_000;
 
+/// Splits a function like Java's `BufferedReader`, which also ends a line at a lone `\r`.
+fn java_lines(content: &str) -> impl Iterator<Item = &str> {
+    content.split_inclusive('\n').flat_map(|line| {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.strip_suffix('\r').unwrap_or(line).split('\r')
+    })
+}
+
+/// The commands of a function, or why vanilla `CommandFunction.fromLines` refuses it.
 fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
+    let commands = parse_function_lines(content)?;
+    Ok(commands.into_iter().map(|(_, command)| command).collect())
+}
+
+/// The commands of a function with the line each starts on.
+pub(super) fn parse_function_lines(content: &str) -> Result<Vec<(usize, String)>, String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
     let mut pending_utf16_len: usize = 0;
     let mut joining = false;
-    for raw in content.lines() {
+    // Vanilla names the first physical line of a continued command.
+    let mut command_line = 1;
+    for (index, raw) in java_lines(content).enumerate() {
+        if !joining {
+            command_line = index + 1;
+        }
         // Java's String.trim() removes only chars <= U+0020, unlike Rust's Unicode trim().
-        let line = raw.trim_matches(|c: char| c <= '\u{20}');
-        // Strip a leading slash only from the first physical line of a logical command.
-        let chunk = if joining {
-            line
-        } else {
-            line.strip_prefix('/').unwrap_or(line)
-        };
+        let chunk = raw.trim_matches(|c: char| c <= '\u{20}');
         pending.push_str(chunk);
         pending_utf16_len += chunk.encode_utf16().count();
         // Vanilla checks the accumulated length after each append. For a continuation on the
@@ -47,7 +62,7 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
         // line is accepted. Defer only that initial case.
         if pending_utf16_len > MAX_COMMAND_LENGTH && (joining || !pending.ends_with('\\')) {
             return Err(format!(
-                "Command too long: {pending_utf16_len} > {MAX_COMMAND_LENGTH}"
+                "Command too long on line {command_line}: {pending_utf16_len} > {MAX_COMMAND_LENGTH}"
             ));
         }
         // Vanilla tests the whole accumulated line, not just the current physical line.
@@ -66,13 +81,30 @@ fn parse_function_content(content: &str) -> Result<Vec<String>, String> {
             if command.is_empty() || command.starts_with('#') {
                 continue;
             }
-            commands.push(command);
+            if let Some(rest) = command.strip_prefix('/') {
+                return Err(leading_slash_error(&command, rest, command_line));
+            }
+            commands.push((command_line, command));
         }
     }
     if joining {
-        return Err("Line continuation at end of file".to_string());
+        return Err(format!(
+            "Line continuation at end of file, started on line {command_line}"
+        ));
     }
     Ok(commands)
+}
+
+fn leading_slash_error(command: &str, rest: &str, line: usize) -> String {
+    if rest.starts_with('/') {
+        return format!(
+            "Unknown or invalid command '{command}' on line {line} (if you intended to make a comment, use '#' not '//')"
+        );
+    }
+    let name = StringReader::new(rest).read_unquoted_string();
+    format!(
+        "Unknown or invalid command '{command}' on line {line} (did you mean '{name}'? Do not use a preceding forwards slash.)"
+    )
 }
 
 pub fn load_functions_from_dir<S: std::hash::BuildHasher>(
@@ -112,8 +144,9 @@ fn load_functions_recursive<S: std::hash::BuildHasher>(
             // Convert Windows backslashes to forward slashes if any
             let stem_path = stem_path.replace('\\', "/");
             let function_id = format!("{namespace}:{stem_path}");
-            if let Ok(content) = fs::read_to_string(&path) {
-                match parse_function_content(&content) {
+            // Vanilla replaces invalid UTF-8 instead of refusing the file.
+            if let Ok(content) = fs::read(&path) {
+                match parse_function_content(&String::from_utf8_lossy(&content)) {
                     Ok(commands) => {
                         functions.insert(function_id, commands);
                         loaded += 1;
@@ -190,7 +223,7 @@ fn load_tags_recursive<S: std::hash::BuildHasher>(
 mod tests {
     #[test]
     fn parse_mcfunction_content() {
-        let content = "# This is a comment\nsay Hello world\n/give @p diamond 1\n\n# Another comment\ngive @p stick 5\n";
+        let content = "# This is a comment\nsay Hello world\ngive @p diamond 1\n\n# Another comment\ngive @p stick 5\n";
         let lines = super::parse_function_content(content).unwrap();
 
         assert_eq!(
@@ -218,14 +251,14 @@ mod tests {
     fn parse_mcfunction_line_continuation_at_eof_errors() {
         let content = "say before\nsay unfinished\\\n";
         let err = super::parse_function_content(content).unwrap_err();
-        assert_eq!(err, "Line continuation at end of file");
+        assert_eq!(err, "Line continuation at end of file, started on line 2");
     }
 
     #[test]
     fn parse_mcfunction_line_continuation_at_eof_without_newline_errors() {
         let content = "say unfinished\\";
         let err = super::parse_function_content(content).unwrap_err();
-        assert_eq!(err, "Line continuation at end of file");
+        assert_eq!(err, "Line continuation at end of file, started on line 1");
     }
 
     #[test]
@@ -301,6 +334,43 @@ mod tests {
         let content = "say \u{00A0}hi\u{00A0}\n";
         let lines = super::parse_function_content(content).unwrap();
         assert_eq!(lines, vec!["say \u{00A0}hi\u{00A0}".to_string()]);
+    }
+
+    #[test]
+    fn wrong_lines_are_named_like_in_vanilla() {
+        let error = |content| super::parse_function_content(content).err();
+        assert_eq!(
+            error("# a\r\nsay \\\r\n  hi\r\n/give @s stick").as_deref(),
+            Some(
+                "Unknown or invalid command '/give @s stick' on line 4 (did you mean 'give'? Do not use a preceding forwards slash.)"
+            )
+        );
+        assert_eq!(
+            error("say hi\n// \\\nnote").as_deref(),
+            Some(
+                "Unknown or invalid command '// note' on line 2 (if you intended to make a comment, use '#' not '//')"
+            )
+        );
+    }
+
+    #[test]
+    fn lines_and_spaces_split_like_in_java() -> Result<(), String> {
+        assert_eq!(
+            super::parse_function_content("say a\rsay b\r\nsay c \\  \t\r\n  d\n")?,
+            ["say a", "say b", "say c d"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_utf8_in_a_comment_does_not_drop_the_function() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("f.mcfunction"), b"# caf\xe9\nsay hi\n")?;
+        let mut functions: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        super::load_functions_from_dir("ns", dir.path(), &mut functions);
+        assert_eq!(functions.get("ns:f"), Some(&vec!["say hi".to_string()]));
+        Ok(())
     }
 
     #[test]
