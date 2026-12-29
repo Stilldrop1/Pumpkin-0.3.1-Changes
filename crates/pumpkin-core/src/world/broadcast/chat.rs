@@ -111,13 +111,12 @@ impl World {
         }
     }
 
-    /// Sends to the recipients, or to everyone when there are none.
+    /// Sends to the recipients.
     pub fn broadcast_secure_player_chat(
-        &self,
+        recipients: &[Arc<Player>],
         sender: &Arc<Player>,
         chat_message: &SChatMessage<'_>,
         decorated_message: &TextComponent,
-        recipients: &[Arc<Player>],
     ) {
         let messages_sent: i32 = sender
             .chat_session
@@ -152,35 +151,15 @@ impl World {
         );
 
         let sender_name = TextComponent::empty();
-        if !recipients.is_empty() {
-            Self::send_chat_message_to(
-                recipients.iter(),
-                &player_chat_msg,
-                Player::is_text_filtering_enabled,
-                Some(sender),
-                (RAW + 1).into(),
-                &sender_name,
-                None,
-            );
-        } else if let Some(server) = self.server.upgrade() {
-            server.broadcast_chat_message(
-                &player_chat_msg,
-                Player::is_text_filtering_enabled,
-                Some(sender),
-                (RAW + 1).into(),
-                &sender_name,
-                None,
-            );
-        } else {
-            self.broadcast_chat_message(
-                &player_chat_msg,
-                Player::is_text_filtering_enabled,
-                Some(sender),
-                (RAW + 1).into(),
-                &sender_name,
-                None,
-            );
-        }
+        Self::send_chat_message_to(
+            recipients.iter(),
+            &player_chat_msg,
+            Player::is_text_filtering_enabled,
+            Some(sender),
+            (RAW + 1).into(),
+            &sender_name,
+            None,
+        );
 
         sender
             .chat_session
