@@ -1,5 +1,6 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
+use super::mod_particles::ModParticles;
 use super::mod_things::ModAction;
 use crate::entity::living::INFINITE_DURATION;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
@@ -143,6 +144,7 @@ pub enum ModRequest {
         advancement: &'static Advancement,
         criterion: Option<String>,
     },
+    Particles(ModParticles),
     Action(ModAction),
 }
 
@@ -218,6 +220,7 @@ enum Checked {
         players: Vec<Arc<Player>>,
     },
     Player(Arc<Player>, PlayerChange),
+    Particles(ModParticles),
     Action(ModAction),
 }
 
@@ -336,6 +339,11 @@ impl World {
             ModRequest::Action(action) => {
                 self.check_mod_action(owner, &action)?;
                 Checked::Action(action)
+            }
+            ModRequest::Particles(particles) => {
+                particles.check(owner)?;
+                loaded(particles.position)?;
+                Checked::Particles(particles)
             }
             ModRequest::Damage {
                 target,
@@ -508,6 +516,7 @@ impl World {
     fn run_mod_request(self: &Arc<Self>, owner: &str, request: Checked) {
         match request {
             Checked::Action(action) => self.run_mod_action(owner, action),
+            Checked::Particles(particles) => self.show_mod_particles(&particles),
             Checked::Damage {
                 target,
                 amount,

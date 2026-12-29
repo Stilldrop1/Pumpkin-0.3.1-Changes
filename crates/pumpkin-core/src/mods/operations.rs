@@ -4,6 +4,7 @@ use crate::entity::EntityBase;
 use crate::server::Server;
 use crate::stores::menu::Layout;
 use crate::world::World;
+use crate::world::mod_particles::ModParticles;
 use crate::world::mod_requests::ModRequest;
 use crate::world::mod_things::ModAction;
 use pumpkin_data::Advancement;
@@ -190,7 +191,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
                 amount: value(input)?,
             },
         ),
-        33 => (CHANGE_WORLD, read_game_event(input)?),
+        kind @ (33 | 35) => (CHANGE_WORLD, read_effect(kind, input)?),
         5 => (
             CHANGE_ENTITIES,
             ModRequest::Teleport {
@@ -411,7 +412,21 @@ fn named<T>(input: &mut Input<'_>, find: impl Fn(&str) -> Option<T>) -> Result<T
     find(name.strip_prefix("minecraft:").unwrap_or(&name)).ok_or(Refusal::Malformed)
 }
 
-fn read_game_event(input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+/// A game event or particles.
+fn read_effect(kind: u8, input: &mut Input<'_>) -> Result<ModRequest, Refusal> {
+    if kind == 35 {
+        return Ok(ModRequest::Particles(ModParticles {
+            name: value(input)?,
+            position: value(input)?,
+            count: value(input)?,
+            spread: value(input)?,
+            speed: value(input)?,
+            far: value(input)?,
+            color: value(input)?,
+            size: value(input)?,
+            ticks: value(input)?,
+        }));
+    }
     Ok(ModRequest::GameEvent {
         event: named(input, GameEvent::from_name)?,
         position: value(input)?,

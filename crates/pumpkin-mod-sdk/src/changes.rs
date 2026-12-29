@@ -83,6 +83,17 @@ impl Changes {
         })
     }
 
+    pub fn particles(&mut self, particles: &Particles<'_>) -> &mut Self {
+        self.add(35, |out| {
+            write_text(particles.name, out);
+            (particles.position, particles.count).write(out);
+            let (x, y, z) = particles.spread;
+            (x, y, z).write(out);
+            (particles.speed, particles.far).write(out);
+            (particles.color, particles.size, particles.ticks).write(out);
+        })
+    }
+
     /// Hurts an entity. The kind is the name of a damage type, such as `player_attack`.
     pub fn damage(
         &mut self,
@@ -427,4 +438,44 @@ pub fn recipes(changes: &[(&str, Option<&str>)]) -> Result {
         }
     }
     host::call(CHANGE_RECIPES, &request).map(drop)
+}
+
+/// Particles for [`Changes::particles`].
+#[derive(Clone, Copy, Debug)]
+pub struct Particles<'a> {
+    /// One of vanilla such as `flame`, or one of this mod such as `lamps:spark`. Only the client
+    /// half of the mod knows how its own ones look.
+    pub name: &'a str,
+    pub position: Vec3,
+    /// Up to 1024. With 0 there is one that moves by `spread` times `speed`.
+    pub count: i32,
+    /// How far they are from the position, to each side.
+    pub spread: (f32, f32, f32),
+    pub speed: f32,
+    /// Players see them from up to 512 blocks and not only from 32.
+    pub far: bool,
+    /// As `0xAARRGGBB`. Those of vanilla only take it if they come in colors, such as `dust`.
+    pub color: Option<i32>,
+    /// Up to 16. Those of vanilla only take it if they come in sizes, such as `dust`.
+    pub size: Option<f32>,
+    /// How long they last, up to 1200. Those of vanilla do not take it.
+    pub ticks: Option<i32>,
+}
+
+impl<'a> Particles<'a> {
+    /// One particle that stays where it is.
+    #[must_use]
+    pub const fn new(name: &'a str, position: Vec3) -> Self {
+        Self {
+            name,
+            position,
+            count: 1,
+            spread: (0.0, 0.0, 0.0),
+            speed: 0.0,
+            far: false,
+            color: None,
+            size: None,
+            ticks: None,
+        }
+    }
 }
