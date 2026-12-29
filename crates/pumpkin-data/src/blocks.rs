@@ -591,29 +591,31 @@ pub struct Flammable {
 struct OwnFlammable {
     ignite: u8,
     burn: u8,
+    /// The sides that burn, such as `north`. All do if there are none.
+    sides: Vec<crate::BlockDirection>,
 }
 
 impl Block {
-    fn own_flammable(&self) -> Option<Flammable> {
-        let id = self.id.as_u16();
-        let own = crate::data_maps::value(RegistryKey::Block, "pumpkin:flammable", id)?;
+    fn own_flammable(state: BlockStateId, side: crate::BlockDirection) -> Option<Flammable> {
+        let own = crate::data_maps::state_value("pumpkin:flammable", state)?;
         let own = serde_json::from_value::<OwnFlammable>(own).unwrap_or_default();
+        let burns = own.sides.is_empty() || own.sides.contains(&side);
         Some(Flammable {
-            spread_chance: own.ignite,
-            burn_chance: own.burn,
+            spread_chance: if burns { own.ignite } else { 0 },
+            burn_chance: if burns { own.burn } else { 0 },
         })
     }
 
-    /// How easily this block burns, which packs can change.
+    /// How easily this side of a state burns, which packs can change.
     #[must_use]
-    pub fn burning(&self) -> Option<Flammable> {
-        self.own_flammable().or_else(|| self.flammable.clone())
+    pub fn burning(&self, state: BlockStateId, side: crate::BlockDirection) -> Option<Flammable> {
+        Self::own_flammable(state, side).or_else(|| self.flammable.clone())
     }
 
     /// Whether lava sets this state on fire.
     #[must_use]
-    pub fn burns_from_lava(&self, state: &BlockState) -> bool {
-        self.own_flammable()
+    pub fn burns_from_lava(state: &BlockState, side: crate::BlockDirection) -> bool {
+        Self::own_flammable(state.id, side)
             .map_or_else(|| state.burnable(), |own| own.spread_chance > 0)
     }
 }
