@@ -16,6 +16,8 @@
 //!
 //! export_mod!(Lamps);
 //! ```
+//!
+//! `GUIDE.md` shows how to get from there to a mod on a server.
 #![no_std]
 
 #[doc(hidden)]
