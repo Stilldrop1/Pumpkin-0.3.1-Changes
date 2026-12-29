@@ -78,8 +78,9 @@
 use std::collections::HashMap;
 
 pub use crate::wit::pumpkin::plugin::recipe::{
-    CookingRecipe, CookingType, Ingredient as WitIngredient, RecipeCategory, RecipeManager,
-    ShapedRecipe, ShapelessRecipe,
+    BrewingRecipe, CookingRecipe, CookingType, Ingredient as WitIngredient, RecipeCategory,
+    RecipeInfo, RecipeManager, ShapedRecipe, ShapelessRecipe, SmithingTransformRecipe,
+    SmithingTrimRecipe, StonecuttingRecipe,
 };
 use crate::{Context, ItemStack, Server};
 

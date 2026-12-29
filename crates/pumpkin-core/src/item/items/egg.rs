@@ -36,7 +36,7 @@ impl ItemBehaviour for EggItem {
         pitch: f32,
         hand: pumpkin_util::Hand,
     ) {
-        let mut stack = match hand {
+        let stack = match hand {
             pumpkin_util::Hand::Right => player.inventory.held_item(),
             pumpkin_util::Hand::Left => player.inventory.off_hand_item(),
         };
@@ -64,13 +64,7 @@ impl ItemBehaviour for EggItem {
         world.spawn_entity(Arc::new(egg));
 
         let item_id = stack.item.id;
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
-        match hand {
-            pumpkin_util::Hand::Right => player.inventory.set_held_item(stack),
-            pumpkin_util::Hand::Left => player
-                .inventory
-                .set_stack_in_hand(pumpkin_util::Hand::Left, stack),
-        }
+        player.use_up(hand, &stack);
         player.increment_stat(StatisticCategory::Used, i32::from(item_id), 1);
     }
 

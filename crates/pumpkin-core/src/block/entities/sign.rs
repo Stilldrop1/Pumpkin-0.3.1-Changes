@@ -407,13 +407,6 @@ impl BlockEntity for SignBlockEntity {
         drop(SignEntityRef::Sign(self).editor(world));
     }
 
-    fn collect_loot_components(
-        &self,
-        _stack: &mut pumpkin_data::item_stack::ItemStack,
-        _tool: Option<&pumpkin_data::item_stack::ItemStack>,
-    ) {
-    }
-
     fn remove_components_from_tag(&self, nbt: &mut NbtCompound) {
         SignEntityRef::remove_components(nbt);
     }

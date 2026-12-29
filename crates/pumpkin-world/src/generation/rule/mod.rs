@@ -12,6 +12,7 @@ pub mod random_block_match;
 pub mod random_block_state_match;
 pub mod tag_match;
 
+#[derive(Debug)]
 pub enum RuleTest {
     AlwaysTrue,
     BlockMatch(BlockMatchRuleTest),

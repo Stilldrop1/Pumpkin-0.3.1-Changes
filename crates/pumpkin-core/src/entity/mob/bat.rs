@@ -19,6 +19,7 @@ use crate::entity::custom_sound::CustomSound;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel};
 use crate::entity::mob::{Mob, MobEntity};
 use crate::entity::{Entity, EntityBase};
+use crate::plugin::api::events::entity::bat_toggle_sleep::BatToggleSleepEvent;
 use crate::world::World;
 
 const ROOSTING_FLAG: i8 = 1;
@@ -88,9 +89,29 @@ impl BatEntity {
             .set_synced_data(tracked_data::bat::DATA_ID_FLAGS, flags);
     }
 
+    /// Lets the bat fall asleep or wake up. Returns `false` when a plugin stopped it.
+    fn toggle_sleep(&self, roosting: bool) -> bool {
+        let entity = self.get_entity();
+        if entity
+            .world
+            .load()
+            .cancelled_by_plugin(|| BatToggleSleepEvent::new(entity.entity_id, !roosting))
+        {
+            return false;
+        }
+        self.set_roosting(roosting);
+        true
+    }
+
+    fn fly_off(&self, world: &World) {
+        let entity = self.get_entity();
+        if self.toggle_sleep(false) && !entity.is_silent() {
+            world.sync_world_event(WorldEvent::SoundBatLiftoff, entity.block_pos.load(), 0);
+        }
+    }
+
     fn tick_roosting(&self, world: &World, above_pos: &BlockPos, pos: &Vector3<f64>) {
         let entity = &self.mob_entity.living_entity.entity;
-        let is_silent = entity.is_silent();
         let above_state = world.get_block_state(above_pos);
         if above_state.is_solid_block() {
             let rotate_head = {
@@ -109,16 +130,10 @@ impl BatEntity {
                 })
                 .is_some()
             {
-                self.set_roosting(false);
-                if !is_silent {
-                    world.sync_world_event(WorldEvent::SoundBatLiftoff, entity.block_pos.load(), 0);
-                }
+                self.fly_off(world);
             }
         } else {
-            self.set_roosting(false);
-            if !is_silent {
-                world.sync_world_event(WorldEvent::SoundBatLiftoff, entity.block_pos.load(), 0);
-            }
+            self.fly_off(world);
         }
     }
 
@@ -194,7 +209,7 @@ impl BatEntity {
         entity.yaw.store(old_yaw + yaw_diff);
 
         if rng.random_range(0u32..100) == 0 && world.get_block_state(above_pos).is_solid_block() {
-            self.set_roosting(true);
+            self.toggle_sleep(true);
         }
     }
 }
@@ -295,7 +310,7 @@ impl Mob for BatEntity {
             return false;
         }
         if self.is_roosting() {
-            self.set_roosting(false);
+            self.toggle_sleep(false);
         }
         true
     }
@@ -321,6 +336,52 @@ impl CustomSound for BatEntity {
 
 #[cfg(test)]
 mod tests {
+    use crate::{
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_data::dimension::Dimension;
+
+    /// Keeps the bat with this id as it is.
+    struct Undisturbed(i32);
+
+    impl EventRwHandler<BatToggleSleepEvent> for Undisturbed {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BatToggleSleepEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move { event.cancelled = event.is_awake && event.entity_id == self.0 })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_keep_a_bat_asleep() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let bat = || {
+            let pos = Vector3::new(8.5, 64.0, 8.5);
+            BatEntity::new(Entity::new(world.clone(), pos, &EntityType::BAT))
+        };
+        let (kept, other) = (bat(), bat());
+        server.plugin_manager.register_blocking(
+            Arc::new(Undisturbed(kept.get_entity().entity_id)),
+            EventPriority::Normal,
+            None,
+        );
+        for bat in [&kept, &other] {
+            // There is no block above it to hang from.
+            bat.tick_roosting(
+                &world,
+                &BlockPos::new(8, 65, 8),
+                &bat.get_entity().pos.load(),
+            );
+        }
+        assert!(kept.is_roosting());
+        assert!(!other.is_roosting());
+    }
+
     use super::*;
     use crate::entity::ai::test_support::world;
     use pumpkin_data::entity::EntityType;

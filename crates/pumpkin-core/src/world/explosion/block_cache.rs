@@ -128,7 +128,7 @@ impl<'w> ExplosionChunks<'w> {
         let stamp = cache.stamp.load(Relaxed);
         let cached = cell.load(Relaxed);
         if cached >> 16 == stamp {
-            return BlockStateId::new_or_air(cached as u16);
+            return BlockStateId::from_number(cached as u16).unwrap_or_default();
         }
         let id = self.read_state_id(position);
         cell.store(stamp << 16 | u32::from(id.as_u16()), Relaxed);
