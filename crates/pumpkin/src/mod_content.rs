@@ -4,10 +4,12 @@ mod effects;
 mod jobs;
 mod kinds;
 mod mobs;
+mod old_world;
 mod sounds;
 
 use blocks::Content;
 pub use blocks::read_components;
+pub use old_world::remember_old_world;
 use pumpkin_core::entity::mod_stats::{self, StatFormat};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
