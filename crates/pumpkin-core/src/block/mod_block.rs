@@ -291,7 +291,7 @@ impl BlockBehaviour for ModBlock {
 
 #[cfg(test)]
 pub mod tests {
-    use crate::block::RandomTickArgs;
+    use crate::block::{RandomTickArgs, blocks::tnt::TNTBlock};
     use crate::entity::ai::pathfinder::node::PathType;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
@@ -300,11 +300,14 @@ pub mod tests {
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
     use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::entity::EntityType;
     use pumpkin_data::fluid::{Fluid, FluidFlow};
-    use pumpkin_data::mod_blocks::{Declaration, Rules, StateChange, publish};
+    use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, publish};
     use pumpkin_data::mod_fluids;
     use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
+    use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::math::boundingbox::BoundingBox;
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
     use pumpkin_world::chunk::ChunkData;
     use pumpkin_world::world::BlockFlags;
@@ -343,6 +346,7 @@ pub mod tests {
             ];
             lamp.rules = Rules {
                 needs_support: true,
+                blast: None,
                 path_type: Some(PathType::DamageOther.number()),
                 adjacent_path_type: Some(PathType::DangerOther.number()),
                 enchanting_power: Some(2.5),
@@ -388,6 +392,12 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
+            let mut bomb = block("test:bomb", &Block::TNT);
+            bomb.inherits = true;
+            bomb.rules.blast = Some(Blast {
+                power: 6.0,
+                fuse: 20,
+            });
             let mut cauldron = block("test:oil_cauldron", &Block::CAULDRON);
             cauldron.properties = vec![(1..=3).map(Property::Level).collect()];
             let mut oil = block("test:oil", &Block::WATER);
@@ -412,8 +422,32 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            publish(vec![oil, cauldron, lamp, door, press]).unwrap();
+            publish(vec![oil, cauldron, bomb, lamp, door, press]).unwrap();
         });
+    }
+
+    #[test]
+    fn a_block_of_a_mod_is_lit_like_tnt() {
+        let world = world();
+        let bomb = Block::from_name("test:bomb").unwrap();
+        let place = BlockPos::new(3, 80, 3);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), ChunkData::empty_sync(0, 0));
+        world.set_block_state(&place, bomb.default_state.id, BlockFlags::FORCE_STATE);
+        assert!(TNTBlock::prime(&world, &place));
+        assert!(!TNTBlock::prime(&world, &place));
+        let near = world.get_entities_at_box(&BoundingBox::from_block(&place));
+        let tnt = near
+            .iter()
+            .find(|entity| entity.get_entity().entity_type == &EntityType::TNT);
+        let mut saved = NbtCompound::new();
+        tnt.unwrap().write_custom_nbt(&mut saved);
+        assert_eq!(saved.get_numeric_short("fuse"), Some(20));
+        assert_eq!(saved.get_numeric_float("explosion_power"), Some(6.0));
+        let state = saved.get_compound("block_state").unwrap();
+        assert_eq!(state.get_string("Name"), Some("test:bomb"));
     }
 
     fn world() -> TestWorld {

@@ -42,6 +42,8 @@ struct BlockForm {
     #[serde(default)]
     needs_support: bool,
     enchanting_power: Option<f32>,
+    /// How it explodes, if it is like TNT.
+    blast: Option<BlastForm>,
     /// What mobs think of it when they plan a way, such as `damage_other` or `water`.
     path_type: Option<String>,
     /// What they think of the places next to it, such as `danger_other`.
@@ -110,6 +112,13 @@ struct FluidForm {
     drip_chance: Option<f32>,
     #[serde(default)]
     no_bucket: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlastForm {
+    power: f32,
+    fuse: u16,
 }
 
 /// Either slots for items, or an amount of a unit up to a capacity.
@@ -280,6 +289,7 @@ impl Content {
                 push: None,
                 needs_support: false,
                 enchanting_power: None,
+                blast: None,
                 path_type: None,
                 adjacent_path_type: None,
                 hooks: Vec::new(),
@@ -454,6 +464,26 @@ fn cauldron(name: Option<&str>) -> Result<Option<&'static str>, String> {
     }
     // Fluids stay for as long as the server runs.
     Ok(Some(Box::leak(Box::from(name))))
+}
+
+fn blast(
+    form: Option<BlastForm>,
+    inherits: bool,
+    like: &Block,
+) -> Result<Option<mod_blocks::Blast>, String> {
+    let Some(form) = form else {
+        return Ok(None);
+    };
+    if !inherits || like != &Block::TNT {
+        return Err("a block with a blast has to inherit from tnt".to_owned());
+    }
+    if !(0.0..=128.0).contains(&form.power) {
+        return Err("the power of a blast is from 0 to 128".to_owned());
+    }
+    Ok(Some(mod_blocks::Blast {
+        power: form.power,
+        fuse: form.fuse,
+    }))
 }
 
 fn path_type(name: Option<&str>) -> Result<Option<u8>, String> {
@@ -641,6 +671,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             hooks,
             needs_support: form.needs_support,
             enchanting_power: form.enchanting_power,
+            blast: blast(form.blast, form.inherit, like)?,
             path_type: path_type(form.path_type.as_deref())?,
             adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
         },
@@ -731,6 +762,8 @@ mod tests {
         assert!(refused(slime).contains("no sound splat"));
         let slime = r#"{"like": "water", "fluid": {"meets": [{"with": "lava", "result": "goo"}]}}"#;
         assert!(refused(slime).contains("no block goo"));
+        let bomb = r#"{"like": "stone", "blast": {"power": 2, "fuse": 9}}"#;
+        assert!(refused(bomb).contains("inherit from tnt"));
         let slime = r#"{"like": "stone", "fluid": {}}"#;
         assert!(refused(slime).contains("like water or lava"));
     }

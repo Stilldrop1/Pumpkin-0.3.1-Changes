@@ -4,7 +4,7 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::environment_attribute::EnvironmentAttribute;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection};
+use pumpkin_data::{Block, BlockDirection, BlockId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
@@ -147,8 +147,8 @@ impl FireBlock {
                 && !Self::is_near_rain(world.as_ref(), pos)
             {
                 let new_age = (age + (rand::rng().random_range(0..5) / 4)).min(15) as u8;
-                let state_id = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
-                let mut fire_props = FireProperties::from_state_id(state_id);
+                let fire = self.get_state_for_position(world.as_ref(), &Block::FIRE, pos);
+                let mut fire_props = FireProperties::from_state_id(fire);
                 fire_props.age = new_age;
                 let new_state_id = fire_props.to_state_id(&Block::FIRE);
                 world.set_block_state(pos, new_state_id, BlockFlags::NOTIFY_ALL);
@@ -157,8 +157,8 @@ impl FireBlock {
             }
 
             // The TNT was already replaced above, so `prime` would find no TNT here.
-            if old_block == &Block::TNT {
-                TNTBlock::spawn_primed(world, pos, None);
+            if old_block.id.kind() == BlockId::TNT {
+                TNTBlock::spawn_primed(world, pos, state_id, None);
             }
         }
     }

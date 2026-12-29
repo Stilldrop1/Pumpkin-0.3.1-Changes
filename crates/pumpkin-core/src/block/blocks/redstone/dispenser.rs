@@ -969,7 +969,7 @@ impl DispenserBlock {
 
         let ignited = if Self::try_ignite_explosive_entities(ctx.world, &front) {
             true
-        } else if front_block == &Block::TNT {
+        } else if front_block.id.kind() == pumpkin_data::BlockId::TNT {
             TNTBlock::prime(ctx.world, &front)
         } else {
             Ignition::ignite_block(
