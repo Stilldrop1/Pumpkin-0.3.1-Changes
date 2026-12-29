@@ -825,6 +825,7 @@ pub enum EnchantmentValueEffect {
     Multiply(LevelBasedValue),
     Set(LevelBasedValue),
     RemoveBinomial(LevelBasedValue),
+    AllOf(&'static [Self]),
     Other,
 }
 impl EnchantmentValueEffect {
@@ -836,12 +837,13 @@ impl EnchantmentValueEffect {
             Self::Set(val) => val.calculate(level),
             Self::RemoveBinomial(val) => {
                 let prob = val.calculate(level);
-                if rand::random::<f32>() < prob {
-                    0.0
-                } else {
-                    current_value
-                }
+                let points = 0..current_value.ceil() as i32;
+                let removed = points.filter(|_| rand::random::<f32>() < prob).count();
+                current_value - removed as f32
             }
+            Self::AllOf(effects) => effects
+                .iter()
+                .fold(current_value, |value, effect| effect.process(level, value)),
             Self::Other => current_value,
         }
     }
@@ -3842,7 +3844,7 @@ impl Enchantment {
             "minecraft:unbreaking" | "unbreaking" => Some(&Self::UNBREAKING),
             "minecraft:vanishing_curse" | "vanishing_curse" => Some(&Self::VANISHING_CURSE),
             "minecraft:wind_burst" | "wind_burst" => Some(&Self::WIND_BURST),
-            _ => None,
+            _ => crate::pack_enchantments::by_name(name),
         }
     }
     pub fn from_id(id: u8) -> Option<&'static Self> {
@@ -3890,7 +3892,7 @@ impl Enchantment {
             40u8 => Some(&Self::UNBREAKING),
             41u8 => Some(&Self::VANISHING_CURSE),
             42u8 => Some(&Self::WIND_BURST),
-            _ => None,
+            _ => crate::pack_enchantments::by_id(id),
         }
     }
     pub fn can_enchant(&self, item: &'static Item) -> bool {

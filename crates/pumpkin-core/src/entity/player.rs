@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Or
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use crate::enchantment::EnchantmentHelper;
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::mods::hooks::{ItemHook, Use, ask_item};
@@ -1923,10 +1924,26 @@ impl Player {
                 .get_attribute_value(&Attributes::ATTACK_DAMAGE)
         };
         let base_attack_speed = 4.0;
+        let is_mace_smash = item_stack.item.id == pumpkin_data::item::Item::MACE.id
+            && can_smash_attack(&self.living_entity);
+        let damage_type = if is_mace_smash {
+            DamageType::MACE_SMASH
+        } else {
+            item_stack
+                .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
+                .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type)
+        };
+        let victim_world = victim_entity.world.load_full();
+        let hit = EnchantmentHelper::hit_context(
+            &victim_world,
+            victim.as_ref(),
+            Some(self),
+            Some(self),
+            damage_type,
+        );
 
         let mut damage_multiplier = 1.0;
         let mut add_speed = 0.0;
-        let mut extra_ench_damage = 0.0;
         let mut knockback_level = 0u32;
 
         {
@@ -1946,18 +1963,11 @@ impl Player {
                     }
                 }
             }
-            knockback_level +=
-                crate::enchantment::EnchantmentHelper::modify_melee_knockback(stack, 0.0) as u32;
-            if let Some(enchantments) = stack.active_enchantments() {
-                for (enchantment, level) in enchantments.enchantment.iter() {
-                    enchantment.modify_damage_against(
-                        *level,
-                        &mut extra_ench_damage,
-                        Some(victim_entity.entity_type),
-                    );
-                }
-            }
         }
+        knockback_level += EnchantmentHelper::modify_melee_knockback(&item_stack, 0.0, &hit) as u32;
+        // Effects see the damage they add to, as some multiply it.
+        let extra_ench_damage =
+            EnchantmentHelper::modify_damage_against(&item_stack, base_damage, &hit) - base_damage;
 
         let attack_speed = base_attack_speed + add_speed;
 
@@ -2014,17 +2024,14 @@ impl Player {
         let pos = victim_entity.pos.load();
         let attack_type = AttackType::new(self, attack_cooldown_progress as f32);
 
-        let is_mace_smash = item_stack.item.id == pumpkin_data::item::Item::MACE.id
-            && can_smash_attack(&self.living_entity);
         // Vanilla adds the weapon's damage bonus before the critical hit multiplier.
         if is_mace_smash {
             let fall_distance = self.living_entity.entity.fall_distance.load();
-            let mut smash_bonus_per_block = 0.0f64;
-            if let Some(enchantments) = item_stack.active_enchantments() {
-                for (enchantment, level) in enchantments.enchantment.iter() {
-                    enchantment.modify_fall_based_damage(*level, &mut smash_bonus_per_block);
-                }
-            }
+            let smash_bonus_per_block = f64::from(EnchantmentHelper::modify_fall_based_damage(
+                &item_stack,
+                0.0,
+                &hit,
+            ));
             damage += smash_bonus_per_block
                 .mul_add(fall_distance, mace_smash_damage_bonus(fall_distance));
         }
@@ -2037,13 +2044,6 @@ impl Player {
         damage = (damage + magic_boost).max(0.0);
 
         let old_movement = victim_entity.velocity.load();
-        let damage_type = if is_mace_smash {
-            DamageType::MACE_SMASH
-        } else {
-            item_stack
-                .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
-                .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type)
-        };
         if !victim.damage_with_context(
             victim.as_ref(),
             damage as f32,

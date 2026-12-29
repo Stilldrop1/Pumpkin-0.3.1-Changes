@@ -220,6 +220,22 @@ pub(super) fn is_in_tag<S: std::hash::BuildHasher>(
     is_in
 }
 
+/// The entries of `tag` (without `#`), also through tags in it.
+pub(super) fn values<S: std::hash::BuildHasher>(
+    pack_tags: Option<&PackTags<S>>,
+    registry: RegistryKey,
+    tag: &str,
+) -> Vec<String> {
+    let mut values = Vec::new();
+    walk(pack_tags, registry, tag, |value| {
+        if !values.iter().any(|known| known == value) {
+            values.push(value.to_owned());
+        }
+        false
+    });
+    values
+}
+
 /// The tags that are not the built-in ones with these packs, also through tags in them.
 pub(super) fn changed_tags<S1, S2>(
     tags: &HashMap<String, HashMap<String, DynamicTagEntry, S1>, S2>,
@@ -266,7 +282,7 @@ where
     changed
 }
 
-fn entry_id(registry: RegistryKey, name: &str) -> Option<u16> {
+pub(super) fn entry_id(registry: RegistryKey, name: &str) -> Option<u16> {
     match registry {
         RegistryKey::Block => Block::from_name(name).map(Taggable::registry_id),
         RegistryKey::Item => Item::from_registry_key(name).map(Taggable::registry_id),

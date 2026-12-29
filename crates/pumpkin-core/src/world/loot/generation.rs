@@ -999,7 +999,7 @@ fn resolve_enchantment_options(
     use pumpkin_data::tag::{self, RegistryKey};
 
     if options.is_empty() {
-        return Enchantment::ALL.to_vec();
+        return pumpkin_data::pack_enchantments::all();
     }
     let mut result = Vec::new();
     for entry in options {

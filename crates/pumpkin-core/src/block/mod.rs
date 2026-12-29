@@ -675,7 +675,10 @@ pub(crate) fn drop_rolled_loot(
         && let Some(experience) = &block.experience
     {
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(get_seed()));
-        let amount = experience.experience.get(&mut random);
+        let mut amount = experience.experience.get(&mut random);
+        if let Some(tool) = &params.tool {
+            amount = crate::enchantment::EnchantmentHelper::modify_block_experience(tool, amount);
+        }
         pop_experience(world, pos, pos.to_f64(), amount);
     }
 }

@@ -472,8 +472,9 @@ impl CrossbowItem {
         let difficulty = world.level_info.load().difficulty as i32;
         let uncertainty = f64::from(14 - difficulty * 4);
 
+        let params = crate::enchantment::EnchantmentHelper::user_context(&world, target);
         let max_angle =
-            crate::enchantment::EnchantmentHelper::process_projectile_spread(&weapon, 0.0);
+            crate::enchantment::EnchantmentHelper::process_projectile_spread(&weapon, 0.0, &params);
         let angle_step = if charged_projectiles.len() <= 1 {
             0.0
         } else {

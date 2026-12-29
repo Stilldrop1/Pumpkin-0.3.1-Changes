@@ -7,6 +7,7 @@ use pumpkin_data::damage::DamageType;
 use crate::entity::EntityBase;
 use crate::entity::decoration::armor_stand::ArmorStandEntity;
 use crate::entity::living::LivingEntity;
+use crate::world::loot::LootContextParameters;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::world::WorldEvent;
@@ -338,11 +339,15 @@ pub fn sweep_attack(
             continue;
         }
 
-        let damage = EnchantmentHelper::modify_damage_against(
-            weapon,
-            sweep_damage,
-            Some(nearby_entity.entity_type),
-        ) as f32
+        let world = nearby_entity.world.load_full();
+        let hit = EnchantmentHelper::hit_context(
+            &world,
+            nearby.as_ref(),
+            Some(attacker),
+            Some(attacker),
+            damage_type,
+        );
+        let damage = EnchantmentHelper::modify_damage_against(weapon, sweep_damage, &hit) as f32
             * attack_strength_scale;
         if !nearby.damage_with_context(
             nearby.as_ref(),
@@ -422,16 +427,17 @@ impl CombatRules {
         damage: f32,
         total_armor: f32,
         armor_toughness: f32,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, &LootContextParameters<'_>)>,
     ) -> f32 {
         let toughness = Self::BASE_ARMOR_TOUGHNESS + armor_toughness / 4.0;
         let real_armor = (total_armor - damage / toughness)
             .clamp(total_armor * Self::MIN_ARMOR_RATIO, Self::MAX_ARMOR);
         let mut armor_fraction = real_armor / Self::ARMOR_PROTECTION_DIVIDER;
 
-        if let Some(weapon) = weapon {
-            armor_fraction = EnchantmentHelper::modify_armor_effectiveness(weapon, armor_fraction)
-                .clamp(0.0, 1.0);
+        if let Some((weapon, hit)) = weapon {
+            armor_fraction =
+                EnchantmentHelper::modify_armor_effectiveness(weapon, armor_fraction, hit)
+                    .clamp(0.0, 1.0);
         }
 
         let damage_multiplier = 1.0 - armor_fraction;
@@ -921,13 +927,17 @@ mod tests {
 
     #[test]
     fn breach_subtracts_from_the_armor_fraction() {
-        let damage = CombatRules::get_damage_after_absorb(1.0, 20.0, 0.0, Some(&breach_mace(4)));
+        let hit = LootContextParameters::default();
+        let damage =
+            CombatRules::get_damage_after_absorb(1.0, 20.0, 0.0, Some((&breach_mace(4), &hit)));
         assert!((damage - 0.82).abs() < 1.0E-6);
     }
 
     #[test]
     fn breach_cannot_push_the_armor_fraction_below_zero() {
-        let damage = CombatRules::get_damage_after_absorb(1.0, 4.0, 0.0, Some(&breach_mace(1)));
+        let hit = LootContextParameters::default();
+        let damage =
+            CombatRules::get_damage_after_absorb(1.0, 4.0, 0.0, Some((&breach_mace(1), &hit)));
         assert!((damage - 1.0).abs() < 1.0E-6);
     }
 

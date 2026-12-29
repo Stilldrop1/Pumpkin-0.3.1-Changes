@@ -1732,6 +1732,7 @@ pub fn build() -> TokenStream {
             Multiply(LevelBasedValue),
             Set(LevelBasedValue),
             RemoveBinomial(LevelBasedValue),
+            AllOf(&'static [Self]),
             Other,
         }
 
@@ -1744,12 +1745,13 @@ pub fn build() -> TokenStream {
                     Self::Set(val) => val.calculate(level),
                     Self::RemoveBinomial(val) => {
                         let prob = val.calculate(level);
-                        if rand::random::<f32>() < prob {
-                            0.0
-                        } else {
-                            current_value
-                        }
+                        let points = 0..current_value.ceil() as i32;
+                        let removed = points.filter(|_| rand::random::<f32>() < prob).count();
+                        current_value - removed as f32
                     }
+                    Self::AllOf(effects) => effects
+                        .iter()
+                        .fold(current_value, |value, effect| effect.process(level, value)),
                     Self::Other => current_value,
                 }
             }
@@ -1878,13 +1880,13 @@ pub fn build() -> TokenStream {
             pub fn from_name(name: &str) -> Option<&'static Self> {
                 match name {
                     #name_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_name(name),
                 }
             }
             pub fn from_id(id: u8) -> Option<&'static Self> {
                 match id {
                     #id_to_type
-                    _ => None
+                    _ => crate::pack_enchantments::by_id(id),
                 }
             }
 

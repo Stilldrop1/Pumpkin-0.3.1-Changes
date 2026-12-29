@@ -65,7 +65,7 @@ impl EnchantmentManager {
     /// Returns all registered custom enchantment IDs.
     pub async fn get_all_enchantment_ids(&self) -> Vec<String> {
         let mut ids = self.0.get_all_ids().await;
-        for enc in Enchantment::ALL {
+        for enc in pumpkin_data::pack_enchantments::all() {
             ids.push(enc.name.to_string());
         }
         ids

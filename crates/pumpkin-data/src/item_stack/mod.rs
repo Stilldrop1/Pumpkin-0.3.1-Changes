@@ -505,6 +505,7 @@ impl ItemStack {
                 applied += 1;
             }
         }
+        let applied = crate::pack_enchantments::wear(self, applied);
 
         (applied > 0).then_some((applied, max_damage))
     }
