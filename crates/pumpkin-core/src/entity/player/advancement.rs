@@ -6,9 +6,11 @@ mod visibility_evaluator;
 use crate::data::advancement_data::AdvancementManager;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::world::loot::LootContextParameters;
 use indexmap::IndexMap;
 use pumpkin_data::advancement_data::{
-    AdvancementNode, AdvancementProgressData, AdvancementRequirement, AdvancementReward, Criteria,
+    AdvancementCondition, AdvancementCriterion, AdvancementNode, AdvancementProgressData,
+    AdvancementRequirement, AdvancementReward, Criteria,
 };
 use pumpkin_data::{ADVANCEMENT_TREE, Advancement, translation};
 use pumpkin_protocol::bedrock::server::text::SText;
@@ -24,7 +26,7 @@ use std::fs::read;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tracing::error;
+use tracing::{error, warn};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -223,15 +225,37 @@ static VANILLA_CONDITIONS_CACHE: std::sync::LazyLock<
     let mut map = HashMap::new();
     for node in &ADVANCEMENT_TREE.nodes_vector {
         for crit in node.value.criteria_definitions {
-            let parsed = Arc::new(predicate::CriterionConditions::from(crit.conditions));
-            map.insert((node.value, crit.name), parsed);
+            map.insert((node.value, crit.name), Arc::new(conditions_of(crit)));
         }
     }
     map
 });
 
+/// Those of packs are still JSON.
+fn conditions_of(criterion: &AdvancementCriterion) -> predicate::CriterionConditions {
+    match criterion.conditions {
+        AdvancementCondition::Custom(json) => {
+            predicate::CriterionConditions::parse(criterion.trigger, json)
+        }
+        conditions => conditions.into(),
+    }
+}
+
 /// Manages a player's collection of advancements.
 ///
+/// The tabs of vanilla come first, and then the others by name.
+fn tab_order(root: &str) -> (usize, String) {
+    const VANILLA: [&str; 5] = [
+        "minecraft:story/root",
+        "minecraft:nether/root",
+        "minecraft:end/root",
+        "minecraft:adventure/root",
+        "minecraft:husbandry/root",
+    ];
+    let place = VANILLA.iter().position(|name| *name == root);
+    (place.unwrap_or(VANILLA.len()), root.to_owned())
+}
+
 /// This handles saving, loading, and tracking the state of granted / revoked advancements.
 pub struct PlayerAdvancement {
     pub progress: AdvancementProgressMap,
@@ -333,11 +357,7 @@ impl PlayerAdvancement {
                         let conditions = VANILLA_CONDITIONS_CACHE
                             .get(&(advancement, criterion_def.name))
                             .cloned()
-                            .unwrap_or_else(|| {
-                                Arc::new(predicate::CriterionConditions::from(
-                                    criterion_def.conditions,
-                                ))
-                            });
+                            .unwrap_or_else(|| Arc::new(conditions_of(criterion_def)));
                         self.active_listeners
                             .entry(criterion_def.trigger)
                             .or_default()
@@ -355,11 +375,7 @@ impl PlayerAdvancement {
                 let conditions = VANILLA_CONDITIONS_CACHE
                     .get(&(advancement, criterion_def.name))
                     .cloned()
-                    .unwrap_or_else(|| {
-                        Arc::new(predicate::CriterionConditions::from(
-                            criterion_def.conditions,
-                        ))
-                    });
+                    .unwrap_or_else(|| Arc::new(conditions_of(criterion_def)));
                 self.active_listeners
                     .entry(criterion_def.trigger)
                     .or_default()
@@ -561,10 +577,12 @@ impl PlayerAdvancement {
             let mut progress: HashMap<Identifier, &AdvancementProgress> = HashMap::new();
             let mut added: Vec<&Advancement> = Vec::new();
             let mut removed: Vec<Identifier> = Vec::new();
-            for root in self.roots_to_update.clone() {
+            // Clients show the tabs in the order that they get them in.
+            let mut roots: Vec<_> = self.roots_to_update.drain().collect();
+            roots.sort_by_cached_key(|root| tab_order(&root.value.id.to_string()));
+            for root in roots {
                 self.update_tree_visibility(root, &mut added, &mut removed);
             }
-            self.roots_to_update.clear();
             for advancement in &self.progress_changed {
                 if self.visible.contains(advancement) {
                     progress.insert(advancement.id.clone(), &self.progress.map[advancement]);
@@ -604,6 +622,47 @@ impl PlayerAdvancement {
     /// Grants the rewards (like experience) associated with completing an advancement.
     pub fn grant_reward(player: &Arc<Player>, reward: &'static AdvancementReward) {
         player.add_experience_points(reward.experience);
+    }
+
+    /// Gives the loot and runs the function that the file of a pack names.
+    fn grant_pack_rewards(player: &Arc<Player>, advancement: &'static Advancement) {
+        let world = player.world();
+        let Some(server) = world.server.upgrade() else {
+            return;
+        };
+        let file = server
+            .datapack_manager
+            .get_advancement(&advancement.id.to_string());
+        let Some(rewards) = file.and_then(|file| file.rewards()) else {
+            return;
+        };
+        for name in &rewards.loot {
+            let Some(table) = world.get_loot_table(name) else {
+                warn!(
+                    "{} gives loot of {name}, which is not there",
+                    advancement.id
+                );
+                continue;
+            };
+            let params = LootContextParameters {
+                world: Some(&world),
+                position: Some(player.position()),
+                this_entity: Some(player.as_ref()),
+                ..LootContextParameters::default()
+            };
+            for stack in table.generate_loot_with_context(rand::random(), &params) {
+                let inventory = player.inventory.clone();
+                inventory.offer_or_drop_stack(stack, player.as_ref());
+            }
+        }
+        if let Some(function) = &rewards.function {
+            let mut source = player.get_command_source(&server);
+            source.silent = true;
+            let manager = &server.datapack_manager;
+            if let Err(error) = manager.execute_function(&server, &source, function) {
+                warn!("{} can not run {function}: {error}", advancement.id);
+            }
+        }
     }
 
     /// Records a criterion award while the player's advancement state is locked.
@@ -663,6 +722,7 @@ impl PlayerAdvancement {
             server.plugin_manager.fire_blocking(&server, event);
         }
         Self::grant_reward(player, advancement.reward);
+        Self::grant_pack_rewards(player, advancement);
         if let Some(display) = advancement.display
             && display.announce_to_chat
             && player
@@ -764,6 +824,24 @@ mod tests {
         progress.grant_progress("testCriteria2");
         assert!(progress.is_done());
         assert!(progress.has_progress());
+    }
+
+    #[test]
+    fn advancement_tabs_have_a_fixed_order() {
+        let mut roots = [
+            "pack:b",
+            "minecraft:end/root",
+            "pack:a",
+            "minecraft:story/root",
+        ];
+        roots.sort_by_cached_key(|root| tab_order(root));
+        let sorted = [
+            "minecraft:story/root",
+            "minecraft:end/root",
+            "pack:a",
+            "pack:b",
+        ];
+        assert_eq!(roots, sorted);
     }
 
     #[test]

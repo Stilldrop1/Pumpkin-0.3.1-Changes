@@ -7,11 +7,11 @@ use crate::block::entities::chest::ChestBlockEntity;
 use crate::block::entities::jukebox::JukeboxBlockEntity;
 use pumpkin_data::BlockStateId;
 use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
-use pumpkin_data::block_transformer::{get_unwaxed, get_waxed};
 use pumpkin_data::entity::EntityPose;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
+use pumpkin_data::weathering::{get_unwaxed, get_waxed};
 use pumpkin_data::{Block, BlockDirection, BlockId, translation};
 use pumpkin_inventory::Inventory;
 use pumpkin_inventory::double::DoubleInventory;
@@ -209,8 +209,26 @@ impl Drop for LootEventDispatch {
     }
 }
 
-/// Vanilla `RandomizableContainer.unpackLootTable`: fills the chest from its pending loot table once.
-fn unpack_loot_table(world: &World, entity: &Arc<dyn BlockEntity>, player: Option<&Player>) {
+/// The container a player opens, filled from its loot table if that is still to be done.
+/// Spectators can not open it before that.
+pub(crate) fn open_container(
+    args: &GetScreenHandlerFactoryArgs<'_>,
+) -> Option<Arc<dyn BlockEntity>> {
+    let entity = args.world.get_block_entity(args.position)?;
+    if args.player.gamemode.load() != GameMode::Spectator {
+        unpack_loot_table(args.world, &entity, Some(args.player));
+    } else if entity.has_loot_table() {
+        return None;
+    }
+    Some(entity)
+}
+
+/// Vanilla `RandomizableContainer.unpackLootTable`: fills the container from its pending loot table once.
+pub(crate) fn unpack_loot_table(
+    world: &World,
+    entity: &Arc<dyn BlockEntity>,
+    player: Option<&Player>,
+) {
     // Fired before the loot lock -> a handler reading this chest would unpack it again.
     // A cancel still clears the key, the chest just stays empty.
     // TODO let `LootGenerateEvent` carry the container, context and generated items so a plugin can edit the loot.

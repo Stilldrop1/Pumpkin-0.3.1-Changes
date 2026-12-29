@@ -6,6 +6,7 @@ use pumpkin_util::{
 };
 use tracing::warn;
 
+#[derive(Debug)]
 pub enum HeightProvider {
     Uniform(UniformHeightProvider),
     Trapezoid(TrapezoidHeightProvider),
@@ -22,6 +23,7 @@ impl HeightProvider {
     }
 }
 
+#[derive(Debug)]
 pub struct VeryBiasedToBottomHeightProvider {
     pub min_inclusive: YOffset,
     pub max_inclusive: YOffset,
@@ -45,6 +47,7 @@ impl VeryBiasedToBottomHeightProvider {
     }
 }
 
+#[derive(Debug)]
 pub struct UniformHeightProvider {
     pub min_inclusive: YOffset,
     pub max_inclusive: YOffset,
@@ -64,6 +67,7 @@ impl UniformHeightProvider {
     }
 }
 
+#[derive(Debug)]
 pub struct TrapezoidHeightProvider {
     pub min_inclusive: YOffset,
     pub max_inclusive: YOffset,
