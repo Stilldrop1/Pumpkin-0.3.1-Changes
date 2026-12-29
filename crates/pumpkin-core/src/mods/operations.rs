@@ -16,7 +16,7 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::tag::RegistryKey;
 use pumpkin_data::{Block, BlockStateId, Property};
 use pumpkin_inventory::crafting::own_recipes::{Grid, match_fluids, match_own};
@@ -74,6 +74,8 @@ pub const CHANGE_PLAYERS: &str = "pumpkin:change_players";
 pub const HOLD_AREAS: &str = "pumpkin:hold_areas";
 /// What a mod needs to make explosions.
 pub const EXPLODE: &str = "pumpkin:explode";
+/// What a mod needs to run commands.
+pub const RUN_COMMANDS: &str = "pumpkin:run_commands";
 /// The most changes of one request.
 const MAX_CHANGES: u32 = 1024;
 
@@ -168,7 +170,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
         2 => (
             CHANGE_WORLD,
             ModRequest::Sound {
-                sound: named(input, Sound::from_name)?,
+                sound: named(input, pumpkin_data::mod_sounds::find)?,
                 category: named(input, SoundCategory::from_name)?,
                 position: value(input)?,
                 volume: value(input)?,
@@ -214,7 +216,7 @@ fn read_change(input: &mut Input<'_>) -> Result<(&'static str, ModRequest), Refu
             let (position, delay) = (value(input)?, value(input)?);
             (CHANGE_WORLD, ModRequest::BlockTick { position, delay })
         }
-        kind @ (14..=21 | 24) => {
+        kind @ (14..=21 | 24 | 38) => {
             let (permission, action) = read_action(kind, input)?;
             (permission, ModRequest::Action(action))
         }
@@ -300,6 +302,13 @@ fn read_action(kind: u8, input: &mut Input<'_>) -> Result<(&'static str, ModActi
                 source: value(input)?,
             };
             (EXPLODE, action)
+        }
+        38 => {
+            let (text, position): (_, Vector3<f64>) = (value(input)?, value(input)?);
+            if !position.length_squared().is_finite() {
+                return Err(Refusal::Malformed);
+            }
+            (RUN_COMMANDS, ModAction::Command { text, position })
         }
         20 => {
             let action = ModAction::RollLoot {

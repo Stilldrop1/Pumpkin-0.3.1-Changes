@@ -110,6 +110,7 @@ pub mod missing;
 pub mod mob;
 #[cfg(test)]
 mod mob_bases_test;
+pub(crate) mod mob_parts;
 pub mod mod_stats;
 pub mod ominous_item_spawner;
 pub mod own_mobs;
@@ -1262,6 +1263,18 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         hand: pumpkin_util::Hand,
     ) -> Option<bool> {
         interact_with_shears(self, player, item_stack, hand)
+    }
+
+    /// Like [`Self::interact_with_hand`], with the spot that was clicked, seen from the
+    /// entity's position.
+    fn interact_at(
+        &self,
+        player: &Arc<Player>,
+        item_stack: &mut ItemStack,
+        hand: pumpkin_util::Hand,
+        _location: Option<Vector3<f64>>,
+    ) -> Option<bool> {
+        self.interact_with_hand(player, item_stack, hand)
     }
 
     fn set_on_fire_for(&self, seconds: f32) {

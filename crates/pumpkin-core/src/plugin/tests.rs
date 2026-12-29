@@ -3,6 +3,8 @@ use super::*;
 use crate::plugin::api::PluginFuture;
 use crate::test_support::TestServer;
 
+mod with_mods;
+
 type Hook = Box<dyn Fn(Arc<Context>) -> PluginFuture<'static, Result<(), String>> + Send + Sync>;
 
 fn hook<F>(f: impl Fn(Arc<Context>) -> F + Send + Sync + 'static) -> Hook
@@ -262,6 +264,13 @@ impl PluginManager {
 }
 
 fn test_server(loader: Arc<TestLoader>) -> TestServer {
+    test_server_with(loader, None)
+}
+
+fn test_server_with(
+    loader: Arc<TestLoader>,
+    mods: Option<Arc<dyn crate::mods::Mods>>,
+) -> TestServer {
     let world = tempfile::tempdir().unwrap();
     let basic = pumpkin_config::BasicConfiguration {
         default_level_name: world.path().to_string_lossy().into_owned(),
@@ -281,12 +290,13 @@ fn test_server(loader: Arc<TestLoader>) -> TestServer {
     advanced.networking.bedrock.online_mode = false;
     TestServer::for_plugins(
         world,
-        Server::new(
+        Server::with_mods(
             basic,
             advanced,
             pumpkin_config::TelemetryConfig::default(),
             vanilla_data,
             vec![loader],
+            mods,
         ),
     )
     .expect("a fresh world sets up")

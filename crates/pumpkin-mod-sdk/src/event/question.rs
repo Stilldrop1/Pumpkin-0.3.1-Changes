@@ -142,6 +142,16 @@ events! {
         left: f32,
     }
 
+    /// A part of a mob is hit, such as its head. With no, nothing happens.
+    PartHit = "part_hit" {
+        world: Fixed<String>,
+        entity: Fixed<Id>,
+        damage_type: Fixed<String>,
+        attacker: Fixed<Option<Id>>,
+        part: Fixed<String>,
+        damage: f32,
+    }
+
     /// A hit landed.
     HitLanded = "hit_landed" {
         world: Fixed<String>,
@@ -174,6 +184,17 @@ events! {
         distance: f64,
         /// What the damage is multiplied with.
         damage: f32,
+    }
+
+    /// A bow or crossbow of a player needs ammunition, and the inventory comes after you. Give one
+    /// arrow, or a rocket for a crossbow, such as from a quiver. Take it out only if `take` is set. The
+    /// client also needs to know that there is an arrow, or it does not draw the bow.
+    FindingAmmo = "finding_ammo" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        weapon: Fixed<Stack>,
+        take: Fixed<bool>,
+        ammo: Option<Stack>,
     }
 
     /// A living entity jumped.

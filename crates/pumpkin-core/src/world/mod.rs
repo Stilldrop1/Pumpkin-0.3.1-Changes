@@ -92,7 +92,7 @@ use crate::{
 use arc_swap::ArcSwap;
 use border::Worldborder;
 use bytes::BufMut;
-use chunks::active_chunks::{ActiveChunkTracker, ActivePlayerArea};
+use chunks::active_chunks::{ActiveChunkTracker, ActivePlayerArea, with_neighbors};
 pub use explosion::{
     BlockInteraction, DefaultExplosionDamageCalculator, Explosion, ExplosionDamageCalculator,
     ExplosionInteraction, SimpleExplosionDamageCalculator,
@@ -461,6 +461,7 @@ pub struct World {
     pub dragon_fight: Option<std::sync::Mutex<dragon_fight::DragonFight>>,
     pub spawn_state: ArcSwap<SpawnState>,
     natural_spawn_chunk_cache: std::sync::Mutex<NaturalSpawnChunkCache>,
+    /// Where entities and blocks tick. All chunks up to two away from one of these are loaded.
     pub active_chunks: RwLock<Arc<FxHashSet<Vector2<i32>>>>,
     /// Scheduled and random tick buffers, reused every tick.
     tick_data: std::sync::Mutex<pumpkin_world::level::TickData>,
@@ -624,7 +625,7 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for &pos in &forced_chunks {
-            chunk_loading.add_force_ticket(pos);
+            chunk_loading.add_ticking_ticket(pos);
         }
         chunk_loading.send_change();
         drop(chunk_loading);
@@ -1008,10 +1009,7 @@ impl World {
             .active_chunk_tracker
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut active_chunks = self
-            .active_chunks
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut wanted = std::mem::take(&mut tracker.wanted);
         let mut newly_active = Vec::new();
         let mut migrations = Vec::new();
         let mut loaded_for_poi = FxHashSet::default();
@@ -1032,7 +1030,7 @@ impl World {
                     center: player.get_entity().chunk_pos.load(),
                     simulation_distance: sim_dist,
                 },
-                Arc::make_mut(&mut active_chunks),
+                &mut wanted,
                 &mut newly_active,
             );
         }
@@ -1043,18 +1041,15 @@ impl World {
             .copied()
             .collect();
         for id in removed_players {
-            tracker.remove_player(id, Arc::make_mut(&mut active_chunks));
+            tracker.remove_player(id, &mut wanted);
         }
-        tracker.sync_forced_chunks(
-            &forced_chunks,
-            Arc::make_mut(&mut active_chunks),
-            &mut newly_active,
-        );
+        tracker.sync_forced_chunks(&forced_chunks, &mut wanted, &mut newly_active);
 
         let mut loaded = Vec::new();
         // An active position can unload and reload between drains. Deduplicate only
         // within this pass so the replacement chunk gets its own migration.
         for change in self.level.loaded_chunk_changes() {
+            tracker.changed = true;
             if let pumpkin_world::level::LoadedChunkChange::Loaded(pos) = change {
                 newly_active.push(pos);
                 loaded.push(pos);
@@ -1062,7 +1057,7 @@ impl World {
         }
         for pos in newly_active {
             if loaded_for_poi.insert(pos)
-                && active_chunks.contains(&pos)
+                && wanted.contains(&pos)
                 && self.level.is_chunk_loaded(&pos)
             {
                 migrations.push(pos);
@@ -1074,11 +1069,18 @@ impl World {
             pending_migrations.insert(pos);
         }
         for pos in pending_migrations {
-            if active_chunks.contains(&pos) && self.level.is_chunk_loaded(&pos) {
+            if wanted.contains(&pos) && self.level.is_chunk_loaded(&pos) {
                 migrations.push(pos);
             }
         }
-        drop(active_chunks);
+        if std::mem::take(&mut tracker.changed) {
+            let ready = with_neighbors(&wanted, |pos| self.level.is_chunk_loaded(pos));
+            *self
+                .active_chunks
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(ready);
+        }
+        tracker.wanted = wanted;
         drop(tracker);
         let spawnable_chunks = self.count_natural_spawn_chunks(
             players

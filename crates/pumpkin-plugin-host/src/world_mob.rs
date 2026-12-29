@@ -190,7 +190,7 @@ impl From<DyeColor> for u8 {
 }
 
 /// Villager profession identifiers.
-#[api(mirror = InternalVillagerProfession)]
+#[api]
 #[derive(Clone, Copy)]
 pub enum VillagerProfession {
     None,
@@ -208,6 +208,51 @@ pub enum VillagerProfession {
     Shepherd,
     Toolsmith,
     Weaponsmith,
+}
+
+impl From<InternalVillagerProfession> for VillagerProfession {
+    fn from(value: InternalVillagerProfession) -> Self {
+        match value {
+            // Plugins have no name for the jobs of mods.
+            InternalVillagerProfession::None | InternalVillagerProfession::Own(_) => Self::None,
+            InternalVillagerProfession::Armorer => Self::Armorer,
+            InternalVillagerProfession::Butcher => Self::Butcher,
+            InternalVillagerProfession::Cartographer => Self::Cartographer,
+            InternalVillagerProfession::Cleric => Self::Cleric,
+            InternalVillagerProfession::Farmer => Self::Farmer,
+            InternalVillagerProfession::Fisherman => Self::Fisherman,
+            InternalVillagerProfession::Fletcher => Self::Fletcher,
+            InternalVillagerProfession::Leatherworker => Self::Leatherworker,
+            InternalVillagerProfession::Librarian => Self::Librarian,
+            InternalVillagerProfession::Mason => Self::Mason,
+            InternalVillagerProfession::Nitwit => Self::Nitwit,
+            InternalVillagerProfession::Shepherd => Self::Shepherd,
+            InternalVillagerProfession::Toolsmith => Self::Toolsmith,
+            InternalVillagerProfession::Weaponsmith => Self::Weaponsmith,
+        }
+    }
+}
+
+impl From<VillagerProfession> for InternalVillagerProfession {
+    fn from(value: VillagerProfession) -> Self {
+        match value {
+            VillagerProfession::None => Self::None,
+            VillagerProfession::Armorer => Self::Armorer,
+            VillagerProfession::Butcher => Self::Butcher,
+            VillagerProfession::Cartographer => Self::Cartographer,
+            VillagerProfession::Cleric => Self::Cleric,
+            VillagerProfession::Farmer => Self::Farmer,
+            VillagerProfession::Fisherman => Self::Fisherman,
+            VillagerProfession::Fletcher => Self::Fletcher,
+            VillagerProfession::Leatherworker => Self::Leatherworker,
+            VillagerProfession::Librarian => Self::Librarian,
+            VillagerProfession::Mason => Self::Mason,
+            VillagerProfession::Nitwit => Self::Nitwit,
+            VillagerProfession::Shepherd => Self::Shepherd,
+            VillagerProfession::Toolsmith => Self::Toolsmith,
+            VillagerProfession::Weaponsmith => Self::Weaponsmith,
+        }
+    }
 }
 
 /// Specialized data for sheep entities.
@@ -737,7 +782,11 @@ impl MobHandle {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let prof: InternalVillagerProfession = villager_data.profession.into();
-                    vdata.profession = VarInt(prof as i32);
+                    let own = matches!(vdata.profession_enum(), InternalVillagerProfession::Own(_));
+                    // They saw no job, so this is no wish to take it away.
+                    if !own || prof != InternalVillagerProfession::None {
+                        vdata.profession = VarInt(prof.to_i32());
+                    }
                     vdata.level = VarInt(i32::from(villager_data.level));
                     drop(vdata);
                     villager

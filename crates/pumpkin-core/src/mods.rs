@@ -7,6 +7,8 @@ pub mod fields;
 pub mod hooks;
 mod names;
 pub mod operations;
+#[cfg(test)]
+mod our_calls;
 pub mod permissions;
 pub mod questions;
 mod stores;
@@ -195,6 +197,7 @@ pub mod tests {
 
     /// The list is needed at the start, before any event is fired.
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn every_event_of_plugins_is_listed() {
         fn add(folder: &std::path::Path, count: &mut usize) {
             for entry in std::fs::read_dir(folder).unwrap() {

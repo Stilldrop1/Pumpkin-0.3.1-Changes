@@ -4,10 +4,12 @@
 use crate::attributes::Attributes;
 use crate::biome::Spawner;
 use crate::chunk::Biome;
+use crate::data_component_impl::{IdOr, SoundEvent};
 use crate::entity::{EntityType, MobCategory};
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
 use pumpkin_util::math::boundingbox::EntityDimensions;
+use pumpkin_util::math::vector3::Vector3;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -17,20 +19,23 @@ pub struct Declaration {
     pub name: String,
     /// The vanilla mob that decides everything which is not said here.
     pub like: &'static EntityType,
+    /// Its group, if it has not the one of the vanilla mob.
+    pub group: Option<&'static MobCategory>,
     pub size: Option<Size>,
     /// These replace the values of the vanilla mob.
     pub attributes: Vec<(Attributes, f64)>,
     pub fire_immune: Option<bool>,
     pub experience: Option<u32>,
-    pub hurt_sound: Option<Sound>,
-    pub death_sound: Option<Sound>,
-    pub ambient_sound: Option<Sound>,
+    pub hurt_sound: Option<IdOr<SoundEvent>>,
+    pub death_sound: Option<IdOr<SoundEvent>>,
+    pub ambient_sound: Option<IdOr<SoundEvent>>,
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     pub without: Vec<String>,
     pub spawns: Vec<Spawn>,
     /// What each one carries. The sides mean nothing here.
     pub stores: Stores,
     pub code: Code,
+    pub parts: Vec<Part>,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
 }
@@ -49,6 +54,26 @@ pub struct Size {
     pub width: f32,
     pub height: f32,
     pub eye_height: f32,
+}
+
+/// A box of its own that players and arrows can hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// From the feet: to its left, up and forward.
+    pub offset: Vector3<f64>,
+    pub width: f32,
+    pub height: f32,
+    /// A hit there does this many times the damage.
+    pub damage: f32,
+}
+
+/// When a mob makes a sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Voice {
+    Hurt,
+    Death,
+    Ambient,
 }
 
 /// Where it appears by itself.
@@ -78,6 +103,9 @@ struct Table {
     retired: Vec<bool>,
     stores: Vec<Stores>,
     code: Vec<Code>,
+    parts: Vec<Vec<Part>>,
+    /// In the order of [`Voice`].
+    voices: Vec<[Option<IdOr<SoundEvent>>; 3]>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -113,6 +141,8 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         retired: Vec::new(),
         stores: Vec::new(),
         code: Vec::new(),
+        parts: Vec::new(),
+        voices: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -131,7 +161,8 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         // These stay for as long as the server runs, like the vanilla types.
         let name: &'static str = Box::leak(name.into_boxed_str());
         for spawn in &declared.spawns {
-            add_spawn(&mut table.spawners, name, declared.like.category, spawn);
+            let group = declared.group.unwrap_or(declared.like.category);
+            add_spawn(&mut table.spawners, name, group, spawn);
         }
         table.kinds.push(kind(id, name, &declared));
         table.examples.push(declared.like);
@@ -139,6 +170,12 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         table.retired.push(declared.retired);
         table.stores.push(declared.stores);
         table.code.push(declared.code);
+        table.parts.push(declared.parts);
+        table.voices.push([
+            declared.hurt_sound,
+            declared.death_sound,
+            declared.ambient_sound,
+        ]);
     }
     Ok(table)
 }
@@ -171,12 +208,20 @@ fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
             eye_height: size.eye_height / 2.0,
         });
     }
+    kind.category = declared.group.unwrap_or(like.category);
     kind.fire_immune = declared.fire_immune.unwrap_or(like.fire_immune);
     kind.experience_reward = declared.experience.unwrap_or(like.experience_reward);
-    kind.hurt_sound = declared.hurt_sound.or(like.hurt_sound);
-    kind.death_sound = declared.death_sound.or(like.death_sound);
-    kind.ambient_sound = declared.ambient_sound.or(like.ambient_sound);
+    kind.hurt_sound = vanilla_sound(declared.hurt_sound.as_ref()).or(like.hurt_sound);
+    kind.death_sound = vanilla_sound(declared.death_sound.as_ref()).or(like.death_sound);
+    kind.ambient_sound = vanilla_sound(declared.ambient_sound.as_ref()).or(like.ambient_sound);
     kind
+}
+
+const fn vanilla_sound(sound: Option<&IdOr<SoundEvent>>) -> Option<Sound> {
+    match sound {
+        Some(IdOr::Id(sound)) => Some(*sound),
+        _ => None,
+    }
 }
 
 fn add_spawn(
@@ -212,7 +257,8 @@ fn vanilla_spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner]
         }
         id if id == MobCategory::WATER_CREATURE.id => spawners.water_creature,
         id if id == MobCategory::WATER_AMBIENT.id => spawners.water_ambient,
-        _ => spawners.misc,
+        id if id == MobCategory::MISC.id => spawners.misc,
+        _ => &[],
     }
 }
 
@@ -283,6 +329,21 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    /// The sound that its mod chose for this, whatever the vanilla mob does.
+    #[must_use]
+    pub fn own_sound(&self, voice: Voice) -> Option<&'static IdOr<SoundEvent>> {
+        let index = self.mod_index()?;
+        TABLE.get()?.voices.get(index)?[voice as usize].as_ref()
+    }
+
+    /// The boxes that can be hit besides its body.
+    #[must_use]
+    pub fn parts(&self) -> &'static [Part] {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.parts.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Parts of the behavior that a mod took away.
     #[must_use]
     pub fn without(&self) -> &'static [String] {
@@ -333,6 +394,7 @@ mod tests {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: Some(Size {
                 width: 1.0,
                 height: 3.0,
@@ -353,6 +415,7 @@ mod tests {
             }],
             stores: Stores::default(),
             code: Code::default(),
+            parts: Vec::new(),
             retired: false,
         }
     }
