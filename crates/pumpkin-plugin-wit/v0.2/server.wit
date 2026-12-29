@@ -104,6 +104,33 @@ interface server {
         pumpkin-version: string,
     }
 
+    /// What a command did and said.
+    @since(version = 0.2.1)
+    record command-output {
+        success: bool,
+        /// The number the command returned, or 0 if it failed.
+        value: s32,
+        /// The messages for the sender, also if they were not shown.
+        messages: list<text-component>,
+    }
+
+    /// A command of the server with its other names.
+    @since(version = 0.2.1)
+    record command-info {
+        name: string,
+        aliases: list<string>,
+        description: string,
+    }
+
+    /// Figures about the process of the server.
+    @since(version = 0.2.1)
+    record process-info {
+        /// The memory in use, in bytes.
+        used-memory: option<u64>,
+        /// How long the server has been running, in seconds.
+        uptime-seconds: option<u64>,
+    }
+
     /// Snapshot of server tick timing and tick-rate state.
     record server-tick-info {
         tick-rate: f32,
@@ -168,6 +195,10 @@ interface server {
         /// Returns system information (CPU, Memory, OS).
         /// Fields are returned only if the plugin has the corresponding permissions.
         get-sys-info: func() -> sys-info;
+        /// Returns figures about the process of the server.
+        /// The memory needs the same permission as in `get-sys-info`.
+        @since(version = 0.2.1)
+        get-process-info: async func() -> process-info;
         /// Returns the current difficulty level of the server.
         get-difficulty: func() -> difficulty;
         /// Sets the difficulty level of the server and broadcasts the change to all worlds.
@@ -184,12 +215,18 @@ interface server {
         /// Returns the effective Ticks Per Second (TPS).
         /// Ideal value is 20.0.
         get-tps: func() -> f64;
+        /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+        @since(version = 0.2.1)
+        get-tps-averages: func() -> tuple<f64, f64, f64>;
         /// Returns a list of all online players across all worlds.
         get-all-players: func() -> list<player>;
         /// Searches for a player by their exact name.
         get-player-by-name: func(name: string) -> option<player>;
         /// Searches for a player by their UUID string.
         get-player-by-uuid: func(id: uuid) -> option<player>;
+        /// Searches for a player by entity ID, for events that give only the number.
+        @since(version = 0.2.1)
+        get-player-by-entity-id: func(id: s32) -> option<player>;
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
         /// Gets a world by its dimension name (e.g., `"minecraft:overworld"`) or custom world name (e.g., `"world"`, `"arena_1"`).
@@ -197,6 +234,13 @@ interface server {
         /// Checks if a world exists by name or dimension.
         has-world: func(name: string) -> bool;
         execute-command: async func(command: string, sender: command-sender);
+        /// Runs a command and returns its result and messages.
+        /// If silent, the sender and the operators don't see the messages.
+        @since(version = 0.2.1)
+        execute-command-with-output: async func(command: string, sender: command-sender, silent: bool) -> command-output;
+        /// Lists the commands of the server, or only those a player may use.
+        @since(version = 0.2.1)
+        get-commands: func(for-player: option<player>) -> list<command-info>;
         /// Creates or loads a world by its name and dimension.
         /// If a world with the given name already exists, it will be returned.
         create-world: async func(name: string, dimension: dimension) -> %world;
@@ -223,6 +267,9 @@ interface server {
         delete-message-by-signature: func(signature: list<u8>);
         /// Deletes a signed chat message from all players' chat windows using its signature cache ID.
         delete-message-by-id: func(signature-id: s32);
+        /// Returns the chat format of the server config, with its placeholders.
+        @since(version = 0.2.1)
+        get-chat-format: func() -> string;
         /// Broadcasts a tab list header and footer to all players.
         broadcast-tab-list-header-footer: func(header: text-component, footer: text-component);
         /// Returns the maximum number of players allowed on the server.

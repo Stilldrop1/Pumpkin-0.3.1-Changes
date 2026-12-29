@@ -1,7 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
+use pumpkin_data::chunk::Biome;
+use pumpkin_data::data_maps;
 use pumpkin_data::entity::{EntityPose, EntityType};
+use pumpkin_data::tag::{RegistryKey, Taggable};
 use rand::RngExt;
 
 use super::data::{BREEDING_FOOD_THRESHOLD, VillagerData, VillagerProfession, VillagerType};
@@ -35,8 +38,15 @@ const fn breed_type_roll(
     }
 }
 
-pub(crate) fn villager_type_for_biome(registry_id: &str) -> VillagerType {
-    match registry_id {
+/// Packs can change it with the data map `pumpkin:villager_types` of biomes.
+pub(crate) fn villager_type_for_biome(biome: &Biome) -> VillagerType {
+    let map = "pumpkin:villager_types";
+    let own = data_maps::value(RegistryKey::WorldgenBiome, map, biome.registry_id());
+    let own = own.as_ref().and_then(serde_json::Value::as_str);
+    if let Some(own) = own.and_then(VillagerType::from_name) {
+        return own;
+    }
+    match biome.registry_id {
         "badlands" | "desert" | "eroded_badlands" | "wooded_badlands" => VillagerType::Desert,
         "bamboo_jungle" | "jungle" | "sparse_jungle" => VillagerType::Jungle,
         "savanna" | "savanna_plateau" | "windswept_savanna" => VillagerType::Savanna,
@@ -77,11 +87,8 @@ impl VillagerEntity {
     }
 
     pub fn get_breed_offspring(&self, world: &Arc<World>, partner: &Self) -> Option<Arc<Self>> {
-        let biome_type = villager_type_for_biome(
-            world
-                .get_biome(&self.get_entity().block_pos.load())
-                .registry_id,
-        );
+        let biome = world.get_biome(&self.get_entity().block_pos.load());
+        let biome_type = villager_type_for_biome(biome);
         let own_type = self
             .villager_data
             .lock()
@@ -154,5 +161,32 @@ mod tests {
             breed_type_roll(1.0, biome_type, own_type, partner_type),
             partner_type
         );
+    }
+
+    #[tokio::test]
+    async fn packs_change_the_looks_of_villagers() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let load = |look: &str| {
+            let map = "pumpkin/data_maps/worldgen/biome/villager_types.json";
+            let values = serde_json::json!({ "values": { "deep_dark": look } });
+            crate::entity::ai::test_support::load_pack(&server, &[(map, values)])
+        };
+        for (name, look) in [
+            ("minecraft:swamp", VillagerType::Swamp),
+            ("snow", VillagerType::Snow),
+        ] {
+            load(name)?;
+            assert_eq!(
+                super::villager_type_for_biome(&super::Biome::DEEP_DARK),
+                look
+            );
+        }
+        assert_eq!(
+            super::villager_type_for_biome(&super::Biome::DESERT),
+            VillagerType::Desert
+        );
+        server.shutdown().await;
+        Ok(())
     }
 }

@@ -18,6 +18,7 @@ use thiserror::Error;
 
 pub mod format;
 pub mod io;
+pub mod own_light;
 pub mod palette;
 
 // TODO
@@ -109,10 +110,7 @@ impl ChunkStructureBounds {
 
         let mut result: Vec<Self> = Vec::new();
         for (structure, collector) in collectors {
-            if pumpkin_data::structures::Structure::get(&structure)
-                .spawn_overrides
-                .is_empty()
-            {
+            if pumpkin_data::pack_structures::spawn_overrides(&structure).is_empty() {
                 continue;
             }
             let mut guard = collector
@@ -179,6 +177,8 @@ pub struct ChunkData {
     pub dirty: AtomicBool,
     pub inhabited_time: AtomicU64,
     pub custom_data: std::sync::Mutex<NbtCompound>,
+    /// Light that mods gave to single places.
+    pub own_light: own_light::OwnLight,
     pub sky_light_height_cache: std::sync::atomic::AtomicU32,
     /// Root tags this server does not model, kept verbatim so a save does not
     /// strip them. A vanilla chunk carries `structures`, `PostProcessing`,
@@ -199,6 +199,8 @@ pub struct ChunkEntityData {
     pub live: AtomicBool,
 
     pub dirty: AtomicBool,
+    /// The last entry of the journal for mods that these records contain.
+    pub last_move: std::sync::atomic::AtomicI64,
 }
 
 impl ChunkEntityData {
@@ -897,6 +899,7 @@ impl ChunkData {
             dirty: std::sync::atomic::AtomicBool::new(false),
             inhabited_time: std::sync::atomic::AtomicU64::new(0),
             custom_data: std::sync::Mutex::new(NbtCompound::new()),
+            own_light: own_light::OwnLight::default(),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
             preserved_tags: std::sync::Mutex::new(NbtCompound::new()),
             structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),
@@ -1226,6 +1229,34 @@ mod tests {
     use super::ChunkSections;
     use crate::chunk::palette::BlockPalette;
     use pumpkin_data::{Block, block_properties::has_random_ticks};
+
+    #[test]
+    fn a_structure_with_new_spawns_is_kept_with_its_chunk() {
+        use crate::generation::structure::piece::StructurePieceType;
+        use crate::generation::structure::structures::{StructurePiece, StructurePiecesCollector};
+        use pumpkin_data::pack_structures;
+        use pumpkin_data::structures::{BoundingBoxType, SpawnOverride, StructureKeys};
+        use pumpkin_util::math::block_box::BlockBox;
+
+        let mut collector = StructurePiecesCollector::default();
+        let area = BlockBox::new(0, 60, 0, 9, 70, 9);
+        let piece = StructurePiece::new(StructurePieceType::MineshaftRoom, area, 0);
+        collector.add_piece(Box::new(piece));
+        let collector = std::sync::Mutex::new(collector);
+        let kept = || {
+            let collectors = [(StructureKeys::VillagePlains, &collector)];
+            super::ChunkStructureBounds::from_collectors(0, 0, collectors).len()
+        };
+        assert_eq!(kept(), 0);
+        let own: &[SpawnOverride] = &[SpawnOverride {
+            category: &pumpkin_data::entity::MobCategory::MONSTER,
+            bounding_box: BoundingBoxType::Piece,
+            spawns: &[],
+        }];
+        pack_structures::replace([(StructureKeys::VillagePlains, own)].into());
+        assert_eq!(kept(), 1);
+        pack_structures::replace([].into());
+    }
 
     #[test]
     fn random_tick_mask_covers_sections_past_32() {
