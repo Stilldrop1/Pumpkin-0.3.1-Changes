@@ -5,6 +5,7 @@ use crate::entity::living::INFINITE_DURATION;
 use crate::entity::{EntityBase, player::Player, r#type::from_type};
 use crate::net::DisconnectReason;
 use bytes::Bytes;
+use pumpkin_data::Advancement;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::{Sound, SoundCategory};
@@ -117,6 +118,12 @@ pub enum ModRequest {
         name: String,
         fields: serde_json::Value,
     },
+    /// Meets a criterion of an advancement, or all of them.
+    Advancement {
+        player: Uuid,
+        advancement: &'static Advancement,
+        criterion: Option<String>,
+    },
     Action(ModAction),
 }
 
@@ -202,6 +209,7 @@ enum PlayerChange {
     Kick(TextComponent),
     Cooldown(String, i32),
     Trigger(String, serde_json::Value),
+    Advancement(&'static Advancement, Option<String>),
     Message(String, Bytes),
 }
 
@@ -431,6 +439,18 @@ impl World {
                 name,
                 fields,
             } => Checked::Player(player(id)?, PlayerChange::Trigger(name, fields)),
+            ModRequest::Advancement {
+                player: id,
+                advancement,
+                criterion,
+            } => {
+                let is_there = |name: &String| advancement.get_criterion(name).is_some();
+                if !criterion.as_ref().is_none_or(is_there) {
+                    return Err(RequestRefusal::Unknown);
+                }
+                let change = PlayerChange::Advancement(advancement, criterion);
+                Checked::Player(player(id)?, change)
+            }
         })
     }
 
@@ -520,6 +540,13 @@ impl PlayerChange {
             }
             Self::Cooldown(group, ticks) => player.start_cooldown(group, ticks),
             Self::Trigger(name, fields) => player.trigger_own_criterion(&name, &fields),
+            Self::Advancement(advancement, criterion) => {
+                for name in advancement.criteria {
+                    if criterion.as_ref().is_none_or(|wanted| wanted == name) {
+                        player.trigger_advancement_criterion(advancement, name);
+                    }
+                }
+            }
             Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }
@@ -568,6 +595,34 @@ mod tests {
         assert_eq!(answers.recv()?, Err(RequestRefusal::NoEntity));
         assert_eq!(answers.recv()?, Ok(()));
         assert_eq!(world.get_block(&position), &Block::STONE);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_grant_advancements() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let (player, _peer) =
+            crate::entity::ai::test_support::java_sound_recipient(&server, &world, "earner")?;
+        player.advancements.lock().map_err(|_| "lock")?.player = std::sync::Arc::downgrade(&player);
+        let (send, answers) = channel();
+        for criterion in ["nothing", "crafting_table"] {
+            let request = ModRequest::Advancement {
+                player: player.gameprofile.id,
+                advancement: pumpkin_data::Advancement::STORY_ROOT,
+                criterion: Some(criterion.to_owned()),
+            };
+            let send = send.clone();
+            world.queue_mod_requests("kit".to_owned(), vec![request], move |answer| {
+                let _ = send.send(answer);
+            });
+        }
+        world.run_mod_requests();
+        assert_eq!(answers.recv()?, Err(RequestRefusal::Unknown));
+        assert_eq!(answers.recv()?, Ok(()));
+        assert!(player.has_advancement(pumpkin_data::Advancement::STORY_ROOT));
+        server.shutdown().await;
         Ok(())
     }
 }

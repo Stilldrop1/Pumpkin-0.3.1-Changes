@@ -146,6 +146,19 @@ impl Changes {
         })
     }
 
+    /// Meets a criterion of an advancement with a name such as `minecraft:story/root`, or all of
+    /// its criteria.
+    pub fn grant(&mut self, player: Id, name: &str, criterion: Option<&str>) -> &mut Self {
+        self.add(28, |out| {
+            player.write(out);
+            write_text(name, out);
+            criterion.is_some().write(out);
+            if let Some(criterion) = criterion {
+                write_text(criterion, out);
+            }
+        })
+    }
+
     /// Gives a player levels, or takes them away.
     pub fn levels(&mut self, player: Id, levels: i32) -> &mut Self {
         self.add(8, |out| (player, levels).write(out))
