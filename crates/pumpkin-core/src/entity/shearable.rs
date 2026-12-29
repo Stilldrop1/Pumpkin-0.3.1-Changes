@@ -1,3 +1,4 @@
+use crate::entity::Entity;
 use std::sync::Arc;
 
 use pumpkin_data::game_event::GameEvent;
@@ -85,6 +86,15 @@ fn shear_with_player(
     true
 }
 
+/// The loot table for shearing. A mob of a mod can have its own, or else it is vanilla's.
+#[must_use]
+pub fn shearing_table(entity: &Entity, vanilla: &str) -> String {
+    let world = entity.world.load();
+    let own = entity.entity_type.shearing_table();
+    own.filter(|own| world.get_loot_table(own).is_some())
+        .unwrap_or_else(|| vanilla.to_owned())
+}
+
 /// Vanilla `Entity.dropFromShearingLootTable`
 #[must_use]
 pub fn shearing_loot(
@@ -94,7 +104,7 @@ pub fn shearing_loot(
 ) -> Vec<ItemStack> {
     let entity = shearable.get_entity();
     let world = entity.world.load();
-    let Some(loot_table) = world.get_loot_table(loot_key) else {
+    let Some(loot_table) = world.get_loot_table(&shearing_table(entity, loot_key)) else {
         return Vec::new();
     };
     let params = LootContextParameters {

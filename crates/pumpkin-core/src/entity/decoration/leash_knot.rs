@@ -1,5 +1,7 @@
 use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase, can_have_a_leash_attached_to, living::LivingEntity};
+use crate::entity::{
+    Entity, EntityBase, MoverType, can_have_a_leash_attached_to, living::LivingEntity,
+};
 use crate::world::World;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::entity::EntityType;
@@ -124,6 +126,9 @@ impl EntityBase for LeashKnotEntity {
         if self.entity.is_removed() || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FENCES) {
             return;
         }
+        if !super::may_break(&self.entity, None) {
+            return;
+        }
         self.entity.remove();
         self.drop_item();
     }
@@ -170,6 +175,17 @@ impl EntityBase for LeashKnotEntity {
         true
     }
 
+    /// Vanilla `BlockAttachedEntity.move`: what moves it takes it off its block.
+    fn move_by(&self, _caller: &dyn EntityBase, _mover: MoverType, motion: Vector3<f64>) {
+        if motion.length_squared() > 0.0
+            && !self.entity.is_removed()
+            && super::may_break(&self.entity, None)
+            && super::kill_with_damage(self, &self.last_damage, None)
+        {
+            self.drop_item();
+        }
+    }
+
     fn damage_with_context(
         &self,
         _caller: &dyn EntityBase,
@@ -182,7 +198,9 @@ impl EntityBase for LeashKnotEntity {
         if self.entity.is_invulnerable_to(&damage_type, cause) {
             return false;
         }
-        if super::mob_damage_blocked(&self.entity, cause) {
+        if super::mob_damage_blocked(&self.entity, cause)
+            || (!self.entity.is_removed() && !super::may_break(&self.entity, cause))
+        {
             return false;
         }
         if super::kill_with_damage(self, &self.last_damage, cause) {

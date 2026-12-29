@@ -808,6 +808,13 @@ impl Server {
         self.0.get_tps()
     }
 
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_tps_averages(&self) -> (f64, f64, f64) {
+        self.0.get_tps_averages().into()
+    }
+
     /// Returns a list of all online players across all worlds.
     #[must_use]
     pub fn get_all_players(&self) -> Vec<Player> {
@@ -824,6 +831,13 @@ impl Server {
     #[must_use]
     pub fn get_player_by_uuid(&self, id: Uuid) -> Option<Player> {
         self.0.get_player_by_uuid(id.into())
+    }
+
+    /// Searches for a player by entity ID, for events that give only the number.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Player> {
+        self.0.get_player_by_entity_id(id)
     }
 
     /// Reads what is saved about a player, also while they are offline.
@@ -1030,6 +1044,13 @@ impl Server {
         self.0.broadcast_packet_all(&packet);
     }
 
+    /// Returns the chat format of the server config, with its placeholders.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_chat_format(&self) -> String {
+        self.0.advanced_config.chat.format.clone()
+    }
+
     /// Broadcasts a tab list header and footer to all players.
     #[expect(
         clippy::needless_pass_by_value,
@@ -1155,8 +1176,7 @@ impl Server {
     /// Returns a list of all registered advancement IDs on the server.
     #[must_use]
     pub fn get_all_advancement_ids(&self) -> Vec<String> {
-        pumpkin_data::Advancement::get_identifier_list()
-            .iter()
+        pumpkin_data::pack_advancements::all()
             .map(ToString::to_string)
             .collect()
     }

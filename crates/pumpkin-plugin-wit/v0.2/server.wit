@@ -248,12 +248,18 @@ interface server {
         /// Returns the effective Ticks Per Second (TPS).
         /// Ideal value is 20.0.
         get-tps: func() -> f64;
+        /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+        @since(version = 0.2.1)
+        get-tps-averages: func() -> tuple<f64, f64, f64>;
         /// Returns a list of all online players across all worlds.
         get-all-players: func() -> list<player>;
         /// Searches for a player by their exact name.
         get-player-by-name: func(name: string) -> option<player>;
         /// Searches for a player by their UUID string.
         get-player-by-uuid: func(id: uuid) -> option<player>;
+        /// Searches for a player by entity ID, for events that give only the number.
+        @since(version = 0.2.1)
+        get-player-by-entity-id: func(id: s32) -> option<player>;
         /// Reads what is saved about a player, also while they are offline.
         @since(version = 0.2.1)
         get-offline-player: async func(id: uuid) -> option<offline-player>;
@@ -300,6 +306,9 @@ interface server {
         delete-message-by-signature: func(signature: list<u8>);
         /// Deletes a signed chat message from all players' chat windows using its signature cache ID.
         delete-message-by-id: func(signature-id: s32);
+        /// Returns the chat format of the server config, with its placeholders.
+        @since(version = 0.2.1)
+        get-chat-format: func() -> string;
         /// Broadcasts a tab list header and footer to all players.
         broadcast-tab-list-header-footer: func(header: text-component, footer: text-component);
         /// Returns the maximum number of players allowed on the server.
