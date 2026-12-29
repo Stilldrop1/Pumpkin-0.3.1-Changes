@@ -28,11 +28,14 @@ impl BedrockClient {
                     None => event.message.clone(),
                 };
 
-                let decorated_message = TextComponent::chat_decorated(
-                    &config.chat.format,
-                    &gameprofile.name,
-                    &message,
-                );
+                let decorate = |message: &str| {
+                    TextComponent::chat_decorated(&config.chat.format, &gameprofile.name, message)
+                };
+                let Some((message, decorated_message)) =
+                    crate::net::chat::chat_after_plugins(server, player, message, decorate).await
+                else {
+                    return;
+                };
 
                 // TODO: Implement secure signing for Bedrock chat.
                 let je_packet = CSystemChatMessage::new(&decorated_message, false);
@@ -78,6 +81,7 @@ mod tests {
                 SignedMessageLink,
             },
         },
+        plugin::api::events::player::async_player_chat::AsyncPlayerChatEvent,
         server::Server,
     };
 
@@ -182,6 +186,58 @@ mod tests {
             cache.last_seen_validator.tracked_messages_count(),
             tracked_before
         );
+        Ok(())
+    }
+
+    struct Moderator;
+
+    impl crate::plugin::EventRwHandler<AsyncPlayerChatEvent> for Moderator {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut AsyncPlayerChatEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = event.message == "stop";
+                event.message = "good".into();
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_and_change_bedrock_chat() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let client = test_client(&server).await?;
+        let player = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Bedrock(client.clone())),
+            GameProfile {
+                id: Uuid::new_v4(),
+                name: "Talker".into(),
+                properties: arc_swap::ArcSwap::default(),
+                profile_actions: None,
+            },
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        ));
+        assert!(server.admit_player(&world, &player));
+        server.plugin_manager.register_blocking(
+            Arc::new(Moderator),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        for (message, shown) in [("stop", 0), ("bad", 1)] {
+            let packet = SText::chat_with_xuid(message.into(), "Talker".into(), "1".into(), None);
+            client.handle_chat_message(&server, &player, packet).await;
+            let packets = test_packets(&client).await;
+            assert_eq!(packets.len(), shown, "{message}");
+            for packet in packets {
+                let mut payload = packet.as_ref();
+                assert_eq!(VarUInt::read(&mut payload)?.0 as i32, SText::PACKET_ID);
+                assert_eq!(SText::read(&mut payload)?.message, "good");
+            }
+        }
         Ok(())
     }
 }
