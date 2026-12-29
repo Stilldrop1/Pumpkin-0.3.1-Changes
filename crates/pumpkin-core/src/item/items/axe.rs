@@ -1,12 +1,12 @@
 use crate::block::registry::BlockActionResult;
 use crate::entity::player::Player;
+use crate::item::tools::{self, Tool};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
 use pumpkin_data::block_properties::{
     ChestLikeProperties, ChestType, DoubleBlockHalf, OakDoorLikeProperties,
 };
 use pumpkin_data::block_transformer::{BlockTransformer, TransformResult};
-use pumpkin_data::data_component_impl::BlockTransformerImpl;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::SoundCategory;
@@ -37,22 +37,10 @@ impl ItemBehaviour for AxeItem {
         block: &Block,
         _server: &Server,
     ) -> BlockActionResult {
-        let Some(transformer) = item
-            .get_data_component::<BlockTransformerImpl>()
-            .and_then(BlockTransformerImpl::get_transformer)
-        else {
-            return BlockActionResult::Pass;
-        };
-
         let world = player.world();
-        let get_block = |dx: i8, dy: i8, dz: i8| {
-            let check_pos = BlockPos(location.0 + Vector3::new(dx as i32, dy as i32, dz as i32));
-            world.get_block(&check_pos)
-        };
-
         let current_state_id = world.get_block_state_id(&location);
 
-        if let Some(result) = transform(transformer, block, current_state_id, face, &get_block) {
+        if let Some(result) = tools::change(Tool::Axe, item, player, location, face) {
             if let Some(sound) = result.entry.sound {
                 world.play_block_sound_expect(player, sound, SoundCategory::Blocks, location);
             }
@@ -121,7 +109,7 @@ impl ItemBehaviour for AxeItem {
 }
 
 /// What the tool makes of a block. Packs can change how copper is scraped and loses its wax.
-fn transform(
+pub(crate) fn transform(
     transformer: &BlockTransformer,
     block: &Block,
     state: BlockStateId,

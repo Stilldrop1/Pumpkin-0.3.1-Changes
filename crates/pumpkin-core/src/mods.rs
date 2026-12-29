@@ -6,6 +6,7 @@ pub mod fields;
 pub mod hooks;
 mod names;
 pub mod operations;
+pub mod questions;
 
 use crate::server::Server;
 use std::path::PathBuf;
@@ -32,6 +33,7 @@ pub fn events() -> Vec<&'static str> {
         EFFECT_ADDING,
         EFFECT_ENDING,
     ]);
+    events.extend(questions::ALL);
     events
 }
 

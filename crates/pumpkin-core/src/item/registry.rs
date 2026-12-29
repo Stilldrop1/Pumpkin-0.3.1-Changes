@@ -7,7 +7,11 @@ use crate::item::items::dye::DyeItem;
 use crate::item::items::glowing_ink_sac::GlowingInkSacItem;
 use crate::item::items::honeycomb::HoneyCombItem;
 use crate::item::items::ink_sac::InkSacItem;
-use crate::item::items::{ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem};
+use crate::item::items::{
+    axe::AxeItem, hoe::HoeItem, ignite::flint_and_steel::FlintAndSteelItem, shears::ShearsItem,
+    shovel::ShovelItem,
+};
+use crate::item::tools::Tool;
 use crate::mods::hooks::{ItemHook, Use, ask_item};
 use crate::server::Server;
 use pumpkin_data::Block;
@@ -356,7 +360,10 @@ fn use_abilities(
     server: &Server,
 ) -> Option<BlockActionResult> {
     stack.item.own_abilities()?;
-    let tools: [(&[Ability], &dyn ItemBehaviour); 2] = [
+    let tools: [(&[Ability], &dyn ItemBehaviour); 5] = [
+        (Tool::Axe.abilities(), &AxeItem),
+        (Tool::Hoe.abilities(), &HoeItem),
+        (Tool::Shovel.abilities(), &ShovelItem),
         (&[Ability::ShearsTrim], &ShearsItem),
         (&[Ability::FirestarterLight], &FlintAndSteelItem),
     ];
