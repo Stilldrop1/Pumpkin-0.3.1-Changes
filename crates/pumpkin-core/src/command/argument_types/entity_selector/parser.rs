@@ -631,7 +631,11 @@ impl EntitySelectorParserSuggestions {
         let _ = parser.parse();
 
         parser.fill_suggestions(suggestions_builder, |mut suggestions| {
+            let hidden = context.source.hidden_entities();
             for player in context.server().get_all_players() {
+                if hidden.contains_key(&player.gameprofile.id) {
+                    continue;
+                }
                 suggestions = suggestions.filter_and_suggest_one(player.gameprofile.name.clone());
             }
             // ONLY FOR EntityArgumentType: This is server-side, so no other entity will show up.

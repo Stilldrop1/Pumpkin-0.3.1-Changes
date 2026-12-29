@@ -709,6 +709,9 @@ impl TrackedEntity {
     }
 
     fn broadcast_to_player(&self, player: &Player) -> bool {
+        if !player.can_see(&self.entity.get_entity().entity_uuid) {
+            return false;
+        }
         self.entity.get_player().is_none_or(|target_player| {
             player.gamemode.load() == GameMode::Spectator
                 || target_player.gamemode.load() != GameMode::Spectator

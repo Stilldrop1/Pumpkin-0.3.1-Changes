@@ -346,6 +346,13 @@ impl Context {
         self.reload_commands_for_everyone();
     }
 
+    /// Shows every entity this plugin hid from a player.
+    pub(crate) fn show_hidden_entities(&self) {
+        for player in self.server.get_all_players() {
+            player.show_all_hidden_by(&self.metadata.name);
+        }
+    }
+
     pub(crate) fn unregister_commands(&self) {
         let source = self.metadata.name.clone();
         self.server.command_dispatcher.rcu(|dispatcher| {
