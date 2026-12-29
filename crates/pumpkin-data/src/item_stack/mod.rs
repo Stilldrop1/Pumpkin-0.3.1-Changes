@@ -714,7 +714,7 @@ impl ItemStack {
         match base {
             Rarity::Common | Rarity::Uncommon => Rarity::Rare,
             Rarity::Rare => Rarity::Epic,
-            Rarity::Epic => Rarity::Epic,
+            Rarity::Epic | Rarity::Own(_) => base,
         }
     }
 

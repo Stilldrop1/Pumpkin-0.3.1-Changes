@@ -35,6 +35,10 @@ pub(crate) const LIST_ENTRY: u32 = FIRST_OPERATION + 38;
 pub(crate) const COMMAND: u32 = FIRST_OPERATION + 39;
 pub(crate) const DATA: u32 = FIRST_OPERATION + 40;
 const CHANNEL: u32 = FIRST_OPERATION + 41;
+const SOUND: u32 = FIRST_OPERATION + 42;
+const RARITY: u32 = FIRST_OPERATION + 43;
+const MOB_GROUP: u32 = FIRST_OPERATION + 44;
+const JOB: u32 = FIRST_OPERATION + 45;
 
 const DECLARE: Phase = Phase {
     export: "declare",
@@ -116,6 +120,12 @@ pub enum Declaration {
         /// Whether both have to finish something on it before a player joins.
         joining: bool,
     },
+    /// A sound that the clients of the mod have files for.
+    Sound {
+        name: String,
+        /// From how many blocks away it is heard, if that does not depend on the volume.
+        range: Option<f32>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +134,11 @@ pub enum ContentKind {
     Item,
     Mob,
     Effect,
+    Rarity,
+    /// Mobs that are counted together when mobs appear by themselves.
+    MobGroup,
+    /// What villagers can be.
+    Job,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -279,18 +294,25 @@ pub struct PotionEffect {
     pub amplifier: u8,
 }
 
+const fn content_kind(operation: u32) -> ContentKind {
+    match operation {
+        BLOCK => ContentKind::Block,
+        ITEM => ContentKind::Item,
+        MOB => ContentKind::Mob,
+        RARITY => ContentKind::Rarity,
+        MOB_GROUP => ContentKind::MobGroup,
+        JOB => ContentKind::Job,
+        _ => ContentKind::Effect,
+    }
+}
+
 impl Declaration {
     fn read(operation: u32, data: &[u8]) -> Result<Self, Status> {
         let mut data = Reader::new(data);
         let name = data.text()?;
         let declaration = match operation {
-            BLOCK..=EFFECT => Self::Content {
-                kind: match operation {
-                    BLOCK => ContentKind::Block,
-                    ITEM => ContentKind::Item,
-                    MOB => ContentKind::Mob,
-                    _ => ContentKind::Effect,
-                },
+            BLOCK..=EFFECT | RARITY | MOB_GROUP | JOB => Self::Content {
+                kind: content_kind(operation),
                 name,
                 description: data.rest(),
             },
@@ -366,6 +388,10 @@ impl Declaration {
                 name,
                 joining: data.flag()?,
             },
+            SOUND => Self::Sound {
+                name,
+                range: data.optional_f32()?,
+            },
             DATA => Self::Data {
                 name,
                 version: data.u32()?,
@@ -391,7 +417,8 @@ impl Declaration {
             | Self::ListEntry { name, .. }
             | Self::Command(Command { name, .. })
             | Self::Data { name, .. }
-            | Self::Channel { name, .. } => name,
+            | Self::Channel { name, .. }
+            | Self::Sound { name, .. } => name,
         }
     }
 
@@ -402,6 +429,9 @@ impl Declaration {
                 ContentKind::Item => "item",
                 ContentKind::Mob => "mob",
                 ContentKind::Effect => "effect",
+                ContentKind::Rarity => "rarity",
+                ContentKind::MobGroup => "group of mobs",
+                ContentKind::Job => "job",
             },
             Self::Statistic { .. } => "statistic",
             Self::Attribute { .. } => "attribute",
@@ -414,6 +444,7 @@ impl Declaration {
             Self::Command(_) => "command",
             Self::Data { .. } => "data",
             Self::Channel { .. } => "channel",
+            Self::Sound { .. } => "sound",
         }
     }
 
@@ -428,6 +459,10 @@ impl Declaration {
             | Self::ListEntry { .. }
             | Self::Channel { .. } => None,
             Self::Command(command) => command.problem(),
+            Self::Sound { range, .. } => {
+                let good = range.is_none_or(|range| range > 0.0 && range <= 1024.0);
+                (!good).then_some("the range is not possible")
+            }
             Self::Data { version, .. } => {
                 (i32::try_from(*version).is_err()).then_some("the version is too high")
             }
@@ -604,7 +639,7 @@ pub(crate) fn declare(mut running: RunningMod) -> Result<DeclaredMod, DeclareErr
 
 #[cfg(test)]
 mod tests {
-    use super::{ATTRIBUTE, Declaration, POTION, STATISTIC, declare};
+    use super::{ATTRIBUTE, Declaration, POTION, SOUND, STATISTIC, declare};
     use crate::runtime::{RunLimits, Runtime};
     use crate::test_guest::{guest, text};
 
@@ -664,6 +699,14 @@ mod tests {
     fn bad_values_and_unknown_things_are_named() {
         let outside = declared("kit", &[attribute("kit:reach", 9.0)]).unwrap_err();
         assert!(outside.contains("attribute kit:reach, but the default"));
+        let endless = [
+            text("kit:horn"),
+            vec![1],
+            f32::INFINITY.to_be_bytes().to_vec(),
+        ]
+        .concat();
+        let endless = declared("kit", &[(SOUND, endless)]).unwrap_err();
+        assert!(endless.contains("the range is not possible"));
         let (kind, mut data) = statistic("kit:a");
         data.push(0);
         let longer = declared("kit", &[(kind, data)]).unwrap_err();

@@ -143,11 +143,11 @@ use pumpkin_nbt::compound::NbtCompound;
 use tracing::{debug, warn};
 
 /// Reserve the parent and all client-assigned part IDs in one atomic operation.
-pub(super) const fn entity_id_count(entity_type: &EntityType) -> i32 {
+pub(super) fn entity_id_count(entity_type: &EntityType) -> i32 {
     if entity_type.id == EntityType::ENDER_DRAGON.id {
         1 + EnderDragonPart::COUNT
     } else {
-        1
+        1 + entity_type.parts().len() as i32
     }
 }
 

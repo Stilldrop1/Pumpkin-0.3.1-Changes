@@ -6,6 +6,7 @@ use crate::plugin::api::events::player::player_teleport::TeleportCause;
 use crate::stores::carried::Carried;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::mod_attributes::Own;
+use pumpkin_data::mod_entities::Voice;
 use pumpkin_data::mod_fluids;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
@@ -54,12 +55,12 @@ use pumpkin_data::AttributeModifierSlot;
 use pumpkin_data::Block;
 use pumpkin_data::attributes::Attributes;
 use pumpkin_data::block_properties::{LadderLikeProperties, OakTrapdoorLikeProperties};
-use pumpkin_data::data_component_impl::Operation;
 use pumpkin_data::data_component_impl::food::{ConsumableImpl, ConsumeAnimation, ConsumeEffect};
 use pumpkin_data::data_component_impl::{
     AttributeModifiersImpl, BlocksAttacksImpl, DeathProtectionImpl, EnchantmentsImpl,
     EquipmentSlot, EquippableImpl, FoodImpl, UseRemainderImpl,
 };
+use pumpkin_data::data_component_impl::{IdOr, Operation, SoundEvent};
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::{EntityPose, EntityStatus, EntityType};
 use pumpkin_data::fluid::Fluid;
@@ -494,14 +495,18 @@ impl LivingEntity {
         }
     }
 
-    fn make_voice_sound(&self, caller: &dyn EntityBase, sound: Sound) {
+    pub(crate) fn make_voice_sound(&self, caller: &dyn EntityBase, sound: &IdOr<SoundEvent>) {
+        if self.entity.is_silent() {
+            return;
+        }
         let custom_sound = caller.get_mob().and_then(|mob| mob.as_custom_sound());
-        self.make_sound(
+        self.entity.world.load().play_any_sound(
             sound,
             custom_sound.map_or_else(
                 || caller.sound_source(),
                 super::custom_sound::CustomSound::sound_category,
             ),
+            &self.entity.pos.load(),
             custom_sound.map_or(1.0, super::custom_sound::CustomSound::sound_volume),
             custom_sound.map_or_else(
                 || self.get_pitch(),
@@ -3385,7 +3390,9 @@ impl LivingEntity {
             self.update_death_stats(&*dyn_self, kill_credit.as_deref(), damage_type, source);
 
             if play_death_sound {
-                self.make_voice_sound(&*dyn_self, self.death_sound(&*dyn_self));
+                let usual = IdOr::Id(self.death_sound(&*dyn_self));
+                let own = self.entity.entity_type.own_sound(Voice::Death);
+                self.make_voice_sound(&*dyn_self, own.unwrap_or(&usual));
             }
             let perished = killer
                 .and_then(EntityBase::get_mob)
@@ -5123,7 +5130,9 @@ impl LivingEntity {
                 mob.reset_ambient_sound_time();
             }
             if !damage_type.has_tag(&tag::DamageType::MINECRAFT_NO_HURT_SOUND) {
-                self.make_voice_sound(caller, self.hurt_sound(caller, damage_type));
+                let usual = IdOr::Id(self.hurt_sound(caller, damage_type));
+                let own = self.entity.entity_type.own_sound(Voice::Hurt);
+                self.make_voice_sound(caller, own.unwrap_or(&usual));
             }
             self.play_secondary_hurt_sound(caller, damage_type);
         }
@@ -5385,7 +5394,7 @@ impl EntityBase for LivingEntity {
         self.entity.tick(caller, server);
         self.tick_last_hurt_by_mob();
         if let Some(mob) = caller.get_mob() {
-            mob.tick_ambient_sound();
+            mob.tick_ambient_sound(caller);
             mob.base_tick();
         }
         let arrow_count = self.get_arrow_count();

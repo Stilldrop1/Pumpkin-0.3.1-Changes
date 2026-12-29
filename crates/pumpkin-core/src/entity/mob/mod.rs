@@ -18,6 +18,7 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::living::prevents_armor_change;
 use crate::entity::mob::spawn::SpawnRuleLevel;
+use crate::entity::mob_parts::MobParts;
 use crate::entity::player::Player;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
@@ -42,6 +43,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_entities::Voice;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -195,6 +197,7 @@ pub struct MobEntity {
     pending_riders: std::sync::Mutex<Vec<Arc<dyn EntityBase>>>,
     pending_vehicle: std::sync::Mutex<Option<Arc<dyn EntityBase>>>,
     mob_flags: AtomicU8,
+    pub parts: MobParts,
 }
 /// Vanilla `Mob.DEFAULT_ATTACK_REACH`: `Math.sqrt(2.04F) - 0.6F`, from floats
 const DEFAULT_ATTACK_REACH: f64 = 0.828_285_648_512_600_4;
@@ -374,6 +377,7 @@ impl MobEntity {
     pub fn new(entity: Entity) -> Self {
         let without = entity.entity_type.without();
         Self {
+            parts: MobParts::new(&entity),
             living_entity: LivingEntity::new(entity),
             goals_selector: GoalSelector::without(without),
             target_selector: GoalSelector::without(without),
@@ -1821,6 +1825,7 @@ impl MobEntity {
             || entity.has_vehicle()
             || entity.has_passengers()
             || entity.is_leashed()
+            || !self.parts.all().is_empty()
         {
             return None;
         }
@@ -3032,14 +3037,19 @@ pub trait Mob: EntityBase + Send + Sync {
             .store(-self.get_ambient_sound_interval(), Relaxed);
     }
 
-    fn tick_ambient_sound(&self) {
+    fn tick_ambient_sound(&self, caller: &dyn EntityBase) {
         let mob = self.get_mob_entity();
         if mob.living_entity.is_alive()
             && self.get_random().random_range(0..1000)
                 < mob.ambient_sound_time.fetch_add(1, Relaxed)
         {
             self.reset_ambient_sound_time();
-            self.play_ambient_sound();
+            let kind = mob.living_entity.entity.entity_type;
+            if let Some(sound) = kind.own_sound(Voice::Ambient) {
+                mob.living_entity.make_voice_sound(caller, sound);
+            } else {
+                self.play_ambient_sound();
+            }
         }
     }
 
@@ -3840,6 +3850,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
         mob_entity.living_entity.tick(caller, server);
         self.post_tick();
+        mob_entity.parts.follow(&mob_entity.living_entity.entity);
         if mob_entity.living_entity.entity.tick_count.load(Relaxed)
             % MobEntity::CONTROL_FLAGS_UPDATE_INTERVAL
             == 0

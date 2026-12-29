@@ -206,7 +206,7 @@ const fn loot_table_to_throw(is_baby: bool, profession: VillagerProfession) -> &
         VillagerProfession::Weaponsmith => {
             "minecraft:gameplay/hero_of_the_village/weaponsmith_gift"
         }
-        VillagerProfession::None | VillagerProfession::Nitwit => {
+        VillagerProfession::None | VillagerProfession::Nitwit | VillagerProfession::Own(_) => {
             "minecraft:gameplay/hero_of_the_village/unemployed_gift"
         }
     }

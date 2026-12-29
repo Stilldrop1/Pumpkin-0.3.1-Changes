@@ -40,6 +40,9 @@ names! {
     /// Armor, effects and enchantments made a hit weaker. The data is like for `immune`, and then
     /// the damage before that. The value is what is left. With no, there is none.
     HIT_REDUCED = "pumpkin:hit_reduced";
+    /// A part of a mob of a mod is hit. The data is like for `immune`, and then the name of the part.
+    /// The value is the damage. With no, nothing happens.
+    PART_HIT = "pumpkin:part_hit";
     /// A hit landed. The data is like for `immune`, and then the lost health.
     HIT_LANDED = "pumpkin:hit_landed";
     /// A teleport of a player ended, and the client of the player is there too. The data is the
@@ -51,6 +54,11 @@ names! {
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
+    /// A player looks for ammunition, before the inventory is searched.
+    ///
+    /// The data is the player, the weapon and whether to take it. The value is one item, or none. Take it out of your quiver only
+    /// if the data says so.
+    FINDING_AMMO = "pumpkin:finding_ammo";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
     /// The data is a living entity. The value is whether it can breathe here.
