@@ -294,11 +294,14 @@ pub mod tests {
     use crate::block::RandomTickArgs;
     use crate::entity::ai::test_support::server_with_mods;
     use crate::mods::hooks::{BlockHook, Call, tests::HookMods};
+    use crate::stores::moves::tests::add_test_items;
     use crate::test_support::TestWorld;
     use pumpkin_data::Flammable;
     use pumpkin_data::block_properties::{OakDoorLikeProperties, Property};
     use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::fluid::{Fluid, FluidFlow};
     use pumpkin_data::mod_blocks::{Declaration, Rules, StateChange, publish};
+    use pumpkin_data::mod_fluids;
     use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
     use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
@@ -319,6 +322,7 @@ pub mod tests {
             piston_behavior: None,
             rules: Rules::default(),
             stores: Stores::default(),
+            fluid: None,
             random_ticks: false,
             item_id: 0,
             retired: false,
@@ -381,7 +385,19 @@ pub mod tests {
             let tank = store("tank", fluid, [access(true, true); 6]);
             let battery = store("power", power, [access(true, false); 6]);
             press.stores = Stores::new(vec![mold, input, output, tank, battery]).unwrap();
-            publish(vec![lamp, door, press]).unwrap();
+            let mut oil = block("test:oil", &Block::WATER);
+            oil.inherits = true;
+            oil.fluid = Some(mod_fluids::Rules {
+                flow: Some(FluidFlow {
+                    drop_off: 3,
+                    ..Fluid::WATER.flow
+                }),
+                extinguishes: Some(false),
+                drowns: Some(false),
+                bucket: add_test_items(),
+                ..mod_fluids::Rules::default()
+            });
+            publish(vec![oil, lamp, door, press]).unwrap();
         });
     }
 

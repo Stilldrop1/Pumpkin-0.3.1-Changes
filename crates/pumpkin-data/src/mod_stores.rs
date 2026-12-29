@@ -1,6 +1,7 @@
 //! What the things of mods can hold: items, and amounts of something, such as a fluid or power.
 use crate::BlockDirection;
 use crate::item::Item;
+use crate::mod_fluids;
 use crate::tag::Taggable;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -64,17 +65,20 @@ impl Store {
 /// What a bucket has in it. An empty one has an empty name, and other items have none.
 #[must_use]
 pub fn bucket_content(item: &Item) -> Option<&'static str> {
-    BUCKETS
-        .iter()
-        .find_map(|(own, content)| (**own == *item).then_some(*content))
+    let mut all = BUCKETS.iter();
+    let found = all.find_map(|(own, content)| (**own == *item).then_some(*content));
+    found.or_else(|| mod_fluids::in_bucket(item).map(|fluid| fluid.name))
 }
 
 /// The bucket with this in it.
 #[must_use]
 pub fn bucket_of(content: &str) -> Option<&'static Item> {
-    BUCKETS
-        .iter()
-        .find_map(|(item, own)| (*own == content).then_some(*item))
+    let mut all = BUCKETS.iter();
+    let found = all.find_map(|(item, own)| (*own == content).then_some(*item));
+    found.or_else(|| {
+        let fluid = mod_fluids::by_name(content)?;
+        mod_fluids::bucket_of(fluid.liquid_block_source?)
+    })
 }
 
 const BUCKETS: [(&Item, &str); 3] = [
@@ -95,7 +99,9 @@ pub fn bucket() -> &'static Stores {
             },
             only: BUCKETS[1..]
                 .iter()
-                .map(|(_, content)| (*content).to_owned())
+                .map(|(_, content)| *content)
+                .chain(mod_fluids::all().map(|fluid| fluid.name))
+                .map(str::to_owned)
                 .collect(),
             sides: [Access::default(); 6],
             by_hand: false,

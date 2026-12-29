@@ -3604,7 +3604,7 @@ impl Entity {
 
                         if surface_y >= bounding_box.min.y {
                             let marginal_height = surface_y - entity_box.min.y;
-                            let i = usize::from(fluid.matches_type(&Fluid::LAVA));
+                            let i = usize::from(fluid.example().matches_type(&Fluid::LAVA));
 
                             fluid_height[i] = fluid_height[i].max(marginal_height);
 
@@ -4829,17 +4829,27 @@ impl Entity {
             ))
     }
 
+    /// Whether the fluid at the eyes is this one or like it.
     #[must_use]
     pub fn is_submerged_in(&self, fluid_to_match: &Fluid) -> bool {
+        let fluid = self.fluid_at_eyes();
+        fluid.is_some_and(|fluid| fluid.example().matches_type(fluid_to_match))
+    }
+
+    /// Whether the fluid at the eyes takes the air away.
+    #[must_use]
+    pub fn loses_air(&self) -> bool {
+        self.fluid_at_eyes().is_some_and(Fluid::drowns)
+    }
+
+    fn fluid_at_eyes(&self) -> Option<&'static Fluid> {
         let pos = self.pos.load();
         let eye_y = pos.y + self.get_eye_height();
         let eye_pos = BlockPos::floored(pos.x, eye_y, pos.z);
         let world = self.world.load();
         let (fluid, state) = world.get_fluid_and_fluid_state(&eye_pos);
-        fluid.matches_type(fluid_to_match)
-            && eye_y
-                <= f64::from(eye_pos.0.y)
-                    + f64::from(world.get_fluid_height(&eye_pos, fluid, &state))
+        let height = f64::from(world.get_fluid_height(&eye_pos, fluid, &state));
+        (!state.is_empty && eye_y <= f64::from(eye_pos.0.y) + height).then_some(fluid)
     }
 
     pub fn is_in_clouds(&self) -> bool {

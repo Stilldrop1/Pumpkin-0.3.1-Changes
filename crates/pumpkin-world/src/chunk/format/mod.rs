@@ -2742,6 +2742,7 @@ mod tests {
             piston_behavior: None,
             rules: pumpkin_data::mod_blocks::Rules::default(),
             stores: pumpkin_data::mod_stores::Stores::default(),
+            fluid: None,
             random_ticks: false,
             item_id: 0,
             retired: false,

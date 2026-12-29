@@ -567,6 +567,7 @@ pub mod mod_blocks;
 #[cfg(feature = "item")]
 pub mod mod_effects;
 pub mod mod_entities;
+pub mod mod_fluids;
 pub mod mod_items;
 pub mod mod_stores;
 

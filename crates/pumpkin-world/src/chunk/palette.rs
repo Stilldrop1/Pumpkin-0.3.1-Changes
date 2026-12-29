@@ -25,7 +25,7 @@ type AbstractCube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
 #[inline]
 #[must_use]
 pub fn has_random_ticking_fluid(id: BlockStateId) -> bool {
-    Fluid::from_state_id(id).is_some_and(|fluid| Fluid::same_fluid_type(fluid.id, Fluid::LAVA.id))
+    Fluid::from_state_id(id).is_some_and(|fluid| fluid.example().matches_type(&Fluid::LAVA))
 }
 
 /// Returns the block state for Bedrock's secondary water storage.
