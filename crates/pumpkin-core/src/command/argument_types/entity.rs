@@ -12,6 +12,7 @@ use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use pumpkin_data::translation;
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use std::sync::Arc;
 
 /// A [`CommandErrorType`] to tell that no entities could be found.
@@ -99,6 +100,12 @@ impl ArgumentType<CommandSource> for EntityArgumentType {
             flags: (self.is_single() as u8 * JavaClientArgumentType::ENTITY_FLAG_ONLY_SINGLE)
                 | (self.is_players_only() as u8 * JavaClientArgumentType::ENTITY_FLAG_PLAYERS_ONLY),
         }
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        // Clients do not know the mobs of mods, which `type` can name.
+        let any = pumpkin_data::mod_entities::all().next().is_some();
+        any.then_some(SuggestionProviders::AskServer)
     }
 
     fn examples(&self) -> Vec<String> {

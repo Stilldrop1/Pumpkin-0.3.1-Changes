@@ -10,6 +10,8 @@ use crate::command::{
 use crate::world::scoreboard::{Scoreboard, ScoreboardObjective, criteria::ObjectiveCriterion};
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::translation;
+use pumpkin_data::{mod_blocks, mod_entities, mod_items};
+use pumpkin_protocol::java::client::play::SuggestionProviders;
 use pumpkin_util::text::TextComponent;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_util::text::hover::HoverEvent;
@@ -68,6 +70,14 @@ impl ArgumentType<CommandSource> for ObjectiveCriterionArgument {
         JavaClientArgumentType::ObjectiveCriteria
     }
 
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        // Clients do not know what mods add.
+        let any = mod_blocks::names().next().is_some()
+            || mod_items::names().next().is_some()
+            || mod_entities::all().next().is_some();
+        any.then_some(SuggestionProviders::AskServer)
+    }
+
     fn list_suggestions(&self, _: &CommandContext, mut builder: SuggestionsBuilder) -> Suggestions {
         for &(name, _) in ObjectiveCriterion::BUILTIN_NAMES {
             builder = builder.filter_and_suggest_one(name);
@@ -77,10 +87,11 @@ impl ArgumentType<CommandSource> for ObjectiveCriterionArgument {
             builder = builder.filter_and_suggest_one(format!("killedByTeam.{color}"));
         }
         for &key in StatisticCategory::REGISTRY_KEYS {
-            let prefix = format!("minecraft.{key}:minecraft.");
             if let Some(category) = StatisticCategory::from_registry_key(key) {
                 for path in ObjectiveCriterion::statistic_paths(category) {
-                    builder = builder.filter_and_suggest_one(format!("{prefix}{path}"));
+                    let (owner, path) = path.split_once(':').unwrap_or(("minecraft", path));
+                    let name = format!("minecraft.{key}:{owner}.{path}");
+                    builder = builder.filter_and_suggest_one(name);
                 }
             }
         }

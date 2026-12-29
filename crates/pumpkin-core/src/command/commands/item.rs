@@ -29,6 +29,8 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::command::suggestion::provider::SuggestionProvider;
+use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 
 const DESCRIPTION: &str = "Modifies items in block or entity inventories.";
 const PERMISSION: &str = "minecraft:command.item";
@@ -308,6 +310,15 @@ impl ModifyExecutor {
     }
 }
 
+struct ModifierSuggestions;
+
+impl SuggestionProvider for ModifierSuggestions {
+    fn suggest(&self, context: &CommandContext, builder: SuggestionsBuilder) -> Suggestions {
+        let names = context.server().datapack_manager.get_item_modifier_ids();
+        builder.filter_and_suggest_lowercase(names).build()
+    }
+}
+
 impl CommandExecutor for ModifyExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let slot = SlotArgumentType::get(context, "slots")?;
@@ -445,7 +456,9 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
 
     let modifier = |is_block| {
         slots_argument().then(
-            argument("modifier", IdentifierArgumentType).executes(ModifyExecutor { is_block }),
+            argument("modifier", IdentifierArgumentType)
+                .suggests(ModifierSuggestions)
+                .executes(ModifyExecutor { is_block }),
         )
     };
     let modify_block = argument("target", BlockPosArgumentType).then(modifier(true));
