@@ -68,6 +68,7 @@ impl Player {
         if input_event.cancelled {
             return;
         }
+        let input = u8::from_str_radix(&input_event.input, 2).map_or(input, u8::cast_signed);
 
         self.last_input.store(input, Ordering::Relaxed);
 

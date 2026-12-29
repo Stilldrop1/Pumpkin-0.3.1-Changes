@@ -4066,9 +4066,10 @@ impl World {
             return;
         }
 
-        // Notify plugins that the player has respawned (non-cancellable).
+        // Plugins can choose another place in that world.
+        let (mut position, mut yaw, mut pitch) = (position, yaw, pitch);
         if let Some(server) = self.server.upgrade() {
-            server
+            let event = server
                 .plugin_manager
                 .fire(
                     &server,
@@ -4084,6 +4085,15 @@ impl World {
                     ),
                 )
                 .await;
+            (yaw, pitch) = (event.yaw, event.pitch);
+            if event.position != position && event.position.is_finite() {
+                position = event.position;
+                if target_world.uuid == self.uuid
+                    && !target_world.can_enter_chunk(player, position).await
+                {
+                    return;
+                }
+            }
         }
 
         // Send respawn packet with target dimension (using send_packet_now to ensure proper order)

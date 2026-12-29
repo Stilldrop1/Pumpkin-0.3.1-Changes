@@ -277,8 +277,13 @@ impl World {
                     top_pos,
                     &Block::SNOW,
                 );
-                if self.fire_block_event(&top_pos, top_block, event).is_some() {
-                    self.set_block_state_if(&top_pos, new_state_id, BlockFlags::NOTIFY_ALL, |id| {
+                if let Some(event) = self.fire_block_event(&top_pos, top_block, event) {
+                    let formed = if event.block == &Block::SNOW {
+                        new_state_id
+                    } else {
+                        event.block.default_state.id
+                    };
+                    self.set_block_state_if(&top_pos, formed, BlockFlags::NOTIFY_ALL, |id| {
                         id == top_state_id
                     });
                 }
