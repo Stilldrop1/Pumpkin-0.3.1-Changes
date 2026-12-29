@@ -16,6 +16,7 @@ use crate::blocks::{Flammable, PropertySlot};
 use crate::fluid::Fluid;
 use crate::mod_fluids;
 use crate::mod_stores::Stores;
+use crate::tag::Taggable;
 use crate::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use std::collections::HashSet;
@@ -74,8 +75,31 @@ pub struct Rules {
     pub scaffolding: bool,
     /// Pistons move it although it holds something, and that moves along.
     pub moves_with_stores: bool,
+    /// Pistons move its neighbours along, like those of slime.
+    pub sticky: Option<Sticky>,
     /// The feature flag that the world has to have for this. Without one it is always there.
     pub flag: Option<&'static str>,
+}
+
+/// What a block sticks to when a piston moves it. The names are of blocks or of tags with `#`.
+#[derive(Clone, Copy, Debug)]
+pub struct Sticky {
+    /// Without any it sticks to all.
+    pub only: &'static [String],
+    pub never: &'static [String],
+}
+
+impl Sticky {
+    #[must_use]
+    pub fn takes(&self, other: &Block) -> bool {
+        let fits = |name: &String| {
+            name.strip_prefix('#').map_or_else(
+                || name.strip_prefix("minecraft:").unwrap_or(name) == other.name,
+                |tag| other.is_tagged_with(tag).unwrap_or(false),
+            )
+        };
+        (self.only.is_empty() || self.only.iter().any(fits)) && !self.never.iter().any(fits)
+    }
 }
 
 /// How a block explodes that is like TNT.
