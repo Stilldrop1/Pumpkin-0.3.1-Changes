@@ -20,7 +20,15 @@ impl PendingConnection {
             }
         }
         self.send_packet_now(&CUpdateTags::new(&tags)).await;
-        self.finish_config_sent = true;
-        self.send_packet_now(&CFinishConfig).await;
+        self.registries_sent = true;
+        self.finish_config().await;
+    }
+
+    /// Lets the client join when nothing is left to wait for.
+    pub async fn finish_config(&mut self) {
+        if self.registries_sent && self.mod_tasks.is_empty() && !self.finish_config_sent {
+            self.finish_config_sent = true;
+            self.send_packet_now(&CFinishConfig).await;
+        }
     }
 }
