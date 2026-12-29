@@ -532,6 +532,13 @@ pub mod tests {
                 friction: Some(0.25),
                 hydrates: Some(false),
                 boats: Some(false),
+                push: Some(0.2),
+                sink: Some(0.5),
+                item_friction: Some(0.5),
+                slows_mining: Some(false),
+                vaporizes: Some(false),
+                fill_sound: Some(pumpkin_data::sound::Sound::BlockHoneyBlockHit),
+                empty_sound: Some(pumpkin_data::sound::Sound::BlockHoneyBlockPlace),
                 cauldron: Some("test:oil_cauldron"),
                 drip_chance: Some(1.0),
                 meets: Box::leak(Box::new([mod_fluids::Meeting {

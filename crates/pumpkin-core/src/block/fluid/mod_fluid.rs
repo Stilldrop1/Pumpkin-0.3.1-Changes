@@ -174,6 +174,85 @@ mod tests {
     use std::sync::atomic::Ordering;
     use uuid::Uuid;
 
+    /// The numbers and sounds of the oil of the tests, next to those of water.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_fluid_keeps_its_own_rules() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::item::ItemEntity;
+        use crate::entity::{Entity, r#type::from_type};
+        use crate::item::items::bucket::{get_empty_sound, get_fill_sound};
+        use pumpkin_data::sound::Sound;
+        add_test_blocks();
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(7, 70, 7);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let position = Vector3::new(7.5, 70.0, 7.5);
+        let mut found = Vec::new();
+        for name in ["test:oil", "water"] {
+            let fluid = Block::from_name(name).ok_or("no fluid")?;
+            // One source next to a flowing one gives a current.
+            let source = fluid.default_state.id;
+            let lower = fluid.states.get(3).ok_or("no level")?.id;
+            world.set_block_state(&place, source, BlockFlags::FORCE_STATE);
+            world.set_block_state(&place.up(), source, BlockFlags::FORCE_STATE);
+            let pig = from_type(&EntityType::PIG, position, &world, Uuid::new_v4());
+            let entity = pig.get_entity();
+            entity.tick_fluids(pig.as_ref());
+            let slow = entity.is_slowed_by_fluid();
+            entity.velocity.store(Vector3::default());
+            let living = pig.get_living_entity().ok_or("no body")?;
+            living.travel_in_water(pig.as_ref(), 0.08, true);
+            let sinks = -entity.velocity.load().y;
+
+            let item = Entity::new(world.clone(), position, &EntityType::ITEM);
+            let item = ItemEntity::new(item, ItemStack::new(1, &Item::STICK));
+            item.get_entity().tick_fluids(&item);
+            let floats = item
+                .apply_fluid_drag_or_gravity(Vector3::new(1.0, 0.0, 0.0))
+                .x;
+
+            world.set_block_state(
+                &place.up(),
+                Block::AIR.default_state.id,
+                BlockFlags::FORCE_STATE,
+            );
+            let next = place.offset(BlockDirection::East.to_offset());
+            world.set_block_state(&next, lower, BlockFlags::FORCE_STATE);
+            let boat = from_type(&EntityType::PIG, position, &world, Uuid::new_v4());
+            boat.get_entity().tick_fluids(boat.as_ref());
+            let pushed = boat.get_entity().velocity.load().x;
+            world.set_block_state(&next, Block::AIR.default_state.id, BlockFlags::FORCE_STATE);
+            found.push((slow, sinks, floats, pushed));
+        }
+        let (oil, water) = (found[0], found[1]);
+        assert!(!oil.0 && water.0, "mining {found:?}");
+        assert!(oil.1 > water.1 * 2.0 && water.1 > 0.0, "sinking {found:?}");
+        assert!(
+            (oil.2 - 0.5).abs() < 1e-6 && (water.2 - 0.99).abs() < 1e-6,
+            "{found:?}"
+        );
+        // Both push something that lies still with their whole strength.
+        assert!((oil.3 - 0.2).abs() < 1e-6, "current {found:?}");
+        assert!((water.3 - 0.014).abs() < 1e-6, "current {found:?}");
+
+        let bucket = Item::from_registry_key("test:oil_bucket").ok_or("no bucket")?;
+        let sounds = |item| (get_fill_sound(item) as u16, get_empty_sound(item) as u16);
+        let own = (
+            Sound::BlockHoneyBlockHit as u16,
+            Sound::BlockHoneyBlockPlace as u16,
+        );
+        assert_eq!(sounds(bucket), own);
+        let usual = (Sound::ItemBucketFill as u16, Sound::ItemBucketEmpty as u16);
+        assert_eq!(sounds(&Item::WATER_BUCKET), usual);
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_mod_fluid_flows_and_fits_into_its_bucket() -> Result<(), Box<dyn std::error::Error>>
     {
