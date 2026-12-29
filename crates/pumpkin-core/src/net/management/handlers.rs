@@ -639,7 +639,8 @@ async fn execute_method(
             Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/add" => {
-            let add_ops: Vec<OperatorDto> = parse_param(params, "add")?;
+            let mut add_ops: Vec<OperatorDto> = parse_param(params, "add")?;
+            add_ops.retain(|op| may_change(server, op, op.permission_level));
             {
                 let mut op_guard = server
                     .data
@@ -668,7 +669,12 @@ async fn execute_method(
             Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/remove" => {
-            let to_remove: Vec<PlayerDto> = parse_param(params, "remove")?;
+            let mut to_remove: Vec<PlayerDto> = parse_param(params, "remove")?;
+            let kept = allowed_operators(server, Vec::new());
+            to_remove.retain(|p| {
+                let mut kept = kept.iter().map(|op| &op.player);
+                !kept.any(|op| (p.id.is_some() && op.id == p.id) || op.name == p.name)
+            });
             {
                 let mut op_guard = server
                     .data
@@ -701,13 +707,17 @@ async fn execute_method(
         }
         "minecraft:operators/clear" => {
             check_no_params(params)?;
+            let kept = allowed_operators(server, Vec::new());
             {
                 let mut op_guard = server
                     .data
                     .operator_config
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for removed in op_guard.ops.drain(..) {
+                let is_kept = |op: &Op| kept.iter().any(|kept| kept.player.id == Some(op.uuid));
+                let (kept, removed) = op_guard.ops.drain(..).partition::<Vec<_>, _>(is_kept);
+                op_guard.ops = kept;
+                for removed in removed {
                     let dto = OperatorDto {
                         player: PlayerDto::new(Some(removed.uuid), Some(removed.name)),
                         permission_level: Some(removed.level as u8),
@@ -723,10 +733,10 @@ async fn execute_method(
                 }
                 op_guard.save();
             };
-            Ok(json!([]))
+            Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/set" => {
-            let new_ops: Vec<OperatorDto> = parse_param(params, "operators")?;
+            let new_ops = allowed_operators(server, parse_param(params, "operators")?);
             {
                 let mut op_guard = server
                     .data
@@ -1368,6 +1378,31 @@ fn get_operators(server: &Server) -> Vec<OperatorDto> {
             bypasses_player_limit: Some(o.bypasses_player_limit),
         })
         .collect()
+}
+
+fn may_change(server: &Server, op: &OperatorDto, level: Option<u8>) -> bool {
+    let name = op.player.name.as_deref().unwrap_or_default();
+    let level = level.map_or(PermissionLvl::Four, u8_to_permission_lvl);
+    server.may_change_operator(name, op.player.id.unwrap_or_default(), level)
+}
+
+/// What the operators become when they are set to these and mods refuse some of the changes.
+fn allowed_operators(server: &Server, wanted: Vec<OperatorDto>) -> Vec<OperatorDto> {
+    let mut current = get_operators(server);
+    let mut allowed = Vec::new();
+    for op in wanted {
+        let old = current.iter().position(|old| old.player.id == op.player.id);
+        let old = old.map(|at| current.swap_remove(at));
+        let level = old.as_ref().map(|old| old.permission_level);
+        if level == Some(op.permission_level) || may_change(server, &op, op.permission_level) {
+            allowed.push(op);
+        } else {
+            allowed.extend(old);
+        }
+    }
+    current.retain(|old| !may_change(server, old, Some(0)));
+    allowed.extend(current);
+    allowed
 }
 
 fn get_gamerules(server: &Server) -> Vec<TypedGameRule> {
