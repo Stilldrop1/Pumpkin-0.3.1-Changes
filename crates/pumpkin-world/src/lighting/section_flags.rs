@@ -42,6 +42,11 @@ pub(super) fn block_light_seeds(chunk: &Chunk, on_rim: bool) -> SectionMask {
                 }
             });
 
+            for y in level.own_light.heights() {
+                let above = usize::try_from(y - level.section.min_y).unwrap_or(0);
+                mask.set(above / 16);
+            }
+
             if on_rim {
                 let light = level
                     .light_engine
