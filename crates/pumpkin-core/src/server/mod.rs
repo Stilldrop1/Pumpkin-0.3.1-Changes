@@ -2523,6 +2523,8 @@ fn world_folder(name: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+mod failed_save_tests;
+#[cfg(test)]
 mod saved_world_tests;
 
 #[cfg(test)]
