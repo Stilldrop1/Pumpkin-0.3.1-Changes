@@ -1,6 +1,7 @@
 use super::{Entity, EntityBase, living::LivingEntity};
 use crate::block::blocks::bubble_column;
 use crate::entity::projectile_deflection::{ProjectileDeflection, deflect};
+use crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent;
 use crate::server::Server;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
@@ -249,7 +250,7 @@ pub enum HitOutcome {
     Hit,
     /// The target turned the projectile away instead.
     Deflected,
-    /// The block was gone by the time the projectile got there.
+    /// The block was gone by the time the projectile got there, or a plugin was against the hit.
     Ignored,
 }
 
@@ -303,8 +304,30 @@ pub fn hit_target_or_deflect_self(
             }
         }
     }
+    if !may_hit(projectile, &hit) {
+        return HitOutcome::Ignored;
+    }
     on_hit(projectile, hit, server);
     HitOutcome::Hit
+}
+
+/// Asks the plugins. A projectile that may not hit flies on.
+fn may_hit(projectile: &dyn EntityBase, hit: &ProjectileHit) -> bool {
+    let (hit_pos, target) = match hit {
+        ProjectileHit::Block { hit_pos, .. } => (*hit_pos, None),
+        ProjectileHit::Entity {
+            entity, hit_pos, ..
+        } => (*hit_pos, Some(entity.get_entity().entity_id)),
+    };
+    let entity = projectile.get_entity();
+    let Some(server) = entity.world.load().server.upgrade() else {
+        return true;
+    };
+    let event = ProjectileHitEvent::new(entity.entity_id, hit_pos, target);
+    !server
+        .plugin_manager
+        .fire_blocking(&server, event)
+        .cancelled
 }
 
 fn on_hit(projectile: &dyn EntityBase, hit: ProjectileHit, server: &Server) {
