@@ -97,4 +97,36 @@ mod tests {
         server.shutdown().await;
         Ok(())
     }
+
+    #[test]
+    fn a_charged_item_gives_more_health() -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::attributes::Attributes;
+        use pumpkin_data::data_component_impl::CustomDataImpl;
+        use pumpkin_nbt::compound::NbtCompound;
+
+        add_test_items();
+        let world = crate::test_support::TestWorld::new();
+        let uuid = uuid::Uuid::new_v4();
+        let zombie = from_type(&EntityType::ZOMBIE, Vector3::default(), &world, uuid);
+        let living = zombie.get_living_entity().ok_or("not living")?;
+        let bag = Item::from_registry_key("test:bag").ok_or("no bag")?;
+        let health = |amount: i64| {
+            let (mut power, mut stores) = (NbtCompound::new(), NbtCompound::new());
+            power.put_long("amount", amount);
+            stores.put_compound("power", power);
+            let mut data = NbtCompound::new();
+            data.put_compound("pumpkin:stores", stores);
+            let mut stack = ItemStack::new(1, bag);
+            stack.set_data_component(CustomDataImpl::new(data));
+            if let Ok(mut equipment) = living.entity_equipment.lock() {
+                equipment.put(&EquipmentSlot::CHEST, stack);
+            }
+            living.apply_current_equipment_attribute_modifiers();
+            living.get_attribute_value(&Attributes::MAX_HEALTH)
+        };
+        let usual = health(0);
+        assert!((health(100) - usual - 10.0).abs() < 1e-9);
+        assert!((health(0) - usual).abs() < 1e-9);
+        Ok(())
+    }
 }

@@ -8,14 +8,11 @@ mod worn;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::CustomDataImpl;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::mod_items;
+use pumpkin_data::mod_items::{self, IN_ITEM};
 use pumpkin_data::mod_stores::{Holds, Stores, bucket_content, bucket_of};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
-
-/// Where an item has this in its custom data.
-const IN_ITEM: &str = "pumpkin:stores";
 
 /// Whether something is in it, so that it does not go into another item.
 #[must_use]
