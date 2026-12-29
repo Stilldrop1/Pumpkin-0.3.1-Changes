@@ -185,6 +185,7 @@ pub use bossbar::custom_bossbar;
 pub mod end;
 pub use end::{dragon_fight, end_podium};
 pub mod environment;
+pub mod mod_animations;
 pub mod mod_particles;
 pub mod mod_requests;
 pub mod mod_things;

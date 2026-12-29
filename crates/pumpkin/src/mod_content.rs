@@ -109,9 +109,6 @@ pub fn publish(content: &[Declaration], world: &Path) -> Result<(), String> {
 /// The name, the color and the effects of each.
 type Potions = Vec<(String, i32, Vec<Effect>)>;
 
-/// The name, the color and the effects of each.
-type Potions = Vec<(String, i32, Vec<Effect>)>;
-
 fn publish_potions(mut potions: Potions, world: &Path) -> Result<(), String> {
     let names = potions.iter().map(|(name, ..)| name.clone()).collect();
     let gone = remember(&world.join("mod_potions.txt"), &names)

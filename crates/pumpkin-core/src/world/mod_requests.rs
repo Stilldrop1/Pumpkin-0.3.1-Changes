@@ -1,5 +1,6 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
+use super::mod_animations::ModAnimation;
 use super::mod_particles::ModParticles;
 use super::mod_things::ModAction;
 use crate::entity::living::INFINITE_DURATION;
@@ -148,6 +149,7 @@ pub enum ModRequest {
         criterion: Option<String>,
     },
     Particles(ModParticles),
+    Animation(ModAnimation),
     /// Lets a place shine, whatever its block does by itself.
     Light {
         position: BlockPos,
@@ -233,6 +235,7 @@ enum Checked {
     },
     Player(Arc<Player>, PlayerChange),
     Particles(ModParticles),
+    Animation(Arc<dyn EntityBase>, ModAnimation),
     Light(BlockPos, u8),
     Order(Arc<dyn EntityBase>, MobOrder),
     Action(ModAction),
@@ -384,6 +387,10 @@ impl World {
                 particles.check(owner)?;
                 loaded(particles.position)?;
                 Checked::Particles(particles)
+            }
+            ModRequest::Animation(animation) => {
+                animation.check(owner)?;
+                Checked::Animation(entity(animation.entity)?, animation)
             }
             ModRequest::Damage {
                 target,
@@ -563,6 +570,7 @@ impl World {
             }
             Checked::Order(mob, order) => order.run(mob.as_ref()),
             Checked::Particles(particles) => self.show_mod_particles(&particles),
+            Checked::Animation(entity, played) => self.play_mod_animation(entity.as_ref(), &played),
             Checked::Damage {
                 target,
                 amount,
