@@ -3,6 +3,8 @@ pub mod calls;
 pub mod clients;
 pub mod commands;
 pub mod data;
+#[cfg(test)]
+mod event_tests;
 pub mod fields;
 pub mod hooks;
 mod names;
