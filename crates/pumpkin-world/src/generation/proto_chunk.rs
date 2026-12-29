@@ -1,4 +1,5 @@
 use crate::generation::structure::placement::StructureStartLookup;
+use pumpkin_data::pack_structures;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use pumpkin_data::block_properties::is_air;
@@ -22,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     GlobalRandomConfig, biome_coords,
     blender::{Blender, BlenderImpl},
-    feature::placed_features::PLACED_FEATURES,
+    feature::pack_features,
     feature_order::select_features,
     noise::router::{
         multi_noise_sampler::MultiNoiseSampler, proto_noise_router::DoublePerlinNoiseBuilder,
@@ -1428,17 +1429,22 @@ impl ProtoChunk {
             }
             seen_collectors.push(collector);
             let structure = pumpkin_data::structures::Structure::get(key);
-            let terrain_adaptation = structure.terrain_adaptation;
-
-            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
-            if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
-                continue;
-            }
-
             let collector = collector
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+            // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
+            if !collector.changes_land(structure.terrain_adaptation) {
+                continue;
+            }
+
             for piece in &collector.pieces {
+                let terrain_adaptation = piece
+                    .terrain_adaptation()
+                    .unwrap_or(structure.terrain_adaptation);
+                if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
+                    continue;
+                }
                 let bounding_box = piece.get_structure_piece().bounding_box;
 
                 // Match `piece.isCloseToChunk(chunkPos, 12)`
@@ -1605,7 +1611,7 @@ impl ProtoChunk {
         let start_biome_x = biome_coords::from_block(start_block_x);
         let start_biome_z = biome_coords::from_block(start_block_z);
 
-        match generator.biome_supplier {
+        match generator.biome_supplier.vanilla {
             crate::biome::ActiveBiomeSupplier::Fixed(fixed) => {
                 self.flat_biome_map.fill(fixed.biome.id);
             }
@@ -1654,6 +1660,29 @@ impl ProtoChunk {
                                 self.flat_biome_map[index] = biome.id;
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if generator.biome_supplier.has_placements() {
+            self.place_pack_biomes(&generator.biome_supplier);
+        }
+    }
+
+    /// Puts the biomes of data packs and mods where they take the place of others.
+    fn place_pack_biomes(&mut self, supplier: &crate::biome::placed::PlacedBiomeSupplier) {
+        let start_x = biome_coords::from_block(start_block_x(self.x));
+        let start_z = biome_coords::from_block(start_block_z(self.z));
+        let width = biome_coords::from_block(CHUNK_DIM as i32);
+        let height = biome_coords::from_block(i32::from(self.height()));
+        for x in 0..width {
+            for z in 0..width {
+                for y in 0..height {
+                    let index = self.local_biome_pos_to_biome_index(x, y, z);
+                    if let Some(vanilla) = Biome::from_id(self.flat_biome_map[index]) {
+                        let biome = supplier.replace(vanilla, start_x + x, start_z + z);
+                        self.flat_biome_map[index] = biome.id;
                     }
                 }
             }
@@ -2025,7 +2054,7 @@ impl ProtoChunk {
             let selected = select_features(&possible_biomes, step);
 
             for (global_index, feature_enum) in selected {
-                if let Some(feature) = PLACED_FEATURES.get(&feature_enum) {
+                if let Some(feature) = pack_features::placed(&feature_enum) {
                     let decorator_seed =
                         get_decorator_seed(population_seed, global_index as u64, step as u64);
                     let mut random =
@@ -2056,7 +2085,7 @@ impl ProtoChunk {
     ) {
         static STRUCTURES_PER_STEP: LazyLock<[Vec<StructureKeys>; 11]> = LazyLock::new(|| {
             let mut steps: [Vec<StructureKeys>; 11] = Default::default();
-            for name in StructureKeys::all_names() {
+            for name in pack_structures::all_names() {
                 if let Some(key) = StructureKeys::from_name(name) {
                     let s = Structure::get(&key);
                     steps[s.step.ordinal()].push(key);
@@ -2160,6 +2189,9 @@ impl ProtoChunk {
     /// The biomes a structure may start in (vanilla `Structure.biomes()`).
     #[must_use]
     pub fn structure_biomes(key: StructureKeys) -> &'static [u16] {
+        if let Some(own) = pack_structures::get(&key) {
+            return &own.biomes;
+        }
         let structure = Structure::get(&key);
         get_tag_ids(
             RegistryKey::WorldgenBiome,
@@ -2236,7 +2268,7 @@ impl ProtoChunk {
 
         let mut multi_noise_sampler: Option<MultiNoiseSampler<'_>> = None;
 
-        for (i, set) in StructureSet::ALL.iter().enumerate() {
+        for (i, set) in pack_structures::sets().iter().enumerate() {
             if !enabled_sets.contains(&i) {
                 continue;
             }
@@ -2355,7 +2387,7 @@ impl ProtoChunk {
         let mut references = Vec::new();
         let mut candidate_chunks = Vec::with_capacity(4);
 
-        for (set_index, set) in StructureSet::ALL.iter().enumerate() {
+        for (set_index, set) in pack_structures::sets().iter().enumerate() {
             if !enabled_sets.contains(&set_index)
                 || !set.structures.iter().any(|entry| wanted(entry.structure))
             {
