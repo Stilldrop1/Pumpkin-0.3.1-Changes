@@ -54,6 +54,19 @@ names! {
     /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
     /// `grindstone`.
     RESULT_TAKEN = "pumpkin:result_taken";
+    /// An anvil works out its result.
+    ///
+    /// The data is the player, both items and the name that was
+    /// typed in. The value is the result, the levels it costs, and how many items of the second
+    /// slot are used, where 0 means all of them. With no, there is no result.
+    ANVIL_WORKING = "pumpkin:anvil_working";
+    /// The data is the player and the position. The value is how likely the anvil gets damaged.
+    ANVIL_BREAKING = "pumpkin:anvil_breaking";
+    /// A grindstone works out its result, which is the value. The data is the player and both
+    /// items. With no, there is no result.
+    GRINDING = "pumpkin:grinding";
+    /// The data is like for `grinding`. The value is the experience the player gets.
+    GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
@@ -130,7 +143,7 @@ pub mod tests {
     use pumpkin_data::item_stack::ItemStack;
     use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, entity::EntityType};
     use pumpkin_inventory::Inventory;
-    use pumpkin_inventory::screen_handler::{InventoryPlayer, ScreenHandler};
+    use pumpkin_inventory::screen_handler::{AnvilWork, InventoryPlayer, ScreenHandler};
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::math::vector3::Vector3;
     use std::sync::{Arc, Mutex, Weak};
@@ -256,6 +269,13 @@ pub mod tests {
                 (FALLING, usual, bytes(&(23.0f64, 0.5f32))),
                 (VISIBILITY, usual, bytes(&0.25f64)),
                 (STARING, Answer::Yes, Vec::new()),
+                (
+                    ANVIL_WORKING,
+                    usual,
+                    bytes(&(ItemStack::new(1, &Item::STICK), (5i32, 2i32))),
+                ),
+                (GRINDING, Answer::No, Vec::new()),
+                (GRINDSTONE_EXPERIENCE, usual, bytes(&44i32)),
                 (ACCEPTING_ENCHANTMENT, Answer::Yes, Vec::new()),
                 (ENCHANTED, usual, bytes(&ItemStack::new(1, &Item::STICK))),
             ],
@@ -276,6 +296,20 @@ pub mod tests {
         assert!(player.accepts_enchantment(&stick, sharpness, true, false));
         let made = player.finish_enchanting(ItemStack::new(1, &Item::IRON_SWORD));
         assert_eq!(made.item, &Item::STICK);
+        let sword = ItemStack::new(1, &Item::IRON_SWORD);
+        let mut work = AnvilWork {
+            result: ItemStack::EMPTY.clone(),
+            cost: 0,
+            materials: 0,
+        };
+        player.change_anvil_work([&sword, &stick], None, &mut work);
+        assert_eq!(
+            (work.result.item, work.cost, work.materials),
+            (&Item::STICK, 5, 2)
+        );
+        let ground = player.change_grindstone_result([&sword, &sword], sword.clone());
+        assert!(ground.is_empty());
+        assert_eq!(player.grindstone_experience([&sword, &sword], 3), 44);
         player.jump();
         assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [JUMPED]);
 

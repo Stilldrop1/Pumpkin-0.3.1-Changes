@@ -1,10 +1,14 @@
 use crate::mods::Answer;
 use crate::mods::hooks::Call;
 use crate::mods::questions::{
-    self, ACCEPTING_ENCHANTMENT, ATTACKED, ATTACKING, ENCHANTED, HARVESTING, JUMPED, MINING_SPEED,
-    RESULT_TAKEN, STACKING,
+    self, ACCEPTING_ENCHANTMENT, ANVIL_BREAKING, ANVIL_WORKING, ATTACKED, ATTACKING, ENCHANTED,
+    GRINDING, GRINDSTONE_EXPERIENCE, HARVESTING, JUMPED, MINING_SPEED, RESULT_TAKEN, STACKING,
+};
+use crate::plugin::api::events::inventory::{
+    prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
 };
 use crate::world::portal::TeleportTransition;
+use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
 pub mod client_move;
 pub mod client_push;
@@ -8415,16 +8419,6 @@ impl Player {
     pub fn on_rename_item(self: &Arc<Self>, packet: &SRenameItem<'_>) {
         self.update_last_action_time();
 
-        let prepare_event =
-            crate::plugin::api::events::inventory::prepare_anvil::PrepareAnvilEvent::new(
-                self.clone(),
-                packet.item_name.to_string(),
-                1,
-            );
-        if let Some(server) = self.world().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, prepare_event);
-        }
-
         let screen_handler_arc = self
             .current_screen_handler
             .lock()
@@ -8979,21 +8973,6 @@ impl Player {
                 );
             if let Some(server) = self.world().server.upgrade() {
                 server.plugin_manager.fire_blocking(&server, extract_event);
-            }
-        }
-
-        if window_type == Some(WindowType::Grindstone)
-            && let Some(ref stack) = clicked_item
-        {
-            let prep_grindstone =
-                crate::plugin::api::events::inventory::prepare_grindstone::PrepareGrindstoneEvent::new(
-                    self.clone(),
-                    if stack.is_empty() { None } else { Some(stack.item.registry_key.to_string()) },
-                );
-            if let Some(server) = self.world().server.upgrade() {
-                server
-                    .plugin_manager
-                    .fire_blocking(&server, prep_grindstone);
             }
         }
 
@@ -11128,6 +11107,71 @@ impl InventoryPlayer for Player {
         false
     }
 
+    fn change_anvil_work(&self, inputs: [&ItemStack; 2], name: Option<&str>, work: &mut AnvilWork) {
+        let world = self.world();
+        let server = world.server.upgrade();
+        if let Some((server, player)) = server.zip(world.get_player_by_uuid(self.gameprofile.id)) {
+            let name = name.unwrap_or_default().to_owned();
+            let cost = u32::try_from(work.cost).unwrap_or(0);
+            let event = PrepareAnvilEvent::new(player, name.clone(), cost);
+            let event = server.plugin_manager.fire_blocking(&server, event);
+            if event.repair_cost != cost {
+                work.cost = i32::try_from(event.repair_cost).unwrap_or(i32::MAX);
+            }
+            if event.rename_text != name && !work.result.is_empty() {
+                if event.rename_text.trim().is_empty() {
+                    work.result.remove_custom_name();
+                } else {
+                    work.result.set_custom_name(event.rename_text);
+                }
+            }
+        }
+        let name = name.map(str::to_owned);
+        let data = |data: Call| data.with(self).with(inputs[0]).with(inputs[1]).with(&name);
+        let usual = (work.result.clone(), (work.cost, work.materials));
+        let (answer, (result, (cost, materials))) =
+            questions::ask(&world, ANVIL_WORKING, data, usual);
+        *work = AnvilWork {
+            result,
+            cost,
+            materials,
+        };
+        if answer == Answer::No {
+            work.result = ItemStack::EMPTY.clone();
+        }
+    }
+
+    fn change_grindstone_result(&self, inputs: [&ItemStack; 2], usual: ItemStack) -> ItemStack {
+        let world = self.world();
+        let mut result = usual;
+        let server = world.server.upgrade();
+        if let Some((server, player)) = server.zip(world.get_player_by_uuid(self.gameprofile.id)) {
+            let name = |stack: &ItemStack| (!stack.is_empty()).then_some(stack.item.registry_key);
+            let own = name(&result).map(str::to_owned);
+            let event = PrepareGrindstoneEvent::new(player, own.clone());
+            let event = server.plugin_manager.fire_blocking(&server, event);
+            if event.result_item != own {
+                let item = event.result_item.as_deref().and_then(|name| {
+                    pumpkin_data::item::Item::from_registry_key(
+                        name.strip_prefix("minecraft:").unwrap_or(name),
+                    )
+                });
+                result =
+                    item.map_or_else(|| ItemStack::EMPTY.clone(), |item| ItemStack::new(1, item));
+            }
+        }
+        let data = |data: Call| data.with(self).with(inputs[0]).with(inputs[1]);
+        match questions::ask(&world, GRINDING, data, result) {
+            (Answer::No, _) => ItemStack::EMPTY.clone(),
+            (_, result) => result,
+        }
+    }
+
+    fn grindstone_experience(&self, inputs: [&ItemStack; 2], usual: i32) -> i32 {
+        let data = |data: Call| data.with(self).with(inputs[0]).with(inputs[1]);
+        questions::ask(&self.world(), GRINDSTONE_EXPERIENCE, data, usual).1
+    }
+
     fn accepts_enchantment(
         &self,
         item: &ItemStack,
@@ -11154,7 +11198,9 @@ impl InventoryPlayer for Player {
             let state = world.get_block_state(&pos);
             let block = pumpkin_data::Block::from_state_id(state.id);
             if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ANVIL) {
-                if !self.has_infinite_materials() && rand::random::<f32>() < 0.12 {
+                let data = |data: Call| data.with(self).with(&pos);
+                let chance = questions::ask(&world, ANVIL_BREAKING, data, 0.12f32).1;
+                if !self.has_infinite_materials() && rand::random::<f32>() < chance {
                     if let Some(new_state) =
                         crate::block::blocks::anvil::AnvilBlock::damage(state.id)
                     {
