@@ -23,6 +23,7 @@ pub extern crate alloc;
 #[cfg(not(target_family = "wasm"))]
 extern crate std;
 
+pub mod changes;
 mod data;
 pub mod declare;
 pub mod event;

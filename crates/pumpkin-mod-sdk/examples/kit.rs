@@ -5,6 +5,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use pumpkin_mod_sdk::changes::{Bar, BarColor, Changes, Notches};
 use pumpkin_mod_sdk::declare::{self, Argument, Listener, Part, PotionEffect, Setting, Shape};
 use pumpkin_mod_sdk::event::{self, AnvilWorking, BlockBreak, ServerStarted};
 use pumpkin_mod_sdk::hook::{self, BlockEvent, BlockHook, Click, Sender};
@@ -96,6 +97,25 @@ impl Mod for Kit {
             "kit:double" => Ok((data.read::<u32>()? * 2).bytes()),
             _ => Err(Status::Unsupported),
         }
+    }
+
+    fn on_task(_: &str, mut data: Input<'_>) -> Result {
+        let place: Pos = data.read()?;
+        let mut changes = Changes::new("minecraft:overworld");
+        changes.set_block(place, 9).spawn("bat", place.center());
+        changes.show_bar(&Bar {
+            name: "moths",
+            title: &Text::plain("Moths"),
+            health: 0.5,
+            color: BarColor::Green,
+            notches: Notches::Six,
+            dark_sky: false,
+            boss_music: true,
+            fog: true,
+            players: &[],
+            owner: None,
+        });
+        changes.send()
     }
 
     fn on_command(_: &str, mut data: Input<'_>) -> Result<Vec<u8>> {
