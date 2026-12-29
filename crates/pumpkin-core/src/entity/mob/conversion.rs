@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_transform::EntityTransformEvent;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI32};
@@ -45,6 +46,9 @@ pub fn convert_to(
         uuid::Uuid::new_v4(),
     );
     let to = converted.get_mob()?;
+    if !may_transform(from_entity, converted.get_entity()) {
+        return None;
+    }
     convert_single(from, to, params);
     after_conversion(to);
     let leash_holder = from_entity.get_leash_holder();
@@ -54,6 +58,22 @@ pub fn convert_to(
     }
     from_entity.remove();
     Some(converted)
+}
+
+/// Asks plugins whether a mob may become another one.
+fn may_transform(from: &Entity, to: &Entity) -> bool {
+    let reason = match to.entity_type {
+        kind if kind == from.entity_type => "split",
+        kind if kind == &EntityType::ZOMBIE_VILLAGER => "infection",
+        kind if kind == &EntityType::VILLAGER => "cured",
+        kind if kind == &EntityType::ZOMBIFIED_PIGLIN || kind == &EntityType::ZOGLIN => "zombified",
+        kind if kind == &EntityType::ZOMBIE || kind == &EntityType::DROWNED => "drowned",
+        kind if kind == &EntityType::STRAY => "frozen",
+        _ => "unknown",
+    };
+    !from.world.load().cancelled_by_plugin(|| {
+        EntityTransformEvent::new(from.entity_id, to.entity_id, reason.to_owned())
+    })
 }
 
 /// Spawns one split-off child of a dying mob, run while the parent is removed.
@@ -74,6 +94,9 @@ pub fn split_on_death(
     let Some(to) = converted.get_mob() else {
         return;
     };
+    if !may_transform(from_entity, converted.get_entity()) {
+        return;
+    }
     convert_common(from, to, ConversionParams::single(false, false));
     after_conversion(to);
     if world.spawn_entity(converted.clone())

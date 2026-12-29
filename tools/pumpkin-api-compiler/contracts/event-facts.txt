@@ -38,15 +38,12 @@ EntityCombustEvent: entity_id
 EntityDamageEvent: damage_type entity_id world
 EntityDeathEvent: entity_id
 EntityDismountEvent: dismounted_id entity_id
-EntityDyeEvent: cancelled entity_id player
-EntityEnterBlockEvent: cancelled
+EntityDyeEvent: entity_id player
 EntityEnterLoveModeEvent: entity_id human_entity_id
 EntityExplodeEvent: entity_id position world
-EntityInteractEvent: cancelled
 EntityKnockbackByEntityEvent: force
 EntityMountEvent: entity_id mount_id
 EntityPickupItemEvent: count entity_id item_name
-EntityPlaceEvent: cancelled
 EntityPortalEvent: entity_id portal_pos
 EntityPoseChangeEvent: pose
 EntityRegainHealthEvent: entity_id
@@ -58,7 +55,7 @@ EntityTargetEvent: entity_id reason
 EntityTeleportEvent: entity_id from_position
 EntityToggleGlideEvent: entity_id
 EntityToggleSitEvent: entity_id
-EntityTransformEvent: cancelled entity_id new_entity_id transform_reason
+EntityTransformEvent: entity_id new_entity_id transform_reason
 EntityUnleashEvent: reason
 ExplosionPrimeEvent: fire
 FurnaceBurnEvent: block_pos fuel_item

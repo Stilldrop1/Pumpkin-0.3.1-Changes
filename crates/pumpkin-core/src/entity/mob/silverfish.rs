@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_enter_block::EntityEnterBlockEvent;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::sync::{Arc, Weak};
 
@@ -337,6 +338,7 @@ impl Goal for SilverfishMergeWithStoneGoal {
         let world = entity.world.load_full();
         let state = world.get_block_state(&pos);
         if let Some(infested) = InfestedBlock::infested_state_by_host(state)
+            && !world.cancelled_by_plugin(|| EntityEnterBlockEvent::new(entity.entity_id, pos))
             && let Some(infested) = world.entity_changes_block(entity, pos, infested)
             && world
                 .set_block_state_if(&pos, infested, BlockFlags::NOTIFY_ALL, |id| id == state.id)

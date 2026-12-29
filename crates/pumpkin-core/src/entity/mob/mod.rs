@@ -3449,22 +3449,6 @@ pub trait Mob: EntityBase + Send + Sync {
         (!event.cancelled).then_some(event.experience)
     }
 
-    fn dye(
-        &self,
-        color: crate::plugin::api::events::entity::entity_dye::DyeColor,
-        player: Option<&Arc<Player>>,
-    ) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_dye::EntityDyeEvent::new(
-            mob.living_entity.entity.entity_id,
-            color,
-            player.cloned(),
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
     /// Fires `EntityEnterLoveModeEvent`. `None`: a plugin cancelled, else the love ticks.
     fn approve_love(&self, human_entity_id: Option<i32>, ticks_in_love: i32) -> Option<i32> {
         let mob = self.get_mob_entity();
@@ -3478,65 +3462,6 @@ pub trait Mob: EntityBase + Send + Sync {
         );
         event = server.plugin_manager.fire_blocking(&server, event);
         (!event.cancelled).then_some(event.ticks_in_love)
-    }
-
-    fn transform(&self, new_entity_id: i32, transform_reason: String) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_transform::EntityTransformEvent::new(
-            mob.living_entity.entity.entity_id,
-            new_entity_id,
-            transform_reason,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn break_door(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event =
-            crate::plugin::api::events::entity::entity_break_door::EntityBreakDoorEvent::new(
-                mob.living_entity.entity.entity_id,
-                block_pos,
-            );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn enter_block(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event =
-            crate::plugin::api::events::entity::entity_enter_block::EntityEnterBlockEvent::new(
-                mob.living_entity.entity.entity_id,
-                block_pos,
-            );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn interact(&self, block_pos: BlockPos) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_interact::EntityInteractEvent::new(
-            mob.living_entity.entity.entity_id,
-            block_pos,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
-    }
-
-    fn place_block(&self, block_pos: BlockPos, block_name: String) {
-        let mob = self.get_mob_entity();
-        let event = crate::plugin::api::events::entity::entity_place::EntityPlaceEvent::new(
-            mob.living_entity.entity.entity_id,
-            block_pos,
-            block_name,
-        );
-        if let Some(server) = mob.living_entity.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, event);
-        }
     }
 
     fn mob_player_collision(&self, _player: &Arc<Player>) {}
