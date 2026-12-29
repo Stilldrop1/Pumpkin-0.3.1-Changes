@@ -44,6 +44,8 @@ struct BlockForm {
     slipperiness: Option<f32>,
     flammable: Option<FireForm>,
     push: Option<PushForm>,
+    /// Pistons move its neighbours along.
+    sticky: Option<StickyForm>,
     #[serde(default)]
     needs_support: bool,
     /// Whether one climbs it, falls softly and sinks when sneaking, like in scaffolding.
@@ -174,6 +176,17 @@ impl SideForm {
 struct FireForm {
     spread_chance: u8,
     burn_chance: u8,
+}
+
+/// The names of blocks, or of tags with `#`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StickyForm {
+    /// Without any it sticks to all.
+    #[serde(default)]
+    only: Vec<String>,
+    #[serde(default)]
+    never: Vec<String>,
 }
 
 /// What happens in front of a piston.
@@ -463,6 +476,7 @@ impl Content {
                 properties,
                 flammable: None,
                 push: None,
+                sticky: None,
                 needs_support: false,
                 scaffolding: false,
                 enchanting_power: None,
@@ -995,6 +1009,11 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
             // Without a word from the mod, a block that holds something stays, like in vanilla.
             moves_with_stores: matches!(form.push, Some(PushForm::Normal | PushForm::PushOnly)),
+            // Blocks are only declared once.
+            sticky: form.sticky.as_ref().map(|sticky| mod_blocks::Sticky {
+                only: sticky.only.clone().leak(),
+                never: sticky.never.clone().leak(),
+            }),
             flag: flag(form.flag.clone())?,
         },
         stores: stores(&form.stores)?,
@@ -1079,6 +1098,10 @@ mod tests {
         assert!(refused(side).contains("unknown side"));
         let slime = r#"{"like": "water", "fluid": {"drop_off": 0}}"#;
         assert!(refused(slime).contains("can not flow"));
+        let glue = r#"{"like": "stone", "sticky": {"always": ["dirt"]}}"#;
+        assert!(refused(glue).contains("unknown field `always`"));
+        let glue = r##"{"like": "stone", "sticky": {"never": ["dirt", "#planks"]}}"##;
+        assert!(content(&[("kit:glue", glue)], &[]).is_ok());
         assert!(refused(r#"{"like": "stone", "path_type": "hot"}"#).contains("path type"));
         let slime = r#"{"like": "water", "fluid": {"fill_sound": "splat"}}"#;
         assert!(refused(slime).contains("no sound splat"));

@@ -645,6 +645,34 @@ mod tests {
     }
 
     #[test]
+    fn a_block_of_a_mod_takes_its_neighbours_along() {
+        add_test_blocks();
+        let world = TestWorld::new();
+        let place = BlockPos::new(5, 70, 5);
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(place.chunk_position(), chunk);
+        let glue = Block::from_name("test:glue").unwrap();
+        world.set_block_state(&place, glue.default_state.id, BlockFlags::NOTIFY_ALL);
+        for (at, block) in [
+            (place.up(), &Block::STONE),
+            (place.down(), &Block::DIRT),
+            (place.north(), &Block::OAK_PLANKS),
+        ] {
+            world.set_block_state(&at, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        }
+        let push = BlockDirection::East;
+        assert!(move_piston(&world, push, &place.west(), true, false));
+        // What moves is gone from its place.
+        assert_ne!(world.get_block(&place), glue);
+        assert_ne!(world.get_block(&place.up()), &Block::STONE);
+        assert_eq!(world.get_block(&place.down()), &Block::DIRT);
+        assert_eq!(world.get_block(&place.north()), &Block::OAK_PLANKS);
+    }
+
+    #[test]
     fn immoveable_blocks_are_not_movable() {
         for block in [
             &Block::ANVIL,

@@ -326,6 +326,15 @@ impl BlockBehaviour for ModBlock {
         self.like.explode(args);
     }
 
+    fn is_sticky(&self) -> bool {
+        self.rules.sticky.is_some() || self.like.is_sticky()
+    }
+
+    fn can_stick_to(&self, other: &Block) -> bool {
+        let own = self.rules.sticky;
+        own.map_or_else(|| self.like.can_stick_to(other), |own| own.takes(other))
+    }
+
     same_as_like! {
         is_valid_bonemeal_target(args: BonemealArgs<'_>) -> bool;
         is_bonemeal_success(args: BonemealArgs<'_>) -> bool;
@@ -338,8 +347,6 @@ impl BlockBehaviour for ModBlock {
         player_placed(args: PlayerPlacedArgs<'_>);
         on_landed_upon(args: OnLandedUponArgs<'_>);
         bounce_on(args: BounceOnArgs<'_>);
-        is_sticky() -> bool;
-        can_stick_to(other: &Block) -> bool;
         launches_entities_when_moved() -> bool;
         is_sticky_for_entities() -> bool;
         broken(args: BrokenArgs<'_>);
@@ -374,7 +381,7 @@ pub mod tests {
     use pumpkin_data::fluid::{Fluid, FluidFlow};
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, publish};
+    use pumpkin_data::mod_blocks::{Blast, Declaration, Rules, StateChange, Sticky, publish};
     use pumpkin_data::mod_fluids;
     use pumpkin_data::mod_stores::{Access, FLUID, Holds, POWER, Store, Stores};
     use pumpkin_data::{Block, BlockDirection};
@@ -459,6 +466,7 @@ pub mod tests {
                 adjacent_path_type: Some(PathType::DangerOther.number()),
                 enchanting_power: Some(2.5),
                 moves_with_stores: false,
+                sticky: None,
                 flag: None,
                 hooks: BlockHook::RandomTick.bit() | BlockHook::Placed.bit(),
             };
@@ -549,7 +557,15 @@ pub mod tests {
                 bucket: add_test_items(),
                 ..mod_fluids::Rules::default()
             });
-            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin()];
+            let mut glue = block("test:glue", &Block::STONE);
+            glue.rules.sticky = Some(Sticky {
+                only: &[],
+                never: Box::leak(Box::new([
+                    "minecraft:dirt".to_owned(),
+                    "#minecraft:planks".to_owned(),
+                ])),
+            });
+            let mut blocks = vec![oil, cauldron, bomb, lamp, door, press, basin(), glue];
             blocks.extend(families());
             publish(blocks).unwrap();
         });
