@@ -33,6 +33,11 @@ impl ServerPlayerData {
         }
     }
 
+    #[must_use]
+    pub fn is_save_enabled(&self) -> bool {
+        self.storage.is_save_enabled()
+    }
+
     /// Handles a player leaving the server.
     ///
     /// This function saves player data when they disconnect.
