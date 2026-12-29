@@ -5134,7 +5134,8 @@ impl LivingEntity {
         let config = &server.advanced_config.pvp;
 
         // Vanilla flashes only for a full hit, not the rest landing within the cooldown
-        if config.hurt_animation && took_full_damage {
+        let shakes = !world.has_live_tag(&damage_type, "#pumpkin:no_hurt_animation");
+        if config.hurt_animation && took_full_damage && shakes {
             let entity_id = self.entity.entity_id;
             let hurt_yaw = source.map_or(0.0, |source| {
                 let src = source.get_entity().pos.load();
