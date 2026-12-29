@@ -38,7 +38,7 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         configure: impl FnOnce(&mut AdvancedConfiguration),
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        configured_server(folder, configure, None).await
+        configured_server(folder, configure, None, false).await
     }
 
     /// [`server`] with mods.
@@ -46,19 +46,28 @@ pub(crate) mod test_support {
         folder: &tempfile::TempDir,
         mods: Arc<dyn crate::mods::Mods>,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        configured_server(folder, |_| {}, Some(mods)).await
+        configured_server(folder, |_| {}, Some(mods), false).await
+    }
+
+    /// [`server`] that also has a Nether, with or without mods.
+    pub async fn server_with_nether(
+        folder: &tempfile::TempDir,
+        mods: Option<Arc<dyn crate::mods::Mods>>,
+    ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
+        configured_server(folder, |_| {}, mods, true).await
     }
 
     async fn configured_server(
         folder: &tempfile::TempDir,
         configure: impl FnOnce(&mut AdvancedConfiguration),
         mods: Option<Arc<dyn crate::mods::Mods>>,
+        allow_nether: bool,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
         let basic_config = BasicConfiguration {
             // The spawn of a random world could be next to the blocks of a test.
             spawn_protection: 0,
             default_level_name: folder.path().to_string_lossy().into_owned(),
-            allow_nether: false,
+            allow_nether,
             allow_end: false,
             allow_chat_reports: false,
             ..Default::default()

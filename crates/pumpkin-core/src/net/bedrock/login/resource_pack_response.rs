@@ -84,7 +84,7 @@ impl BedrockClient {
                 if let Some(player) = player.as_ref() {
                     player
                         .world()
-                        .spawn_bedrock_player(&server.basic_config, player.clone(), server)
+                        .spawn_bedrock_player(player.clone(), server)
                         .await;
                 } else {
                     tracing::error!(
