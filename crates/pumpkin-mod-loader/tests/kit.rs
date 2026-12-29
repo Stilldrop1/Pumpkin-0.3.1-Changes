@@ -83,6 +83,13 @@ fn text(text: &str) -> Vec<u8> {
     [&(text.len() as u32).to_be_bytes(), text.as_bytes()].concat()
 }
 
+/// The server writes the parts of an item in any order.
+fn sticks(count: u8) -> Vec<u8> {
+    let start = "\n\x03\0\x05count\0\0\0";
+    let end = "\x08\0\x02id\0\x0fminecraft:stick\0";
+    text(&format!("{start}{}{end}", char::from(count)))
+}
+
 /// A server that can not do anything.
 struct Nothing;
 
@@ -126,8 +133,7 @@ fn what_a_mod_can_not_change_comes_back_as_it_was() {
     let folder = tempfile::tempdir().unwrap();
     let host = load(folder.path()).host;
     let server: Arc<dyn HostOperations> = Arc::new(Nothing);
-    // The server writes the parts of an item in any order.
-    let stack = text("\n\x03\0\x05count\0\0\0\x05\x08\0\x02id\0\x0fminecraft:stick\0");
+    let stack = sticks(5);
     let empty = [0; 4];
     // The world, the player, both items and no name.
     let start = [
@@ -144,4 +150,40 @@ fn what_a_mod_can_not_change_comes_back_as_it_was() {
     let value = asked.data.strip_prefix(start.as_slice()).unwrap();
     assert!(value.ends_with(&[0, 0, 0, 7, 0, 0, 0, 0]));
     assert!(value.windows(15).any(|part| part == b"minecraft:stick"));
+}
+
+#[test]
+fn commands_and_hooks_get_replies() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = load(folder.path()).host;
+    let server: Arc<dyn HostOperations> = Arc::new(Nothing);
+    // The form, the name, no entity, no world, the place and the argument.
+    let command = |form: u8, argument: &[u8]| {
+        let start = [&[0, 0, 0, form][..], &text("Ann"), &[0; 26]].concat();
+        host.run_command("kit:lamp", &[&start, argument].concat(), &server)
+    };
+    let (reply, failed) = command(1, &5i64.to_be_bytes());
+    let expected = [
+        &[1, 0, 0, 0, 5, 1][..],
+        &text(r#"{"text":"Here you are, Ann"}"#),
+    ]
+    .concat();
+    assert_eq!((reply, failed.len()), (Some(expected), 0));
+    let (reply, _) = command(0, &[]);
+    assert_eq!(reply.unwrap()[..6], [0, 0, 0, 0, 0, 1]);
+
+    let hook = |event: &str, more: &[u8]| {
+        // The world, the place and the state.
+        let start = [text(event), text("minecraft:overworld"), vec![0; 14]].concat();
+        host.run_hook("kit:lamp", &[&start, more].concat(), &server)
+    };
+    // The player, the side, the place on it and the stack.
+    let click = [&[9; 16][..], &text("Up"), &[0; 12], &sticks(5)].concat();
+    let (reply, failed) = hook("use_item", &click);
+    let reply = reply.unwrap();
+    assert!(failed.is_empty() && reply[0] == 1);
+    assert!(reply.windows(9).any(|part| part == b"count\0\0\0\x04"));
+    // Nothing to say is not a failure.
+    let (reply, failed) = hook("removed", &[]);
+    assert_eq!((reply, failed.len()), (Some(Vec::new()), 0));
 }
