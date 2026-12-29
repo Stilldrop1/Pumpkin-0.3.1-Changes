@@ -69,7 +69,8 @@ impl PhantomSpawner {
                 spawn_state,
                 Fluid::of_block_state(spawn_state.id),
                 &EntityType::PHANTOM,
-            ) {
+            ) || !super::may_run(world, "phantoms", spawn_pos)
+            {
                 continue;
             }
             let group_size = 1 + rng.random_range(0..=difficulty.base_difficulty as i32);

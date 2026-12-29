@@ -46,6 +46,7 @@ use uuid::Uuid;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
+use crate::mods::questions::{self, ENTITY_HIDDEN, ENTITY_SHOWN};
 use crate::net::ClientPlatform;
 use crate::net::java::JavaClient;
 use crate::world::World;
@@ -873,7 +874,17 @@ impl TrackedEntity {
     pub fn add_pairing(&self, player: &Arc<Player>) {
         if let Some(viewer) = self.insert_viewer(player) {
             self.send_pairing(&viewer);
+            self.tell_mods(ENTITY_SHOWN, player);
         }
+    }
+
+    fn tell_mods(&self, news: &str, player: &Player) {
+        let entity = self.entity.get_entity();
+        questions::tell(&entity.world.load(), news, |data| {
+            data.with(player)
+                .with(&entity.entity_uuid)
+                .with(&entity.entity_type)
+        });
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1647,16 +1658,23 @@ impl TrackedEntity {
     /// Vanilla `TrackedEntity.removePlayer`: despawn on the client, only if it was paired.
     pub fn remove_player(&self, player: &Player) {
         let transition = self.lock_pairing_transitions();
-        if self.remove_viewer(player, false) && self.begin_removal(player, &OnceCell::new()) {
-            drop(transition);
+        if !self.remove_viewer(player, false) {
+            return;
+        }
+        let bedrock = self.begin_removal(player, &OnceCell::new());
+        drop(transition);
+        if bedrock {
             self.finish_bedrock_removal(player, &self.entity.get_entity().world.load());
         }
+        self.tell_mods(ENTITY_HIDDEN, player);
     }
 
     /// Only a client-side reset invalidates queued spawns. An ordered removal must
     /// preserve the spawn for any intervening entity events.
     pub fn forget_player(&self, player: &Player) {
-        self.remove_viewer(player, true);
+        if self.remove_viewer(player, true) {
+            self.tell_mods(ENTITY_HIDDEN, player);
+        }
     }
 
     fn remove_viewer(&self, player: &Player, forget: bool) -> bool {

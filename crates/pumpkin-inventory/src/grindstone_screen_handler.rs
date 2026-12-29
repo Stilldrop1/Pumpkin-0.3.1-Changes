@@ -9,6 +9,7 @@ use pumpkin_data::data_component_impl::{EnchantmentsImpl, MaxDamageImpl, StoredE
 use pumpkin_data::enchantment::Enchantment;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_items;
 use pumpkin_data::screen::WindowType;
 use pumpkin_data::tag::Enchantment as EnchantmentTag;
 use pumpkin_data::tag::Taggable;
@@ -52,7 +53,8 @@ impl Slot for GrindstoneInputSlot {
     }
 
     fn can_insert(&self, stack: &ItemStack) -> bool {
-        stack.is_damageable() || has_any_enchantments(stack)
+        let refused = mod_items::rules(stack.item).is_some_and(|rules| rules.no_grindstone);
+        !refused && (stack.is_damageable() || has_any_enchantments(stack))
     }
 
     fn mark_dirty(&self) {
@@ -94,7 +96,7 @@ impl Slot for GrindstoneResultSlot {
         false
     }
 
-    fn on_take_item(&self, player: &dyn InventoryPlayer, _stack: &ItemStack) {
+    fn on_take_item(&self, player: &dyn InventoryPlayer, stack: &ItemStack) {
         let input = self
             .inventory
             .get_stack(GrindstoneScreenHandler::INPUT_SLOT);
@@ -103,7 +105,9 @@ impl Slot for GrindstoneResultSlot {
             .get_stack(GrindstoneScreenHandler::ADDITIONAL_SLOT);
         let xp_amount = GrindstoneScreenHandler::calculate_experience_amount(&input, &additional);
 
+        let xp_amount = player.grindstone_experience([&input, &additional], xp_amount);
         player.use_grindstone(xp_amount);
+        player.on_result_taken("grindstone", stack);
 
         self.inventory.set_stack(
             GrindstoneScreenHandler::INPUT_SLOT,
@@ -228,6 +232,17 @@ impl GrindstoneScreenHandler {
         let input = self.inventory.get_stack(Self::INPUT_SLOT);
         let additional = self.inventory.get_stack(Self::ADDITIONAL_SLOT);
         let result = Self::compute_result(&input, &additional);
+        self.inventory.set_stack(Self::RESULT_SLOT, result);
+    }
+
+    /// Like [`Self::create_result`], with what is special about a player.
+    pub fn create_result_for(&mut self, player: &dyn InventoryPlayer) {
+        let input = self.inventory.get_stack(Self::INPUT_SLOT);
+        let additional = self.inventory.get_stack(Self::ADDITIONAL_SLOT);
+        let mut result = Self::compute_result(&input, &additional);
+        if !input.is_empty() || !additional.is_empty() {
+            result = player.change_grindstone_result([&input, &additional], result);
+        }
         self.inventory.set_stack(Self::RESULT_SLOT, result);
     }
 
@@ -421,7 +436,7 @@ impl ScreenHandler for GrindstoneScreenHandler {
 
                 slot.on_quick_move_crafted(slot_stack.clone(), stack_left.clone());
                 slot.on_take_item(player, &stack_left);
-                self.create_result();
+                self.create_result_for(player);
                 self.send_content_updates();
                 return stack_left;
             } else if slot_index < Self::INV_SLOT_START {
@@ -476,7 +491,7 @@ impl ScreenHandler for GrindstoneScreenHandler {
 
             slot.on_take_item(player, &slot_stack);
             slot.mark_dirty();
-            self.create_result();
+            self.create_result_for(player);
             self.send_content_updates();
         }
 
@@ -491,7 +506,7 @@ impl ScreenHandler for GrindstoneScreenHandler {
         player: &dyn InventoryPlayer,
     ) {
         self.internal_on_slot_click(slot_index, button, action_type, player);
-        self.create_result();
+        self.create_result_for(player);
         self.send_content_updates();
     }
 }
