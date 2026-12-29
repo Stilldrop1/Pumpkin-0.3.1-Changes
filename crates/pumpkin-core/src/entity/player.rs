@@ -10,6 +10,7 @@ use crate::plugin::api::events::inventory::{
 use crate::world::portal::TeleportTransition;
 use pumpkin_inventory::screen_handler::AnvilWork;
 pub mod advancement;
+mod carried_items;
 pub mod client_move;
 pub mod client_push;
 mod shoulders;
@@ -4138,6 +4139,7 @@ impl Player {
         self.tick_scoreboard_criteria(server);
         self.tick_raid_omen();
         self.tick_maps(server);
+        self.tick_carried_items();
 
         // Anti-spam counter decay
         let anti_spam = &server.advanced_config.chat.anti_spam;

@@ -850,7 +850,8 @@ pub mod tests {
             let bag = item("test:bag", 0, vec![bag, store("power", power)]);
             let mut bucket = item("test:oil_bucket", 0, Vec::new());
             bucket.like = &Item::WATER_BUCKET;
-            mod_items::publish(vec![ice, bag, bucket]).unwrap();
+            let compass = item("test:compass", ItemHook::Carried.bit(), Vec::new());
+            mod_items::publish(vec![ice, bag, bucket, compass]).unwrap();
         });
         Item::COUNT + 2
     }
