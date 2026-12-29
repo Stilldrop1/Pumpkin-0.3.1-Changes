@@ -4,6 +4,7 @@ use std::{
 };
 
 use pumpkin_config::logging::LoggingConfig;
+use pumpkin_core::BUILD_MARK;
 use pumpkin_core::{FILE_ONLY_TARGET, GIT_HASH, GIT_HASH_FULL};
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_util::text::{
@@ -201,7 +202,10 @@ fn info_lines() -> [Vec<Span>; 10] {
                 ..Span::plain("Pumpkin")
             },
             Span::plain(" v"),
-            Span::colored(CARGO_PKG_VERSION, NamedColor::Green),
+            Span::colored(
+                &format!("{CARGO_PKG_VERSION} {BUILD_MARK}"),
+                NamedColor::Green,
+            ),
             Span::plain(" ("),
             Span {
                 color: Some(Color::Named(NamedColor::Blue)),

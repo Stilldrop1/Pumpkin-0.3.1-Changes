@@ -69,16 +69,16 @@ impl FlowingLava {
         })
     }
 
-    fn is_flammable(world: &Arc<World>, pos: &BlockPos) -> bool {
+    fn is_flammable(world: &Arc<World>, pos: &BlockPos, side: BlockDirection) -> bool {
         world
             .get_block_state_if_loaded(pos)
-            .is_some_and(BlockState::burnable)
+            .is_some_and(|state| Block::burns_from_lava(state, side))
     }
 
     fn has_flammable_neighbours(world: &Arc<World>, pos: &BlockPos) -> bool {
         BlockDirection::all()
             .iter()
-            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset())))
+            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset()), dir.opposite()))
     }
 
     fn can_resolve_fire_state_without_loading(world: &Arc<World>, pos: &BlockPos) -> bool {
@@ -105,12 +105,19 @@ impl FlowingLava {
         world.set_block_state(fire_pos, fire_state_id, BlockFlags::NOTIFY_ALL);
     }
 
-    fn receive_neighbor_fluids(world: &Arc<World>, block_pos: &BlockPos) -> bool {
+    /// Turns lava, or a fluid like it, to stone if water touches it. Whether it stays.
+    pub(super) fn meet_neighbors(
+        world: &Arc<World>,
+        block_pos: &BlockPos,
+        fluid: &'static Fluid,
+    ) -> bool {
         // Logic to determine if we should replace the fluid with any of (cobble, obsidian, stone, etc.)
         let below_is_soul_soil = world
             .get_block(&block_pos.offset(BlockDirection::Down.to_offset()))
             == &Block::SOUL_SOIL;
-        let is_still = world.get_block_state_id(block_pos) == Block::LAVA.default_state.id;
+        let state = world.get_block_state_id(block_pos);
+        let is_still = fluid.liquid_block_source == Some(state);
+        let own = state.to_block();
 
         for dir in BlockDirection::all() {
             // Vanilla tests every direction but Down here. Lava landing in water
@@ -131,16 +138,14 @@ impl FlowingLava {
                 } else {
                     &Block::COBBLESTONE
                 };
-                if let Some(keeps_flowing) = form_from_fluid(world, block_pos, &Block::LAVA, block)
-                {
+                if let Some(keeps_flowing) = form_from_fluid(world, block_pos, own, block) {
                     return keeps_flowing;
                 }
                 world.sync_world_event(WorldEvent::LavaFizz, *block_pos, 0);
                 return false;
             }
             if below_is_soul_soil && world.get_block(&neighbor_pos) == &Block::BLUE_ICE {
-                if let Some(keeps_flowing) =
-                    form_from_fluid(world, block_pos, &Block::LAVA, &Block::BASALT)
+                if let Some(keeps_flowing) = form_from_fluid(world, block_pos, own, &Block::BASALT)
                 {
                     return keeps_flowing;
                 }
@@ -162,7 +167,7 @@ impl FluidBehaviour for FlowingLava {
         old_state_id: BlockStateId,
         _notify: bool,
     ) {
-        if old_state_id != state_id && Self::receive_neighbor_fluids(world, block_pos) {
+        if old_state_id != state_id && Self::meet_neighbors(world, block_pos, fluid) {
             let flow_speed = self.get_flow_speed(world);
             world.schedule_fluid_tick(fluid, *block_pos, flow_speed, TickPriority::Normal);
         }
@@ -179,7 +184,7 @@ impl FluidBehaviour for FlowingLava {
         block_pos: &BlockPos,
         _notify: bool,
     ) {
-        if Self::receive_neighbor_fluids(world, block_pos) {
+        if Self::meet_neighbors(world, block_pos, fluid) {
             let flow_speed = self.get_flow_speed(world);
             world.schedule_fluid_tick(fluid, *block_pos, flow_speed, TickPriority::Normal);
         }
@@ -238,7 +243,7 @@ impl FluidBehaviour for FlowingLava {
                 };
 
                 let above_pos = test_pos.up();
-                if test_state.burnable()
+                if Block::burns_from_lava(test_state, BlockDirection::Up)
                     && world
                         .get_block_state_if_loaded(&above_pos)
                         .is_some_and(BlockState::is_air)
@@ -283,8 +288,8 @@ impl FlowingFluid for FlowingLava {
                 .get_fluid(pos)
                 .has_tag(&pumpkin_data::tag::Fluid::MINECRAFT_WATER)
         {
-            if block != &Block::WATER
-                || form_from_fluid(world, pos, &Block::WATER, &Block::STONE).is_none()
+            if Fluid::from_state_id(current_state_id).is_none()
+                || form_from_fluid(world, pos, block, &Block::STONE).is_none()
             {
                 world.sync_world_event(WorldEvent::LavaFizz, *pos, 0);
             }

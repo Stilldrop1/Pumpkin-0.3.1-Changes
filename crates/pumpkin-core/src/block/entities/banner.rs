@@ -41,21 +41,13 @@ impl BannerBlockEntity {
             .unwrap_or_else(|| TextComponent::translate("block.minecraft.banner", []))
     }
 
-    fn collect_components(&self, stack: &mut ItemStack, loot: bool) {
+    fn collect_components(&self, stack: &mut ItemStack) {
         let data = self
             .data
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for component in &data.components {
             let id = component.get_self_enum();
-            if loot
-                && !matches!(
-                    id,
-                    DataComponent::ItemName | DataComponent::TooltipDisplay | DataComponent::Rarity
-                )
-            {
-                continue;
-            }
             stack.patch.retain(|(existing, _)| *existing != id);
             stack.patch.push((id, Some(component.clone_dyn())));
         }
@@ -162,19 +154,11 @@ impl BlockEntity for BannerBlockEntity {
     }
 
     fn collect_item_components(&self, stack: &mut ItemStack) {
-        self.collect_components(stack, false);
+        self.collect_components(stack);
     }
 
     fn collect_clone_item_components(&self, stack: &mut ItemStack) {
         self.collect_item_components(stack);
-    }
-
-    fn is_loot_item(&self, block: &Block, stack: &ItemStack) -> bool {
-        stack.item.id == block.item_id
-    }
-
-    fn collect_loot_components(&self, stack: &mut ItemStack, _tool: Option<&ItemStack>) {
-        self.collect_components(stack, true);
     }
 
     fn remove_components_from_tag(&self, nbt: &mut NbtCompound) {
@@ -363,9 +347,16 @@ mod tests {
         loaded.remove_components_from_tag(&mut tag);
         assert!(tag.is_empty());
 
-        let mut drop = ItemStack::new(1, &Item::WHITE_BANNER);
-        loaded.collect_loot_components(&mut drop, None);
-        assert!(expected.are_equal(&drop));
+        let table = crate::world::loot::get_loot_table("blocks/white_banner").ok_or("no table")?;
+        let drops = table.generate_loot_with_context(
+            0,
+            &crate::world::loot::LootContextParameters {
+                block_state: Some(Block::WHITE_BANNER.default_state),
+                block_entity: Some(std::sync::Arc::new(loaded)),
+                ..Default::default()
+            },
+        );
+        assert!(drops.first().is_some_and(|drop| expected.are_equal(drop)));
         Ok(())
     }
 

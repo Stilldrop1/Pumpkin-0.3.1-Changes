@@ -4,10 +4,16 @@ pub use pumpkin_data::fluid::FlowingFluidProperties;
 use pumpkin_data::{
     Block, BlockDirection, BlockStateId,
     fluid::{Falling, Fluid, FluidFlow, Level},
+    mod_blocks,
 };
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::{tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
+
+/// Whether data packs keep fluids from making new sources in this biome.
+fn limits_sources(world: &World, pos: &BlockPos) -> bool {
+    world.has_live_tag(world.get_biome(pos), "#pumpkin:no_new_fluid_sources")
+}
 
 #[allow(async_fn_in_trait)]
 pub trait FlowingFluid: Send + Sync {
@@ -66,6 +72,9 @@ pub trait FlowingFluid: Send + Sync {
     ) -> Option<FlowingFluidProperties> {
         if let Some(props) = FlowingFluidProperties::from_state_id(state_id, fluid) {
             return Some(props);
+        }
+        if mod_blocks::content(state_id).is_some_and(|held| held.matches_type(fluid)) {
+            return Some(self.get_source(false));
         }
         // TODO: vanilla reads `getFluidState()`, so kelp, seagrass and bubble columns are water sources too.
         if fluid.matches_type(&Fluid::WATER) {
@@ -260,7 +269,10 @@ pub trait FlowingFluid: Send + Sync {
         }
 
         // Attempt infinite source formation first
-        if self.can_convert_to_source(world) && neighbor_source_count >= 2 {
+        if neighbor_source_count >= 2
+            && self.can_convert_to_source(world)
+            && !limits_sources(world, block_pos)
+        {
             let below_pos = block_pos.down();
             let below_state = world.get_block_state(&below_pos);
             let below_state_id = below_state.id;
@@ -426,7 +438,7 @@ pub trait FlowingFluid: Send + Sync {
         }
 
         // Need at least 2 source neighbors
-        if source_count < 2 {
+        if source_count < 2 || limits_sources(world, pos) {
             return false;
         }
 
