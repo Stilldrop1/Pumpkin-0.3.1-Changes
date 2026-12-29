@@ -9,6 +9,8 @@ macro_rules! names {
     ($($(#[$text:meta])* $name:ident = $value:literal;)*) => {
         $($(#[$text])* pub const $name: &str = $value;)*
         pub(super) const ALL: &[&str] = &[$($name,)*];
+        #[cfg(test)]
+        pub(super) const ALL_NAMES: &[&str] = &[$(stringify!($name),)*];
     };
 }
 
@@ -28,12 +30,37 @@ names! {
     ATTACKING = "pumpkin:attacking";
     /// A player hit an entity. The data is the player, the entity and the damage before armor.
     ATTACKED = "pumpkin:attacked";
+    /// Whether an entity is immune to a hit. The data is the entity, the kind of damage and who
+    /// caused it, if somebody did. This comes before everything else about a hit.
+    IMMUNE = "pumpkin:immune";
+    /// An entity blocks a hit with its item. The data is like for `immune`, and then the damage.
+    /// The value is how much is blocked, and how much that wears out the item.
+    BLOCKING = "pumpkin:blocking";
+    /// A hit wears out what an entity wears. The data is like for `immune`, but never has who
+    /// caused it, and then the slot and the stack. The value is by how much.
+    GEAR_WEARING = "pumpkin:gear_wearing";
+    /// Armor, effects and enchantments made a hit weaker. The data is like for `immune`, and then
+    /// the damage before that. The value is what is left. With no, there is none.
+    HIT_REDUCED = "pumpkin:hit_reduced";
+    /// A part of a mob of a mod is hit. The data is like for `immune`, and then the name of the part.
+    /// The value is the damage. With no, nothing happens.
+    PART_HIT = "pumpkin:part_hit";
+    /// A hit landed. The data is like for `immune`, and then the lost health.
+    HIT_LANDED = "pumpkin:hit_landed";
+    /// A teleport of a player ended, and the client of the player is there too. The data is the
+    /// player and the place. `player_teleport` comes before it, and can change or stop it.
+    TELEPORTED = "pumpkin:teleported";
     /// A hit also reaches others. The data is the player and the entity that was hit. The value is
     /// how far around it the others can be, to the sides and up.
     SWEEPING = "pumpkin:sweeping";
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
+    /// A player looks for ammunition, before the inventory is searched.
+    ///
+    /// The data is the player, the weapon and whether to take it. The value is one item, or none. Take it out of your quiver only
+    /// if the data says so.
+    FINDING_AMMO = "pumpkin:finding_ammo";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
     /// The data is a living entity. The value is whether it can breathe here.

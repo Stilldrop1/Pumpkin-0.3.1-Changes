@@ -575,6 +575,7 @@ impl EntityBase for BoatEntity {
             return;
         }
 
+        let motion = entity.velocity.load();
         if caller.is_client_authoritative() {
             entity.velocity.store(Vector3::default());
             // TODO: vanilla also resets `deltaRotation`, which the server doesn't track yet.
@@ -592,6 +593,8 @@ impl EntityBase for BoatEntity {
         } else if underwater > 0.0 {
             self.ticks_underwater.store((underwater - 1.0).max(0.0));
         }
+        self.vehicle.report_block_collision(motion);
+        self.vehicle.report_move();
     }
 
     fn can_hit(&self) -> bool {
@@ -730,6 +733,12 @@ impl EntityBase for BoatEntity {
 
     // TODO: vanilla `AbstractBoat.push` only lets an entity at or below the boat's bottom
     // (another boat: below its top) push it.
+    fn push(&self, other: &dyn EntityBase) {
+        if self.vehicle.may_collide(other.get_entity()) {
+            crate::entity::push_entity(self, other);
+        }
+    }
+
     fn is_pushable(&self) -> bool {
         true
     }

@@ -1,3 +1,4 @@
+use crate::plugin::api::events::entity::entity_dye::ask_dye;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicU8, Ordering},
@@ -725,6 +726,7 @@ impl Mob for WolfEntity {
                     if let Some(dye) = item_stack
                         .get_data_component::<pumpkin_data::data_component_impl::DyeImpl>()
                         && dye.color.id() != self.get_collar_color()
+                        && let Some(color) = ask_dye(self.get_entity(), dye.color.id(), player)
                     {
                         let entity = self.get_entity();
                         entity.world.load().play_sound_expect(
@@ -733,7 +735,7 @@ impl Mob for WolfEntity {
                             pumpkin_data::sound::SoundCategory::Players,
                             &entity.pos.load(),
                         );
-                        self.set_collar_color(dye.color.id());
+                        self.set_collar_color(color);
                         item_stack.decrement_unless_creative(player.gamemode.load(), 1);
                         return true;
                     }

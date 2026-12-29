@@ -5,6 +5,7 @@
 //! came later. So a client that does not know about mods is found without waiting for it.
 use super::fields::Value;
 use bytes::Bytes;
+use pumpkin_data::Block;
 use pumpkin_data::data_maps::DataMap;
 use pumpkin_protocol::ModVersion;
 use pumpkin_util::text::TextComponent;
@@ -30,6 +31,12 @@ const SETTINGS: &str = "pumpkin:mod_settings";
 /// One thing that a mod added: what it is, its name, its first number, the number of its first
 /// state and its description.
 const CONTENT: &str = "pumpkin:mod_content";
+
+/// The numbers of all states of blocks from mods that a new block can take the place of.
+const REPLACEABLE: &str = "pumpkin:replaceable_blocks";
+
+/// Other default values of an item: its number and the components as text.
+const ITEM_CHANGES: &str = "pumpkin:item_changes";
 
 /// Data maps, in several messages.
 ///
@@ -195,6 +202,30 @@ impl ClientNeeds {
         self.content = true;
     }
 
+    /// Tells clients about other default values of an item. Without them they would show it wrongly,
+    /// so they need to know mods.
+    pub fn add_item_change(&mut self, item: u16, components: &str) {
+        let mut message = Vec::new();
+        Value::write(&(item, components.to_owned()), &mut message);
+        self.messages.push((ITEM_CHANGES, message));
+        self.content = true;
+    }
+
+    /// Tells clients which of these blocks a new block can take the place of, so that they do not
+    /// have to wait for the server when a player builds there.
+    pub fn add_replaceable<'a>(&mut self, blocks: impl Iterator<Item = &'a Block>) {
+        let states = blocks.flat_map(|block| block.states.iter());
+        let states: Vec<_> = states
+            .filter(|state| state.replaceable())
+            .map(|state| state.id.as_u16())
+            .collect();
+        if !states.is_empty() {
+            let mut message = Vec::new();
+            Value::write(&states, &mut message);
+            self.messages.push((REPLACEABLE, message));
+        }
+    }
+
     /// For the server list.
     #[must_use]
     pub fn versions(&self) -> Vec<ModVersion> {
@@ -263,7 +294,19 @@ pub mod tests {
         MAX_MESSAGES, MessageLimit, TextComponent, data_map_messages,
     };
     use crate::mods::fields::{Input, Value};
-    use pumpkin_data::{data_maps::DataMap, tag::RegistryKey};
+    use pumpkin_data::{Block, data_maps::DataMap, tag::RegistryKey};
+
+    #[test]
+    fn clients_hear_what_gives_way() {
+        let mut needs = ClientNeeds::default();
+        needs.add_replaceable(std::iter::once(&Block::STONE));
+        assert!(needs.messages.is_empty());
+        needs.add_replaceable([&Block::STONE, &Block::SHORT_GRASS].into_iter());
+        let (channel, message) = &needs.messages[0];
+        let states = Vec::<u16>::read(&mut Input(message));
+        let grass = Block::SHORT_GRASS.default_state.id.as_u16();
+        assert_eq!((*channel, states), (super::REPLACEABLE, Some(vec![grass])));
+    }
 
     #[must_use]
     pub fn needs() -> ClientNeeds {

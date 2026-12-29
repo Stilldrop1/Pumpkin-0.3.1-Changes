@@ -18,6 +18,10 @@ use crate::entity::EntityBase;
 use crate::entity::mob::raider::create_ominous_banner;
 use crate::entity::player::Player;
 use crate::entity::r#type::from_type;
+use crate::plugin::api::events::raid::{
+    raid_finish::RaidFinishEvent, raid_spawn_wave::RaidSpawnWaveEvent, raid_stop::RaidStopEvent,
+    raid_trigger::RaidTriggerEvent,
+};
 use crate::world::World;
 use crate::world::bossbar::{Bossbar, BossbarColor, BossbarDivisions};
 
@@ -332,6 +336,15 @@ impl Raid {
         self.remove_all_players(world);
     }
 
+    /// Asks plugins whether the raid may stop, and stops it.
+    fn stop_because(&mut self, world: &World, reason: &str) -> bool {
+        let stops = !world.cancelled_by_plugin(|| RaidStopEvent::new(reason.to_owned()));
+        if stops {
+            self.stop(world);
+        }
+        stops
+    }
+
     pub fn remove_all_players(&mut self, world: &World) {
         let players = world.players.load();
         for player in players.iter() {
@@ -453,6 +466,15 @@ impl Raid {
         } else {
             0
         }
+    }
+
+    /// Counts a wave that a plugin refused as beaten, and waits for the next one.
+    fn skip_group(&mut self, world: &World) {
+        self.started = true;
+        self.wave_spawn_pos = None;
+        self.groups_spawned += 1;
+        self.raid_cooldown_ticks = 300;
+        self.update_bossbar(world);
     }
 
     pub fn spawn_group(&mut self, world: &Arc<World>, pos: BlockPos) {
@@ -746,8 +768,9 @@ impl Raid {
         if self.status == RaidStatus::Ongoing {
             let was_active = self.active;
             self.active = self.are_raid_entity_chunks_loaded(world);
-            if world.level_info.load().difficulty == Difficulty::Peaceful {
-                self.stop(world);
+            if world.level_info.load().difficulty == Difficulty::Peaceful
+                && self.stop_because(world, "peaceful")
+            {
                 return;
             }
             if was_active && !self.active {
@@ -764,8 +787,7 @@ impl Raid {
             }
 
             self.ticks_active += 1;
-            if self.ticks_active >= 48000 {
-                self.stop(world);
+            if self.ticks_active >= 48000 && self.stop_because(world, "timeout") {
                 return;
             }
 
@@ -812,6 +834,11 @@ impl Raid {
                     .or_else(|| self.find_random_spawn_pos(20))
                     .unwrap_or(self.center);
 
+                let wave = u32::try_from(self.groups_spawned + 1).unwrap_or(0);
+                if world.cancelled_by_plugin(|| RaidSpawnWaveEvent::new(wave, spawn_pos)) {
+                    self.skip_group(world);
+                    continue;
+                }
                 self.started = true;
                 self.spawn_group(world, spawn_pos);
                 self.play_sound(world, spawn_pos);
@@ -821,6 +848,8 @@ impl Raid {
             if self.is_started() && !self.has_more_waves() && raiders_alive == 0 {
                 if self.post_raid_ticks < 40 {
                     self.post_raid_ticks += 1;
+                } else if world.cancelled_by_plugin(|| RaidFinishEvent::new(true)) {
+                    self.post_raid_ticks = 0;
                 } else {
                     self.status = RaidStatus::Victory;
                     let effect = Effect {
@@ -850,8 +879,7 @@ impl Raid {
             }
         } else if self.is_over() {
             self.celebration_ticks += 1;
-            if self.celebration_ticks >= 600 {
-                self.stop(world);
+            if self.celebration_ticks >= 600 && self.stop_because(world, "finished") {
                 return;
             }
 
@@ -868,6 +896,32 @@ impl Raid {
                 self.update_bossbar(world);
             }
         }
+    }
+}
+
+impl World {
+    fn raids_are_possible(&self, player: &Player, pos: &BlockPos) -> bool {
+        !player.is_spectator()
+            && self.level_info.load().game_rules.raids
+            && self
+                .environment_attributes()
+                .get_value_bool(EnvironmentAttribute::GameplayCanStartRaid, pos)
+    }
+
+    /// Asks plugins whether a raid may start here. They are not asked about a raid that is already
+    /// going on. Call this before taking the lock of the raids.
+    #[must_use]
+    pub fn may_start_raid(&self, player: &Player, pos: BlockPos) -> bool {
+        let goes_on = || {
+            let raids = self
+                .raids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            raids.active_raid_near(pos).is_some()
+        };
+        !self.raids_are_possible(player, &pos)
+            || goes_on()
+            || !self.cancelled_by_plugin(|| RaidTriggerEvent::new(pos))
     }
 }
 
@@ -961,25 +1015,12 @@ impl Raids {
         world: &Arc<World>,
         omen_amplifier: Option<u8>,
     ) -> Option<(i32, bool)> {
-        if player.is_spectator()
-            || !world.level_info.load().game_rules.raids
-            || !world
-                .environment_attributes()
-                .get_value_bool(EnvironmentAttribute::GameplayCanStartRaid, &raid_position)
-        {
+        if !world.raids_are_possible(player, &raid_position) {
             return None;
         }
         let raid_center_pos = raid_position;
+        let existing_id = self.active_raid_near(raid_position);
 
-        let existing_id = self.raid_map.iter().find_map(|(&id, r)| {
-            let dist = r
-                .center
-                .to_f64()
-                .squared_distance_to_vec(&raid_center_pos.to_f64());
-            (r.is_active() && dist <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
-        });
-
-        // TODO: fire the cancellable `RaidTriggerEvent` before the callers take the raids lock.
         let id = existing_id.unwrap_or_else(|| {
             self.next_id += 1;
             let id = self.next_id;
@@ -995,14 +1036,22 @@ impl Raids {
         Some((id, triggered))
     }
 
+    fn active_raid_near(&self, pos: BlockPos) -> Option<i32> {
+        self.raid_map.iter().find_map(|(&id, raid)| {
+            let center = raid.center.to_f64();
+            let distance = center.squared_distance_to_vec(&pos.to_f64());
+            (raid.is_active() && distance <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
+        })
+    }
+
     pub fn tick(&mut self, world: &Arc<World>) {
         self.tick_counter += 1;
 
         let raids_enabled = world.level_info.load().game_rules.raids;
         let mut stopped_ids = Vec::new();
         for (&id, raid) in &mut self.raid_map {
-            if !raids_enabled {
-                raid.stop(world);
+            if !raids_enabled && !raid.is_stopped() {
+                raid.stop_because(world, "game_rule");
             }
             // Like vanilla, a raid that stops during its tick is removed on the next one.
             if raid.is_stopped() {

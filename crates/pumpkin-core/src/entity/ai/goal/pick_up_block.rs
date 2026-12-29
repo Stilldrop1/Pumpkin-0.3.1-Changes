@@ -87,20 +87,11 @@ impl Goal for PickUpBlockGoal {
             return;
         }
 
-        let mut event =
-            crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent::new(
-                entity.entity_id,
-                target_pos,
-                "minecraft:air".to_string(),
-            );
-        if let Some(server) = world.server.upgrade() {
-            event = server.plugin_manager.fire_blocking(&server, event);
-        }
-        if event.cancelled {
+        let Some(left) = world.entity_changes_block(entity, target_pos, BlockStateId::AIR) else {
             return;
-        }
+        };
 
-        world.set_block_state(&target_pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
+        world.set_block_state(&target_pos, left, BlockFlags::NOTIFY_ALL);
         let source: &dyn EntityBase = enderman.as_ref();
         world.emit_game_event_with_context(
             GameEvent::BlockDestroy.name(),

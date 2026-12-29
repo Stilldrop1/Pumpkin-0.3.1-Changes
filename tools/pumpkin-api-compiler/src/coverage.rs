@@ -16,6 +16,8 @@ use syn::{
 #[derive(Default, Serialize)]
 struct Evidence {
     case: String,
+    /// The fields that a plugin can write.
+    writable: BTreeSet<String>,
     #[serde(skip)]
     helpers: BTreeSet<String>,
     #[serde(skip)]
@@ -35,9 +37,13 @@ pub fn report(check: bool) -> Result<String, String> {
     let mut inventory = Inventory::new();
     for event in CURRENT.resolve(&events)? {
         let name = event.core.path.rsplit("::").next().unwrap_or_default();
+        let extended = event.extensions.iter().flat_map(|e| &e.fields);
+        let writable = event.fields.iter().chain(extended).filter(|f| f.writable);
+        let writable = writable.flat_map(|f| &f.sources).copied();
         inventory.insert(
             name.to_owned(),
             Evidence {
+                writable: writable.map(ToOwned::to_owned).collect(),
                 case: event.case,
                 ..Evidence::default()
             },
@@ -64,6 +70,7 @@ pub fn report(check: bool) -> Result<String, String> {
         }
     }
     if check {
+        check_changes(&inventory)?;
         let previous: BTreeSet<_> = include_str!("../contracts/dispatch-gaps.txt")
             .lines()
             .collect();
@@ -81,6 +88,63 @@ pub fn report(check: bool) -> Result<String, String> {
         }
     }
     serde_json::to_string_pretty(&inventory).map_err(|e| e.to_string())
+}
+
+impl Evidence {
+    /// The fields that a plugin can write but that nothing reads after the event.
+    fn unread(&self) -> BTreeSet<&str> {
+        let read = |field: &str| {
+            let label = format!("({field})");
+            let by_helper = |site: &String| {
+                ["cancelled", "cancellable", "fire_block_event"]
+                    .iter()
+                    .any(|name| site.contains(name))
+            };
+            self.returned_fields_used
+                .iter()
+                .any(|site| site.ends_with(&label))
+                || field == "cancelled" && self.dispatch.iter().any(by_helper)
+        };
+        self.writable
+            .iter()
+            .map(String::as_str)
+            .filter(|field| !read(field))
+            .collect()
+    }
+}
+
+/// `event-facts.txt` has the fields that nothing reads after the event, as they only tell what
+/// happens. A change to any other has to count, so a field that is missing there is an error.
+fn check_changes(inventory: &Inventory) -> Result<(), String> {
+    let facts: BTreeMap<&str, BTreeSet<&str>> = include_str!("../contracts/event-facts.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(": "))
+        .map(|(event, fields)| (event, fields.split(' ').collect()))
+        .collect();
+    let unread = inventory
+        .iter()
+        .filter(|(_, evidence)| !evidence.dispatch.is_empty())
+        .map(|(name, evidence)| (name.as_str(), evidence.unread()))
+        .filter(|(_, fields)| !fields.is_empty());
+    let unread: BTreeMap<_, _> = unread.collect();
+    let names: BTreeSet<_> = facts.keys().chain(unread.keys()).collect();
+    let differ = names
+        .into_iter()
+        .filter(|name| facts.get(**name) != unread.get(**name));
+    let lines: Vec<_> = differ
+        .map(|name| {
+            let fields = unread.get(name).into_iter().flatten().copied();
+            format!("{name}: {}", fields.collect::<Vec<_>>().join(" "))
+        })
+        .collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let lines = lines.join("\n");
+    Err(format!(
+        "changes to these event fields are ignored now:\n{lines}"
+    ))
 }
 
 fn requires_test(meta: &syn::Meta) -> bool {
@@ -376,6 +440,17 @@ impl Scanner<'_> {
     }
 }
 
+/// The name in the pattern `Some(name)`.
+fn in_some(pattern: &syn::Pat) -> Option<&syn::PatIdent> {
+    let syn::Pat::TupleStruct(some) = pattern else {
+        return None;
+    };
+    let Some(syn::Pat::Ident(name)) = some.elems.first() else {
+        return None;
+    };
+    some.path.is_ident("Some").then_some(name)
+}
+
 // World helpers defer event construction until the listener check succeeds.
 fn is_dispatch(call: &syn::ExprMethodCall) -> bool {
     matches!(
@@ -422,6 +497,20 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_expr_if(&mut self, branch: &'ast syn::ExprIf) {
+        if let Expr::Let(binding) = &*branch.cond
+            && let Some(name) = in_some(&binding.pat)
+            && let Some(value) = self.value(&binding.expr)
+        {
+            self.visit_expr(&branch.cond);
+            let scope = self.scope.clone();
+            self.bind(&name.ident, Some(value));
+            self.visit_block(&branch.then_branch);
+            self.scope = scope;
+            if let Some((_, other)) = &branch.else_branch {
+                self.visit_expr(other);
+            }
+            return;
+        }
         if let Expr::Let(binding) = &*branch.cond
             && let syn::Pat::TupleStruct(pattern) = &*binding.pat
             && pattern.path.is_ident("Some")
@@ -520,8 +609,16 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         self.scope = scope;
     }
     fn visit_block(&mut self, block: &'ast syn::Block) {
-        let scope = self.scope.clone();
+        let mut scope = self.scope.clone();
         visit::visit_block(self, block);
+        // `event = plugins.fire(event)` in a block counts after it too.
+        for (name, outer) in &mut scope.locals {
+            if let Some(inner) = self.scope.locals.get(name)
+                && inner.0 == outer.0
+            {
+                outer.1 |= inner.1;
+            }
+        }
         self.scope = scope;
     }
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
@@ -529,6 +626,20 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
     fn visit_local(&mut self, local: &'ast syn::Local) {
         visit::visit_local(self, local);
+        let value = local.init.as_ref().and_then(|init| self.value(&init.expr));
+        if let Some(binding) = in_some(&local.pat) {
+            self.bind(&binding.ident, value);
+            return;
+        }
+        if let syn::Pat::Struct(pattern) = &local.pat
+            && let Some((name, true)) = value
+        {
+            for field in &pattern.fields {
+                if let syn::Member::Named(id) = &field.member {
+                    self.record(&name, |e| &mut e.returned_fields_used, &id.to_string());
+                }
+            }
+        }
         if let syn::Pat::Ident(binding) = &local.pat {
             self.bind(
                 &binding.ident,

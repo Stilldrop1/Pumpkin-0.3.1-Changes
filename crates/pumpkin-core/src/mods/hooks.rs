@@ -102,6 +102,8 @@ hooks! {
         Ground: "ground",
         /// It wore out. There is no reply.
         Broken: "broken",
+        /// A player holds or wears it. This is asked every tick. The reply is only the stack.
+        Carried: "carried",
     }
 }
 
@@ -114,6 +116,23 @@ hooks! {
         Tick: "effect_tick",
         /// The last number is 0 if it was removed, 1 if it ran out and 2 if its owner died.
         End: "effect_end",
+    }
+}
+
+hooks! {
+    /// What a mob can have code for. All data starts with the world and the mob. Only `Use` has a
+    /// reply.
+    MobHook {
+        /// It is new in the world, and was not loaded with it.
+        Spawned: "mob_spawned",
+        Tick: "mob_tick",
+        /// More data: the kind of damage, who did it and how much health it lost.
+        Hurt: "mob_hurt",
+        /// More data: the kind of damage and who did it.
+        Died: "mob_died",
+        /// A player clicks it. More data: the player, the hand and the stack. The reply is a
+        /// [`Use`], and it can end with the stack that is there now.
+        Use: "mob_use",
     }
 }
 

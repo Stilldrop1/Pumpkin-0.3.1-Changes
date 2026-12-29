@@ -750,6 +750,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn the_files_of_vanilla_place_like_the_built_in_features() {
         let mut compared = 0;
         for (name, json) in vanilla("placed_feature") {
@@ -768,6 +769,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
     fn the_ores_of_vanilla_are_like_the_built_in_ones() {
         let mut compared = 0;
         for (name, json) in vanilla("feature") {

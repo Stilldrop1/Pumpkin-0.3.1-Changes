@@ -1,7 +1,7 @@
-//! What happens to the blocks, items, effects, menus and channels of a mod.
+//! What happens to the blocks, items, mobs, effects, menus and channels of a mod.
 //!
 //! [`Mod::on_hook`](crate::Mod::on_hook) gets the name of the thing, and the data can be read as
-//! the kind of hook that fits it. A block, an item or an effect only has the hooks that are listed
+//! the kind of hook that fits it. A block, an item, a mob or an effect only has the hooks that are listed
 //! in its description.
 use crate::types::{Id, Pos, Stack, State, Text, Vec3};
 use crate::{Data, Input, Result, Status};
@@ -89,6 +89,23 @@ kinds! {
         "ground" => Ground,
         /// It wore out. There is no reply.
         "broken" => Broken,
+        /// A player holds or wears it. This comes every tick. The reply can be the stack that is
+        /// there now.
+        "carried" => Carried,
+    }
+}
+
+kinds! {
+    /// What happens to a mob of the mod. Only `Use` has a reply, which is a [`Click`].
+    MobEvent {
+        /// It is new in the world, and was not loaded with it.
+        "mob_spawned" => Spawned,
+        /// This comes every tick, or as often as `every` in the description says.
+        "mob_tick" => Tick,
+        "mob_hurt" => Hurt { damage_type: String, attacker: Option<Id>, lost_health: f32 },
+        "mob_died" => Died { damage_type: String, attacker: Option<Id> },
+        /// A player clicks it. The reply can end with the stack that is there now.
+        "mob_use" => Use { player: Id, hand: String, stack: Stack },
     }
 }
 
@@ -120,6 +137,13 @@ pub struct ItemHook {
     pub holder: Id,
     pub stack: Stack,
     pub event: ItemEvent,
+}
+
+#[derive(Clone, Debug)]
+pub struct MobHook {
+    pub world: String,
+    pub mob: Id,
+    pub event: MobEvent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +220,18 @@ impl ItemHook {
             holder: data.read()?,
             stack: data.read()?,
             event: ItemEvent::read(name, &mut data)?,
+        };
+        finish(&data, hook)
+    }
+}
+
+impl MobHook {
+    pub fn read(mut data: Input<'_>) -> Result<Self> {
+        let name = data.text()?;
+        let hook = Self {
+            world: data.read()?,
+            mob: data.read()?,
+            event: MobEvent::read(name, &mut data)?,
         };
         finish(&data, hook)
     }

@@ -905,6 +905,15 @@ impl EntityBase for ItemEntity {
             let amount_picked_up = count_before - count_after;
 
             if amount_picked_up > 0 {
+                let world = self.entity.world.load_full();
+                if let Some(server) = world
+                    .server
+                    .upgrade()
+                    .filter(|server| server.mods.is_some())
+                    && let Some(entity) = world.get_entity_by_id(self.entity.entity_id)
+                {
+                    server.journal.picked(player, &world, entity);
+                }
                 if inserted
                     && let Some(thrower) = self
                         .thrower

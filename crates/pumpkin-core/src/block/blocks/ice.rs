@@ -36,6 +36,9 @@ fn melts_into(block: &Block) -> BlockStateId {
 }
 
 fn melt(world: &Arc<World>, block: &Block, position: &BlockPos) {
+    if !world.may_block_fade(position) {
+        return;
+    }
     if block == &Block::BRITTLE_ICE {
         world.break_block(
             position,
@@ -285,5 +288,76 @@ impl BlockBehaviour for BrittleIceBlock {
 
     fn broken(&self, args: BrokenArgs<'_>) {
         player_destroy(&args);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        block::blocks::{coral::coral_block::CoralBlock, fire::fire::FireBlock},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            api::events::block::block_fade::BlockFadeEvent,
+        },
+        server::Server,
+        test_support::TestServer,
+    };
+    use pumpkin_world::chunk::ChunkData;
+
+    const KEPT: BlockPos = BlockPos::new(8, 64, 8);
+    const OTHER: BlockPos = BlockPos::new(4, 64, 4);
+
+    /// Keeps the block at [`KEPT`].
+    struct Preserve;
+
+    impl EventRwHandler<BlockFadeEvent> for Preserve {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockFadeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.world.get_block(&event.block_pos), event.block);
+                event.cancelled = event.block_pos == KEPT;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_block_from_fading() {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(KEPT.chunk_position(), ChunkData::empty_sync(0, 0));
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(Preserve), EventPriority::Normal, None);
+        for (block, faded) in [
+            (&Block::ICE, &Block::WATER),
+            (&Block::TUBE_CORAL_BLOCK, &Block::DEAD_TUBE_CORAL_BLOCK),
+            (&Block::FIRE, &Block::AIR),
+        ] {
+            for position in [KEPT, OTHER] {
+                world.set_block_state(&position, block.default_state.id, BlockFlags::empty());
+                let args = OnScheduledTickArgs {
+                    world: &world,
+                    block,
+                    state_id: block.default_state.id,
+                    position: &position,
+                };
+                if block == &Block::ICE {
+                    melt(&world, block, &position);
+                } else if block == &Block::FIRE {
+                    FireBlock.on_scheduled_tick(args);
+                } else {
+                    CoralBlock.on_scheduled_tick(args);
+                }
+            }
+            assert_eq!(world.get_block(&KEPT), block);
+            assert_eq!(world.get_block(&OTHER), faded);
+        }
     }
 }
