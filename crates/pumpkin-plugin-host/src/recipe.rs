@@ -3,7 +3,8 @@ use pumpkin_data::item::Item;
 use pumpkin_data::recipes::RecipeCategoryTypes;
 use pumpkin_inventory::Inventory;
 use pumpkin_inventory::crafting::{
-    crafting_inventory::CraftingInventory, crafting_screen_handler::match_crafting_recipe,
+    crafting_inventory::CraftingInventory,
+    crafting_screen_handler::{crafting_leftovers, match_crafting_recipe},
 };
 use pumpkin_macros::api;
 use pumpkin_protocol::codec::recipe::{
@@ -385,18 +386,39 @@ impl RecipeManager {
     /// What a crafting grid with 1, 4 or 9 places makes. Nothing is used up.
     #[api(since = "0.2.1")]
     pub async fn craft(&self, grid: Vec<Option<ItemStack>>) -> Option<ItemStack> {
-        let size = [1usize, 2, 3]
-            .into_iter()
-            .find(|size| size * size == grid.len())?;
-        let inventory = CraftingInventory::new(size as u8, size as u8);
-        for (slot, stack) in grid.into_iter().enumerate() {
-            if let Some(stack) = stack {
-                inventory.set_stack(slot, stack.lock().await.clone());
-            }
-        }
+        let inventory = crafting_grid(grid).await?;
         let made = match_crafting_recipe(&inventory, Some(self.0.as_ref()))?.to_item_stack();
         (!made.is_empty()).then(|| Arc::new(Mutex::new(made)))
     }
+
+    /// What stays in each place of such a grid if one of each item is used, such as an empty
+    /// bucket. It is empty if the grid makes nothing.
+    #[api(since = "0.2.1")]
+    pub async fn get_crafting_leftovers(
+        &self,
+        grid: Vec<Option<ItemStack>>,
+    ) -> Vec<Option<ItemStack>> {
+        let Some(inventory) = crafting_grid(grid).await else {
+            return Vec::new();
+        };
+        let left = crafting_leftovers(&inventory, Some(self.0.as_ref()));
+        let left = left.into_iter().flatten();
+        left.map(|stack| (!stack.is_empty()).then(|| Arc::new(Mutex::new(stack))))
+            .collect()
+    }
+}
+
+async fn crafting_grid(grid: Vec<Option<ItemStack>>) -> Option<CraftingInventory> {
+    let size = [1usize, 2, 3]
+        .into_iter()
+        .find(|size| size * size == grid.len())?;
+    let inventory = CraftingInventory::new(size as u8, size as u8);
+    for (slot, stack) in grid.into_iter().enumerate() {
+        if let Some(stack) = stack {
+            inventory.set_stack(slot, stack.lock().await.clone());
+        }
+    }
+    Some(inventory)
 }
 
 fn item(id: &str) -> Option<&'static Item> {
