@@ -9294,6 +9294,25 @@ impl Player {
         self.find_arrow()
     }
 
+    /// Ammunition that a mod gives, such as from a quiver. With `take`, the mod removes it there.
+    pub(crate) fn find_ammo_of_mods(
+        &self,
+        weapon: &ItemStack,
+        take: bool,
+        fits: fn(&pumpkin_data::item::Item) -> bool,
+    ) -> Option<ItemStack> {
+        let player = &self.gameprofile.id;
+        let data = |data: Call| data.with(player).with(weapon).with(&take);
+        let (answer, ammo) = questions::ask(
+            &self.world(),
+            questions::FINDING_AMMO,
+            data,
+            None::<ItemStack>,
+        );
+        let ammo = ammo.filter(|ammo| answer != Answer::No && ammo.item_count > 0);
+        Some(ammo.filter(|ammo| fits(ammo.item))?.copy_with_count(1))
+    }
+
     /// Consume one arrow from the specified slot
     pub fn consume_arrow(&self, slot: usize) -> bool {
         let gamemode = self.gamemode.load();
