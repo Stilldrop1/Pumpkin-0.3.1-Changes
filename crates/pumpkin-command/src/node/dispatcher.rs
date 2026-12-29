@@ -102,6 +102,14 @@ pub struct CommandDispatcher<S: CommandSource = DummySource> {
     inactive_plugin_commands: FxHashSet<String>,
 }
 
+/// A command as [`CommandDispatcher::list_commands`] shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandListing {
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub description: String,
+}
+
 impl<S: CommandSource> Default for CommandDispatcher<S> {
     fn default() -> Self {
         Self::new()
@@ -763,6 +771,37 @@ impl<S: CommandSource> CommandDispatcher<S> {
         commands
     }
 
+    /// Lists every command that is turned on, sorted by name, or only what `source` may use.
+    #[must_use]
+    pub fn list_commands(&self, source: Option<&S>) -> Vec<CommandListing> {
+        let mut commands: Vec<CommandListing> = self
+            .tree
+            .get_root_children()
+            .into_iter()
+            .filter_map(|command| {
+                let id = NodeId::from(command);
+                let meta = &self.tree[command].meta;
+                let name = &meta.literal_lowercase;
+                if self.primary_command_name(name) != *name
+                    || self.is_disabled(name)
+                    || source.is_some_and(|source| !self.tree.can_use(id, source))
+                {
+                    return None;
+                }
+                let mut aliases = self.tree_alias_names(name);
+                aliases.retain(|alias| !self.is_disabled(alias));
+                aliases.sort();
+                Some(CommandListing {
+                    name: name.clone(),
+                    aliases,
+                    description: meta.description.to_string(),
+                })
+            })
+            .collect();
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
+        commands
+    }
+
     /// Gets all the commands usable in this dispatcher, which
     /// the given source is able to use.
     /// The map returned has the key as the command name
@@ -1020,6 +1059,29 @@ mod test {
         let source = DummySource::dummy();
         let result = dispatcher.execute_input("unknown", &source);
         assert!(result.is_err_and(|error| error.error_type == &DISPATCHER_UNKNOWN_COMMAND));
+    }
+
+    #[test]
+    fn commands_are_listed_once_with_their_other_names() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(CommandArgumentBuilder::new("zebra", "Second").build());
+        dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("apple", "First").build(),
+            &["pear", "fig"],
+        );
+        dispatcher.register(CommandArgumentBuilder::new("off", "Turned off").build());
+        dispatcher.disable_command("off");
+
+        let listed = dispatcher.list_commands(Some(&DummySource::dummy()));
+        let shown: Vec<_> = listed
+            .iter()
+            .map(|command| (command.name.as_str(), command.aliases.join(",")))
+            .collect();
+        assert_eq!(
+            shown,
+            [("apple", "fig,pear".to_string()), ("zebra", String::new())]
+        );
+        assert_eq!(listed[0].description, "First");
     }
 
     #[test]
