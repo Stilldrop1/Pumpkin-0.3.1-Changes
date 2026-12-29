@@ -17,9 +17,6 @@ EntityTargetBlockEvent
 EntityTargetLivingEntityEvent
 ExpBottleEvent
 FluidLevelChangeEvent
-HangingBreakByEntityEvent
-HangingBreakEvent
-HangingPlaceEvent
 InventoryBlockStartEvent
 MapInitializeEvent
 PigZapEvent

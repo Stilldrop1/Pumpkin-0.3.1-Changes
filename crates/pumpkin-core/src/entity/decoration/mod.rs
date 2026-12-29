@@ -18,6 +18,7 @@ fn attachment_ignores_explosion(
 }
 
 use super::{Entity, EntityBase};
+use crate::plugin::api::events::hanging::{HangingBreakByEntityEvent, HangingBreakEvent};
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 use pumpkin_data::entity::EntityType;
@@ -38,6 +39,33 @@ fn mob_damage_blocked(entity: &super::Entity, cause: Option<&dyn EntityBase>) ->
             .load()
             .game_rules
             .mob_griefing
+}
+
+/// Fires the break events. Returns whether the entity breaks.
+fn may_break(entity: &Entity, remover: Option<&dyn EntityBase>) -> bool {
+    let world = entity.world.load();
+    let Some(server) = world.server.upgrade() else {
+        return true;
+    };
+    let plugins = &server.plugin_manager;
+    if !plugins.has_handlers::<HangingBreakEvent>()
+        && !plugins.has_handlers::<HangingBreakByEntityEvent>()
+    {
+        return true;
+    }
+    let find = |entity: &Entity| world.get_entity_by_id(entity.entity_id);
+    let Some(hanging) = find(entity) else {
+        return true;
+    };
+    let remover = remover.and_then(|remover| find(remover.get_entity()));
+    if let Some(remover) = &remover {
+        let event = HangingBreakByEntityEvent::new(hanging.clone(), remover.clone());
+        if plugins.fire_blocking(&server, event).cancelled {
+            return false;
+        }
+    }
+    let event = HangingBreakEvent::new(hanging, remover);
+    !plugins.fire_blocking(&server, event).cancelled
 }
 
 fn kill_with_damage(
@@ -186,6 +214,9 @@ pub fn hanging_block(
 #[cfg(test)]
 mod tests {
     use super::{hanging_block, hanging_position};
+    use crate::plugin::api::events::hanging::{
+        HangingBreakByEntityEvent, HangingBreakEvent, HangingPlaceEvent,
+    };
     use pumpkin_data::BlockDirection;
     use pumpkin_util::math::position::BlockPos;
     use pumpkin_util::math::vector3::Vector3;
@@ -435,6 +466,176 @@ mod tests {
             .filter(|entity| entity.get_entity().entity_type == &EntityType::ITEM)
             .count();
         assert_eq!(drops, 2);
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct Watch {
+        cancel: std::sync::atomic::AtomicBool,
+        seen: std::sync::Mutex<Vec<(&'static str, Option<i32>)>>,
+    }
+
+    impl Watch {
+        fn saw(&self, event: &'static str, by: Option<i32>, cancelled: &mut bool) {
+            if let Ok(mut seen) = self.seen.lock() {
+                seen.push((event, by));
+            }
+            *cancelled = self.cancel.load(std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn take(&self) -> Vec<(&'static str, Option<i32>)> {
+            self.seen
+                .lock()
+                .map(|mut seen| std::mem::take(&mut *seen))
+                .unwrap_or_default()
+        }
+    }
+
+    macro_rules! watch {
+        ($event:ident, $name:literal, $by:expr) => {
+            impl crate::plugin::EventRwHandler<$event> for Watch {
+                fn handle<'a>(
+                    &'a self,
+                    _: &'a std::sync::Arc<crate::server::Server>,
+                    event: &'a mut $event,
+                ) -> crate::plugin::BoxFuture<'a, ()> {
+                    let by = $by(&*event);
+                    self.saw($name, by, &mut event.cancelled);
+                    Box::pin(std::future::ready(()))
+                }
+            }
+        };
+    }
+    watch!(HangingPlaceEvent, "place", |event: &HangingPlaceEvent| {
+        event.player.as_ref().map(|by| by.entity_id())
+    });
+    watch!(HangingBreakEvent, "break", |event: &HangingBreakEvent| {
+        event.remover.as_ref().map(|by| by.get_entity().entity_id)
+    });
+    watch!(
+        HangingBreakByEntityEvent,
+        "break by entity",
+        |event: &HangingBreakByEntityEvent| Some(event.remover.get_entity().entity_id)
+    );
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(clippy::too_many_lines)]
+    async fn plugins_see_and_can_stop_every_way_to_place_and_break()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::leash_knot::LeashKnotEntity;
+        use crate::entity::{MoverType, ai::test_support::java_sound_recipient};
+        use crate::plugin::api::events::EventPriority;
+        use pumpkin_data::{Block, damage::DamageType, dimension::Dimension, item::Item};
+        use pumpkin_util::math::vector2::Vector2;
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+        use std::sync::{Arc, atomic::Ordering};
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+            }
+        }
+        let (player, _peer) = java_sound_recipient(&server, &world, "Decorator")?;
+        let watch = Arc::new(Watch::default());
+        let plugins = &server.plugin_manager;
+        plugins.register_blocking::<HangingPlaceEvent, _>(
+            watch.clone(),
+            EventPriority::Normal,
+            None,
+        );
+        plugins.register_blocking::<HangingBreakEvent, _>(
+            watch.clone(),
+            EventPriority::Normal,
+            None,
+        );
+        plugins.register_blocking::<HangingBreakByEntityEvent, _>(
+            watch.clone(),
+            EventPriority::Normal,
+            None,
+        );
+
+        let id = player.entity_id();
+        let wall = BlockPos::new(8, 65, 8);
+        let set = |block: &Block| {
+            world.set_block_state(&wall, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        for item in [
+            Some(&Item::PAINTING),
+            Some(&Item::ITEM_FRAME),
+            Some(&Item::GLOW_ITEM_FRAME),
+            // A leash knot.
+            None,
+        ] {
+            let support = if item.is_some() {
+                &Block::STONE
+            } else {
+                &Block::OAK_FENCE
+            };
+            if let Some(item) = item {
+                set(support);
+                watch.cancel.store(true, Ordering::Relaxed);
+                assert!(hang(&server, &player, item, wall).is_none());
+                assert_eq!(watch.take(), [("place", Some(id))]);
+            }
+            for way in ["hit", "unsupported", "moved"] {
+                set(support);
+                watch.cancel.store(false, Ordering::Relaxed);
+                let hanging = match item {
+                    Some(item) => hang(&server, &player, item, wall).ok_or("not placed")?,
+                    None => LeashKnotEntity::create_knot(&world, wall),
+                };
+                watch.take();
+                let act = || match way {
+                    "hit" => {
+                        hanging.damage_with_context(
+                            hanging.as_ref(),
+                            1.0,
+                            DamageType::PLAYER_ATTACK,
+                            None,
+                            Some(player.as_ref()),
+                            Some(player.as_ref()),
+                        );
+                    }
+                    "unsupported" => {
+                        set(&Block::AIR);
+                        for _ in 0..101 {
+                            hanging.tick(hanging.as_ref(), &server);
+                        }
+                    }
+                    _ => hanging.move_by(
+                        hanging.as_ref(),
+                        MoverType::Piston,
+                        Vector3::new(0.5, 0.0, 0.0),
+                    ),
+                };
+                watch.cancel.store(true, Ordering::Relaxed);
+                act();
+                assert!(!hanging.get_entity().is_removed(), "{way}");
+                let first = if way == "hit" {
+                    ("break by entity", Some(id))
+                } else {
+                    ("break", None)
+                };
+                assert_eq!(watch.take(), [first], "{way}");
+
+                watch.cancel.store(false, Ordering::Relaxed);
+                act();
+                assert!(hanging.get_entity().is_removed(), "{way}");
+                let seen = watch.take();
+                if way == "hit" {
+                    assert_eq!(seen, [first, ("break", Some(id))]);
+                } else {
+                    assert_eq!(seen, [first], "{way}");
+                }
+                act();
+                assert!(watch.take().is_empty(), "{way}: broken twice");
+            }
+        }
         Ok(())
     }
 }
