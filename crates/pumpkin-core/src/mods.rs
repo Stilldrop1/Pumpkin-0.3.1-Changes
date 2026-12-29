@@ -19,6 +19,8 @@ pub(crate) mod player_tests;
 pub mod questions;
 #[cfg(test)]
 pub(crate) mod rule_tests;
+#[cfg(test)]
+mod start_tests;
 mod stores;
 pub(crate) mod teleports;
 
@@ -28,6 +30,8 @@ use pumpkin_world::generation::generator::WorldgenOverlay;
 use std::path::PathBuf;
 use std::sync::Weak;
 
+/// Told once, when the worlds are there, before the first tick and before plugins are loaded.
+pub const SERVER_STARTING: &str = "pumpkin:server_starting";
 /// Told once, when the worlds are ready and before players can join.
 pub const SERVER_STARTED: &str = "pumpkin:server_started";
 /// Told once, after the last player left and before the worlds are saved.
@@ -44,6 +48,7 @@ pub const EFFECT_ENDING: &str = "pumpkin:effect_ending";
 pub fn events() -> Vec<&'static str> {
     let mut events = names::PLUGIN_EVENTS.to_vec();
     events.extend([
+        SERVER_STARTING,
         SERVER_STARTED,
         SERVER_STOPPING,
         EFFECT_ADDING,

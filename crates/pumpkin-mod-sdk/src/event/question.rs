@@ -23,6 +23,9 @@ macro_rules! events {
 }
 
 events! {
+    /// The worlds are there, and nothing ticks yet. Plugins are loaded after this.
+    ServerStarting = "server_starting" {}
+
     /// The worlds are ready, and players can join soon.
     ServerStarted = "server_started" {}
 

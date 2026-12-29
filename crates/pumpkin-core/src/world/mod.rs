@@ -1342,7 +1342,17 @@ impl World {
     pub(crate) async fn save_for_shutdown(&self) -> Result<(), String> {
         self.save_forced_chunks().await;
         // A disabled fight has no state to flush. Preserve its unreadable file on unload.
-        self.write_dimension_data(true).await
+        let result = self.write_dimension_data(true).await;
+        result.and(self.save_custom_data())
+    }
+
+    /// Saves what plugins and mods keep with this world.
+    fn save_custom_data(&self) -> Result<(), String> {
+        let data = self
+            .custom_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write_custom_data(&self.level.level_folder, &data).inspect_err(|error| error!("{error}"))
     }
 
     pub(crate) async fn close_storage(&self) {
@@ -7673,22 +7683,13 @@ impl World {
             error!("Failed to save POI: {error}");
         }
 
-        let custom_result = write_custom_data(
-            &self.level.level_folder,
-            &self
-                .custom_data
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let custom_result = self.save_custom_data();
 
         self.level
             .should_save
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.level.level_channel.notify();
 
-        if let Err(err) = &custom_result {
-            error!("{err}");
-        }
         result?;
         custom_result?;
         let save_event = crate::plugin::api::events::world::world_save::WorldSaveEvent::new(
