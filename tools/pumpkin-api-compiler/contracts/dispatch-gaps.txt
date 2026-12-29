@@ -9,7 +9,6 @@ EnderDragonChangePhaseEvent
 EntityCombustByBlockEvent
 EntityCombustByEntityEvent
 EntityPortalExitEvent
-EntitySpellCastEvent
 EntityTargetBlockEvent
 FluidLevelChangeEvent
 InventoryBlockStartEvent
