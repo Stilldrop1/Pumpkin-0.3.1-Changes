@@ -35,7 +35,9 @@ use crate::{
     inventory::{ComparableInventory, Inventory},
     window_property::PropertyDelegate,
 };
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
     Enchantment,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
@@ -127,6 +129,15 @@ impl ScreenProperty {
     }
 }
 
+/// Whether an item is in a tag.
+pub type ItemTagLookup = Arc<dyn Fn(&Item, &str) -> bool + Send + Sync>;
+
+/// The item tags without data packs.
+#[must_use]
+pub fn built_in_item_tags() -> ItemTagLookup {
+    Arc::new(|item, tag| item.is_tagged_with(tag).unwrap_or(false))
+}
+
 /// Interface for player interactions with containers.
 ///
 /// This trait abstracts the player's ability to:
@@ -138,6 +149,12 @@ impl ScreenProperty {
 /// Implementors are typically player entities that can open containers.
 pub trait InventoryPlayer: Send + Sync {
     fn as_any(&self) -> &dyn std::any::Any;
+
+    /// The item tags of the server the player is on, with the loaded data packs.
+    fn item_tags(&self) -> ItemTagLookup {
+        built_in_item_tags()
+    }
+
     /// Drops an item into the world.
     ///
     /// # Arguments
