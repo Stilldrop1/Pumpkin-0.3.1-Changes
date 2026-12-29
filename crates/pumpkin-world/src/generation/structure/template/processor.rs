@@ -18,6 +18,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+use super::own_step::{self, OwnUse};
 use super::{BlockPlacer, BlockStateResolver, PaletteEntry};
 
 /// Structure processors are used to dynamically transform blocks in structure templates
@@ -54,6 +55,8 @@ pub enum StructureProcessor {
     },
     /// No-op processor that leaves blocks unchanged.
     Nop,
+    /// The code of a mod decides.
+    Own(OwnUse),
 }
 
 #[derive(Clone, Debug)]
@@ -476,6 +479,10 @@ impl StructureProcessor {
             }
             // Gravity moves the block instead of changing it, see `place_template_with_options`.
             Self::Gravity { .. } | Self::Nop => Some(state),
+            Self::Own(own) => {
+                let place = BlockState::from_id(placer.get_block_state(&world_pos));
+                own.process(world_pos, state, place, rng.next_i64())
+            }
             Self::ProtectedBlocks(tag) => {
                 let world_state_id = placer.get_block_state(&world_pos);
                 if tag.matches(world_state_id.to_block_id()) {
@@ -715,6 +722,14 @@ enum RawProcessor {
     },
     #[serde(rename = "minecraft:nop", alias = "nop")]
     Nop,
+    #[serde(untagged)]
+    Own {
+        processor_type: String,
+        #[serde(default)]
+        blocks: Vec<RawOutputState>,
+        #[serde(default)]
+        config: i32,
+    },
 }
 
 fn default_gravity_heightmap() -> String {
@@ -763,7 +778,7 @@ enum RawOutputStateRepr {
 
 #[derive(Deserialize, Debug)]
 #[serde(from = "RawOutputStateRepr")]
-struct RawOutputState {
+pub(super) struct RawOutputState {
     name: String,
     properties: HashMap<String, String>,
 }
@@ -865,7 +880,7 @@ enum RawBlockEntityModifier {
     Passthrough,
 }
 
-fn resolve_output_state(raw: &RawOutputState) -> Option<&'static BlockState> {
+pub(super) fn resolve_output_state(raw: &RawOutputState) -> Option<&'static BlockState> {
     let name = raw.name.strip_prefix("minecraft:").unwrap_or(&raw.name);
     let block = Block::from_name(name).or_else(|| Block::from_registry_key(name))?;
     if raw.properties.is_empty() {
@@ -1165,6 +1180,11 @@ fn convert_raw_processor(raw: RawProcessor) -> Option<StructureProcessor> {
             })
         }
         RawProcessor::Nop => Some(StructureProcessor::Nop),
+        RawProcessor::Own {
+            processor_type,
+            blocks,
+            config,
+        } => own_step::read(&processor_type, &blocks, config),
     }
 }
 
@@ -1180,10 +1200,18 @@ pub fn register_dynamic_processor_list(
         RawProcessorListWrapper::Object { processors }
         | RawProcessorListWrapper::Array(processors) => processors,
     };
-    let processors = raw_list
-        .into_iter()
-        .filter_map(convert_raw_processor)
-        .collect::<Arc<[_]>>();
+    let processors = raw_list.into_iter().filter_map(|raw| {
+        let own = match &raw {
+            RawProcessor::Own { processor_type, .. } => Some(processor_type.clone()),
+            _ => None,
+        };
+        let made = convert_raw_processor(raw).map(Ok);
+        made.or_else(|| {
+            let error = format!("{} is unknown, or its fields are wrong", own?);
+            Some(Err(serde::de::Error::custom(error)))
+        })
+    });
+    let processors = processors.collect::<Result<Arc<[_]>, serde_json::Error>>()?;
     let name_key = name.strip_prefix("minecraft:").unwrap_or(name);
     DYNAMIC_PROCESSORS.insert(name_key.to_string(), Arc::clone(&processors));
     DYNAMIC_PROCESSORS.insert(format!("minecraft:{name_key}"), Arc::clone(&processors));
