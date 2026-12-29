@@ -9,6 +9,8 @@ mod names;
 pub mod operations;
 #[cfg(test)]
 mod our_calls;
+#[cfg(test)]
+mod permission_tests;
 pub mod permissions;
 pub mod questions;
 mod stores;
