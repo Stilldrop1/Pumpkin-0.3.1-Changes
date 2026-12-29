@@ -98,7 +98,7 @@ impl EntityBase for SmallFireballEntity {
             } => {
                 let target = entity.get_entity();
                 let fire_ticks = target.fire_ticks.load(Ordering::Relaxed);
-                target.set_on_fire_for(5.0);
+                target.set_on_fire_by_entity(5.0, self.get_entity());
                 let damage_type = if owner.is_some() {
                     DamageType::FIREBALL
                 } else {
@@ -123,8 +123,10 @@ impl EntityBase for SmallFireballEntity {
                 }
             }
             ProjectileHit::Block { pos, face, .. } => {
-                let griefing = world.level_info.load().game_rules.mob_griefing;
-                if owner.as_ref().is_none_or(|owner| owner.get_mob().is_none()) || griefing {
+                let is_of_mob = owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.get_mob().is_some());
+                if !is_of_mob || world.may_grief(self.get_entity()) {
                     let fire_pos = pos.offset(face.to_offset());
                     if world.get_block_state(&fire_pos).is_air() {
                         let fire = FireBlockBase::get_fire_type(&world, &fire_pos);

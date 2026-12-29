@@ -1,5 +1,6 @@
 pub mod flowing_trait;
 pub mod lava;
+pub mod mod_fluid;
 pub mod pathfinder;
 pub mod physics;
 pub mod water;

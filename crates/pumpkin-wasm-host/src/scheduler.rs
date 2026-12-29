@@ -43,6 +43,16 @@ pub struct TaskScheduler {
     cancelled_tasks: Mutex<HashSet<TaskId>>,
     disabled_plugins: Mutex<Vec<Weak<WasmPlugin>>>,
     next_task_id: std::sync::atomic::AtomicU32,
+    saved_task_handlers: Mutex<Vec<SavedTaskHandler>>,
+}
+
+/// What a plugin runs for one of its tasks that are saved with the world.
+#[derive(Clone)]
+struct SavedTaskHandler {
+    plugin: Weak<WasmPlugin>,
+    plugin_name: String,
+    name: String,
+    handler_id: u32,
 }
 
 impl Default for TaskScheduler {
@@ -59,6 +69,7 @@ impl TaskScheduler {
             cancelled_tasks: Mutex::new(HashSet::new()),
             disabled_plugins: Mutex::new(Vec::new()),
             next_task_id: std::sync::atomic::AtomicU32::new(0),
+            saved_task_handlers: Mutex::new(Vec::new()),
         }
     }
 
@@ -128,6 +139,37 @@ impl TaskScheduler {
             .insert(id);
     }
 
+    fn set_saved_task_handler(&self, handler: SavedTaskHandler) {
+        let mut handlers = self
+            .saved_task_handlers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        handlers.retain(|other| {
+            other.plugin.strong_count() > 0
+                && (other.plugin_name != handler.plugin_name || other.name != handler.name)
+        });
+        handlers.push(handler);
+    }
+
+    /// The saved tasks that are due and whose plugin is loaded.
+    fn take_due_saved_tasks(&self, server: &Server) -> Vec<(Arc<WasmPlugin>, u32)> {
+        let handlers = self
+            .saved_task_handlers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        handlers
+            .iter()
+            .filter_map(|handler| {
+                let plugin = handler.plugin.upgrade()?;
+                server
+                    .saved_tasks
+                    .take_due(&handler.plugin_name, &handler.name)
+                    .then_some((plugin, handler.handler_id))
+            })
+            .collect()
+    }
+
     pub fn disable_plugin(&self, plugin: &Arc<WasmPlugin>) {
         let mut disabled_plugins = self
             .disabled_plugins
@@ -141,6 +183,10 @@ impl TaskScheduler {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|task| !Arc::ptr_eq(&task.plugin, plugin));
+        self.saved_task_handlers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|handler| !Weak::ptr_eq(&handler.plugin, &Arc::downgrade(plugin)));
     }
 
     fn is_plugin_disabled(
@@ -215,14 +261,15 @@ impl TaskScheduler {
 pub fn tick(scheduler: &TaskScheduler, server: &Arc<Server>) {
     let current_tick = server.tick_count.load(AtomicOrdering::Relaxed) as u64;
     for task in scheduler.take_due_tasks(current_tick) {
-        run_task(server, &task);
+        run_task(server, Arc::clone(&task.plugin), task.handler_id);
         scheduler.reschedule(task, current_tick);
+    }
+    for (plugin, handler_id) in scheduler.take_due_saved_tasks(server) {
+        run_task(server, plugin, handler_id);
     }
 }
 
-fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
-    let plugin = task.plugin.clone();
-    let handler_id = task.handler_id;
+fn run_task(server: &Arc<Server>, plugin: Arc<WasmPlugin>, handler_id: u32) {
     let server_clone = server.clone();
 
     server.spawn_task(async move {
@@ -277,5 +324,15 @@ impl TaskOwner for WasmPlugin {
 
     fn cancel_task(&self, task_id: u32) {
         self.task_scheduler.cancel_task(task_id);
+    }
+
+    fn on_saved_task(self: Arc<Self>, plugin: &str, name: String, handler_id: u32) {
+        self.task_scheduler
+            .set_saved_task_handler(SavedTaskHandler {
+                plugin: Arc::downgrade(&self),
+                plugin_name: plugin.to_owned(),
+                name,
+                handler_id,
+            });
     }
 }

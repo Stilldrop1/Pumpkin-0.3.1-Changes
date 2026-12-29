@@ -71,8 +71,13 @@ pub struct CompostableImpl {
 }
 
 impl CompostableImpl {
+    /// Vanilla only has names for some chances. Others are written as `{"chance": 0.1}`.
     pub fn read_data(data: &NbtTag) -> Option<Self> {
-        let layers = data.extract_compound()?.get_string("layers")?;
+        let data = data.extract_compound()?;
+        if let Some(chance) = data.get_float("chance") {
+            return (0.0..=1.0).contains(&chance).then_some(Self { chance });
+        }
+        let layers = data.get_string("layers")?;
         let chance = match layers.as_ref() {
             "minecraft:compostable/low" => 0.3,
             "minecraft:compostable/low_medium" => 0.5,
@@ -93,7 +98,11 @@ impl DataComponentImpl for CompostableImpl {
             0.65 => "minecraft:compostable/medium",
             0.85 => "minecraft:compostable/medium_high",
             1.0 => "minecraft:compostable/always_add_one",
-            _ => return NbtTag::End,
+            chance => {
+                let mut compound = NbtCompound::new();
+                compound.put_float("chance", chance);
+                return NbtTag::Compound(compound);
+            }
         };
         let mut compound = NbtCompound::new();
         compound.put_string("layers", layers.to_string());
@@ -686,10 +695,7 @@ impl BundleContentsImpl {
 
     #[must_use]
     pub fn can_item_be_in_bundle(stack: &crate::item_stack::ItemStack) -> bool {
-        !stack.is_empty()
-            && !crate::tag::Item::MINECRAFT_SHULKER_BOXES
-                .1
-                .contains(&stack.item.id)
+        !stack.is_empty() && stack.fits_into_items()
     }
 
     fn single_item_weight(stack: &crate::item_stack::ItemStack) -> Option<WeightFraction> {
@@ -1356,5 +1362,25 @@ mod tests {
         assert!(contents.try_insert(&mut more_diamonds));
         assert_eq!(contents.items[0].item.id, Item::DIAMOND.id);
         assert_eq!(contents.items[0].item_count, 7);
+    }
+
+    #[test]
+    fn an_item_can_have_any_chance_in_a_composter() {
+        use super::{CompostableImpl, DataComponentImpl, NbtCompound, NbtTag};
+
+        let read = |chance: f32| {
+            let mut data = NbtCompound::new();
+            data.put_float("chance", chance);
+            CompostableImpl::read_data(&NbtTag::Compound(data))
+        };
+        let own = read(0.1).unwrap();
+        assert_eq!(CompostableImpl::read_data(&own.write_data()), Some(own));
+        let named = read(0.5).unwrap().write_data();
+        let named = named.extract_compound().unwrap();
+        assert_eq!(
+            named.get_string("layers"),
+            Some("minecraft:compostable/low_medium")
+        );
+        assert_eq!(read(1.5), None);
     }
 }

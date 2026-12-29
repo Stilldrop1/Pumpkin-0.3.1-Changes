@@ -166,7 +166,7 @@ impl StriderEntity {
             3,
             Box::new(TemptGoal::with_tag(
                 1.4,
-                &tag::Item::MINECRAFT_STRIDER_TEMPT_ITEMS,
+                "minecraft:strider_tempt_items",
                 false,
             )),
         );
@@ -276,7 +276,10 @@ impl StriderEntity {
             let pos = entity.block_pos.load();
             let world = entity.world.load();
             if !entity.is_above_shape(&STRIDER_LIQUID_COLLISION_SHAPE, &pos)
-                || world.get_fluid(&pos.up()).matches_type(&Fluid::LAVA)
+                || world
+                    .get_fluid(&pos.up())
+                    .example()
+                    .matches_type(&Fluid::LAVA)
             {
                 let velo = entity.velocity.load();
                 entity.velocity.store(Vector3::new(
@@ -325,7 +328,10 @@ impl AgeableMob for StriderEntity {
 
 impl Animal for StriderEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_STRIDER_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:strider_food")
     }
 
     fn animal_walk_target_value(&self, pos: &BlockPos, level: &dyn SpawnRuleLevel) -> f32 {
@@ -400,7 +406,7 @@ impl Mob for StriderEntity {
     }
 
     fn can_stand_on_fluid(&self, fluid: &Fluid) -> bool {
-        fluid.matches_type(&Fluid::LAVA)
+        fluid.example().matches_type(&Fluid::LAVA)
     }
 
     fn liquid_collision_shape(&self) -> Option<BoundingBox> {
@@ -577,7 +583,7 @@ impl Mob for StriderEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if !self.is_food(item_stack)
+        if !self.eats(item_stack)
             && self.is_saddled()
             && !self.get_entity().has_passengers()
             && !player.get_entity().is_sneaking()
