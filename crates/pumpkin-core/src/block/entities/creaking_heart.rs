@@ -1006,6 +1006,7 @@ mod tests {
             .loaded_chunks
             .insert(east, ChunkData::empty_sync(1, 0));
         // Scheduled ticks only run in ticking chunks.
+        crate::test_support::load_around(&world, pos.chunk_position());
         world
             .forced_chunks
             .lock()
@@ -1088,6 +1089,7 @@ mod tests {
             .loaded_chunks
             .insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
         // Scheduled ticks only run in ticking chunks.
+        crate::test_support::load_around(&world, chunk);
         world
             .forced_chunks
             .lock()
@@ -1095,6 +1097,8 @@ mod tests {
             .insert(chunk);
         world.update_active_chunks();
         load_entities(&world, chunk);
+        let east = position.east().chunk_position();
+        world.level.loaded_chunks.remove(&east);
         let mut props =
             CreakingHeartLikeProperties::from_state_id(Block::CREAKING_HEART.default_state.id);
         props.axis = Axis::X;

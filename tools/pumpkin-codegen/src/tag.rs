@@ -361,6 +361,8 @@ pub(crate) fn build() -> TokenStream {
         poi_id_map.insert(format!("minecraft:{name}"), u16::from(definition.id()));
     }
 
+    // Every tag has a number, so that data packs can change what it stands for.
+    let mut tag_count: u16 = 0;
     let mut datapack_id_maps: BTreeMap<String, BTreeMap<String, u16>> = BTreeMap::new();
     let mut all_registry_keys = HashSet::new();
 
@@ -425,11 +427,13 @@ pub(crate) fn build() -> TokenStream {
 
                 if is_latest {
                     tag_entries.push(quote! {
-                        pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*]);
+                        pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*], #tag_count);
                     });
+                    tag_count += 1;
                     tag_map_entries.push(quote! { #tag_name => &#key_pascal::#tag_const_name });
                 } else {
-                    tag_map_entries.push(quote! { #tag_name => &(&[#(#values),*], &[#(#ids),*]) });
+                    tag_map_entries
+                        .push(quote! { #tag_name => &(&[#(#values),*], &[#(#ids),*], u16::MAX) });
                 }
             }
 
@@ -504,7 +508,12 @@ pub(crate) fn build() -> TokenStream {
     quote! {
         use pumpkin_util::version::JavaMinecraftVersion;
 
-        pub type Tag = (&'static [&'static str], &'static [u16]);
+        /// The names, the numbers, and the place of the tag among all built-in ones. Read it
+        /// through [`current`](crate::pack_tags::current) or [`Taggable`], which know the
+        /// changes of data packs.
+        pub type Tag = (&'static [&'static str], &'static [u16], u16);
+
+        pub(crate) const TAG_COUNT: u16 = #tag_count;
 
         #registry_key_enum
 
@@ -512,6 +521,7 @@ pub(crate) fn build() -> TokenStream {
 
         #(#all_version_code)*
 
+        /// The tags of vanilla, without the changes of data packs.
         #[must_use]
         pub const fn get_latest_map(key: RegistryKey) -> &'static phf::Map<&'static str, &'static Tag> {
             match key {
@@ -521,7 +531,7 @@ pub(crate) fn build() -> TokenStream {
 
         #[must_use]
         pub fn get_tag_values(tag_category: RegistryKey, tag: &str) -> Option<&'static [&'static str]> {
-            get_latest_map(tag_category).get(tag).map(|t| t.0)
+            crate::pack_tags::find(tag_category, tag).map(|t| t.0)
         }
 
         /// The values of a tag before its `#` references are resolved. `None` when it has none.
@@ -535,7 +545,7 @@ pub(crate) fn build() -> TokenStream {
 
         #[must_use]
         pub fn get_tag_ids(tag_category: RegistryKey, tag: &str) -> Option<&'static [u16]> {
-            get_latest_map(tag_category).get(tag).map(|t| t.1)
+            crate::pack_tags::find(tag_category, tag).map(|t| t.1)
         }
 
         #[must_use]
@@ -572,7 +582,7 @@ pub(crate) fn build() -> TokenStream {
 
             #[must_use]
             fn has_tag(&self, tag: &'static Tag) -> bool {
-                tag.1.contains(&self.registry_id())
+                crate::pack_tags::current(tag).1.contains(&self.registry_id())
             }
 
             #[must_use]

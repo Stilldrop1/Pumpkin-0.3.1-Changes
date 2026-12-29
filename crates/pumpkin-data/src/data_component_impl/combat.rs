@@ -157,15 +157,12 @@ impl Hash for Modifier {
 
 #[must_use]
 pub fn attribute_from_name(name: &str) -> Option<&'static Attributes> {
-    let stripped = name.strip_prefix("minecraft:").unwrap_or(name);
-    Attributes::ALL
-        .iter()
-        .find(|attr| attr.name == name || attr.name.strip_prefix("minecraft:") == Some(stripped))
+    crate::mod_attributes::by_name(name)
 }
 
 #[must_use]
 pub fn attribute_from_id(id: u8) -> Option<&'static Attributes> {
-    Attributes::ALL.iter().find(|attr| attr.id == id)
+    crate::mod_attributes::by_id(id)
 }
 
 #[derive(Clone, Debug, Hash, PartialEq)]

@@ -29,11 +29,17 @@ impl CommandExecutor for OpCommandExecutor {
         let server = context.server();
         let profiles = GameProfileArgumentType::get(context, ARG_TARGETS)?;
 
+        let new_level = server.basic_config.op_permission_level;
+        let mut allowed = Vec::new();
+        for profile in profiles {
+            if server.may_change_operator(&profile.name, profile.id, new_level) {
+                allowed.push(profile);
+            }
+        }
         let mut config = server.data.operator_config.write().unwrap();
         let mut successes: i32 = 0;
-        let new_level = server.basic_config.op_permission_level;
 
-        for profile in profiles {
+        for profile in allowed {
             let maybe_existing_entry = config.ops.iter_mut().find(|o| o.uuid == profile.id);
 
             if let Some(op) = maybe_existing_entry {
