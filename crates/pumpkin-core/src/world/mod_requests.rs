@@ -1,8 +1,11 @@
 //! Changes that mods ask for. They are carried out together at one point in the tick.
 use super::World;
-use crate::entity::{EntityBase, r#type::from_type};
+use crate::entity::{EntityBase, player::Player, r#type::from_type};
+use crate::net::DisconnectReason;
+use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{BlockStateId, damage::DamageType, entity::EntityType};
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+use pumpkin_util::text::TextComponent;
 use pumpkin_world::world::BlockFlags;
 use std::sync::{Arc, Mutex, PoisonError};
 use tracing::warn;
@@ -32,6 +35,48 @@ pub enum ModRequest {
     SetBlock {
         position: BlockPos,
         state: BlockStateId,
+    },
+    Heal {
+        target: Uuid,
+        amount: f32,
+    },
+    /// Adds to the movement of an entity.
+    Push {
+        target: Uuid,
+        velocity: Vector3<f64>,
+    },
+    Sound {
+        sound: Sound,
+        category: SoundCategory,
+        position: Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+        /// The players that hear it. Everyone near it if this is empty.
+        players: Vec<Uuid>,
+    },
+    /// Takes points away if the number is negative.
+    Experience {
+        player: Uuid,
+        points: i32,
+    },
+    Levels {
+        player: Uuid,
+        levels: i32,
+    },
+    /// The name in the player list, or the usual one again.
+    ListName {
+        player: Uuid,
+        name: Option<TextComponent>,
+    },
+    /// The texts above and below the player list, for one player.
+    ListTexts {
+        player: Uuid,
+        header: TextComponent,
+        footer: TextComponent,
+    },
+    Kick {
+        player: Uuid,
+        reason: TextComponent,
     },
 }
 
@@ -81,6 +126,31 @@ enum Checked {
         position: BlockPos,
         state: BlockStateId,
     },
+    Heal {
+        target: Arc<dyn EntityBase>,
+        amount: f32,
+    },
+    Push {
+        target: Arc<dyn EntityBase>,
+        velocity: Vector3<f64>,
+    },
+    Sound {
+        sound: Sound,
+        category: SoundCategory,
+        position: Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+        players: Vec<Arc<Player>>,
+    },
+    Player(Arc<Player>, PlayerChange),
+}
+
+enum PlayerChange {
+    Experience(i32),
+    Levels(i32),
+    ListName(Option<TextComponent>),
+    ListTexts(TextComponent, TextComponent),
+    Kick(TextComponent),
 }
 
 impl World {
@@ -113,7 +183,7 @@ impl World {
     }
 
     /// Carries out what is queued. Requests made meanwhile wait for the next tick.
-    pub(super) fn run_mod_requests(self: &Arc<Self>) {
+    pub(crate) fn run_mod_requests(self: &Arc<Self>) {
         let groups = std::mem::take(
             &mut *self
                 .mod_requests
@@ -142,12 +212,14 @@ impl World {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of request")]
     fn check_mod_request(&self, request: &ModRequest) -> Result<Checked, RequestRefusal> {
         let entity = |id| {
             self.get_entity_by_uuid(id)
                 .filter(|entity| !entity.get_entity().is_removed())
                 .ok_or(RequestRefusal::NoEntity)
         };
+        let player = |id| self.get_player_by_uuid(id).ok_or(RequestRefusal::NoEntity);
         let loaded = |position: Vector3<f64>| {
             let finite = [position.x, position.y, position.z]
                 .into_iter()
@@ -157,7 +229,7 @@ impl World {
                 .then_some(position)
                 .ok_or(RequestRefusal::NoPlace)
         };
-        Ok(match *request {
+        Ok(match request.clone() {
             ModRequest::Damage {
                 target,
                 amount,
@@ -200,6 +272,62 @@ impl World {
                 }
                 Checked::SetBlock { position, state }
             }
+            ModRequest::Heal { target, amount } => {
+                if !amount.is_finite() || amount < 0.0 {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                Checked::Heal {
+                    target: entity(target)?,
+                    amount,
+                }
+            }
+            ModRequest::Push { target, velocity } => {
+                let parts = [velocity.x, velocity.y, velocity.z];
+                if parts.iter().any(|part| !part.is_finite()) {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                Checked::Push {
+                    target: entity(target)?,
+                    velocity,
+                }
+            }
+            ModRequest::Sound {
+                sound,
+                category,
+                position,
+                volume,
+                pitch,
+                players,
+            } => {
+                if !volume.is_finite() || !pitch.is_finite() {
+                    return Err(RequestRefusal::BadNumber);
+                }
+                Checked::Sound {
+                    sound,
+                    category,
+                    position: loaded(position)?,
+                    volume,
+                    pitch,
+                    players: players.into_iter().map(player).collect::<Result<_, _>>()?,
+                }
+            }
+            ModRequest::Experience { player: id, points } => {
+                Checked::Player(player(id)?, PlayerChange::Experience(points))
+            }
+            ModRequest::Levels { player: id, levels } => {
+                Checked::Player(player(id)?, PlayerChange::Levels(levels))
+            }
+            ModRequest::ListName { player: id, name } => {
+                Checked::Player(player(id)?, PlayerChange::ListName(name))
+            }
+            ModRequest::ListTexts {
+                player: id,
+                header,
+                footer,
+            } => Checked::Player(player(id)?, PlayerChange::ListTexts(header, footer)),
+            ModRequest::Kick { player: id, reason } => {
+                Checked::Player(player(id)?, PlayerChange::Kick(reason))
+            }
         })
     }
 
@@ -226,6 +354,50 @@ impl World {
             Checked::SetBlock { position, state } => {
                 self.set_block_state(&position, state, BlockFlags::NOTIFY_ALL);
             }
+            Checked::Heal { target, amount } => {
+                if let Some(player) = target.get_player() {
+                    player.heal(amount);
+                } else if let Some(living) = target.get_living_entity() {
+                    living.heal(amount);
+                }
+            }
+            Checked::Push { target, velocity } => {
+                if let Some(player) = target.get_player() {
+                    let now = player.living_entity.entity.velocity.load();
+                    player.set_velocity(now + velocity);
+                } else {
+                    target.get_entity().add_velocity(velocity);
+                }
+            }
+            Checked::Sound {
+                sound,
+                category,
+                position,
+                volume,
+                pitch,
+                players,
+            } => {
+                if players.is_empty() {
+                    self.play_sound_fine(sound, category, &position, volume, pitch);
+                }
+                let seed = rand::random();
+                for player in players {
+                    player.play_sound(sound as u16, category, &position, volume, pitch, seed);
+                }
+            }
+            Checked::Player(player, change) => change.run(&player),
+        }
+    }
+}
+
+impl PlayerChange {
+    fn run(self, player: &Arc<Player>) {
+        match self {
+            Self::Experience(points) => player.add_experience_points(points),
+            Self::Levels(levels) => player.add_experience_levels(levels),
+            Self::ListName(name) => player.set_tab_list_name(name),
+            Self::ListTexts(header, footer) => player.set_tab_list_header_footer(&header, &footer),
+            Self::Kick(reason) => player.kick(DisconnectReason::Kicked, &reason),
         }
     }
 }
