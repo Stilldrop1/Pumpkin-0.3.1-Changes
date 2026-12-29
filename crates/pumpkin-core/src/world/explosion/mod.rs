@@ -18,6 +18,10 @@ use crate::{
         fire_block_drop_event, roll_loot,
     },
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
+    mods::{
+        hooks::Call,
+        questions::{self, LIGHTING_FIRES},
+    },
     world::loot::LootContextParameters,
 };
 
@@ -863,7 +867,9 @@ impl<'a> Explosion<'a> {
                 blocks.len() as u32
             }
         };
-        if self.fire {
+        let source = self.source.map(|source| source.get_entity().entity_uuid);
+        let data = |data: Call| data.with(&self.pos).with(&self.power).with(&source);
+        if questions::decide(world, LIGHTING_FIRES, data, self.fire) {
             Self::create_fire(world, &blocks);
         }
         Some(count)

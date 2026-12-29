@@ -788,3 +788,96 @@ async fn packs_say_which_blocks_a_blast_leaves_nothing_of() -> Result<(), Box<dy
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_decide_which_blasts_light_fires() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::block::{BlockHitResult, NormalUseArgs};
+    use crate::entity::ai::test_support::{java_sound_recipient, server_with_nether};
+    use crate::entity::mob::creeper::CreeperEntity;
+    use crate::entity::projectile::wind_charge::WindChargeEntity;
+    use crate::entity::r#type::from_type;
+    use crate::mods::questions::{LIGHTING_FIRES, tests::Answers};
+    use crate::mods::{Answer, Mods};
+    use crate::world::{mod_requests::ModRequest, mod_things::ModAction};
+    use pumpkin_data::BlockDirection;
+    use pumpkin_data::block_properties::{BedPart, WhiteBedLikeProperties};
+
+    let pos = BlockPos::new(8, 65, 8);
+    let middle = pos.to_centered_f64();
+    let mut bed = WhiteBedLikeProperties::default(&Block::WHITE_BED);
+    bed.part = BedPart::Head;
+    let bed = bed.to_state_id(&Block::WHITE_BED);
+    for lights in [true, false] {
+        let answer = if lights { Answer::Yes } else { Answer::No };
+        let mods: Arc<dyn Mods> = Arc::new(Answers {
+            answers: vec![(LIGHTING_FIRES, answer, Vec::new())],
+            news: std::sync::Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_nether(&folder, Some(mods)).await?;
+        let world = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Sleeper")?;
+        let fires = fireproof_floor(&world, &Block::OBSIDIAN);
+        let blast = |kind: &str| -> Result<(), Box<dyn std::error::Error>> {
+            match kind {
+                "TNT" => {
+                    let tnt = TNTBlock::prepare(&world, &pos, Block::TNT.default_state.id, None)
+                        .ok_or("not primed")?;
+                    let mut nbt = NbtCompound::new();
+                    tnt.write_custom_nbt(&mut nbt);
+                    nbt.put_short("fuse", 1);
+                    tnt.read_custom_nbt(&nbt);
+                    tnt.tick(tnt.as_ref(), &server);
+                }
+                "creeper" => {
+                    let entity = Entity::new(world.clone(), middle, &EntityType::CREEPER);
+                    CreeperEntity::new(entity).explode();
+                }
+                "bed" => {
+                    world.set_block_state(&pos, bed, BlockFlags::FORCE_STATE);
+                    let behavior = world.block_registry.get_pumpkin_block(Block::WHITE_BED.id);
+                    behavior.ok_or("no behavior")?.normal_use(NormalUseArgs {
+                        server: &server,
+                        world: &world,
+                        block: &Block::WHITE_BED,
+                        position: &pos,
+                        player: &player,
+                        hit: &BlockHitResult {
+                            face: &BlockDirection::Up,
+                            cursor_pos: &Vector3::new(0.5, 0.5, 0.5),
+                        },
+                    });
+                }
+                "wind charge" => {
+                    let id = uuid::Uuid::new_v4();
+                    let charge = from_type(&EntityType::WIND_CHARGE, middle, &world, id);
+                    let charge = charge.cast_any().downcast_ref::<WindChargeEntity>();
+                    charge.ok_or("no wind charge")?.create_explosion(middle);
+                }
+                _ => {
+                    let action = ModAction::Explode {
+                        position: middle,
+                        power: 4.0,
+                        breaks_blocks: true,
+                        source: None,
+                    };
+                    let request = vec![ModRequest::Action(action)];
+                    world.queue_mod_requests("kit".to_owned(), request, drop);
+                    world.run_mod_requests();
+                }
+            }
+            Ok(())
+        };
+        for kind in ["TNT", "creeper", "bed", "wind charge", "mod"] {
+            // Only one block in three burns, and a wind charge reaches few of them.
+            let mut lit = 0;
+            for _ in 0..20 {
+                blast(kind)?;
+                lit += fires(&Block::FIRE);
+            }
+            assert_eq!(lit > 0, lights, "{kind}");
+        }
+        server.shutdown().await;
+    }
+    Ok(())
+}
