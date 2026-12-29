@@ -55,9 +55,11 @@ impl TridentEntity {
     const FLAG_NOPHYSICS: u8 = 0x02;
 
     #[must_use]
-    pub fn loyalty_from_item(item_stack: &ItemStack) -> u8 {
-        EnchantmentHelper::modify_trident_return_acceleration(item_stack, 0.0).clamp(0.0, 127.0)
-            as u8
+    pub fn loyalty_from_item(item_stack: &ItemStack, trident: &Entity) -> u8 {
+        let world = trident.world.load_full();
+        let params = EnchantmentHelper::user_context(&world, trident);
+        EnchantmentHelper::modify_trident_return_acceleration(item_stack, 0.0, &params)
+            .clamp(0.0, 127.0) as u8
     }
 
     fn sanitize_pickup_stack(mut stack: ItemStack, pickup: &mut ArrowPickup) -> ItemStack {
@@ -135,7 +137,7 @@ impl TridentEntity {
     ) -> Self {
         let owner = owner.with_pickup_item(&item_stack);
         let clean_stack = Self::sanitize_pickup_stack(item_stack, &mut pickup);
-        let loyalty = Self::loyalty_from_item(&clean_stack);
+        let loyalty = Self::loyalty_from_item(&clean_stack, &entity);
         let foil = clean_stack.has_foil();
         Self {
             entity,
@@ -271,7 +273,7 @@ impl TridentEntity {
 
     fn refresh_item_metadata(&self, sync: bool) {
         let stack = self.item();
-        let loyalty = Self::loyalty_from_item(&stack);
+        let loyalty = Self::loyalty_from_item(&stack, &self.entity);
         let foil = stack.has_foil();
         let old_loyalty = self.loyalty.swap(loyalty, Ordering::Relaxed);
         let old_foil = self.foil.swap(foil, Ordering::Relaxed);
@@ -365,13 +367,17 @@ impl TridentEntity {
     fn on_hit_entity(&self, target: &Arc<dyn EntityBase>, hit_pos: Vector3<f64>) {
         let world = self.entity.world.load();
         let weapon_stack = self.item();
-        let damage = EnchantmentHelper::modify_damage_against(
-            &weapon_stack,
-            self.base_damage.load(),
-            Some(target.get_entity().entity_type),
-        );
-
         let owner = self.owner.get(&world);
+        let hit = EnchantmentHelper::hit_context(
+            &world,
+            target.as_ref(),
+            Some(owner.as_deref().unwrap_or(self)),
+            Some(self),
+            DamageType::TRIDENT,
+        );
+        let base_damage = self.base_damage.load();
+        let damage = EnchantmentHelper::modify_damage_against(&weapon_stack, base_damage, &hit);
+
         self.dealt_damage.store(true, Ordering::Relaxed);
         let hurt = target.damage_with_context(
             target.as_ref(),
@@ -660,17 +666,21 @@ impl EntityBase for TridentEntity {
             event_pos,
             hit_entity_id,
         );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, hit_event);
-        }
+        // A cancelled hit goes through an entity, and does nothing to a block.
+        let server = self.entity.world.load().server.upgrade();
+        let cancelled = server.is_some_and(|server| {
+            let plugins = &server.plugin_manager;
+            plugins.fire_blocking(&server, hit_event).cancelled
+        });
 
         match hit {
+            ProjectileHit::Entity { .. } if cancelled => {}
             ProjectileHit::Block {
                 pos,
                 hit_pos,
                 world_border,
                 ..
-            } => self.on_hit_block(&pos, hit_pos, world_border),
+            } => self.on_hit_block(&pos, hit_pos, world_border || cancelled),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,
@@ -727,7 +737,7 @@ mod tests {
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
 
-    use super::{ArrowPickup, TridentEntity};
+    use super::{ArrowPickup, DamageType, Entity, TridentEntity, Vector3};
     use crate::enchantment::EnchantmentHelper;
     use crate::entity::player::advancement::predicate::CriterionConditions;
 
@@ -748,12 +758,16 @@ mod tests {
     #[test]
     fn impaling_adds_2_5_per_level_only_to_sensitive_mobs() {
         let stack = enchanted_trident(&Enchantment::IMPALING, 5);
-        let drowned_dmg =
-            EnchantmentHelper::modify_damage_against(&stack, 8.0, Some(&EntityType::DROWNED));
-        let guardian_dmg =
-            EnchantmentHelper::modify_damage_against(&stack, 8.0, Some(&EntityType::GUARDIAN));
-        let zombie_dmg =
-            EnchantmentHelper::modify_damage_against(&stack, 8.0, Some(&EntityType::ZOMBIE));
+        let world = crate::test_support::TestWorld::new();
+        let damage = |victim: &'static EntityType| {
+            let victim = Entity::new(world.clone(), Vector3::default(), victim);
+            let hit =
+                EnchantmentHelper::hit_context(&world, &victim, None, None, DamageType::TRIDENT);
+            EnchantmentHelper::modify_damage_against(&stack, 8.0, &hit)
+        };
+        let drowned_dmg = damage(&EntityType::DROWNED);
+        let guardian_dmg = damage(&EntityType::GUARDIAN);
+        let zombie_dmg = damage(&EntityType::ZOMBIE);
 
         // Java Edition Impaling V: +12.5 against GUARDIAN, NOT DROWNED (undead, not aquatic tag).
         assert!((guardian_dmg - 20.5).abs() < 1.0e-6);
@@ -763,12 +777,14 @@ mod tests {
 
     #[test]
     fn loyalty_and_foil_derived_from_item_components() {
+        let world = crate::test_support::TestWorld::new();
+        let entity = Entity::new(world.clone(), Vector3::default(), &EntityType::TRIDENT);
         let plain = ItemStack::new(1, &Item::TRIDENT);
-        assert_eq!(TridentEntity::loyalty_from_item(&plain), 0);
+        assert_eq!(TridentEntity::loyalty_from_item(&plain, &entity), 0);
         assert!(!plain.has_foil());
 
         let loyalty_iii = enchanted_trident(&Enchantment::LOYALTY, 3);
-        assert_eq!(TridentEntity::loyalty_from_item(&loyalty_iii), 3);
+        assert_eq!(TridentEntity::loyalty_from_item(&loyalty_iii, &entity), 3);
         assert!(loyalty_iii.has_foil());
 
         let mut suppressed = loyalty_iii;

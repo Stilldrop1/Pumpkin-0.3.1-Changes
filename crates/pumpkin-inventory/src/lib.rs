@@ -37,6 +37,7 @@ pub mod anvil;
 pub mod beacon_screen_handler;
 pub mod brewing;
 pub mod cartography_table_screen_handler;
+pub mod click_lock;
 pub mod container_click;
 pub mod crafter_screen_handler;
 pub mod crafting;

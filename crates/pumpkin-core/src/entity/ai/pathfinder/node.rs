@@ -403,6 +403,56 @@ pub enum PathType {
 pub const PATH_TYPE_COUNT: usize = 27;
 
 impl PathType {
+    const ALL: [Self; PATH_TYPE_COUNT] = [
+        Self::Blocked,
+        Self::Open,
+        Self::Walkable,
+        Self::WalkableDoor,
+        Self::Trapdoor,
+        Self::PowderSnow,
+        Self::DangerPowderSnow,
+        Self::Fence,
+        Self::Lava,
+        Self::Water,
+        Self::WaterBorder,
+        Self::Rail,
+        Self::UnpassableRail,
+        Self::DangerFire,
+        Self::DamageFire,
+        Self::DangerOther,
+        Self::DamageOther,
+        Self::DoorOpen,
+        Self::DoorWoodClosed,
+        Self::DoorIronClosed,
+        Self::Breach,
+        Self::Leaves,
+        Self::StickyHoney,
+        Self::Cocoa,
+        Self::DamageCautious,
+        Self::DangerTrapdoor,
+        Self::BigMobsCloseToDanger,
+    ];
+
+    /// From its name in snake case, such as `damage_other`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let wanted = name.split('_').flat_map(str::chars);
+        let mut all = Self::ALL.into_iter();
+        all.find(|own| {
+            let own = format!("{own:?}").to_ascii_lowercase();
+            own.chars().eq(wanted.clone())
+        })
+    }
+
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        self as u8
+    }
+
+    pub(super) fn from_number(number: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(number)).copied()
+    }
+
     #[must_use]
     pub const fn get_malus(self) -> f32 {
         match self {

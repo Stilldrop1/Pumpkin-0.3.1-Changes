@@ -3,6 +3,7 @@ use crate::block::registry::BlockActionResult;
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
 use pumpkin_data::Block;
+use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_properties::WallTorchLikeProperties;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
@@ -16,7 +17,7 @@ pub struct PumpkinBlock;
 
 impl crate::block::BlockBehaviour for PumpkinBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
-        if args.item_stack.item != &Item::SHEARS {
+        if !args.item_stack.item.can(Ability::ShearsCarve) {
             return BlockActionResult::PassToDefaultBlockAction;
         }
         let mut props = WallTorchLikeProperties::default(&Block::CARVED_PUMPKIN);
@@ -66,7 +67,7 @@ impl crate::block::BlockBehaviour for PumpkinBlock {
         );
         args.player.increment_stat(
             pumpkin_data::statistic::StatisticCategory::Used,
-            i32::from(Item::SHEARS.id),
+            i32::from(args.item_stack.item.id),
             1,
         );
         BlockActionResult::Success
