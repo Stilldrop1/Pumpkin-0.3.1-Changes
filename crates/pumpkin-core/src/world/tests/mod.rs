@@ -1,4 +1,5 @@
 mod late_peaceful_tests;
+mod plugin_data_tests;
 mod tnt_bench;
 
 #[tokio::test]
