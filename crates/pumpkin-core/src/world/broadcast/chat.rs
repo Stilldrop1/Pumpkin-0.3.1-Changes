@@ -29,6 +29,7 @@ impl World {
                 translate,
                 bedrock_translate,
                 with,
+                ..
             } => {
                 let key = bedrock_translate.as_deref().unwrap_or(translate.as_ref());
                 if pumpkin_util::translation::has_bedrock_translation(key) {
@@ -110,6 +111,7 @@ impl World {
         }
     }
 
+    /// Sends to the recipients.
     pub fn broadcast_secure_player_chat(
         recipients: &[Arc<Player>],
         sender: &Arc<Player>,

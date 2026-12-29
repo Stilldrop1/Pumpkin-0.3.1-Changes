@@ -15,7 +15,6 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_inventory::inventory::SimpleInventory;
 use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
 use pumpkin_nbt::compound::NbtCompound;
@@ -303,18 +302,22 @@ pub(super) fn handle_nautilus_start_jump(
 
 pub(super) fn nautilus_is_food(mob: &dyn Mob, item_stack: &ItemStack) -> bool {
     if mob.is_tamed() || mob.as_ageable().is_some_and(AgeableMob::is_baby) {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_NAUTILUS_FOOD)
+        mob.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:nautilus_food")
     } else {
-        item_stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_NAUTILUS_TAMING_ITEMS)
+        mob.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:nautilus_taming_items")
     }
 }
 
 pub(super) fn consume_nautilus_food(player: &Arc<Player>, item_stack: &mut ItemStack) {
-    if item_stack
-        .item
-        .has_tag(&tag::Item::MINECRAFT_NAUTILUS_BUCKET_FOOD)
+    if player
+        .world()
+        .has_live_tag(item_stack.item, "minecraft:nautilus_bucket_food")
     {
         crate::item::items::bucket::fill_bucket_stack(
             item_stack,
@@ -347,7 +350,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
     }
 
     if !item_stack.is_empty() {
-        if !is_tame && mob.is_food(item_stack) {
+        if !is_tame && mob.eats(item_stack) {
             mob.use_player_item(player, item_stack);
             let world = entity.world.load();
             if mob.get_random().random_range(0..3) == 0 && mob.approve_taming(player) {
@@ -373,7 +376,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
             return true;
         }
 
-        if mob.is_food(item_stack)
+        if mob.eats(item_stack)
             && mob_entity.living_entity.health.load() < mob_entity.living_entity.get_max_health()
         {
             let heal = item_stack
@@ -390,7 +393,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
         }
     }
 
-    if is_tame && !player.get_entity().is_sneaking() && !mob.is_food(item_stack) {
+    if is_tame && !player.get_entity().is_sneaking() && !mob.eats(item_stack) {
         let world = player.world();
         if let Some(vehicle) = world.get_entity_by_id(entity.entity_id)
             && let Some(passenger) = world.get_player_by_id(player.entity_id())
@@ -626,6 +629,10 @@ impl Mob for NautilusEntity {
 
     fn mob_max_air_supply(&self) -> i32 {
         NAUTILUS_TOTAL_AIR_SUPPLY
+    }
+
+    fn handles_own_air_supply(&self) -> bool {
+        true
     }
 
     fn base_tick(&self) {
