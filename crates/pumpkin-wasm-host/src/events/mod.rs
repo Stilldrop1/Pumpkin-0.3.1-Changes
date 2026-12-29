@@ -282,7 +282,7 @@ pub trait ToFromWasmEvent {
 }
 
 pub(super) fn to_wasm_block_name(block: &'static Block) -> String {
-    format!("minecraft:{}", block.name)
+    block.key()
 }
 
 pub(super) fn from_wasm_block_name(block_name: &str) -> &'static Block {
@@ -291,7 +291,7 @@ pub(super) fn from_wasm_block_name(block_name: &str) -> &'static Block {
 }
 
 pub(super) fn to_wasm_entity_type(entity_type: &'static EntityType) -> String {
-    format!("minecraft:{}", entity_type.resource_name)
+    entity_type.key()
 }
 
 pub(super) fn from_wasm_entity_type(entity_type: &str) -> &'static EntityType {

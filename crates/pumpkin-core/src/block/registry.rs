@@ -1,3 +1,5 @@
+use super::fluid::mod_fluid::ModFluid;
+use super::mod_block::ModBlock;
 use crate::block::blocks::amethyst::{AmethystBlock, AmethystClusterBlock, BuddingAmethystBlock};
 use crate::block::blocks::anvil::AnvilBlock;
 use crate::block::blocks::banners::BannerBlock;
@@ -172,6 +174,7 @@ use crate::block::blocks::walls::WallBlock;
 use crate::block::blocks::wither_skull::WitherSkeletonSkullBlock;
 use crate::block::fluid::lava::FlowingLava;
 use crate::block::fluid::water::FlowingWater;
+use crate::block::soil;
 use crate::block::{
     BlockBehaviour, BlockHitResult, BlockMetadata, BlockPlaceContext, BonemealArgs, BounceOnArgs,
     FluidMetadata, GetInsideCollisionShapeArgs, GetScreenHandlerFactoryArgs, OnEntityCollisionArgs,
@@ -471,6 +474,7 @@ pub fn default_registry() -> Arc<BlockRegistry> {
     // Fluids
     manager.register_fluid(FlowingWater);
     manager.register_fluid(FlowingLava);
+    manager.add_mod_blocks();
     Arc::new(manager)
 }
 
@@ -504,6 +508,8 @@ const NO_BEHAVIOUR: u16 = u16::MAX;
 pub struct BlockRegistry {
     block_indices: [u16; pumpkin_data::BlockId::COUNT as usize],
     behaviours: Vec<Arc<dyn BlockBehaviour>>,
+    /// In the order of [`pumpkin_data::mod_blocks::all`].
+    mod_blocks: Vec<Arc<dyn BlockBehaviour>>,
     fluids: FxHashMap<u16, Arc<dyn FluidBehaviour>>,
     /// Type name of each entry in `behaviours`, so tests can check which family a block resolves to.
     #[cfg(test)]
@@ -518,6 +524,7 @@ impl Default for BlockRegistry {
         Self {
             block_indices: [NO_BEHAVIOUR; pumpkin_data::BlockId::COUNT as usize],
             behaviours: Vec::new(),
+            mod_blocks: Vec::new(),
             fluids: FxHashMap::default(),
             #[cfg(test)]
             behaviour_names: Vec::new(),
@@ -564,6 +571,18 @@ impl BlockRegistry {
             behaviour.perform_bonemeal(args);
         }
         true
+    }
+
+    fn add_mod_blocks(&mut self) {
+        for block in pumpkin_data::mod_blocks::all() {
+            let kind = block.id.kind();
+            let like = (kind != block.id).then(|| self.get_pumpkin_block(kind).cloned());
+            self.mod_blocks
+                .push(Arc::new(ModBlock::new(block, like.flatten())));
+        }
+        for fluid in pumpkin_data::mod_fluids::all() {
+            self.fluids.insert(fluid.id, Arc::new(ModFluid::new(fluid)));
+        }
     }
 
     #[allow(clippy::expect_used)]
@@ -726,7 +745,7 @@ impl BlockRegistry {
         world: &Arc<World>,
     ) -> BlockActionResult {
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
+        if let Some(pumpkin_block) = pumpkin_block.filter(|_| block.is_enabled()) {
             return pumpkin_block.normal_use(NormalUseArgs {
                 server,
                 world,
@@ -791,7 +810,7 @@ impl BlockRegistry {
         world: &Arc<World>,
     ) -> BlockActionResult {
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
+        if let Some(pumpkin_block) = pumpkin_block.filter(|_| block.is_enabled()) {
             return pumpkin_block.use_with_item(UseWithItemArgs {
                 server,
                 world,
@@ -819,6 +838,9 @@ impl BlockRegistry {
         direction: Option<BlockDirection>,
         place_context: Option<&BlockPlaceContext>,
     ) -> bool {
+        if let Some(answer) = soil::carries(block_accessor, block, position) {
+            return answer;
+        }
         let pumpkin_block = self.get_pumpkin_block(block.id);
         if let Some(pumpkin_block) = pumpkin_block {
             return pumpkin_block.can_place_at(CanPlaceAtArgs {
@@ -932,6 +954,10 @@ impl BlockRegistry {
             {
                 world.add_block_entity(entity);
             }
+        }
+
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
         }
 
         let pumpkin_block = self.get_pumpkin_block(block.id);
@@ -1100,9 +1126,16 @@ impl BlockRegistry {
         neighbor_location: &BlockPos,
         neighbor_state_id: BlockStateId,
     ) -> BlockStateId {
+        if FallingBlock::has_own_rules(block) {
+            FallingBlock::plan_fall(world, block, position);
+        }
+        let soil = soil::carries(world.as_ref(), block, position);
+        if soil == Some(false) {
+            return BlockStateId::AIR;
+        }
         let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
+        let new = pumpkin_block.map_or(state_id, |pumpkin_block| {
+            pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
                 world,
                 block,
                 state_id,
@@ -1110,9 +1143,13 @@ impl BlockRegistry {
                 direction,
                 neighbor_position: neighbor_location,
                 neighbor_state_id,
-            });
+            })
+        });
+        // The plant does not know that this soil is fine. Its other half can still be gone.
+        if new == BlockStateId::AIR && soil == Some(true) && direction != BlockDirection::Up {
+            return state_id;
         }
-        state_id
+        new
     }
 
     pub fn update_neighbors(&self, world: &Arc<World>, position: &BlockPos, flags: BlockFlags) {
@@ -1157,7 +1194,10 @@ impl BlockRegistry {
     #[inline]
     #[must_use]
     pub fn get_pumpkin_block(&self, block: BlockId) -> Option<&Arc<dyn BlockBehaviour>> {
-        let idx = self.block_indices[block.as_u16() as usize];
+        let Some(&idx) = self.block_indices.get(block.as_u16() as usize) else {
+            let index = block.as_u16() - BlockId::COUNT;
+            return self.mod_blocks.get(usize::from(index));
+        };
         if idx == NO_BEHAVIOUR {
             None
         } else {

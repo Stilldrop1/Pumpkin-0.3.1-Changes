@@ -254,19 +254,7 @@ impl<'a> EnvironmentAttributes<'a> {
         category: &'static MobCategory,
         pos: &BlockPos,
     ) -> &'static [Spawner] {
-        let spawners = &self.world.get_biome(pos).spawners;
-        match category.id {
-            id if id == MobCategory::MONSTER.id => spawners.monster,
-            id if id == MobCategory::CREATURE.id => spawners.creature,
-            id if id == MobCategory::AMBIENT.id => spawners.ambient,
-            id if id == MobCategory::AXOLOTLS.id => spawners.axolotls,
-            id if id == MobCategory::UNDERGROUND_WATER_CREATURE.id => {
-                spawners.underground_water_creature
-            }
-            id if id == MobCategory::WATER_CREATURE.id => spawners.water_creature,
-            id if id == MobCategory::WATER_AMBIENT.id => spawners.water_ambient,
-            _ => spawners.misc,
-        }
+        pumpkin_data::mod_entities::spawners(self.world.get_biome(pos), category)
     }
 
     /// Evaluates `EnvironmentAttributes.NATURAL_MOB_SPAWNS` spawn cost for `entity_type` at `pos`.
@@ -281,8 +269,7 @@ impl<'a> EnvironmentAttributes<'a> {
         }
         self.world
             .get_biome(pos)
-            .spawn_costs
-            .get(entity_type.resource_name)
+            .spawn_cost(entity_type.resource_name)
     }
 
     /// Evaluates a `BedRule` environment attribute at a position.
