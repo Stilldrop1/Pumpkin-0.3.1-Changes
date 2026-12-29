@@ -33,6 +33,13 @@ const SECRET: [u8; 16] = [7; 16];
 async fn encrypting_server(
     folder: &tempfile::TempDir,
 ) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
+    offline_server(folder, true).await
+}
+
+async fn offline_server(
+    folder: &tempfile::TempDir,
+    encryption: bool,
+) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
     let basic = BasicConfiguration {
         default_level_name: folder.path().to_string_lossy().into_owned(),
         allow_nether: false,
@@ -41,7 +48,8 @@ async fn encrypting_server(
     };
     let mut advanced = AdvancedConfiguration::default();
     advanced.networking.java.online_mode = false;
-    advanced.networking.java.encryption = true;
+    advanced.networking.java.encryption = encryption;
+    advanced.networking.java.compression.enabled = encryption;
     advanced.networking.bedrock.online_mode = false;
     Ok(Server::new(
         basic,
@@ -400,5 +408,152 @@ async fn a_plugin_can_refuse_a_login() -> TestResult {
         let kicked = packet.payload.windows(9).any(|bytes| bytes == b"Not today");
         assert_eq!(kicked, !allowed);
     }
+    Ok(())
+}
+
+/// A plugin that rewrites the packets of a 1.21 client, which has other numbers for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines)]
+async fn an_older_client_logs_in_through_a_plugin() -> TestResult {
+    use crate::plugin::api::events::server::packet::{
+        JavaConnectionPacketReceivedEvent, JavaConnectionPacketSentEvent,
+    };
+    use crate::plugin::event_change_tests::change;
+    use pumpkin_protocol::java::client::config::{
+        CFinishConfig, CKnownPacks, CPluginMessage, CRegistryData, CUpdateTags,
+    };
+    use pumpkin_protocol::java::client::login::CLoginSuccess;
+    use pumpkin_protocol::java::server::{
+        config::{SAcknowledgeFinishConfig, SKnownPacks},
+        handshake::SHandShake,
+        login::SLoginAcknowledged,
+    };
+
+    const OLD: JavaMinecraftVersion = JavaMinecraftVersion::V_1_21;
+    const NEW: JavaMinecraftVersion = CURRENT_MC_VERSION;
+
+    let folder = tempfile::tempdir()?;
+    let server = offline_server(&folder, false).await?;
+    server.plugin_manager.java_versions.register("old", [OLD]);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = seen.clone();
+    change(&server, move |event: &mut JavaConnectionPacketSentEvent| {
+        assert_eq!(event.version, OLD);
+        let ids = if event.state == ConnectionState::Login {
+            vec![(CLoginSuccess::to_id(NEW), CLoginSuccess::to_id(OLD))]
+        } else {
+            vec![
+                (CPluginMessage::to_id(NEW), CPluginMessage::to_id(OLD)),
+                (CKnownPacks::to_id(NEW), CKnownPacks::to_id(OLD)),
+                (CRegistryData::to_id(NEW), CRegistryData::to_id(OLD)),
+                (CUpdateTags::to_id(NEW), CUpdateTags::to_id(OLD)),
+                (CFinishConfig::to_id(NEW), CFinishConfig::to_id(OLD)),
+            ]
+        };
+        if event.state == ConnectionState::Login {
+            // 1.21 has no session and no options at the end, and one more yes or no.
+            let mut payload = event.payload[..event.payload.len() - 17].to_vec();
+            payload.push(0);
+            event.payload = payload.into();
+        }
+        match ids.iter().find(|(new, _)| *new == event.packet_id) {
+            Some((_, old)) => event.packet_id = *old,
+            // A client that old does not know the packet.
+            None => event.cancelled = true,
+        }
+    });
+    change(
+        &server,
+        move |event: &mut JavaConnectionPacketReceivedEvent| {
+            let mut heard = heard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            heard.push((event.state, event.packet_id));
+            let ids = if event.state == ConnectionState::Login {
+                vec![
+                    (SLoginStart::to_id(OLD), SLoginStart::to_id(NEW)),
+                    (
+                        SLoginAcknowledged::to_id(OLD),
+                        SLoginAcknowledged::to_id(NEW),
+                    ),
+                ]
+            } else {
+                vec![
+                    (SKnownPacks::to_id(OLD), SKnownPacks::to_id(NEW)),
+                    (
+                        SAcknowledgeFinishConfig::to_id(OLD),
+                        SAcknowledgeFinishConfig::to_id(NEW),
+                    ),
+                ]
+            };
+            let id = ids.iter().find(|(old, _)| *old == event.packet_id);
+            event.packet_id = id.map_or(-1, |(_, new)| *new);
+        },
+    );
+
+    let (mut connection, mut client) = login_connection(&server, NEW);
+    connection
+        .connection_state
+        .store(ConnectionState::HandShake);
+    let hello = SHandShake {
+        protocol_version: pumpkin_protocol::VarInt(OLD.protocol_version()),
+        server_address: "localhost".into(),
+        server_port: 25565,
+        next_state: ConnectionState::Login,
+    };
+    let mut payload = Vec::new();
+    hello.write_packet_data(&mut payload, &OLD)?;
+    let hello = RawPacket {
+        id: 0,
+        payload: payload.into(),
+    };
+    assert!(connection.handle_packet(&server, &hello).await?.is_none());
+    assert!(!connection.is_closed());
+    assert_eq!(connection.version.load(), OLD);
+
+    let start = SLoginStart {
+        name: "Steve".into(),
+        uuid: Uuid::from_u128(1),
+    };
+    let start = serverbound(&start, OLD)?;
+    assert!(connection.handle_packet(&server, &start).await?.is_none());
+    // The client can read the answer in its own format.
+    let success = receive(&mut client).await?;
+    assert_eq!(success.id, CLoginSuccess::to_id(OLD));
+    let mut expected = Vec::new();
+    let id = offline_uuid("Steve");
+    CLoginSuccess::new(&id, "Steve", &[], false, Uuid::nil(), 0)
+        .write_packet_data(&mut expected, &OLD)?;
+    assert_eq!(success.payload, expected);
+
+    let packet = serverbound(&SLoginAcknowledged, OLD)?;
+    assert!(connection.handle_packet(&server, &packet).await?.is_none());
+    let packs = RawPacket {
+        id: SKnownPacks::to_id(OLD),
+        payload: Bytes::from_static(&[0]),
+    };
+    assert!(connection.handle_packet(&server, &packs).await?.is_none());
+    let mut registries = 0;
+    loop {
+        let packet = receive(&mut client).await?;
+        if packet.id == CFinishConfig::to_id(OLD) {
+            break;
+        }
+        registries += u32::from(packet.id == CRegistryData::to_id(OLD));
+    }
+    assert!(registries > 0);
+    let packet = serverbound(&SAcknowledgeFinishConfig, OLD)?;
+    let done = connection.handle_packet(&server, &packet).await?;
+    let Some(PacketHandlerResult::ReadyToPlay(profile, _)) = done else {
+        return Err("the client did not get in".into());
+    };
+    assert_eq!((profile.name.as_str(), profile.id), ("Steve", id));
+    assert_eq!(connection.connection_state.load(), ConnectionState::Play);
+    let seen = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len();
+    assert_eq!(seen, 4);
+    server.shutdown().await;
     Ok(())
 }

@@ -231,6 +231,72 @@ fn collect(folder: &Path, files: &mut Vec<(String, String)>) -> std::io::Result<
     Ok(())
 }
 
+/// The tests of a file are at its end. Some files only name theirs near the start.
+fn without_tests(text: &str) -> String {
+    let text = text.replace('\r', "");
+    let mut tests = text
+        .match_indices("#[cfg(test)]\nmod ")
+        .filter(|(start, _)| {
+            let name = text[*start..].lines().nth(1);
+            name.is_some_and(|name| name.ends_with('{'))
+        });
+    let end = tests.next().map_or(text.len(), |(start, _)| start);
+    text[..end].to_owned()
+}
+
+/// The connection chooses the version of a packet. Only the code of the network knows about it.
+#[test]
+#[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
+fn no_packet_asks_for_a_version() -> TestResult {
+    let mut files = Vec::new();
+    collect(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/src").as_ref(),
+        &mut files,
+    )?;
+    let mut wrong = Vec::new();
+    for (name, text) in &files {
+        if name.contains("test") || name.contains("/entity/ai/mod.rs") {
+            continue;
+        }
+        let text = without_tests(text);
+        if !name.contains("/src/net/java/") {
+            let by_hand = [
+                "write_packet_for_version(",
+                "send_packet_now_as(",
+                "packet_encoder::serialize_packet",
+                "write_packet_data(",
+            ];
+            wrong.extend(
+                by_hand
+                    .iter()
+                    .filter(|call| text.contains(**call))
+                    .map(|call| format!("{call} in {name}")),
+            );
+        }
+        // A packet that is made for a version, such as `CLogin::new(version, ..)`.
+        for (start, _) in text.match_indices("::new(") {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            let packet = text[..start]
+                .rsplit(|c| !word(c))
+                .next()
+                .unwrap_or_default();
+            let mut letters = packet.chars();
+            let is_packet = matches!(letters.next(), Some('C'))
+                && letters.next().is_some_and(char::is_uppercase)
+                && letters.next().is_some_and(char::is_lowercase);
+            let end = text[start..]
+                .find(';')
+                .map_or(text.len(), |end| start + end);
+            if is_packet && text[start..end].contains("version.load()") {
+                wrong.push(format!("{packet} in {name}"));
+            }
+        }
+    }
+    assert!(files.len() > 1000, "{}", files.len());
+    assert_eq!(wrong, Vec::<String>::new());
+    Ok(())
+}
+
 #[test]
 #[cfg_attr(target_os = "android", ignore = "the emulator has no source tree")]
 fn every_event_happens_somewhere() -> TestResult {
@@ -243,21 +309,10 @@ fn every_event_happens_somewhere() -> TestResult {
         .into_iter()
         .partition(|(name, _)| name.contains("/plugin/api/events/"));
     let is_test = |name: &str| name.contains("test") || name.contains("/plugin/loader/");
-    // The tests of a file are at its end. Some files only name theirs near the start.
-    let code = |text: &str| {
-        let mut tests = text
-            .match_indices("#[cfg(test)]\nmod ")
-            .filter(|(start, _)| {
-                let name = text[*start..].lines().nth(1);
-                name.is_some_and(|name| name.ends_with('{'))
-            });
-        let end = tests.next().map_or(text.len(), |(start, _)| start);
-        text[..end].to_owned()
-    };
     let others: Vec<String> = others
         .iter()
         .filter(|(name, _)| !is_test(name))
-        .map(|(_, text)| code(&text.replace('\r', "")))
+        .map(|(_, text)| without_tests(text))
         .collect();
     let mut count = 0;
     let mut unused = Vec::new();

@@ -146,7 +146,7 @@ fn a_mod_and_a_plugin_find_and_call_each_other() {
     });
     let loader = Arc::new(TestLoader::default());
     let path = loader.add("friend", load(&heard), ok());
-    let server = test_server_with(loader, Some(test_mod.clone()));
+    let server = test_server_with(loader.clone(), Some(test_mod.clone()));
     let manager = &server.plugin_manager;
     let both = ["mod called", "plugin called", "plugin heard", "mod heard"];
     server.runtime.block_on(async {
@@ -172,5 +172,17 @@ fn a_mod_and_a_plugin_find_and_call_each_other() {
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
         world.run_mod_requests();
         assert_eq!(take(&heard), ["mod called"]);
+
+        // The server stops with the mod and another plugin on it.
+        let path = loader.add("late", ok(), ok());
+        assert!(manager.try_load_plugin(&server, &path).await.is_ok());
+        assert!(manager.is_plugin_active("late"));
+        let before = loader.unloaded();
+        assert!(manager.unload_all_plugins().await.is_ok());
+        assert!(!manager.is_plugin_loaded("late"));
+        assert_eq!(loader.unloaded(), before + 1);
+        server.shutdown().await;
+        drop(world);
+        assert_eq!(take(&heard), Vec::<&str>::new());
     });
 }
