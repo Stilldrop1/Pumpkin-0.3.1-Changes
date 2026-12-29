@@ -1288,7 +1288,7 @@ impl JavaClient {
                 let player_c = player.clone();
                 let server_c = server.clone();
                 // TODO: commands write the world off-tick, racing tick read-then-write, run them in the tick
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatCommand { command: &cmd };
                         client
@@ -1296,6 +1296,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SChatCommandSigned::to_id(version) => {
                 let mut signed_payload = payload;
@@ -1311,7 +1315,7 @@ impl JavaClient {
                 let player_c = player.clone();
                 let server_c = server.clone();
                 // TODO: commands write the world off-tick, racing tick read-then-write; run them in the tick
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatCommand { command: &cmd };
                         client
@@ -1319,6 +1323,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SChatMessage::to_id(version) => {
                 let packet = SChatMessage::read(&mut payload, &version)?;
@@ -1332,7 +1340,7 @@ impl JavaClient {
                 let client_platform = player.client.clone();
                 let player_c = player.clone();
                 let server_c = server.clone();
-                server.spawn_task(async move {
+                let run = player.said.push(async move {
                     if let ClientPlatform::Java(client) = client_platform.as_ref() {
                         let packet = SChatMessage {
                             message: &msg,
@@ -1348,6 +1356,10 @@ impl JavaClient {
                             .await;
                     }
                 });
+                if run {
+                    let said = player.said.clone();
+                    server.spawn_task(async move { said.run().await });
+                }
             }
             id if id == SClientInformationPlay::to_id(version) => {
                 self.handle_client_information(
