@@ -12,16 +12,22 @@ use pumpkin_core::{
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_util::text::{TextComponent, color::NamedColor};
 use pumpkin_wasm_host::WasmPluginLoader;
-use pumpkin_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
+use pumpkin_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION, safe_change};
 use tracing::{debug, info, warn};
 
 use crate::banner;
 
 pub const CARGO_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEVELOPMENT_NOTICE: &str = "Pumpkin is currently under heavy development!";
-pub const ISSUES_URL: &str = "https://github.com/Pumpkin-MC/Pumpkin/issues";
+pub const ISSUES_URL: &str = "https://github.com/Stilldrop1/Pumpkin-0.3.1-Changes/issues";
 pub const DISCORD_URL: &str = "https://discord.gg/wT8XjrjKkf";
 pub const DONATE_URL: &str = "https://pumpkinmc.org/donate/";
+
+fn tell_old_world(old: Option<&std::path::Path>) {
+    if let Some(old) = old {
+        info!("The world as it was before is in {}", old.display());
+    }
+}
 
 #[allow(clippy::too_many_lines)]
 pub async fn run(options: DedicatedServerOptions) {
@@ -60,8 +66,11 @@ pub async fn run(options: DedicatedServerOptions) {
             world_dir.display(),
             target_format.name()
         );
-        match pumpkin_world::chunk::io::converter::convert_world(&world_dir, &target_config, true) {
-            Ok(stats) => {
+        match safe_change::change(&world_dir, |copy| {
+            pumpkin_world::chunk::io::converter::convert_world(copy, &target_config, true)
+        }) {
+            Ok((stats, old)) => {
+                tell_old_world(old.as_deref());
                 info!(
                     "Converted {} region(s) ({} chunk(s)) to {} format in {}ms",
                     stats.regions_converted,
@@ -87,7 +96,7 @@ pub async fn run(options: DedicatedServerOptions) {
             TextComponent::text("Pumpkin")
                 .color_named(NamedColor::Gold)
                 .to_pretty_console(),
-            TextComponent::text(CARGO_PKG_VERSION.to_string())
+            TextComponent::text(format!("{CARGO_PKG_VERSION} {}", pumpkin_core::BUILD_MARK))
                 .color_named(NamedColor::Green)
                 .to_pretty_console(),
             TextComponent::text(CURRENT_MC_VERSION.protocol_version().to_string())
@@ -124,6 +133,10 @@ pub async fn run(options: DedicatedServerOptions) {
     }
 
     let world_dir = exec_dir.join(config.basic.get_world_path());
+    if let Err(error) = safe_change::recover(&world_dir) {
+        tracing::error!("An interrupted change of the world could not be undone: {error}");
+        exit(1);
+    }
     if options.force_upgrade {
         let anvil_cfg = match &config.advanced.world.chunk {
             pumpkin_config::chunk::ChunkConfig::Anvil(cfg) => cfg.clone(),
@@ -133,11 +146,14 @@ pub async fn run(options: DedicatedServerOptions) {
         info!("Forcing world upgrade for {}...", upgrade_dir.display());
         let upgrade_started = Instant::now();
         match tokio::task::spawn_blocking(move || {
-            pumpkin_world::chunk::io::converter::force_upgrade_world(&upgrade_dir, &anvil_cfg)
+            safe_change::change(&upgrade_dir, |copy| {
+                pumpkin_world::chunk::io::converter::force_upgrade_world(copy, &anvil_cfg)
+            })
         })
         .await
         {
-            Ok(Ok(stats)) => {
+            Ok(Ok((stats, old))) => {
+                tell_old_world(old.as_deref());
                 info!(
                     "Force-upgraded {} chunk(s) across {} region(s) in {}ms",
                     stats.chunks_converted,
@@ -184,12 +200,20 @@ pub async fn run(options: DedicatedServerOptions) {
     let native_wit_loader = Arc::new(wasm_loader.native_wit_loader());
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];
 
+    let world = exec_dir.join(config.basic.get_world_path());
+    let mods =
+        crate::mods::load(&exec_dir, &world, &config.advanced.mods).unwrap_or_else(|error| {
+            tracing::error!("{error}");
+            exit(1);
+        });
+
     let pumpkin_server = PumpkinServer::new(
         config.basic,
         config.advanced,
         config.telemetry,
         vanilla_data,
         plugin_loaders,
+        mods,
         true,
     )
     .await

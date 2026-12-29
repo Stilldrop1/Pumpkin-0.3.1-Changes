@@ -1,4 +1,5 @@
 mod late_peaceful_tests;
+mod plugin_data_tests;
 mod tnt_bench;
 
 #[tokio::test]
@@ -504,6 +505,7 @@ fn force_test_chunk(world: &super::World) {
         chunk,
         pumpkin_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y),
     );
+    crate::test_support::load_around(world, chunk);
     world
         .forced_chunks
         .lock()
@@ -1792,6 +1794,10 @@ async fn saved_moving_blocks_resume_in_the_block_ticking_ring()
     // Vanilla creates the block entities of every loaded chunk, also in the ring.
     let folder = tempfile::tempdir()?;
     let world = crate::entity::ai::test_support::world(&folder);
+    // All chunks around it but the one with the block are there.
+    let moving = Vector2::new(1, 0);
+    crate::test_support::load_around(&world, Vector2::new(0, 0));
+    world.level.loaded_chunks.remove(&moving);
     world
         .forced_chunks
         .lock()
@@ -2015,6 +2021,7 @@ async fn observer_pulse_survives_a_save_and_reload_mid_tick()
     let target = BlockPos::new(1, 64, 1);
     let observer = BlockPos::new(1, 64, 2);
     let force = |world: &Arc<World>| {
+        crate::test_support::load_around(world, pos);
         world
             .forced_chunks
             .lock()
@@ -2156,6 +2163,13 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .level
             .loaded_chunks
             .insert(chunk_pos, std::sync::Arc::new(chunk));
+        let neighbor = ChunkData::empty_sync(1, 0);
+        neighbor.set_block_absolute_y(0, 64, 8, log);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.east().chunk_position(), neighbor);
+        crate::test_support::load_around(&world, chunk_pos);
         world
             .forced_chunks
             .lock()
@@ -2163,12 +2177,6 @@ async fn reloaded_heart_retry_runs_without_another_neighbor_update()
             .insert(chunk_pos);
         world.update_active_chunks();
         load_entities(&world, chunk_pos);
-        let neighbor = ChunkData::empty_sync(1, 0);
-        neighbor.set_block_absolute_y(0, 64, 8, log);
-        world
-            .level
-            .loaded_chunks
-            .insert(pos.east().chunk_position(), neighbor);
         for _ in 0..20 {
             world.tick_chunks();
         }
@@ -2476,6 +2484,7 @@ async fn listener_collision_changes_in_ticking_chunks_invalidate_nearby_routes()
         | BlockFlags::UPDATE_KNOWN_SHAPE;
     world.set_block_state(&near, Block::STONE.default_state.id, flags);
     assert_eq!(next_node_index(), Some(1));
+    crate::test_support::load_around(&world, chunk);
     world
         .forced_chunks
         .lock()
@@ -2703,7 +2712,7 @@ async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std:
     // The chunk is saved, but the item is not marked as removed yet.
     let first = drop();
     let list: [Arc<dyn EntityBase>; 1] = [first.clone()];
-    world.save_entities_by_chunk(&list, [pos], true).await;
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
     first.on_player_collision(&player);
     assert_eq!(player.inventory.count_item(&Item::DIAMOND), 0);
     assert_eq!(saved(), 1);
@@ -2713,7 +2722,7 @@ async fn an_item_is_saved_or_picked_up_but_not_both() -> Result<(), Box<dyn std:
     second.on_player_collision(&player);
     assert_eq!(player.inventory.count_item(&Item::DIAMOND), 3);
     let list: [Arc<dyn EntityBase>; 1] = [second];
-    world.save_entities_by_chunk(&list, [pos], true).await;
+    world.save_entities_by_chunk(&list, [pos], true, 0).await;
     assert_eq!(saved(), 1);
     server.shutdown().await;
     Ok(())
@@ -3673,5 +3682,71 @@ async fn generated_shape_removal_respects_cancellation_and_retries_replacements(
             .contains_key(ProtoChunk::POST_PROCESSING)
     );
     server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_effects_are_sent_again_after_a_change_of_world()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::{
+        dimension::Dimension, effect::StatusEffect, packet::CURRENT_MC_VERSION, potion::Effect,
+    };
+    use pumpkin_protocol::{
+        java::{
+            client::play::{CKeepAlive, CRespawn, CUpdateMobEffect},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        packet::MultiVersionJavaPacket,
+    };
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_world::chunk::ChunkData;
+
+    let server = TestServer::new();
+    let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+    let pos = BlockPos::new(2, 64, 2);
+    nether
+        .level
+        .loaded_chunks
+        .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+    let (player, peer) = test_support::java_sound_recipient(&server, &overworld, "Traveller")?;
+    player.living_entity.add_effect(Effect {
+        effect_type: &StatusEffect::SPEED,
+        duration: 600,
+        amplifier: 1,
+        ambient: false,
+        show_particles: true,
+        show_icon: true,
+        blend: false,
+    });
+
+    let marker = 46;
+    let travel = async {
+        player
+            .teleport_world(nether.clone(), pos.to_f64(), None, None)
+            .await;
+        let client = player.client.java().ok_or("missing Java client")?;
+        assert!(client.try_send_packet(&CKeepAlive::new(marker)));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+    let (sent, packets) = tokio::join!(
+        travel,
+        test_support::read_java_packets_through_marker(&mut decoder, CURRENT_MC_VERSION, marker)
+    );
+    sent?;
+    let packets = packets?;
+    assert!(std::sync::Arc::ptr_eq(&player.world(), &nether));
+
+    let respawn = packets
+        .iter()
+        .position(|packet| packet.id == CRespawn::to_id(CURRENT_MC_VERSION))
+        .ok_or("missing respawn")?;
+    let effects = packets[respawn..]
+        .iter()
+        .filter(|packet| packet.id == CUpdateMobEffect::to_id(CURRENT_MC_VERSION))
+        .count();
+    assert_eq!(effects, 1);
     Ok(())
 }

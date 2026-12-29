@@ -1,4 +1,5 @@
 use super::BlockEntity;
+use crate::world::game_event::vibration::frequency;
 use crate::{
     block::blocks::redstone::sculk_sensor::SculkSensorBlock,
     entity::EntityBase,
@@ -58,12 +59,7 @@ impl<const CALIBRATED: bool> Sensor<CALIBRATED> {
             BlockId::SCULK_SENSOR
         };
         state.to_block().id == expected
-            && SculkSensorBlock::can_receive(
-                world,
-                &self.position,
-                state,
-                event.vibration_frequency(),
-            )
+            && SculkSensorBlock::can_receive(world, &self.position, state, frequency(event))
     }
 
     pub(crate) fn step(&self, world: &World, entity: &dyn EntityBase) {
@@ -158,8 +154,7 @@ impl<const CALIBRATED: bool> BlockEntity for Sensor<CALIBRATED> {
             .map(VibrationData::read_nbt)
             .unwrap_or_default();
         // Other listeners can persist registered events that have no sensor frequency.
-        let supported =
-            |event: &VibrationInfo| (1..=15).contains(&event.event.vibration_frequency());
+        let supported = |event: &VibrationInfo| (1..=15).contains(&frequency(event.event));
         vibration.current = vibration.current.filter(supported);
         vibration.candidate = vibration.candidate.filter(|(event, _)| supported(event));
         Self {
@@ -212,7 +207,7 @@ impl<const CALIBRATED: bool> BlockEntity for Sensor<CALIBRATED> {
                     world,
                     self,
                     power,
-                    event.event.vibration_frequency(),
+                    frequency(event.event),
                     source.as_ref(),
                 );
             },
@@ -258,6 +253,7 @@ mod tests {
                     .loaded_chunks
                     .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
                 test_support::load_entities(world, Vector2::new(x, z));
+                crate::test_support::load_around(world, Vector2::new(x, z));
             }
         }
         *world

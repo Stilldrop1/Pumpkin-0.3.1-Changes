@@ -5,6 +5,7 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 
 use super::EnchantmentEntityEffectExt;
+use super::replace_block::change_block;
 use crate::entity::Entity;
 use crate::entity::player::Player;
 use crate::world::World;
@@ -48,12 +49,27 @@ impl SetBlockProperties {
         world: &Arc<World>,
         _enchantment_level: i32,
         _owner: Option<&Arc<Player>>,
-        _entity: Option<&Entity>,
+        entity: Option<&Entity>,
         position: Vector3<f64>,
     ) {
         let target = self.target_position(position);
-        if let Some(event) = self.trigger_game_event {
-            world.emit_game_event(event.name(), target.to_centered_f64());
+        let block = world.get_block(&target);
+        let mut values: Vec<_> = block
+            .property_values(world.get_block_state_id(&target))
+            .collect();
+        for (key, value) in &self.properties {
+            // Blocks without the property keep their state.
+            let Ok(property) = block.parse_property(key, value) else {
+                continue;
+            };
+            for slot in &mut values {
+                if slot.key_str() == property.key_str() {
+                    *slot = property;
+                }
+            }
+        }
+        if let Some(state) = block.state_from_properties(&values) {
+            change_block(world, &target, state, entity, self.trigger_game_event);
         }
     }
 }

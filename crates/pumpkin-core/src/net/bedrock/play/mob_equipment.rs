@@ -14,9 +14,7 @@ impl BedrockClient {
             return;
         }
         let previous_slot = player.inventory.get_selected_slot();
-        let mut event = PlayerItemHeldEvent::new(player.clone(), previous_slot, slot);
-        event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled {
+        if !player.change_selected_slot(server, slot) {
             self.try_enqueue_client_packet(&CPlayerHotbar {
                 selected_slot: VarUInt(u32::from(previous_slot)),
                 container_id,
@@ -25,11 +23,6 @@ impl BedrockClient {
             return;
         }
 
-        let inv = player.inventory();
-        inv.set_selected_slot(slot);
-        let stack = inv.held_item();
-        let equipment = &[(EquipmentSlot::MAIN_HAND, stack)];
-        player.living_entity.send_equipment_changes(equipment);
         player.update_bedrock_shield_sneaking();
     }
 

@@ -1,0 +1,21 @@
+[package]
+name = "pumpkin-mod-tools"
+description = "Packs, signs and checks mods"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+pumpkin-mod-loader.workspace = true
+rand.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+toml.workspace = true
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
