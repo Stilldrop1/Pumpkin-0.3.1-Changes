@@ -20,14 +20,14 @@ use super::super::{BrainState, BrainTick, VisibilityContext};
 
 #[must_use]
 pub fn world_for_dimension(world: &Arc<World>, dimension: &Dimension) -> Option<Arc<World>> {
-    if world.dimension.id == dimension.id {
+    if world.dimension.minecraft_name == dimension.minecraft_name {
         return Some(Arc::clone(world));
     }
     let server = world.server.upgrade()?;
     let worlds = server.worlds.load();
     worlds
         .iter()
-        .find(|candidate| candidate.dimension.id == dimension.id)
+        .find(|candidate| candidate.dimension.minecraft_name == dimension.minecraft_name)
         .cloned()
 }
 
@@ -219,9 +219,9 @@ pub fn is_within_attack_range_with_margin(
     let mob_entity = body.get_mob_entity();
     let main_hand = mob_entity.living_entity.held_item(body);
     let weapon_range = |stack: &pumpkin_data::item_stack::ItemStack| {
-        if stack.item.id == pumpkin_data::item::Item::CROSSBOW.id {
+        if crate::entity::mob::equipment::is_crossbow(stack.item) {
             Some(8)
-        } else if stack.item.id == pumpkin_data::item::Item::BOW.id {
+        } else if crate::entity::mob::equipment::is_bow(stack.item) {
             Some(15)
         } else {
             None

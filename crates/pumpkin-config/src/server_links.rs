@@ -48,7 +48,7 @@ impl Default for ServerLinksConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            bug_report: "https://github.com/Pumpkin-MC/Pumpkin/issues".to_string(),
+            bug_report: "https://github.com/Stilldrop1/Pumpkin-0.3.1-Changes/issues".to_string(),
             support: String::new(),
             status: String::new(),
             feedback: String::new(),

@@ -1,5 +1,9 @@
 //! Sound packets sent from `World` to nearby players.
 
+use crate::mods::{
+    Answer,
+    questions::{ASKED_SOUNDS, SOUND_PLAYING, ask, ask_mods, has_listeners},
+};
 use crate::world::World;
 use crate::world::chunker::is_within_chebyshev_distance;
 use crate::{
@@ -52,6 +56,24 @@ impl World {
             seed,
         );
         self.broadcast_packet_all(&packet);
+    }
+
+    /// Plays a sound of vanilla or of a mod. Those of vanilla only go to players near it.
+    pub(crate) fn play_any_sound(
+        &self,
+        sound: &pumpkin_data::data_component_impl::IdOr<
+            pumpkin_data::data_component_impl::SoundEvent,
+        >,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        if let pumpkin_data::data_component_impl::IdOr::Id(sound) = sound {
+            self.play_sound_fine(*sound, category, position, volume, pitch);
+        } else {
+            self.play_sound_event_fine(sound, category, position, volume, pitch);
+        }
     }
 
     pub fn play_sound_event_expect(
@@ -169,6 +191,44 @@ impl World {
         self.play_sound_raw_expect(player, sound as u16, category, position, 1.0, 1.0);
     }
 
+    /// What is played instead, or nothing if a mod does not want the sound.
+    fn ask_about_sound(
+        &self,
+        sound_id: u16,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) -> Option<(u16, f32, f32)> {
+        let usual = Some((sound_id, volume, pitch));
+        if !has_listeners(self, SOUND_PLAYING) {
+            return usual;
+        }
+        let Some(server) = self.server.upgrade() else {
+            return usual;
+        };
+        let names = server.asked_sounds.get_or_init(|| {
+            let (_, names) = ask_mods(
+                server.mods.as_deref(),
+                ASKED_SOUNDS,
+                |data| data,
+                Vec::new(),
+            );
+            let names: Vec<String> = names;
+            let known =
+                |name: &String| Sound::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+            names.iter().filter_map(known).collect()
+        });
+        let Some(sound) = names.iter().find(|sound| **sound as u16 == sound_id) else {
+            return usual;
+        };
+        let value = (sound.to_name().to_owned(), (volume, pitch));
+        let (answer, (name, (volume, pitch))) =
+            ask(self, SOUND_PLAYING, |data| data.with(position), value);
+        let name = name.strip_prefix("minecraft:").unwrap_or(&name);
+        let sound = Sound::from_name(name).unwrap_or(*sound);
+        (answer != Answer::No).then_some((sound as u16, volume, pitch))
+    }
+
     pub fn play_sound_raw(
         &self,
         sound_id: u16,
@@ -190,8 +250,33 @@ impl World {
         pitch: f32,
         seed: i64,
     ) {
+        let asked = self.ask_about_sound(sound_id, position, volume, pitch);
+        let Some((sound_id, volume, pitch)) = asked else {
+            return;
+        };
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
+        self.send_sound(&packet, position, volume);
+    }
 
+    /// Plays a sound by its name, also one that only resource packs know, for the players near it.
+    pub(crate) fn play_named_sound(
+        &self,
+        name: &str,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let sound = IdOr::Value(pumpkin_protocol::SoundEvent {
+            sound_name: name.into(),
+            range: None,
+        });
+        let seed = rand::rng().random::<i64>();
+        let packet = CSoundEffect::new(sound, category, position, volume, pitch, seed);
+        self.send_sound(&packet, position, volume);
+    }
+
+    fn send_sound(&self, packet: &CSoundEffect, position: &Vector3<f64>, volume: f32) {
         // Calculate the number of chunks the sound can be heard from based on its volume.
         let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
@@ -203,7 +288,7 @@ impl World {
             is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
         });
 
-        Self::broadcast_java_players(&packet, recipients);
+        Self::broadcast_java_players(packet, recipients);
     }
 
     pub fn play_sound_raw_expect(
@@ -215,6 +300,10 @@ impl World {
         volume: f32,
         pitch: f32,
     ) {
+        let asked = self.ask_about_sound(sound_id, position, volume, pitch);
+        let Some((sound_id, volume, pitch)) = asked else {
+            return;
+        };
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
 
@@ -272,5 +361,95 @@ impl World {
             f64::from(position.0.z) + 0.5,
         );
         self.play_sound_expect(player, sound, category, &new_vec);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::ai::test_support::{java_sound_recipient, server, wait_for_java_packets};
+    use crate::entity::{missing::tests::add_test_mobs, r#type::from_type};
+    use crate::plugin::api::events::{EventPriority, server::packet::PacketSentEvent};
+    use crate::plugin::{BoxFuture, EventRwHandler};
+    use crate::server::Server;
+    use pumpkin_data::packet::clientbound::play::SOUND;
+    use pumpkin_data::{damage::DamageType, dimension::Dimension, entity::EntityType};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use uuid::Uuid;
+
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<bool>>);
+
+    impl EventRwHandler<PacketSentEvent> for Heard {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            if event.packet_id == SOUND.0 {
+                let own = event.payload.windows(8).any(|part| part == b"own:hiss");
+                let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                heard.push(own);
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mob_makes_the_sound_of_its_mod() -> Result<(), Box<dyn std::error::Error>> {
+        add_test_mobs();
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, mut peer) = java_sound_recipient(&server, &world, "Listener")?;
+        let heard = Arc::new(Heard::default());
+        let manager = &server.plugin_manager;
+        manager.register_blocking::<PacketSentEvent, _>(heard.clone(), EventPriority::Normal, None);
+        for (name, own) in [("own:hydra", true), ("pig", false)] {
+            let kind = EntityType::from_name(name).ok_or("no mob")?;
+            let mob = from_type(kind, player.position(), &world, Uuid::new_v4());
+            assert!(mob.damage(mob.as_ref(), 1.0, DamageType::GENERIC));
+            wait_for_java_packets(&player, &mut peer).await?;
+            let mut heard = heard.0.lock().map_err(|_| "lock")?;
+            assert_eq!(*heard, [own], "{name}");
+            heard.clear();
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod joined_tests1 {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::questions::tests::{Answers, bytes};
+    use pumpkin_data::dimension::Dimension;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_change_the_sounds_they_name() -> Result<(), Box<dyn std::error::Error>> {
+        let names = vec!["minecraft:entity.cow.ambient".to_owned()];
+        let other = ("entity.pig.ambient".to_owned(), (0.5f32, 2.0f32));
+        for answer in [Answer::Usual, Answer::No] {
+            let mods = Arc::new(Answers {
+                answers: vec![
+                    (ASKED_SOUNDS, Answer::Usual, bytes(&names)),
+                    (SOUND_PLAYING, answer, bytes(&other)),
+                ],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            let ask =
+                |sound: Sound| world.ask_about_sound(sound as u16, &Vector3::default(), 1.0, 1.0);
+            let changed = (Sound::EntityPigAmbient as u16, 0.5, 2.0);
+            let expected = (answer == Answer::Usual).then_some(changed);
+            assert_eq!(ask(Sound::EntityCowAmbient), expected);
+            let usual = (Sound::EntityCatHiss as u16, 1.0, 1.0);
+            assert_eq!(ask(Sound::EntityCatHiss), Some(usual));
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }

@@ -1,7 +1,4 @@
-use pumpkin_data::{
-    structures::{Structure, StructureKeys},
-    tag::{RegistryKey, get_tag_ids},
-};
+use pumpkin_data::structures::{Structure, StructureKeys, StructureType};
 
 use crate::{
     ProtoChunk,
@@ -52,6 +49,28 @@ pub fn generate_structure_position(
     generate_structure_position_checked(*key, structure, context, |_| true)
 }
 
+/// The structure of vanilla that is built like one of a pack.
+const fn built_like(structure: &Structure) -> Option<StructureKeys> {
+    Some(match structure.structure_type {
+        StructureType::Jigsaw => StructureKeys::VillagePlains,
+        StructureType::BuriedTreasure => StructureKeys::BuriedTreasure,
+        StructureType::DesertPyramid => StructureKeys::DesertPyramid,
+        StructureType::EndCity => StructureKeys::EndCity,
+        StructureType::Fortress => StructureKeys::Fortress,
+        StructureType::Igloo => StructureKeys::Igloo,
+        StructureType::JungleTemple => StructureKeys::JunglePyramid,
+        StructureType::WoodlandMansion => StructureKeys::Mansion,
+        StructureType::Mineshaft => StructureKeys::Mineshaft,
+        StructureType::OceanMonument => StructureKeys::Monument,
+        StructureType::NetherFossil => StructureKeys::NetherFossil,
+        StructureType::OceanRuin => StructureKeys::OceanRuinCold,
+        StructureType::Shipwreck => StructureKeys::Shipwreck,
+        StructureType::Stronghold => StructureKeys::Stronghold,
+        StructureType::SwampHut => StructureKeys::SwampHut,
+        StructureType::RuinedPortal | StructureType::Unknown => return None,
+    })
+}
+
 #[must_use]
 #[allow(clippy::too_many_lines)]
 fn generate_structure_position_checked(
@@ -60,7 +79,12 @@ fn generate_structure_position_checked(
     context: StructureGeneratorContext<'_>,
     is_valid_biome: impl FnOnce(pumpkin_util::math::position::BlockPos) -> bool,
 ) -> Option<StructurePosition> {
+    let key = match key {
+        StructureKeys::Pack(_) => built_like(structure)?,
+        key => key,
+    };
     match key {
+        StructureKeys::Pack(_) => None,
         StructureKeys::BuriedTreasure => {
             BuriedTreasureGenerator::get_structure_position(&BuriedTreasureGenerator, context)
                 .filter(|pos| is_valid_biome(pos.start_pos))
@@ -192,13 +216,7 @@ pub fn try_generate_structure(
     sea_level: i32,
     height_sampler: Option<&mut dyn crate::generation::structure::structures::HeightSampler>,
 ) -> Option<StructurePosition> {
-    let biomes = get_tag_ids(
-        RegistryKey::WorldgenBiome,
-        structure
-            .biomes
-            .strip_prefix('#')
-            .unwrap_or(structure.biomes),
-    )?;
+    let biomes = ProtoChunk::structure_biomes(*key);
     let random = create_chunk_random(seed, chunk.x, chunk.z);
     let context = StructureGeneratorContext {
         seed,
@@ -235,14 +253,8 @@ pub fn lazily_generate_structure(
     biome_supplier: &dyn BiomeSupplier,
     multi_noise_sampler: &mut MultiNoiseSampler,
 ) -> Option<StructurePosition> {
-    let biomes = get_tag_ids(
-        RegistryKey::WorldgenBiome,
-        structure
-            .biomes
-            .strip_prefix('#')
-            .unwrap_or(structure.biomes),
-    )?;
-    if *key == StructureKeys::Monument {
+    let biomes = ProtoChunk::structure_biomes(*key);
+    if structure.structure_type == StructureType::OceanMonument {
         let center_x = crate::generation::positions::chunk_pos::get_center_x(context.chunk_x);
         let center_z = crate::generation::positions::chunk_pos::get_center_z(context.chunk_z);
         let start_y = context

@@ -149,7 +149,8 @@ impl<'a> PistonHandler<'a> {
     fn try_move(&mut self, pos: BlockPos, dir: BlockDirection) -> bool {
         let (mut block, block_state) = self.get_block_and_state(&pos);
         if block_state.is_air() {
-            return true;
+            // A part of the row could be in a missing chunk, and would stay behind.
+            return self.world.is_loaded_around(&pos, 0);
         }
         if !self.is_pushable(&pos, block, block_state, false, dir) {
             return true;
@@ -167,6 +168,9 @@ impl<'a> PistonHandler<'a> {
         while self.is_sticky(block) {
             let block_pos = pos.offset_dir(self.motion_direction.opposite().to_offset(), i as i32);
             let block2 = block;
+            if !self.world.is_loaded_around(&block_pos, 0) {
+                return false;
+            }
             let (next_block, next_state) = self.get_block_and_state(&block_pos);
             if next_state.is_air()
                 || !self.can_stick_to_each_other(block2, next_block)

@@ -32,6 +32,15 @@ pub struct LevelConfig {
     #[serde(default)]
     #[toml(default = Self::default().chunk_io_threads)]
     pub chunk_io_threads: usize,
+    /// Takes an entity out of the world when its tick fails, instead of stopping the server. The log
+    /// says which one it was, where, and why.
+    #[serde(default)]
+    #[toml(default = Self::default().remove_failing_entities)]
+    pub remove_failing_entities: bool,
+    /// Ladders and vines hold everything that touches them, not only what has its feet in them.
+    #[serde(default)]
+    #[toml(default = Self::default().full_box_ladders)]
+    pub full_box_ladders: bool,
     // TODO: More options
 }
 
@@ -104,6 +113,8 @@ impl Default for LevelConfig {
             copy_before_upgrade: default_copy_before_upgrade(),
             entity_islands: EntityIslandsConfig::default(),
             chunk_io_threads: 0,
+            remove_failing_entities: false,
+            full_box_ladders: false,
         }
     }
 }

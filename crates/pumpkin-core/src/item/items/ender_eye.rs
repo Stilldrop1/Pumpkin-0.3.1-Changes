@@ -15,7 +15,6 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::structures::StructureSet;
 use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockDirection};
 use pumpkin_util::Hand;
@@ -147,7 +146,7 @@ fn find_stronghold(world: &Arc<World>, origin: BlockPos) -> Option<BlockPos> {
     let level = &world.level;
     let generator = level.world_gen();
 
-    let strongholds = StructureSet::get("strongholds")?;
+    let strongholds = pumpkin_data::pack_structures::set("strongholds")?;
 
     // Pending positions leave the eye unthrown and unconsumed, so the player can retry
     match find_nearest_structure(
