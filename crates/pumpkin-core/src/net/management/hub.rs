@@ -16,7 +16,6 @@ use pumpkin_config::{
 
 pub struct ManagementSettings {
     pub autosave: AtomicBool,
-    pub difficulty: ArcSwap<String>,
     pub enforce_allowlist: AtomicBool,
     pub max_players: AtomicU32,
     pub pause_when_empty_seconds: AtomicI32,
@@ -24,7 +23,6 @@ pub struct ManagementSettings {
     pub motd: ArcSwap<String>,
     pub spawn_protection_radius: AtomicU32,
     pub force_game_mode: AtomicBool,
-    pub game_mode: ArcSwap<String>,
     pub view_distance: AtomicU32,
     pub simulation_distance: AtomicU32,
     pub accept_transfers: AtomicBool,
@@ -44,9 +42,6 @@ impl ManagementSettings {
     ) -> Self {
         Self {
             autosave: AtomicBool::new(true),
-            difficulty: ArcSwap::from_pointee(
-                format!("{:?}", basic.default_difficulty).to_lowercase(),
-            ),
             enforce_allowlist: AtomicBool::new(basic.enforce_whitelist),
             max_players: AtomicU32::new(advanced.networking.java.max_players),
             pause_when_empty_seconds: AtomicI32::new(60),
@@ -54,9 +49,6 @@ impl ManagementSettings {
             motd: ArcSwap::from_pointee(advanced.networking.java.motd.clone()),
             spawn_protection_radius: AtomicU32::new(basic.spawn_protection),
             force_game_mode: AtomicBool::new(basic.force_gamemode),
-            game_mode: ArcSwap::from_pointee(
-                format!("{:?}", basic.default_gamemode).to_lowercase(),
-            ),
             view_distance: AtomicU32::new(advanced.networking.java.view_distance.get() as u32),
             simulation_distance: AtomicU32::new(
                 advanced.networking.java.simulation_distance.get() as u32

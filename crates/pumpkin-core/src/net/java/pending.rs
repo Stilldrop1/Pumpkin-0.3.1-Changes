@@ -755,7 +755,7 @@ impl PendingConnection {
             profile,
             &self.address,
             server,
-            server.advanced_config.networking.java.max_players,
+            server.max_players(),
             self.overruled_refusal,
         )
         .map(|(_, message)| message)

@@ -201,7 +201,7 @@ impl PendingConnection {
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
-        let max_players = server.advanced_config.networking.java.max_players;
+        let max_players = server.max_players();
         match crate::net::verify_login(profile, &self.address, server, max_players).await {
             Ok(overruled) => self.overruled_refusal = overruled,
             Err((_, message)) => {
