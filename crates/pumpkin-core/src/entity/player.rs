@@ -8886,6 +8886,11 @@ impl Player {
                 .cancel();
         };
 
+        if !self.world().allows_menu_click(self, &packet) {
+            cancel_screen();
+            return;
+        }
+
         send_cancellable_blocking! {{
             server;
             InventoryClickEvent::new(

@@ -59,7 +59,7 @@ pub fn same<T: EventField + ?Sized>(field: &T, input: &mut Input<'_>) -> Option<
 }
 
 /// A field that a mod can replace.
-pub(super) trait Value: Sized {
+pub trait Value: Sized {
     fn write(&self, out: &mut Vec<u8>);
     fn read(input: &mut Input<'_>) -> Option<Self>;
 }

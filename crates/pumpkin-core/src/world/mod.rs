@@ -180,6 +180,7 @@ pub mod end;
 pub use end::{dragon_fight, end_podium};
 pub mod environment;
 pub mod mod_requests;
+pub mod mod_things;
 mod players;
 pub(crate) use players::player_touch::pickup_area;
 pub mod scoreboard;
@@ -399,6 +400,7 @@ pub struct World {
     /// A map of unsent block changes, keyed by block position.
     unsent_block_changes: std::sync::Mutex<FxHashMap<BlockPos, BlockStateId>>,
     mod_requests: mod_requests::ModRequests,
+    mod_things: mod_things::ModThings,
     spawning_chunks: std::sync::Mutex<Vec<(Vector2<i32>, Arc<ChunkData>)>>,
     block_change_buffer: std::sync::Mutex<Vec<(BlockPos, BlockStateId)>>,
     /// Persisted vanilla POI storage for portals, test controllers, and other block POIs.
@@ -612,6 +614,7 @@ impl World {
             block_ticks_this_tick: std::sync::Mutex::default(),
             unsent_block_changes: std::sync::Mutex::new(FxHashMap::default()),
             mod_requests: mod_requests::ModRequests::default(),
+            mod_things: mod_things::ModThings::default(),
             block_change_buffer: std::sync::Mutex::new(Vec::new()),
             spawning_chunks: std::sync::Mutex::new(Vec::new()),
             portal_poi: std::sync::Mutex::new(portal_poi),
@@ -936,6 +939,7 @@ impl World {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         self.collect_portal_chunks(&mut forced_chunks);
+        self.collect_mod_areas(&mut forced_chunks);
         forced_chunks.extend(
             self.game_test_forced_chunks
                 .lock()
@@ -1093,6 +1097,7 @@ impl World {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .contains_key(&pos)
                         || world.has_portal_ticket(pos)
+                        || world.is_held_by_mod(pos)
                         || world.dragon_fight.as_ref().is_some_and(|fight| {
                             let fight = fight
                                 .lock()
@@ -1737,6 +1742,7 @@ impl World {
         // After player packets and scheduled ticks, before entities, like vanilla: a block
         // placed by a packet is already there when an event queued last tick runs.
         self.run_mod_requests();
+        self.tick_mod_things();
         self.flush_block_updates();
         self.flush_synced_block_events();
         self.handling_tick.store(false, Ordering::Relaxed);
