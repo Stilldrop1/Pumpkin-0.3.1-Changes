@@ -6,6 +6,7 @@ use crate::data_component_impl::{DataComponentImpl, EnchantmentsImpl, ItemNameIm
 use crate::enchantment::Enchantment;
 use crate::entity::EntityType;
 use crate::item::Item;
+use crate::item_stack::ItemStack;
 use crate::mod_stores::Stores;
 use crate::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
@@ -80,6 +81,8 @@ pub struct Rules {
     pub no_combining: bool,
     /// Grindstones do not take it.
     pub no_grindstone: bool,
+    /// How many fit in a stack that has the component, if that is less than usual.
+    pub stack_limits: Vec<(DataComponent, u8)>,
     /// Every stack has at least these levels, without showing them.
     pub enchantments: Vec<(&'static Enchantment, i32)>,
     /// Added to the levels of a stack that has them.
@@ -232,6 +235,13 @@ pub fn rules(item: &Item) -> Option<&'static Rules> {
 }
 
 impl Rules {
+    /// The lowest limit that holds for the stack.
+    pub(crate) fn stack_limit(&self, stack: &ItemStack) -> Option<u8> {
+        let holds = |(component, _): &&(DataComponent, u8)| stack.has_data_component(*component);
+        let limits = self.stack_limits.iter().filter(holds);
+        limits.map(|(_, limit)| (*limit).max(1)).min()
+    }
+
     pub(crate) fn enchantments_of(&self, own: Option<&EnchantmentsImpl>) -> EnchantmentsImpl {
         let mut levels = own.map_or_else(Vec::new, |own| own.enchantment.to_vec());
         for (enchantment, least) in &self.enchantments {
@@ -288,7 +298,6 @@ impl Item {
 mod tests {
     use super::*;
     use crate::data_component_impl::MaxStackSizeImpl;
-    use crate::item_stack::ItemStack;
 
     fn wrench(name: &str, component: &str) -> Declaration {
         let mut components = NbtCompound::new();
@@ -301,6 +310,7 @@ mod tests {
             rules: Rules {
                 enchantments: vec![(&Enchantment::EFFICIENCY, 2)],
                 enchantment_bonus: vec![(&Enchantment::EFFICIENCY, 1)],
+                stack_limits: vec![(DataComponent::CustomName, 2)],
                 ..Rules::default()
             },
             stores: Stores::default(),
