@@ -1,12 +1,24 @@
 //! How the game talks to mods. The code that runs them is in `pumpkin-mod-loader`.
+pub mod fields;
+mod names;
+pub mod operations;
+
+use crate::server::Server;
 use std::path::PathBuf;
+use std::sync::Weak;
 
 /// Told once, when the worlds are ready and before players can join.
 pub const SERVER_STARTED: &str = "pumpkin:server_started";
 /// Told once, after the last player left and before the worlds are saved.
 pub const SERVER_STOPPING: &str = "pumpkin:server_stopping";
-/// Everything that mods can listen to.
-pub const EVENTS: &[&str] = &[SERVER_STARTED, SERVER_STOPPING];
+/// Everything that mods can listen to. The events of plugins are named like their types, so
+/// `BlockBreakEvent` is `pumpkin:block_break`.
+#[must_use]
+pub fn events() -> Vec<&'static str> {
+    let mut events = names::PLUGIN_EVENTS.to_vec();
+    events.extend([SERVER_STARTED, SERVER_STOPPING]);
+    events
+}
 
 /// The data of a mod in the form of a data pack.
 #[derive(Clone, Debug)]
@@ -33,6 +45,9 @@ pub trait Mods: Send + Sync {
     /// The data of the mods, in the order that they were loaded in.
     fn data_packs(&self) -> Vec<ModPack>;
 
+    /// Gives the mods the server that they can ask things of.
+    fn connect(&self, server: Weak<Server>);
+
     /// Whether a mod listens to `event`. Ask this before collecting the data of an event.
     fn listens(&self, event: &str) -> bool;
 
@@ -40,4 +55,101 @@ pub trait Mods: Send + Sync {
 
     /// Returns the answer of the mods, and the data with their changes. `valid` checks these.
     fn ask(&self, event: &str, data: Vec<u8>, valid: &dyn Fn(&[u8]) -> bool) -> (Answer, Vec<u8>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Answer, ModPack, Mods};
+    use crate::plugin::PluginManager;
+    use crate::plugin::api::events::Payload;
+    use crate::plugin::api::events::block::block_break::BlockBreakEvent;
+    use crate::test_support::TestWorld;
+    use pumpkin_data::Block;
+    use pumpkin_util::math::position::BlockPos;
+    use std::sync::{Arc, Mutex};
+
+    /// Answers with the last byte of the data and changes the experience.
+    struct Test {
+        answer: Mutex<Answer>,
+        experience: u8,
+        broken: bool,
+    }
+
+    impl Mods for Test {
+        fn data_packs(&self) -> Vec<ModPack> {
+            Vec::new()
+        }
+        fn connect(&self, _server: std::sync::Weak<crate::server::Server>) {}
+        fn listens(&self, event: &str) -> bool {
+            event == "pumpkin:block_break"
+        }
+        fn notify(&self, _event: &str, _data: &[u8]) {}
+        fn ask(
+            &self,
+            _event: &str,
+            data: Vec<u8>,
+            valid: &dyn Fn(&[u8]) -> bool,
+        ) -> (Answer, Vec<u8>) {
+            let mut changed = data.clone();
+            // The experience is in front of the two flags.
+            let end = changed.len();
+            changed[end - 3] = self.experience;
+            if self.broken {
+                changed[0] ^= 1;
+            }
+            let data = if valid(&changed) { changed } else { data };
+            (*self.answer.lock().unwrap(), data)
+        }
+    }
+
+    #[test]
+    fn a_mod_changes_and_answers_an_event() {
+        let world = TestWorld::new();
+        let fire = |answer, broken, cancelled| {
+            let mods = Test {
+                answer: Mutex::new(answer),
+                experience: 9,
+                broken,
+            };
+            let manager = PluginManager::new(Vec::new()).with_mods(Some(Arc::new(mods)));
+            assert!(manager.has_handlers::<BlockBreakEvent>());
+            let world = Arc::clone(&world);
+            let position = BlockPos::new(1, 2, 3);
+            let mut event = BlockBreakEvent::new(world, None, &Block::STONE, position, 5, true);
+            event.cancelled = cancelled;
+            let event = manager.ask_mods(event);
+            (event.cancelled, event.exp)
+        };
+        assert_eq!(fire(Answer::Usual, false, false), (false, 9));
+        assert_eq!(fire(Answer::No, false, false), (true, 9));
+        assert_eq!(fire(Answer::Yes, false, true), (false, 9));
+        assert_eq!(fire(Answer::Usual, false, true), (true, 9));
+        // The world can not be changed, so nothing is.
+        assert_eq!(fire(Answer::Usual, true, false), (false, 5));
+    }
+
+    /// The list is needed at the start, before any event is fired.
+    #[test]
+    fn every_event_of_plugins_is_listed() {
+        fn add(folder: &std::path::Path, count: &mut usize) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    add(&path, count);
+                } else {
+                    let text = std::fs::read_to_string(path).unwrap();
+                    let derives = text
+                        .lines()
+                        .filter(|line| line.starts_with("#[derive(") && line.contains("Event"));
+                    *count += derives.count();
+                }
+            }
+        }
+        let mut count = 0;
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/plugin/api/events");
+        add(folder.as_ref(), &mut count);
+        assert_eq!(super::names::PLUGIN_EVENTS.len(), count);
+        let name = BlockBreakEvent::mod_name().unwrap();
+        assert!(super::names::PLUGIN_EVENTS.contains(&name));
+    }
 }

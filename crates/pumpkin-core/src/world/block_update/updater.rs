@@ -176,6 +176,7 @@ struct PhysicsListeners {
     /// The map `listening` was read from; held so its address can't be reused.
     seen: Option<Arc<HandlerMap>>,
     listening: bool,
+    mods_listen: bool,
 }
 
 struct CascadeGuard;
@@ -211,7 +212,7 @@ pub(super) fn physics_listeners() -> bool {
                 .is_some_and(|handlers| !handlers.is_empty());
             cache.seen = Some(Arc::clone(&current));
         }
-        cache.listening
+        cache.listening || cache.mods_listen
     })
 }
 
@@ -290,6 +291,7 @@ fn submit(world: &Arc<World>, updates: impl Iterator<Item = UpdateKind>) {
         let _guard = CascadeGuard;
         PHYSICS_LISTENERS.set(world.server.upgrade().map(|server| PhysicsListeners {
             handlers: server.plugin_manager.handlers.clone(),
+            mods_listen: server.plugin_manager.mods_listen::<BlockPhysicsEvent>(),
             seen: None,
             listening: false,
         }));
@@ -475,6 +477,7 @@ mod tests {
         let manager = PluginManager::new(Vec::new());
         PHYSICS_LISTENERS.set(Some(PhysicsListeners {
             handlers: manager.handlers.clone(),
+            mods_listen: false,
             seen: None,
             listening: false,
         }));

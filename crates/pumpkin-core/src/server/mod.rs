@@ -438,7 +438,7 @@ impl Server {
             telemetry_config,
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
-            plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
+            plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
             mods,
             permission_manager,
             container_id: 0.into(),
@@ -497,6 +497,9 @@ impl Server {
             available_update: std::sync::OnceLock::new(),
         };
         let server = Arc::new(server);
+        if let Some(mods) = &server.mods {
+            mods.connect(Arc::downgrade(&server));
+        }
 
         // Fetch / generate keys in background tasks to avoid blocking startup
         // Unit tests that need a key store initialize it through the login path.
