@@ -51,6 +51,7 @@ use crate::entity::player::statistics::{CustomStatistic, StatisticCategory};
 use crate::mods::hooks::EffectHook;
 use crate::mods::hooks::finish_item;
 use crate::server::Server;
+use crate::world::game_event::GameEventContext;
 use crate::world::loot::LootContextParameters;
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::AttributeModifierSlot;
@@ -1413,14 +1414,19 @@ impl LivingEntity {
         stack: &ItemStack,
         event: pumpkin_data::game_event::GameEvent,
     ) {
-        if stack
-            .get_data_component::<pumpkin_data::data_component_impl::UseEffectsImpl>()
-            .is_none_or(|u| u.interact_vibrations)
+        // An emptied stack has no components, so using up the last item is silent.
+        if !stack.is_empty()
+            && stack
+                .get_data_component::<pumpkin_data::data_component_impl::UseEffectsImpl>()
+                .is_none_or(|u| u.interact_vibrations)
         {
-            self.entity
-                .world
-                .load()
-                .emit_game_event(event.name(), self.entity.pos.load());
+            let world = self.entity.world.load();
+            let source = world.get_entity_by_uuid(self.entity.entity_uuid);
+            world.emit_game_event_with_context(
+                event.name(),
+                self.entity.pos.load(),
+                &GameEventContext::from_source(source.as_ref(), None),
+            );
         }
     }
 
