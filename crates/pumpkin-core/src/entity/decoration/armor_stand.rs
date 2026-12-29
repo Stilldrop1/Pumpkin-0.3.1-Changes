@@ -433,11 +433,9 @@ impl EntityBase for ArmorStandEntity {
             self.disabled_slots.store(disabled_slots, Ordering::Relaxed);
         }
 
-        if let Some(no_base_plate) = nbt.get_bool("NoBasePlate") {
-            if !no_base_plate {
-                flags |= ArmorStandFlags::HideBasePlate as u8;
-            }
-        } else {
+        if let Some(no_base_plate) = nbt.get_bool("NoBasePlate")
+            && no_base_plate
+        {
             flags |= ArmorStandFlags::HideBasePlate as u8;
         }
 
@@ -736,5 +734,36 @@ mod tests {
         click(0.5, &mut held);
         assert_eq!(held.item.registry_key, "iron_helmet");
         assert_eq!(worn(), "air");
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+    use crate::test_support::TestWorld;
+
+    #[tokio::test]
+    async fn base_plate_survives_saving_and_loading() {
+        let world = TestWorld::new();
+        let stand = || {
+            ArmorStandEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::ARMOR_STAND,
+            ))
+        };
+        for (tag, shown) in [(Some(true), false), (Some(false), true), (None, true)] {
+            let mut nbt = NbtCompound::new();
+            if let Some(tag) = tag {
+                nbt.put_bool("NoBasePlate", tag);
+            }
+            let loaded = stand();
+            loaded.read_custom_nbt(&nbt);
+            assert_eq!(loaded.should_show_base_plate(), shown, "{tag:?}");
+
+            let mut saved = NbtCompound::new();
+            loaded.write_custom_nbt(&mut saved);
+            assert_eq!(saved.get_bool("NoBasePlate"), Some(!shown), "{tag:?}");
+        }
     }
 }
