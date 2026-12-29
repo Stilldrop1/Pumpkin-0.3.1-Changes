@@ -3,19 +3,28 @@ use pumpkin_protocol::java::client::play::{
     CSetBorderWarningDelay, CSetBorderWarningDistance,
 };
 use pumpkin_util::math::boundingbox::BoundingBox;
-use pumpkin_util::math::vector3::Vector3;
+use pumpkin_util::math::{lerp, vector3::Vector3};
 
 use crate::entity::Entity;
 use crate::net::java::JavaClient;
 
 use super::World;
 
+/// A border on its way to another size.
+#[derive(Clone, Copy)]
+struct Resize {
+    from: f64,
+    to: f64,
+    ticks: i64,
+    ticks_left: i64,
+}
+
 pub struct Worldborder {
     pub center_x: f64,
     pub center_z: f64,
-    pub old_diameter: f64,
-    pub new_diameter: f64,
-    pub speed: i64,
+    /// The size right now, also while it changes.
+    pub diameter: f64,
+    resize: Option<Resize>,
     pub portal_teleport_boundary: i32,
     pub warning_blocks: i32,
     pub warning_time: i32,
@@ -29,16 +38,14 @@ impl Worldborder {
         x: f64,
         z: f64,
         diameter: f64,
-        speed: i64,
         warning_blocks: i32,
         warning_time: i32,
     ) -> Self {
         Self {
             center_x: x,
             center_z: z,
-            old_diameter: diameter,
-            new_diameter: diameter,
-            speed,
+            diameter,
+            resize: None,
             portal_teleport_boundary: 29_999_984,
             warning_blocks,
             warning_time,
@@ -51,9 +58,9 @@ impl Worldborder {
         if let Ok(data) = client.serialize_packet(&CInitializeWorldBorder::new(
             self.center_x,
             self.center_z,
-            self.old_diameter,
-            self.new_diameter,
-            self.speed.into(),
+            self.diameter,
+            self.target_diameter(),
+            self.ticks_left().into(),
             self.portal_teleport_boundary.into(),
             self.warning_blocks.into(),
             self.warning_time.into(),
@@ -69,26 +76,56 @@ impl Worldborder {
         world.broadcast_packet_all(&CSetBorderCenter::new(self.center_x, self.center_z));
     }
 
-    pub fn set_diameter(&mut self, world: &World, diameter: f64, speed: Option<i64>) {
-        self.old_diameter = self.new_diameter;
-        self.new_diameter = diameter;
+    /// The size it will have once it stops changing.
+    #[must_use]
+    pub fn target_diameter(&self) -> f64 {
+        self.resize.map_or(self.diameter, |resize| resize.to)
+    }
 
-        match speed {
-            Some(speed) => {
-                world.broadcast_packet_all(&CSetBorderLerpSize::new(
-                    self.old_diameter,
-                    self.new_diameter,
-                    speed.into(),
-                ));
-            }
-            None => {
-                world.broadcast_packet_all(&CSetBorderSize::new(self.new_diameter));
-            }
+    /// How long it still changes.
+    #[must_use]
+    pub fn ticks_left(&self) -> i64 {
+        self.resize.map_or(0, |resize| resize.ticks_left)
+    }
+
+    /// Changes the size, at once or over `ticks`.
+    pub fn set_diameter(&mut self, world: &World, diameter: f64, ticks: Option<i64>) {
+        if let Some(ticks) = ticks.filter(|ticks| *ticks > 0) {
+            self.resize = Some(Resize {
+                from: self.diameter,
+                to: diameter,
+                ticks,
+                ticks_left: ticks,
+            });
+            world.broadcast_packet_all(&CSetBorderLerpSize::new(
+                self.diameter,
+                diameter,
+                ticks.into(),
+            ));
+        } else {
+            self.resize = None;
+            self.diameter = diameter;
+            world.broadcast_packet_all(&CSetBorderSize::new(diameter));
+        }
+    }
+
+    /// Vanilla `WorldBorder.tick`: the client does the same steps on its own.
+    pub fn tick(&mut self) {
+        let Some(resize) = &mut self.resize else {
+            return;
+        };
+        resize.ticks_left -= 1;
+        if resize.ticks_left > 0 {
+            let progress = (resize.ticks - resize.ticks_left) as f64 / resize.ticks as f64;
+            self.diameter = lerp(progress, resize.from, resize.to);
+        } else {
+            self.diameter = resize.to;
+            self.resize = None;
         }
     }
 
     pub fn add_diameter(&mut self, world: &World, offset: f64, speed: Option<i64>) {
-        self.set_diameter(world, self.new_diameter + offset, speed);
+        self.set_diameter(world, self.diameter + offset, speed);
     }
 
     pub fn set_warning_delay(&mut self, world: &World, delay: i32) {
@@ -114,9 +151,8 @@ impl Worldborder {
     pub fn reset(&mut self, world: &World) {
         self.center_x = 0.0;
         self.center_z = 0.0;
-        self.old_diameter = 29_999_984.0;
-        self.new_diameter = 29_999_984.0;
-        self.speed = 0;
+        self.diameter = 29_999_984.0;
+        self.resize = None;
         self.portal_teleport_boundary = 29_999_984;
         self.warning_blocks = 5;
         self.warning_time = 15;
@@ -126,9 +162,9 @@ impl Worldborder {
         world.broadcast_packet_all(&CInitializeWorldBorder::new(
             self.center_x,
             self.center_z,
-            self.old_diameter,
-            self.new_diameter,
-            self.speed.into(),
+            self.diameter,
+            self.target_diameter(),
+            self.ticks_left().into(),
             self.portal_teleport_boundary.into(),
             self.warning_blocks.into(),
             self.warning_time.into(),
@@ -137,7 +173,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn get_distance_to_border(&self, x: f64, z: f64) -> f64 {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let from_west = x - (self.center_x - half);
         let from_east = self.center_x + half - x;
         let from_north = z - (self.center_z - half);
@@ -148,7 +184,7 @@ impl Worldborder {
     /// Pulls `x` and `z` just inside the border.
     #[must_use]
     pub fn clamp_to_bounds(&self, position: Vector3<f64>) -> Vector3<f64> {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let inset = f64::from(1.0e-5f32);
         Vector3::new(
             position
@@ -163,7 +199,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn is_within_bounds(&self, x: f64, z: f64, margin: f64) -> bool {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         x >= self.center_x - half - margin
             && x < self.center_x + half + margin
             && z >= self.center_z - half - margin
@@ -183,7 +219,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn collision_shape_contains(&self, bounding_box: &BoundingBox) -> bool {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let min_x = (self.center_x - half).floor();
         let max_x = (self.center_x + half).ceil();
         let min_z = (self.center_z - half).floor();
@@ -201,7 +237,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn distance_to_border(&self, x: f64, z: f64) -> f64 {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let from_west = x - (self.center_x - half);
         let from_east = (self.center_x + half) - x;
         let from_north = z - (self.center_z - half);
@@ -211,7 +247,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn no_border_collision(&self, x: f64, z: f64, bounding_box: &BoundingBox) -> bool {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let x_size = bounding_box.max.x - bounding_box.min.x;
         let z_size = bounding_box.max.z - bounding_box.min.z;
         let margin = x_size.abs().max(z_size.abs()).max(1.0);
@@ -252,7 +288,7 @@ impl Worldborder {
 
     #[must_use]
     pub fn clamp_block(&self, x: i32, z: i32) -> (i32, i32) {
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         // A border narrower than one block spans no block boundary, leaving `max`
         // below `min`. `Ord::clamp` panics on an inverted range, so collapse the
         // range onto the single block that holds the centre instead.
@@ -268,7 +304,7 @@ impl Worldborder {
     pub fn clamp_to_bound(&self, x: f64, z: f64) -> (f64, f64) {
         // Unlike `f64::clamp`, an inverted range does not panic.
         let clamp = |value: f64, min: f64, max: f64| if value < min { min } else { value.min(max) };
-        let half = self.new_diameter / 2.0;
+        let half = self.diameter / 2.0;
         let margin = f64::from(1.0E-5f32);
         (
             clamp(x, self.center_x - half, self.center_x + half - margin),
@@ -285,7 +321,7 @@ mod tests {
     use super::Worldborder;
 
     fn centered_border(diameter: f64) -> Worldborder {
-        Worldborder::new(0.0, 0.0, diameter, 0, 5, 300)
+        Worldborder::new(0.0, 0.0, diameter, 5, 300)
     }
 
     /// `find_safe_location` only falls through to the `clamp_block` fallback
@@ -316,7 +352,7 @@ mod tests {
     /// border spans no block boundary even though its diameter is not zero.
     #[test]
     fn clamp_block_handles_a_border_narrower_than_one_block() {
-        let border = Worldborder::new(0.5, 0.5, 0.5, 0, 5, 300);
+        let border = Worldborder::new(0.5, 0.5, 0.5, 5, 300);
 
         assert_eq!(border.clamp_block(100, -100), (0, 0));
     }
@@ -356,5 +392,33 @@ mod tests {
         assert!(border.contains_chunk(5, -6));
         assert!(!border.contains_chunk(6, 0)); // X = 96..=111
         assert!(!border.contains_chunk(0, -7)); // Z = -112..=-97
+    }
+
+    /// What a client with its own clock shows, and what a player sees who joins halfway.
+    #[tokio::test]
+    async fn a_shrinking_border_has_the_size_that_clients_show() {
+        let world = crate::test_support::TestWorld::new();
+        let mut border = centered_border(100.0);
+        border.set_diameter(&world, 40.0, Some(1200));
+        assert!((border.diameter - 100.0).abs() < 1e-9);
+        assert!(border.contains(45.0, 0.0));
+        for _ in 0..600 {
+            border.tick();
+        }
+        assert!((border.diameter - 70.0).abs() < 1e-9);
+        assert!((border.target_diameter() - 40.0).abs() < 1e-9);
+        assert_eq!(border.ticks_left(), 600);
+        assert!(border.contains(34.0, 0.0) && !border.contains(36.0, 0.0));
+        // Another change starts where it is now.
+        border.set_diameter(&world, 80.0, Some(10));
+        for _ in 0..5 {
+            border.tick();
+        }
+        assert!((border.diameter - 75.0).abs() < 1e-9);
+        for _ in 0..20 {
+            border.tick();
+        }
+        assert!((border.diameter - 80.0).abs() < 1e-9);
+        assert_eq!(border.ticks_left(), 0);
     }
 }

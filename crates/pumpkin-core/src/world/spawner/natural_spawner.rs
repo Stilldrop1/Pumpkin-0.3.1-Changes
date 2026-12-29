@@ -1455,9 +1455,9 @@ mod tests {
             is_right_distance_to_player_and_spawn_point(&world, &pos, &Vector2::new(5, 0), 625.0)
         };
 
-        world.worldborder.lock().map_err(|_| "border")?.new_diameter = 200.0;
+        world.worldborder.lock().map_err(|_| "border")?.diameter = 200.0;
         assert!(!allowed());
-        world.worldborder.lock().map_err(|_| "border")?.new_diameter = 224.0;
+        world.worldborder.lock().map_err(|_| "border")?.diameter = 224.0;
         assert!(allowed());
         world.level.shutdown().await;
         Ok(())
