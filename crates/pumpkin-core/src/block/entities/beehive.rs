@@ -16,7 +16,7 @@ use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockStateId, Enchantment};
+use pumpkin_data::{Block, BlockStateId};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
@@ -197,14 +197,6 @@ impl BlockEntity for BeehiveBlockEntity {
         stack.set_data_component(BeesImpl { bees });
     }
 
-    fn collect_loot_components(&self, stack: &mut ItemStack, tool: Option<&ItemStack>) {
-        if tool
-            .is_some_and(|t| !t.is_empty() && t.get_enchantment_level(&Enchantment::SILK_TOUCH) > 0)
-        {
-            self.collect_item_components(stack);
-        }
-    }
-
     fn remove_components_from_tag(&self, nbt: &mut NbtCompound) {
         nbt.child_tags.remove("bees");
     }
@@ -244,7 +236,7 @@ impl BlockEntity for BeehiveBlockEntity {
         }
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::BeeNestDestroyed {
-                block_id: format!("minecraft:{}", Block::from_state_id(state).name),
+                block_id: Block::from_state_id(state).key(),
                 tool: tool.clone(),
                 num_bees_inside: self.occupant_count() as i32,
             },
@@ -968,26 +960,32 @@ mod tests {
         world.spawn_entity(bee.clone());
         hive.add_occupant(&world, &bee);
 
-        let mut plain_drop = ItemStack::new(1, &pumpkin_data::item::Item::BEEHIVE);
-        hive.collect_loot_components(&mut plain_drop, Some(ItemStack::EMPTY));
+        let roll = |tool: &ItemStack| {
+            crate::block::collect_loot(
+                &world,
+                &Block::BEEHIVE,
+                &pos,
+                &crate::world::loot::LootContextParameters {
+                    tool: Some(tool.clone()),
+                    block_state: Some(Block::BEEHIVE.default_state),
+                    ..Default::default()
+                },
+            )
+        };
         assert!(
-            plain_drop
+            roll(ItemStack::EMPTY)
+                .first()
+                .ok_or("missing hive drop")?
                 .get_data_component::<BeesImpl>()
                 .is_none_or(|b| b.bees.is_empty())
         );
 
         let mut silk_tool = ItemStack::new(1, &pumpkin_data::item::Item::DIAMOND_AXE);
-        silk_tool.enchant(&Enchantment::SILK_TOUCH, 1);
+        silk_tool.enchant(&pumpkin_data::Enchantment::SILK_TOUCH, 1);
         server
             .plugin_manager
             .register_blocking(Arc::new(ReplaceHive), EventPriority::Normal, None);
-        let drops = crate::block::finish_loot(
-            &world,
-            &Block::BEEHIVE,
-            &pos,
-            Some(&silk_tool),
-            vec![plain_drop],
-        );
+        let drops = roll(&silk_tool);
         let silk_drop = drops.first().ok_or("missing hive drop")?;
         assert_eq!(
             silk_drop

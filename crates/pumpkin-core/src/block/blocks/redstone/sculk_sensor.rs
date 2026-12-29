@@ -193,7 +193,7 @@ impl SculkSensorBlock {
         }) {
             return;
         }
-        let frequency = event.vibration_frequency();
+        let frequency = crate::world::game_event::vibration::frequency(event);
         let active = with_phase(state, SculkSensorPhase::Active, power);
         let installed = || {
             world.get_live_block_entity(pos).is_some_and(|be| {

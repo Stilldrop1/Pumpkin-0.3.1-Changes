@@ -52,7 +52,8 @@ fn matches_poi_memory(
     } else if memory_id == types::JOB_SITE.id() {
         profession.held_job_site().contains(&poi_type)
     } else if memory_id == types::POTENTIAL_JOB_SITE.id() {
-        poi_type.has_tag(&PointOfInterestType::MINECRAFT_ACQUIRABLE_JOB_SITE)
+        matches!(poi_type, PoiType::Own(_))
+            || poi_type.has_tag(&PointOfInterestType::MINECRAFT_ACQUIRABLE_JOB_SITE)
     } else {
         memory_id == types::MEETING_POINT.id() && poi_type == PoiType::Meeting
     }
