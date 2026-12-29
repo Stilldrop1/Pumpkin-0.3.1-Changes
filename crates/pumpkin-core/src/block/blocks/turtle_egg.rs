@@ -52,7 +52,7 @@ impl TurtleEggBlock {
         if entity_type.id == EntityType::PLAYER.id {
             return true;
         }
-        world.level_info.load().game_rules.mob_griefing
+        world.may_grief(entity.get_entity())
     }
 
     pub fn decrease_eggs(

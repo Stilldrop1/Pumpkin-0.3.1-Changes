@@ -13,7 +13,7 @@ use crate::{
     world::{World, loot::LootContextParameters},
 };
 
-pub(super) fn load_spawner_entity(
+pub fn load_spawner_entity(
     ty: &'static EntityType,
     pos: Vector3<f64>,
     tag: &NbtCompound,
@@ -44,8 +44,7 @@ impl SpawnData {
         if let Some(tag) = data {
             self.entity.merge(tag);
         }
-        self.entity
-            .put_string("id", format!("minecraft:{}", ty.resource_name));
+        self.entity.put_string("id", ty.key());
     }
 
     pub fn entity_type(&self) -> Option<&'static EntityType> {

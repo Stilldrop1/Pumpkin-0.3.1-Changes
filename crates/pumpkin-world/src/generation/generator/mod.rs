@@ -889,7 +889,7 @@ pub struct VanillaGenerator {
     pub dimension: Dimension,
     pub settings: &'static NoiseSettings,
     pub surface_rule: &'static MaterialRule,
-    pub biome_supplier: crate::biome::ActiveBiomeSupplier,
+    pub biome_supplier: crate::biome::placed::PlacedBiomeSupplier,
     pub biome_mixer_seed: i64,
 
     pub terrain_cache: TerrainCache,
@@ -998,6 +998,7 @@ impl VanillaGenerator {
             .unwrap_or_else(|| MaterialRule::from_dimension(&dimension));
         let biome_supplier =
             crate::biome::ActiveBiomeSupplier::from_biome_source(biome_source, &dimension);
+        let biome_supplier = crate::biome::placed::PlacedBiomeSupplier::new(biome_supplier, seed.0);
         let random_config = GlobalRandomConfig::new(seed.0, settings.legacy_random_source);
 
         let base = settings_name

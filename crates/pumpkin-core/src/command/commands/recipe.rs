@@ -10,9 +10,10 @@ use crate::command::suggestion::suggestions::SuggestionsBuilder;
 use crate::entity::EntityBase;
 use pumpkin_data::recipes::{CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING};
 use pumpkin_data::translation;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_protocol::codec::var_int::VarInt;
-use pumpkin_protocol::java::client::play::{CRecipeBookAdd, CRecipeBookRemove};
+use pumpkin_protocol::java::client::play::{CRecipeBookAdd, CRecipeBookRemove, RecipeBookContents};
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::identifier::Identifier;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -47,8 +48,8 @@ impl SuggestionProvider for RecipeSuggestionProvider {
     ) -> SuggestionProviderResult {
         if let Some(server) = &context.source.server {
             let recipes = server.recipe_manager.get_dynamic_recipes_internal();
-            for recipe in recipes {
-                let id = get_recipe_id(&recipe);
+            for recipe in recipes.iter() {
+                let id = get_recipe_id(recipe);
                 builder = builder.suggest(id);
             }
         }
@@ -77,7 +78,7 @@ impl CommandExecutor for RecipeGiveExecutor {
 
         let is_all = recipe_str == "*";
         let matching_recipes = if is_all {
-            all_recipes
+            all_recipes.to_vec()
         } else {
             all_recipes
                 .iter()
@@ -95,7 +96,8 @@ impl CommandExecutor for RecipeGiveExecutor {
         }
 
         let recipe_count = matching_recipes.len();
-        let packet = CRecipeBookAdd::new(false, &matching_recipes);
+        let hidden = server.recipe_manager.hidden_recipes();
+        let packet = RecipeBookContents(CRecipeBookAdd::new(false, &matching_recipes), &hidden);
         for player in &targets {
             player.try_send_client_packet(&packet);
         }
