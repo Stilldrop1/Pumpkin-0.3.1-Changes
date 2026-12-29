@@ -2,8 +2,9 @@
 use super::remember;
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
+use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::item::Item;
-use pumpkin_data::{Block, Property, mod_blocks, mod_items};
+use pumpkin_data::{Block, Flammable, Property, mod_blocks, mod_items};
 use pumpkin_mod_loader::declarations::ContentKind;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -20,11 +21,19 @@ type Properties = BTreeMap<String, Vec<String>>;
 struct BlockForm {
     /// The vanilla block that decides everything which is not said here.
     like: String,
+    /// Whether it also has the states of that block and does what it does.
+    #[serde(default)]
+    inherit: bool,
     #[serde(default)]
     properties: Properties,
     hardness: Option<f32>,
     blast_resistance: Option<f32>,
     slipperiness: Option<f32>,
+    flammable: Option<FireForm>,
+    push: Option<PushForm>,
+    #[serde(default)]
+    needs_support: bool,
+    enchanting_power: Option<f32>,
     #[serde(default)]
     random_ticks: bool,
     /// Whether there is no item that places it.
@@ -34,12 +43,32 @@ struct BlockForm {
     states: Vec<StateForm>,
 }
 
+/// Higher numbers catch fire or burn away sooner.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FireForm {
+    spread_chance: u8,
+    burn_chance: u8,
+}
+
+/// What happens in front of a piston.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PushForm {
+    Normal,
+    Destroy,
+    Block,
+    PushOnly,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StateForm {
     #[serde(default)]
     when: BTreeMap<String, String>,
     light: Option<u8>,
+    power: Option<u8>,
+    comparator: Option<u8>,
     /// Boxes from one corner to the other, in sixteenths of a block as in models.
     shape: Option<Vec<[f64; 6]>>,
 }
@@ -94,8 +123,8 @@ impl Content {
                     retired: false,
                 });
             }
+            properties.insert(name, known_properties(&block));
             blocks.push(block);
-            properties.insert(name, form.properties);
         }
         let failed = |error| format!("the blocks of mods could not be remembered: {error}");
         for (name, properties) in
@@ -103,7 +132,12 @@ impl Content {
         {
             let form = BlockForm {
                 like: "stone".to_owned(),
+                inherit: false,
                 properties,
+                flammable: None,
+                push: None,
+                needs_support: false,
+                enchanting_power: None,
                 hardness: None,
                 blast_resistance: None,
                 slipperiness: None,
@@ -161,6 +195,22 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     })
 }
 
+/// The properties by name, which is how the world remembers them.
+fn known_properties(block: &mod_blocks::Declaration) -> Properties {
+    let own = block.properties.iter().map(Vec::as_slice);
+    let inherited = block.like.property_slots.iter().map(|slot| slot.values);
+    let texts = |values: &[Property]| {
+        let key = values.first()?.key().to_str().to_owned();
+        let values = values.iter().map(|value| value.value_str().to_owned());
+        Some((key, values.collect()))
+    };
+    if block.inherits {
+        inherited.filter_map(texts).collect()
+    } else {
+        own.filter_map(texts).collect()
+    }
+}
+
 fn property(key: &str, value: &str) -> Result<Property, String> {
     Property::from_str_pair(key, value)
         .ok_or_else(|| format!("no vanilla block has the property {key}={value}"))
@@ -174,12 +224,18 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         values.collect::<Result<Vec<_>, _>>()
     });
     let properties = values.collect::<Result<Vec<_>, _>>()?;
+    let inherited = like.property_slots.iter().map(|slot| slot.values.to_vec());
+    let own = if form.inherit {
+        inherited.collect()
+    } else {
+        properties.clone()
+    };
     let states = form.states.iter().map(|state| {
         let when = state.when.iter().map(|(key, value)| property(key, value));
         let when = when.collect::<Result<Vec<_>, _>>()?;
         if let Some(value) = when
             .iter()
-            .find(|value| !properties.iter().flatten().any(|own| own == *value))
+            .find(|value| !own.iter().flatten().any(|own| own == *value))
         {
             return Err(format!("it does not have {value:?}"));
         }
@@ -198,6 +254,8 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         Ok(mod_blocks::StateChange {
             when,
             light: state.light,
+            power: state.power,
+            comparator: state.comparator,
             shape: shape.transpose()?,
         })
     });
@@ -209,6 +267,21 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
         hardness: form.hardness,
         blast_resistance: form.blast_resistance,
         slipperiness: form.slipperiness,
+        inherits: form.inherit,
+        flammable: form.flammable.map(|fire| Flammable {
+            spread_chance: fire.spread_chance,
+            burn_chance: fire.burn_chance,
+        }),
+        piston_behavior: form.push.map(|push| match push {
+            PushForm::Normal => PistonBehavior::Normal,
+            PushForm::Destroy => PistonBehavior::Destroy,
+            PushForm::Block => PistonBehavior::Block,
+            PushForm::PushOnly => PistonBehavior::PushOnly,
+        }),
+        rules: mod_blocks::Rules {
+            needs_support: form.needs_support,
+            enchanting_power: form.enchanting_power,
+        },
         random_ticks: form.random_ticks,
         item_id: 0,
         retired: false,
@@ -287,8 +360,13 @@ mod tests {
                 {"when": {"lit": "true"}, "light": 12}
             ]
         }"#;
+        let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
         let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}"}"#;
-        let content = content(&[("kit:lamp", lamp)], &[("kit:wrench", wrench)]).unwrap();
+        let content = content(
+            &[("kit:lamp", lamp), ("kit:stairs", stairs)],
+            &[("kit:wrench", wrench)],
+        )
+        .unwrap();
         content.publish(world.path()).unwrap();
 
         let lamp = Block::from_name("kit:lamp").unwrap();
@@ -303,6 +381,10 @@ mod tests {
         assert_eq!(Block::from_item_id(item.id), Some(lamp));
         assert!(Item::from_registry_key("kit:wrench").is_some());
 
+        let stairs = Block::from_name("kit:stairs").unwrap();
+        assert_eq!(stairs.states.len(), Block::OAK_STAIRS.states.len());
+        assert_eq!(stairs.piston_behavior, PistonBehavior::Block);
+
         let old = Block::from_name("kit:old").unwrap();
         assert_eq!(old.states.len(), 2);
         assert_eq!(
@@ -312,6 +394,7 @@ mod tests {
         let lost = Item::from_registry_key("kit:lost").unwrap();
         assert_eq!(lost.network_id(), Item::PAPER.id);
         let saved = fs::read_to_string(world.path().join("mod_blocks.json")).unwrap();
+        assert!(saved.contains("straight"));
         assert!(saved.contains("kit:lamp") && saved.contains("kit:old"));
     }
 }

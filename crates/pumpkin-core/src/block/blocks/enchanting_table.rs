@@ -1,3 +1,4 @@
+use pumpkin_data::mod_blocks;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -42,7 +43,7 @@ impl BlockBehaviour for EnchantingTableBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let mut bookshelf_count = 0;
+        let mut power = 0.0;
 
         for off_z in -1..=1 {
             for off_x in -1..=1 {
@@ -54,31 +55,25 @@ impl BlockBehaviour for EnchantingTableBlock {
                         ) {
                             continue;
                         }
-                        if Self::is_bookshelf(
+                        power += Self::power(
                             args.world,
                             &args.position.add(off_x * 2, off_y, off_z * 2),
-                        ) {
-                            bookshelf_count += 1;
-                        }
+                        );
                         if off_x != 0 && off_z != 0 {
-                            if Self::is_bookshelf(
+                            power += Self::power(
                                 args.world,
                                 &args.position.add(off_x * 2, off_y, off_z),
-                            ) {
-                                bookshelf_count += 1;
-                            }
-                            if Self::is_bookshelf(
+                            );
+                            power += Self::power(
                                 args.world,
                                 &args.position.add(off_x, off_y, off_z * 2),
-                            ) {
-                                bookshelf_count += 1;
-                            }
+                            );
                         }
                     }
                 }
             }
         }
-        let bookshelf_count = bookshelf_count.min(15);
+        let bookshelf_count = power.clamp(0.0, 15.0) as i32;
 
         let seed = args.player.enchantment_seed();
         Some(Box::new(EnchantingTableScreenFactory {
@@ -93,10 +88,14 @@ impl BlockBehaviour for EnchantingTableBlock {
 }
 
 impl EnchantingTableBlock {
-    fn is_bookshelf(world: &Arc<crate::world::World>, pos: &BlockPos) -> bool {
-        world
-            .get_block(pos)
-            .has_tag(&tag::Block::MINECRAFT_ENCHANTMENT_POWER_PROVIDER)
+    /// How many bookshelves the block counts as.
+    fn power(world: &Arc<crate::world::World>, pos: &BlockPos) -> f32 {
+        let block = world.get_block(pos);
+        let own = mod_blocks::rules(block.id).and_then(|rules| rules.enchanting_power);
+        own.unwrap_or_else(|| {
+            let provider = &tag::Block::MINECRAFT_ENCHANTMENT_POWER_PROVIDER;
+            f32::from(u8::from(block.has_tag(provider)))
+        })
     }
 
     fn is_power_transmitter(world: &Arc<crate::world::World>, pos: &BlockPos) -> bool {

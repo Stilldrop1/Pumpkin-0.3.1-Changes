@@ -518,7 +518,7 @@ impl ToTokens for BlockPropertyStruct {
                 #[inline]
                 #[allow(clippy::manual_range_patterns)]
                 fn handles_block_id(block_id: BlockId) -> bool where Self: Sized {
-                    matches!(block_id, #(BlockId::#block_ids)|*)
+                    matches!(block_id.kind(), #(BlockId::#block_ids)|*)
                 }
 
                 fn to_state_id(&self, block: &Block) -> BlockStateId {

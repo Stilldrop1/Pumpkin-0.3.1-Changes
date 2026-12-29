@@ -521,6 +521,17 @@ impl BlockId {
         self.0
     }
 
+    /// The vanilla block that this one behaves like, which is itself for vanilla blocks.
+    #[inline]
+    #[must_use]
+    pub fn kind(self) -> Self {
+        if self.0 < Self::COUNT {
+            self
+        } else {
+            crate::mod_blocks::kind(self)
+        }
+    }
+
     #[inline]
     #[must_use]
     pub fn has_tag(self, tag: Tag) -> bool {

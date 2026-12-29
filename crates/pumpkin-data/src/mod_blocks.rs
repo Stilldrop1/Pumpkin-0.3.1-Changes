@@ -3,11 +3,13 @@
 //! They get the numbers after vanilla's, once, before a world is opened. Worlds save names, so
 //! the numbers may be different after a restart.
 use crate::block_properties::{BlockProperties, COLLISION_SHAPES, Property};
+use crate::block_state::PistonBehavior;
 use crate::block_state::{
-    CAN_OCCLUDE, DOWN_CENTER_SOLID, HAS_RANDOM_TICKS, IS_FULL_CUBE, IS_LIQUID, IS_SOLID_BLOCK,
-    IS_SOLID_RENDER, IS_WATERLOGGED, UP_CENTER_SOLID, USE_SHAPE_FOR_LIGHT_OCCLUSION,
+    CAN_OCCLUDE, DOWN_CENTER_SOLID, HAS_ANALOG_OUTPUT_SIGNAL, HAS_RANDOM_TICKS, IS_FULL_CUBE,
+    IS_LIQUID, IS_SOLID_BLOCK, IS_SOLID_RENDER, IS_WATERLOGGED, UP_CENTER_SOLID,
+    USE_SHAPE_FOR_LIGHT_OCCLUSION,
 };
-use crate::blocks::PropertySlot;
+use crate::blocks::{Flammable, PropertySlot};
 use crate::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use pumpkin_util::math::boundingbox::BoundingBox;
 use std::collections::HashSet;
@@ -21,11 +23,17 @@ pub struct Declaration {
     pub name: String,
     /// The vanilla block that decides everything which is not said here.
     pub like: &'static Block,
+    /// It also has the properties and states of that block, and does what that block does. There
+    /// are no other properties then.
+    pub inherits: bool,
     /// The values of each property. The first one is the default.
     pub properties: Vec<Vec<Property>>,
     pub hardness: Option<f32>,
     pub blast_resistance: Option<f32>,
     pub slipperiness: Option<f32>,
+    pub flammable: Option<Flammable>,
+    pub piston_behavior: Option<PistonBehavior>,
+    pub rules: Rules,
     pub random_ticks: bool,
     /// The number of the item that places it, or 0.
     pub item_id: u16,
@@ -34,10 +42,29 @@ pub struct Declaration {
     pub states: Vec<StateChange>,
 }
 
+/// What the game asks about a mod block.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rules {
+    /// It breaks without a solid block below.
+    pub needs_support: bool,
+    /// How many bookshelves it counts as for an enchanting table.
+    pub enchanting_power: Option<f32>,
+}
+
+/// What a state gives to redstone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Signal {
+    pub power: u8,
+    /// What a comparator reads.
+    pub comparator: Option<u8>,
+}
+
 /// How the states with all of these values look.
 pub struct StateChange {
     pub when: Vec<Property>,
     pub light: Option<u8>,
+    pub power: Option<u8>,
+    pub comparator: Option<u8>,
     pub shape: Option<Vec<BoundingBox>>,
 }
 
@@ -61,6 +88,10 @@ struct Table {
     /// What each block is like, for clients that can not have mods.
     examples: Vec<&'static Block>,
     retired: Vec<bool>,
+    inherits: Vec<bool>,
+    rules: Vec<Rules>,
+    /// Of each state.
+    signals: Vec<Signal>,
     shapes: Vec<BoundingBox>,
 }
 
@@ -86,6 +117,9 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         owners: Vec::new(),
         examples: Vec::new(),
         retired: Vec::new(),
+        inherits: Vec::new(),
+        rules: Vec::new(),
+        signals: Vec::new(),
         shapes: Vec::new(),
     };
     let mut names = HashSet::new();
@@ -128,12 +162,18 @@ impl Table {
                 None => None,
             });
         }
+        let mut signals = Vec::with_capacity(count);
         let states = (0..count).map(|offset| {
             let values: Vec<_> = slots
                 .iter()
                 .map(|slot| slot.value_at(offset as u16))
                 .collect();
-            let mut state = plain_state(&declared, &values);
+            let mut state = if declared.inherits {
+                inherited_state(&declared, offset)
+            } else {
+                plain_state(&declared, &values)
+            };
+            let mut signal = Signal::default();
             // SAFETY: the state is added below, and the table is not read before that.
             state.id = unsafe { BlockStateId::new_unchecked((first + offset) as u16) };
             for (change, shape) in declared.states.iter().zip(&shapes) {
@@ -141,20 +181,37 @@ impl Table {
                     if let Some(light) = change.light {
                         state.luminance = light.min(15);
                     }
+                    signal.power = change.power.unwrap_or(signal.power).min(15);
+                    signal.comparator = change
+                        .comparator
+                        .map(|now| now.min(15))
+                        .or(signal.comparator);
                     if let (Some(shape), Some(boxes)) = (*shape, &change.shape) {
                         set_shape(&mut state, shape, boxes);
                     }
                 }
             }
+            if signal.comparator.is_some() {
+                state.state_flags |= HAS_ANALOG_OUTPUT_SIGNAL;
+            }
+            signals.push(signal);
             state
         });
         // These stay for as long as the server runs, like the vanilla blocks.
         let states: &'static [BlockState] = Box::leak(states.collect::<Box<_>>());
         self.states.extend(states);
+        self.signals.extend(signals);
         self.owners.resize(self.states.len(), id);
         let (owner, path) = declared.name.split_once(':').unwrap_or_default();
         let loot_table: &str = Box::leak(format!("{owner}:blocks/{path}").into_boxed_str());
         let like = declared.like;
+        let (default, block_entity_type) = if declared.inherits {
+            let first = like.states[0].id.as_u16();
+            let default = like.default_state.id.as_u16() - first;
+            (usize::from(default), like.block_entity_type)
+        } else {
+            (0, u16::MAX)
+        };
         self.blocks.push(Block {
             id,
             name: Box::leak(declared.name.into_boxed_str()),
@@ -162,15 +219,19 @@ impl Table {
             blast_resistance: declared.blast_resistance.unwrap_or(like.blast_resistance),
             slipperiness: declared.slipperiness.unwrap_or(like.slipperiness),
             item_id: declared.item_id,
-            default_state: &states[0],
+            default_state: &states[default],
             states,
             loot_table: (!declared.retired).then_some(loot_table),
-            block_entity_type: u16::MAX,
+            block_entity_type,
+            flammable: declared.flammable.or_else(|| like.flammable.clone()),
+            piston_behavior: declared.piston_behavior.unwrap_or(like.piston_behavior),
             property_slots: Box::leak(slots.into_boxed_slice()),
             ..like.clone()
         });
         self.examples.push(like);
         self.retired.push(declared.retired);
+        self.inherits.push(declared.inherits);
+        self.rules.push(declared.rules);
         Ok(())
     }
 
@@ -184,6 +245,14 @@ impl Table {
 
 fn slots(declared: &Declaration) -> Result<Vec<PropertySlot>, Refusal> {
     let bad = || Refusal::BadProperties(declared.name.clone());
+    if declared.inherits {
+        let slots = declared.like.property_slots.to_vec();
+        return declared
+            .properties
+            .is_empty()
+            .then_some(slots)
+            .ok_or_else(bad);
+    }
     let mut slots: Vec<PropertySlot> = Vec::new();
     let mut count = 1;
     // The last property changes with every state, like vanilla's.
@@ -213,6 +282,19 @@ fn slots(declared: &Declaration) -> Result<Vec<PropertySlot>, Refusal> {
 impl PropertySlot {
     const fn value_at(&self, offset: u16) -> Property {
         self.values[(offset / self.stride % self.count()) as usize]
+    }
+}
+
+fn inherited_state(declared: &Declaration, offset: usize) -> BlockState {
+    let like = &declared.like.states[offset];
+    let ticks = if declared.random_ticks {
+        HAS_RANDOM_TICKS
+    } else {
+        0
+    };
+    BlockState {
+        state_flags: like.state_flags | ticks,
+        ..*like
     }
 }
 
@@ -319,6 +401,33 @@ pub fn example(id: BlockId) -> Option<&'static Block> {
     example.copied()
 }
 
+/// The vanilla block that a block behaves like. Vanilla blocks behave like themselves.
+#[cold]
+pub(crate) fn kind(id: BlockId) -> BlockId {
+    let index = index(id.as_u16(), BlockId::COUNT);
+    match TABLE.get() {
+        Some(table) if table.inherits.get(index) == Some(&true) => table.examples[index].id,
+        _ => id,
+    }
+}
+
+/// Nothing if this is not a mod block.
+#[must_use]
+pub fn rules(id: BlockId) -> Option<Rules> {
+    let table = TABLE.get()?;
+    let rules = table.rules.get(index(id.as_u16(), BlockId::COUNT));
+    rules.copied()
+}
+
+#[must_use]
+pub fn signal(id: BlockStateId) -> Signal {
+    let found = TABLE.get().and_then(|table| {
+        let signal = table.signals.get(index(id.as_u16(), BlockStateId::COUNT));
+        signal.copied()
+    });
+    found.unwrap_or_default()
+}
+
 /// The state that clients are told about.
 #[cold]
 pub(crate) fn sent_state(id: BlockStateId) -> BlockStateId {
@@ -398,7 +507,7 @@ impl BlockProperties for Values {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_properties::has_random_ticks;
+    use crate::block_properties::{OakDoorLikeProperties, has_random_ticks};
 
     fn lamp(name: &str) -> Declaration {
         let half = BoundingBox::new_array([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
@@ -412,6 +521,10 @@ mod tests {
             hardness: Some(0.3),
             blast_resistance: None,
             slipperiness: None,
+            inherits: false,
+            flammable: None,
+            piston_behavior: Some(PistonBehavior::Destroy),
+            rules: Rules::default(),
             random_ticks: true,
             item_id: 0,
             retired: name == "lamps:gone",
@@ -419,11 +532,15 @@ mod tests {
                 StateChange {
                     when: Vec::new(),
                     light: None,
+                    power: None,
+                    comparator: Some(3),
                     shape: Some(vec![half]),
                 },
                 StateChange {
                     when: vec![Property::Lit(true)],
                     light: Some(12),
+                    power: Some(20),
+                    comparator: None,
                     shape: None,
                 },
             ],
@@ -457,10 +574,21 @@ mod tests {
 
         let free = BlockStateId::COUNT;
         assert!(BlockStateId::from_number(free).is_none());
+        let mut door = lamp("lamps:door");
+        door.like = &Block::OAK_DOOR;
+        door.inherits = true;
+        door.random_ticks = false;
+        door.states.clear();
+        assert_eq!(
+            refusal(&|lamp| lamp.inherits = true),
+            Refusal::NameTwice(name())
+        );
+        door.properties.clear();
         publish(vec![
             lamp("lamps:lamp"),
             lamp("lamps:other"),
             lamp("lamps:gone"),
+            door,
         ])
         .unwrap();
         assert_eq!(publish(Vec::new()), Err(Refusal::TooLate));
@@ -476,8 +604,8 @@ mod tests {
         let first = block.default_state;
         assert_eq!(first.id.as_u16(), free + 4);
         assert!(
-            BlockStateId::from_number(free + 11).is_some()
-                && BlockStateId::from_number(free + 12).is_none()
+            BlockStateId::from_number(free + 75).is_some()
+                && BlockStateId::from_number(free + 76).is_none()
         );
         assert_eq!(Block::from_state_id(first.id).id, block.id);
         assert_eq!(BlockState::from_id(first.id).id, first.id);
@@ -512,5 +640,28 @@ mod tests {
             BlockState::to_be_network_id(lit),
             BlockState::to_be_network_id(Block::STONE.default_state.id)
         );
+
+        let unlit = Signal {
+            power: 0,
+            comparator: Some(3),
+        };
+        assert_eq!(signal(first.id), unlit);
+        assert_eq!(signal(lit), Signal { power: 15, ..unlit });
+        assert!(first.has_analog_output_signal());
+        assert_eq!(block.piston_behavior, PistonBehavior::Destroy);
+        assert_eq!(block.id.kind(), block.id);
+
+        let door = Block::from_name("lamps:door").unwrap();
+        assert_eq!(door.id.kind(), BlockId::OAK_DOOR);
+        let offset = |block: &Block| {
+            let first = block.states[0].id.as_u16();
+            block.default_state.id.as_u16() - first
+        };
+        assert_eq!(offset(door), offset(&Block::OAK_DOOR));
+        let mut open = OakDoorLikeProperties::default(door);
+        open.open = true;
+        let id = open.to_state_id(door);
+        assert_eq!(Block::from_state_id(id), door);
+        assert!(OakDoorLikeProperties::from_state_id(id).open);
     }
 }

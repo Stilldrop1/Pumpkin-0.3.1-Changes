@@ -1,3 +1,4 @@
+use super::mod_block::ModBlock;
 use crate::block::blocks::amethyst::{AmethystBlock, AmethystClusterBlock, BuddingAmethystBlock};
 use crate::block::blocks::anvil::AnvilBlock;
 use crate::block::blocks::banners::BannerBlock;
@@ -471,6 +472,7 @@ pub fn default_registry() -> Arc<BlockRegistry> {
     // Fluids
     manager.register_fluid(FlowingWater);
     manager.register_fluid(FlowingLava);
+    manager.add_mod_blocks();
     Arc::new(manager)
 }
 
@@ -504,6 +506,8 @@ const NO_BEHAVIOUR: u16 = u16::MAX;
 pub struct BlockRegistry {
     block_indices: [u16; pumpkin_data::BlockId::COUNT as usize],
     behaviours: Vec<Arc<dyn BlockBehaviour>>,
+    /// In the order of [`pumpkin_data::mod_blocks::all`].
+    mod_blocks: Vec<Arc<dyn BlockBehaviour>>,
     fluids: FxHashMap<u16, Arc<dyn FluidBehaviour>>,
     /// Type name of each entry in `behaviours`, so tests can check which family a block resolves to.
     #[cfg(test)]
@@ -518,6 +522,7 @@ impl Default for BlockRegistry {
         Self {
             block_indices: [NO_BEHAVIOUR; pumpkin_data::BlockId::COUNT as usize],
             behaviours: Vec::new(),
+            mod_blocks: Vec::new(),
             fluids: FxHashMap::default(),
             #[cfg(test)]
             behaviour_names: Vec::new(),
@@ -564,6 +569,15 @@ impl BlockRegistry {
             behaviour.perform_bonemeal(args);
         }
         true
+    }
+
+    fn add_mod_blocks(&mut self) {
+        for block in pumpkin_data::mod_blocks::all() {
+            let kind = block.id.kind();
+            let like = (kind != block.id).then(|| self.get_pumpkin_block(kind).cloned());
+            self.mod_blocks
+                .push(Arc::new(ModBlock::new(block, like.flatten())));
+        }
     }
 
     #[allow(clippy::expect_used)]
@@ -1157,8 +1171,10 @@ impl BlockRegistry {
     #[inline]
     #[must_use]
     pub fn get_pumpkin_block(&self, block: BlockId) -> Option<&Arc<dyn BlockBehaviour>> {
-        // Blocks of mods are not in the list.
-        let idx = *self.block_indices.get(block.as_u16() as usize)?;
+        let Some(&idx) = self.block_indices.get(block.as_u16() as usize) else {
+            let index = block.as_u16() - BlockId::COUNT;
+            return self.mod_blocks.get(usize::from(index));
+        };
         if idx == NO_BEHAVIOUR {
             None
         } else {
