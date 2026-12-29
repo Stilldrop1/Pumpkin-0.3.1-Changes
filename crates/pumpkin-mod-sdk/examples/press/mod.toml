@@ -1,0 +1,17 @@
+format = 2
+id = "press"
+version = "1.0.0"
+host_api = "^0.2"
+client_requirement = "declarative-content"
+
+[modules.server]
+path = "server.wasm"
+world = "pumpkin:mod/server@0.2.0"
+
+[content]
+data_roots = ["data"]
+
+# The owner of the server has to allow this in the configuration.
+[permissions]
+"pumpkin:change_world" = "required"
+"pumpkin:change_players" = "required"
