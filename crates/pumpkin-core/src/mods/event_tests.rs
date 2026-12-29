@@ -1,24 +1,39 @@
 //! What happens in the game is told to a mod once, its answer counts, and without mods nothing
 //! changes.
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError, Weak, atomic::Ordering::Relaxed};
 
+use pumpkin_data::data_component_impl::DeathProtectionImpl;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::{
     Block, damage::DamageType, dimension::Dimension, entity::EntityType, item::Item,
 };
-use pumpkin_inventory::Inventory;
+use pumpkin_inventory::inventory::{Inventory, SimpleInventory};
+use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use pumpkin_inventory::screen_handler::ScreenHandler;
+use pumpkin_protocol::RawPacket;
 use pumpkin_protocol::codec::var_int::VarInt;
-use pumpkin_protocol::java::server::play::{SClientInformationPlay, SInteract};
+use pumpkin_protocol::java::client::play::{CDisguisedChatMessage, CKeepAlive, MerchantOffer};
+use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
+use pumpkin_protocol::java::server::play::{
+    SChatMessage, SClientInformationPlay, SCustomClickAction, SInteract, SlotActionType,
+};
+use pumpkin_protocol::packet::MultiVersionJavaPacket;
 use pumpkin_util::GameMode;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_world::chunk::ChunkData;
 use pumpkin_world::world::BlockFlags;
+use tokio::io::{BufReader, DuplexStream};
 
 use super::tests::NO_NEEDS;
 use super::{Answer, ModPack, Mods, clients::ClientNeeds, commands::ModCommand};
 use crate::block::blocks::ender_chest::EnderChestScreenFactory;
-use crate::entity::ai::test_support::{java_sound_recipient, server, server_with_mods};
+use crate::entity::ai::test_support::{
+    java_sound_recipient, read_java_packets_through_marker, server, server_with_mods,
+    server_with_nether,
+};
 use crate::entity::combat::sweep_attack;
 use crate::entity::lightning::LightningBoltEntity;
 use crate::entity::mob::conversion::{ConversionParams, convert_to};
@@ -29,7 +44,10 @@ use crate::entity::r#type::from_type;
 use crate::entity::{Entity, EntityBase};
 use crate::item::ItemBehaviour;
 use crate::item::items::fishing_rod::FishingRodItem;
+use crate::net::verify_login;
+use crate::plugin::api::events::entity::entity_target::TargetReason;
 use crate::server::Server;
+use crate::stores::moves::tests::add_test_items;
 use crate::world::World;
 use crate::world::chunks::chunker::update_position;
 
@@ -86,6 +104,8 @@ struct Stage {
     server: Arc<Server>,
     world: Arc<World>,
     player: Arc<Player>,
+    /// What the client gets.
+    packets: tokio::sync::Mutex<TCPNetworkDecoder<BufReader<DuplexStream>>>,
 }
 
 impl Stage {
@@ -107,6 +127,11 @@ impl Stage {
 /// Runs `action` without mods, with a mod that lets it happen and with one that does not.
 /// `action` returns whether it happened.
 async fn check(event: &'static str, action: impl Fn(&Stage) -> bool) -> TestResult {
+    check_async(event, async |stage: &Stage| action(stage)).await
+}
+
+/// [`check`] for what takes a while.
+async fn check_async(event: &'static str, action: impl AsyncFn(&Stage) -> bool) -> TestResult {
     for answer in [None, Some(Answer::Usual), Some(Answer::No)] {
         let folder = tempfile::tempdir()?;
         let listener = answer.map(|answer| {
@@ -117,6 +142,10 @@ async fn check(event: &'static str, action: impl Fn(&Stage) -> bool) -> TestResu
             })
         });
         let server = match &listener {
+            _ if event == "pumpkin:player_change_world" => {
+                let mods = listener.clone().map(|listener| listener as Arc<dyn Mods>);
+                server_with_nether(&folder, mods).await?
+            }
             Some(listener) => server_with_mods(&folder, listener.clone()).await?,
             None => server(&folder).await?,
         };
@@ -126,25 +155,193 @@ async fn check(event: &'static str, action: impl Fn(&Stage) -> bool) -> TestResu
             .level
             .loaded_chunks
             .insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
-        let (player, _peer) = java_sound_recipient(&server, &world, "Acting")?;
+        let (player, peer) = java_sound_recipient(&server, &world, "Acting")?;
+        player.set_client_loaded(true);
         player.living_entity.entity.pos.store(PLACE);
         let stage = Stage {
             server: server.clone(),
             world,
             player,
+            packets: tokio::sync::Mutex::new(TCPNetworkDecoder::new(BufReader::new(peer))),
         };
         let heard = || {
             let listener = listener.as_ref();
             listener.map(|own| *own.heard.lock().unwrap_or_else(PoisonError::into_inner))
         };
         let before = heard();
-        let happened = action(&stage);
+        let happened = action(&stage).await;
         assert_eq!(happened, answer != Some(Answer::No), "{event} {answer:?}");
         let new = heard().zip(before).map(|(now, before)| now - before);
         assert_eq!(new, answer.map(|_| 1), "{event}");
         stage.player.remove().await;
         server.shutdown().await;
     }
+    Ok(())
+}
+
+/// The Nether with a chunk to stand in.
+fn other_world(server: &Arc<Server>) -> Arc<World> {
+    let worlds = server.worlds.load();
+    let nether = worlds
+        .iter()
+        .find(|world| world.dimension == Dimension::THE_NETHER);
+    let nether = nether.cloned().expect("a Nether");
+    let chunk = BlockPos::floored_v(PLACE).chunk_position();
+    let chunks = &nether.level.loaded_chunks;
+    chunks.insert(chunk, ChunkData::empty_sync(chunk.x, chunk.y));
+    nether
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_decide_who_gets_in_and_goes_away() -> TestResult {
+    check_async("pumpkin:async_player_pre_login", async |stage: &Stage| {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        verify_login(&stage.player.gameprofile, &address, &stage.server, 20)
+            .await
+            .is_ok()
+    })
+    .await?;
+    check_async("pumpkin:player_change_world", async |stage: &Stage| {
+        let (nether, id) = (other_world(&stage.server), stage.player.gameprofile.id);
+        let place = PLACE.add_raw(0.0, 20.0, 0.0);
+        let player = stage.player.clone();
+        player
+            .teleport_world(nether.clone(), place, None, None)
+            .await;
+        let gone = nether.get_player_by_uuid(id).is_some();
+        assert_eq!(gone, stage.world.get_player_by_uuid(id).is_none());
+        gone
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_decide_whom_mobs_attack() -> TestResult {
+    for kind in [
+        &EntityType::ZOMBIE,
+        &EntityType::PIGLIN,
+        &EntityType::PIGLIN_BRUTE,
+        &EntityType::WARDEN,
+        &EntityType::BREEZE,
+        &EntityType::CREAKING,
+    ] {
+        check("pumpkin:entity_target", |stage| {
+            let mob = stage.make(kind);
+            let mob = mob.get_mob().expect("a mob");
+            // Some only get their brain when they tick. They must not find the player by themselves.
+            let place = &stage.player.living_entity.entity.pos;
+            place.store(PLACE.add_raw(500.0, 0.0, 0.0));
+            mob.get_mob_entity().tick_brain(mob);
+            place.store(PLACE);
+            let target: Arc<dyn EntityBase> = stage.player.clone();
+            mob.set_mob_target(Some(target), TargetReason::ClosestPlayer);
+            mob.get_mob_entity().get_target().is_some()
+        })
+        .await
+        .map_err(|error| format!("{}: {error}", kind.resource_name))?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_decide_who_gets_a_second_life() -> TestResult {
+    add_test_items();
+    check("pumpkin:entity_resurrect", |stage| {
+        let item = Item::from_registry_key("test:bound").expect("an item");
+        let mut charm = ItemStack::new(1, item);
+        charm.set_data_component(DeathProtectionImpl::EMPTY);
+        let player = &stage.player;
+        player.inventory().set_held_item(charm);
+        player.damage(player.as_ref(), 1000.0, DamageType::MOB_ATTACK);
+        let lives = player.living_entity.health.load() > 0.0;
+        // Who dies drops it.
+        assert!(player.inventory().held_item().is_empty());
+        lives
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_decide_what_is_said_and_heard() -> TestResult {
+    check_async("pumpkin:player_chat", async |stage: &Stage| {
+        let java = stage.player.client.java().expect("a Java client");
+        let packet = SChatMessage {
+            message: "hello",
+            timestamp: 0,
+            salt: 0,
+            signature: None,
+            message_count: VarInt(0),
+            acknowledged: &[],
+            checksum: 0,
+        };
+        java.handle_chat_message(&stage.server, &stage.player, packet)
+            .await;
+        stage.player.try_send_client_packet(&CKeepAlive::new(1));
+        let mut packets = stage.packets.lock().await;
+        let read = read_java_packets_through_marker(&mut packets, CURRENT_MC_VERSION, 1).await;
+        let id = CDisguisedChatMessage::to_id(CURRENT_MC_VERSION);
+        read.expect("packets").iter().any(|packet| packet.id == id)
+    })
+    .await?;
+    check("pumpkin:generic_game", |stage| {
+        let sensor = BlockPos::floored_v(PLACE);
+        let state = Block::SCULK_SENSOR.default_state.id;
+        let world = &stage.world;
+        world.set_block_state(&sensor, state, BlockFlags::NOTIFY_ALL);
+        world.emit_game_event("block_place", PLACE.add_raw(2.0, 0.0, 0.0));
+        let saved = world.get_block_entity_nbt(&sensor);
+        let heard = saved.and_then(|saved| {
+            let selector = saved.get_compound("listener")?.get_compound("selector")?;
+            selector.get_compound("event").cloned()
+        });
+        heard.is_some()
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_hear_once_of_a_trade() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let listener = Arc::new(Listener {
+        event: "pumpkin:result_taken",
+        answer: Answer::Usual,
+        heard: Mutex::new(0),
+    });
+    let server = server_with_mods(&folder, listener.clone()).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let (player, _peer) = java_sound_recipient(&server, &world, "Buyer")?;
+    let table = Arc::new(SimpleInventory::new(3));
+    let offer = MerchantOffer {
+        base_cost_a: ItemStack::new(9, &Item::EMERALD).into(),
+        output: ItemStack::new(1, &Item::BOOKSHELF).into(),
+        cost_b: None,
+        reward_exp: true,
+        uses: 0,
+        max_uses: 12,
+        xp: 1,
+        special_price: 0,
+        price_multiplier: 0.05,
+        demand: 0,
+    };
+    let mut menu = MerchantScreenHandler::new(1, player.inventory(), table.clone(), vec![offer]);
+    let heard = || {
+        *listener
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    player
+        .inventory()
+        .set_stack(0, ItemStack::new(9, &Item::EMERALD));
+    // Choosing it is not yet a trade.
+    menu.set_selected_offer(0);
+    assert_eq!(
+        (heard(), table.get_stack(2).item.id),
+        (0, Item::BOOKSHELF.id)
+    );
+    menu.on_slot_click(2, 0, SlotActionType::Pickup, player.as_ref());
+    assert_eq!((heard(), menu.offers[0].uses), (1, 1));
+    server.shutdown().await;
     Ok(())
 }
 
@@ -384,6 +581,8 @@ async fn mods_hear_of_players_that_come_change_and_leave() -> TestResult {
         "pumpkin:player_respawn",
         "pumpkin:client_settings",
         "pumpkin:inventory_close",
+        "pumpkin:player_changed_world",
+        "pumpkin:dialog_click_action",
     ] {
         let folder = tempfile::tempdir()?;
         let listener = Arc::new(Listener {
@@ -391,7 +590,11 @@ async fn mods_hear_of_players_that_come_change_and_leave() -> TestResult {
             answer: Answer::Usual,
             heard: Mutex::new(0),
         });
-        let server = server_with_mods(&folder, listener.clone()).await?;
+        let server = if event == "pumpkin:player_changed_world" {
+            server_with_nether(&folder, Some(listener.clone())).await?
+        } else {
+            server_with_mods(&folder, listener.clone()).await?
+        };
         let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
         let (player, _peer) = java_sound_recipient(&server, &world, "Coming")?;
         let heard = || {
@@ -408,6 +611,24 @@ async fn mods_hear_of_players_that_come_change_and_leave() -> TestResult {
             }
             "pumpkin:inventory_close" => player.close_handled_screen(),
             "pumpkin:player_respawn" => world.respawn_player(&player, false).await,
+            "pumpkin:player_changed_world" => {
+                let nether = other_world(&server);
+                let place = PLACE.add_raw(0.0, 20.0, 0.0);
+                player.teleport_world(nether, place, None, None).await;
+            }
+            "pumpkin:dialog_click_action" => {
+                let mut payload = vec![8];
+                payload.extend(b"kit:sell");
+                payload.extend([1, 0]);
+                let packet = RawPacket {
+                    id: SCustomClickAction::to_id(CURRENT_MC_VERSION),
+                    payload: payload.into(),
+                };
+                let client = player.client.java().ok_or("a Java client")?;
+                client
+                    .handle_play_packet(&player, &server, &packet)
+                    .map_err(|_| "a bad packet")?;
+            }
             _ => {
                 let settings = SClientInformationPlay {
                     locale: "de_de",
