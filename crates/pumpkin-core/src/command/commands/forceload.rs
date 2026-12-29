@@ -84,7 +84,7 @@ impl CommandExecutor for ForceloadAddExecutor {
             for z in min_z..=max_z {
                 let pos = Vector2::new(x, z);
                 if forced.insert(pos) {
-                    chunk_loading.add_force_ticket(pos);
+                    chunk_loading.add_ticking_ticket(pos);
                 }
             }
         }
@@ -176,7 +176,7 @@ impl CommandExecutor for ForceloadRemoveExecutor {
             for z in min_z..=max_z {
                 let pos = Vector2::new(x, z);
                 if forced.remove(&pos) {
-                    chunk_loading.remove_force_ticket(pos);
+                    chunk_loading.remove_ticking_ticket(pos);
                 }
             }
         }
@@ -237,7 +237,7 @@ impl CommandExecutor for ForceloadRemoveAllExecutor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for pos in forced.drain() {
-                chunk_loading.remove_force_ticket(pos);
+                chunk_loading.remove_ticking_ticket(pos);
             }
             chunk_loading.send_change();
             count

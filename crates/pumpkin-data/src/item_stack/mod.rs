@@ -1,11 +1,13 @@
 use crate::damage::DamageType;
 use crate::data_component::DataComponent;
+use crate::data_component_impl::DyeImpl;
 use crate::data_component_impl::{
     BlocksAttacksImpl, ConsumableImpl, CustomDataImpl, DamageImpl, DamageResistantImpl,
     DataComponentImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, IDSet,
     MAX_ENCHANTMENT_LEVEL, MaxDamageImpl, MaxStackSizeImpl, Rarity, RarityImpl, SwingAnimationImpl,
     ToolImpl, UnbreakableImpl, UseCooldownImpl, get, get_mut, read_data,
 };
+use crate::dye_color::DyeColor;
 use crate::mod_items;
 
 use crate::item::Item;
@@ -144,6 +146,19 @@ impl ItemStack {
                 None => panic!("1 is non-zero"),
             },
         }
+    }
+
+    /// The color this dyes with. Items without one of their own can be in a tag like `c:dyes/red`.
+    #[must_use]
+    pub fn dye_color(&self) -> Option<DyeColor> {
+        let own = self.get_data_component::<DyeImpl>().map(|dye| dye.color);
+        own.or_else(|| {
+            let mut colors = (0..16).filter_map(DyeColor::by_id);
+            colors.find(|color| {
+                let tag = format!("c:dyes/{}", color.name());
+                self.item.is_tagged_with(&tag) == Some(true)
+            })
+        })
     }
 
     #[must_use]
@@ -335,8 +350,11 @@ impl ItemStack {
 
     #[must_use]
     pub fn get_max_stack_size(&self) -> u8 {
-        self.get_data_component::<MaxStackSizeImpl>()
-            .map_or(1, |value| value.size)
+        let size = self
+            .get_data_component::<MaxStackSizeImpl>()
+            .map_or(1, |value| value.size);
+        let limit = mod_items::rules(self.item).and_then(|rules| rules.stack_limit(self));
+        limit.map_or(size, |limit| limit.min(size))
     }
 
     /// The stack returned to the crafting input after one item is consumed.
@@ -416,7 +434,17 @@ impl ItemStack {
 
     pub fn set_damage(&mut self, damage: i32) {
         let damage = damage.max(0);
-        if damage == 0 {
+        if !self.wear_value(damage) {
+            self.write_damage(damage);
+        }
+    }
+
+    pub(crate) fn write_damage(&mut self, damage: i32) {
+        // What the item has without a word about it, which is 0 for those of vanilla.
+        let usual = self.item.components.iter();
+        let usual = usual.filter(|(id, _)| *id == DataComponent::Damage);
+        let mut usual = usual.filter_map(|(_, value)| value.as_any().downcast_ref::<DamageImpl>());
+        if damage == usual.next().map_or(0, |usual| usual.damage) {
             self.patch.retain(|(id, _)| *id != DataComponent::Damage);
             return;
         }
@@ -522,6 +550,9 @@ impl ItemStack {
         };
 
         let new_damage = self.get_damage().saturating_add(applied);
+        if self.wear_value(new_damage) {
+            return DamageResult::Damaged;
+        }
         if new_damage >= max_damage {
             // Vanilla behavior: breaking consumes one item from the stack and resets
             // durability to 0. A single damage call never breaks more than one item,
@@ -590,6 +621,15 @@ impl ItemStack {
     #[must_use]
     pub fn is_stackable(&self) -> bool {
         self.get_max_stack_size() > 1 // TODO: && (!this.isDamageable() || !this.isDamaged());
+    }
+
+    /// Whether it may go into bundles and shulker boxes.
+    #[must_use]
+    pub fn fits_into_items(&self) -> bool {
+        !self
+            .item
+            .has_tag(&crate::tag::Item::MINECRAFT_SHULKER_BOXES)
+            && self.item.is_tagged_with("#pumpkin:stays_out_of_items") != Some(true)
     }
 
     #[must_use]
@@ -696,6 +736,17 @@ impl ItemStack {
         repairable.is_some_and(|r| r.is_valid_repair_item(repair_item))
     }
 
+    /// [`Self::is_valid_repair_item`] with `in_tag` deciding which tags the item is in.
+    #[must_use]
+    pub fn is_valid_repair_item_by(
+        &self,
+        repair_item: &ItemStack,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.get_data_component::<crate::data_component_impl::RepairableImpl>()
+            .is_some_and(|repairable| repairable.is_valid_repair_item_by(repair_item, in_tag))
+    }
+
     #[must_use]
     pub fn get_swing_animation(&self) -> SwingAnimationImpl {
         self.get_data_component::<SwingAnimationImpl>()
@@ -714,7 +765,7 @@ impl ItemStack {
         match base {
             Rarity::Common | Rarity::Uncommon => Rarity::Rare,
             Rarity::Rare => Rarity::Epic,
-            Rarity::Epic => Rarity::Epic,
+            Rarity::Epic | Rarity::Own(_) => base,
         }
     }
 
@@ -921,6 +972,12 @@ impl ItemStack {
     /// If no match is found, returns the tool's default mining speed or `1.0`.
     #[must_use]
     pub fn get_speed(&self, block: &'static Block) -> f32 {
+        self.get_speed_by(block, |tag| block.is_tagged_with(tag).unwrap_or(false))
+    }
+
+    /// [`Self::get_speed`] with `in_tag` deciding which tags the block is in.
+    #[must_use]
+    pub fn get_speed_by(&self, block: &'static Block, in_tag: impl Fn(&str) -> bool) -> f32 {
         // No tool? Use default speed
         if let Some(tool) = self.get_data_component::<ToolImpl>() {
             for rule in tool.rules.iter() {
@@ -930,7 +987,7 @@ impl ItemStack {
                 };
                 match &rule.blocks {
                     IDSet::Tag(tag) => {
-                        if block.is_tagged_with(tag).unwrap_or(false) {
+                        if in_tag(tag) {
                             return speed;
                         }
                     }
@@ -951,6 +1008,16 @@ impl ItemStack {
     /// Direct matches return immediately, while tagged blocks are checked separately.
     #[must_use]
     pub fn is_correct_for_drops(&self, block: &'static Block) -> bool {
+        self.is_correct_for_drops_by(block, |tag| block.is_tagged_with(tag).unwrap_or(false))
+    }
+
+    /// [`Self::is_correct_for_drops`] with `in_tag` deciding which tags the block is in.
+    #[must_use]
+    pub fn is_correct_for_drops_by(
+        &self,
+        block: &'static Block,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
         if let Some(tool) = self.get_data_component::<ToolImpl>() {
             for rule in tool.rules.iter() {
                 // Skip if speed is not set
@@ -959,7 +1026,7 @@ impl ItemStack {
                 };
                 match &rule.blocks {
                     IDSet::Tag(tag) => {
-                        if block.is_tagged_with(tag).unwrap_or(false) {
+                        if in_tag(tag) {
                             return correct;
                         }
                     }
@@ -1044,6 +1111,7 @@ impl ItemStack {
                 }
             }
         }
+        item_stack.settle_durability();
 
         Some(item_stack)
     }

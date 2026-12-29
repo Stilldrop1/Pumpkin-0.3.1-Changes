@@ -1,5 +1,5 @@
 //! Host event conversions and selective writeback.
-use super::{Conversion, FieldDefault, ResolvedEvent, WireField, Writeback};
+use super::{Conversion, Extension, FieldDefault, ResolvedEvent, WireField, Writeback};
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -19,6 +19,23 @@ fn direct(conversion: &Conversion) -> bool {
         Conversion::Direct => true,
         Conversion::Tuple(items) => !items.is_empty() && items.iter().all(direct),
         Conversion::Option(inner) | Conversion::List(inner) => direct(inner),
+        _ => false,
+    }
+}
+
+// Handles and entities are shared pointers or items in the core event.
+fn holds_shared(conversion: &Conversion) -> bool {
+    match conversion {
+        Conversion::EntityId => true,
+        Conversion::Option(inner) | Conversion::List(inner) => holds_shared(inner),
+        conversion => resource(conversion, quote!(), quote!()).is_some(),
+    }
+}
+
+fn holds_item(conversion: &Conversion) -> bool {
+    match conversion {
+        Conversion::SharedItemStack => true,
+        Conversion::Option(inner) | Conversion::List(inner) => holds_item(inner),
         _ => false,
     }
 }
@@ -44,7 +61,7 @@ fn resource(
         )),
         Conversion::SharedItemStack => Some((
             quote!(state.add(Arc::new(tokio::sync::Mutex::new(#value.clone())))),
-            None,
+            Some(quote!(enchantment::take_item(state, #input))),
         )),
         Conversion::Option(inner) => {
             let (add, take) = resource(inner, quote!(item), quote!(handle))?;
@@ -357,8 +374,9 @@ pub(super) fn generate(event: &ResolvedEvent<'_>) -> Result<String, String> {
                         event.record, field.name, conversion
                     ));
                 };
-                if field.conversion == Conversion::SharedItemStack && field.writable {
-                    take = Some(quote!(enchantment::take_item(state, data.#wire)));
+                // Items a plugin can't change are only cleaned up.
+                if !field.writable && holds_item(conversion) {
+                    take = None;
                 }
                 let handle = format_ident!("handle_{}", wire);
                 // Failed allocations must release all earlier fields of this record.
@@ -452,7 +470,7 @@ pub(super) fn generate(event: &ResolvedEvent<'_>) -> Result<String, String> {
             .flat_map(|e| &e.fields)
             .map(|field| {
                 let core = format_ident!("{}", field.sources[0]);
-                if needs_clone(&field.ty) {
+                if needs_clone(&field.ty) || holds_shared(&field.conversion) {
                     quote!(#core: self.#core.clone())
                 } else {
                     quote!(#core: self.#core)
@@ -499,40 +517,11 @@ pub(super) fn generate(event: &ResolvedEvent<'_>) -> Result<String, String> {
     } else {
         quote!()
     };
-    let mut extensions = Vec::new();
-    for extension in &event.extensions {
-        let record = format_ident!("{}", extension.name.to_upper_camel_case());
-        let mut encode = Vec::new();
-        let mut names = Vec::new();
-        let mut values = Vec::new();
-        for field in &extension.fields {
-            let core = format_ident!("{}", field.sources[0]);
-            let wire = format_ident!("{}", field.name.to_snake_case());
-            let value = quote!(self.#core);
-            let input = quote!(data.#wire);
-            let Value::Both(outgoing, incoming) = value_conversion(event, field, &value, &input)?
-            else {
-                return Err(format!(
-                    "{}: extension field {} needs a plain two-way conversion",
-                    extension.name, field.name
-                ));
-            };
-            encode.push(quote!(#wire: #outgoing));
-            names.push(core);
-            values.push(incoming);
-        }
-        extensions.push(quote! {
-            impl EventExtension<pumpkin::plugin::event::#record> for #payload {
-                fn to_wasm_extension(&self, _state: &mut PluginHostState) -> wasmtime::Result<pumpkin::plugin::event::#record> {
-                    Ok(pumpkin::plugin::event::#record { #(#encode),* })
-                }
-                fn apply_wasm_extension(&mut self, data: pumpkin::plugin::event::#record, _state: &mut PluginHostState) -> wasmtime::Result<()> {
-                    (#(self.#names,)*) = (#(#values,)*);
-                    Ok(())
-                }
-            }
-        });
-    }
+    let extensions = event
+        .extensions
+        .iter()
+        .map(|extension| generate_extension(event, extension, &payload))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(quote! {
         #(#extensions)*
         impl ToFromWasmEvent for #payload {
@@ -546,4 +535,80 @@ pub(super) fn generate(event: &ResolvedEvent<'_>) -> Result<String, String> {
         }
     }
     .to_string())
+}
+
+fn generate_extension(
+    event: &ResolvedEvent<'_>,
+    extension: &Extension<'_>,
+    payload: &syn::Path,
+) -> Result<TokenStream, String> {
+    let record = format_ident!("{}", extension.name.to_upper_camel_case());
+    let mut encode = Vec::new();
+    let mut allocations = Vec::new();
+    let mut handles: Vec<proc_macro2::Ident> = Vec::new();
+    let mut takes = Vec::new();
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for field in &extension.fields {
+        let core = format_ident!("{}", field.sources[0]);
+        let wire = format_ident!("{}", field.name.to_snake_case());
+        let value = quote!(self.#core);
+        let input = quote!(data.#wire);
+        match value_conversion(event, field, &value, &input)? {
+            Value::Both(outgoing, incoming) => {
+                encode.push(quote!(#wire: #outgoing));
+                names.push(core);
+                values.push(incoming);
+            }
+            Value::ReadOnly(outgoing) => encode.push(quote!(#wire: #outgoing)),
+            Value::Resource => {
+                let Some((allocate, Some(take))) = resource(&field.conversion, value, input) else {
+                    return Err(format!(
+                        "{}: extension field {} needs a two-way conversion",
+                        extension.name, field.name
+                    ));
+                };
+                let handle = format_ident!("handle_{}", wire);
+                // Failed allocations must release all earlier fields of this record.
+                allocations.push(quote! {
+                    let #handle = match #allocate {
+                        Ok(handle) => handle,
+                        Err(error) => {
+                            #(#handles.cleanup_event(state);)*
+                            return Err(error);
+                        }
+                    };
+                });
+                // Every handle is taken before the first error returns.
+                takes.push(quote!(let #handle = #take;));
+                encode.push(quote!(#wire: #handle));
+                names.push(core);
+                values.push(quote!(#handle?));
+                handles.push(handle);
+            }
+        }
+    }
+    let state = if handles.is_empty() {
+        quote!(_state)
+    } else {
+        quote!(state)
+    };
+    let (binding, assign) = if names.is_empty() {
+        (quote!(_data), quote!())
+    } else {
+        (quote!(data), quote!((#(self.#names,)*) = (#(#values,)*);))
+    };
+    Ok(quote! {
+        impl EventExtension<pumpkin::plugin::event::#record> for #payload {
+            fn to_wasm_extension(&self, #state: &mut PluginHostState) -> wasmtime::Result<pumpkin::plugin::event::#record> {
+                #(#allocations)*
+                Ok(pumpkin::plugin::event::#record { #(#encode),* })
+            }
+            fn apply_wasm_extension(&mut self, #binding: pumpkin::plugin::event::#record, #state: &mut PluginHostState) -> wasmtime::Result<()> {
+                #(#takes)*
+                #assign
+                Ok(())
+            }
+        }
+    })
 }

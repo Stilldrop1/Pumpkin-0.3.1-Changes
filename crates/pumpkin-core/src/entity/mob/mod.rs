@@ -18,6 +18,7 @@ use crate::entity::ai::goal::{
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::living::prevents_armor_change;
 use crate::entity::mob::spawn::SpawnRuleLevel;
+use crate::entity::mob_parts::MobParts;
 use crate::entity::player::Player;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::projectile::arrow::ArrowEntity;
@@ -25,7 +26,10 @@ use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflect
 use crate::entity::vehicle::boat::BoatEntity;
 use crate::item::ItemBehaviour;
 use crate::item::items::name_tag::NameTagItem;
-use crate::plugin::api::events::entity::entity_target::{EntityTargetEvent, TargetReason};
+use crate::plugin::api::events::entity::{
+    entity_target::{EntityTargetEvent, TargetReason},
+    entity_target_living_entity::EntityTargetLivingEntityEvent,
+};
 use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
 use crate::server::Server;
 use crate::world::World;
@@ -42,6 +46,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::mod_entities::Voice;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
@@ -195,6 +200,7 @@ pub struct MobEntity {
     pending_riders: std::sync::Mutex<Vec<Arc<dyn EntityBase>>>,
     pending_vehicle: std::sync::Mutex<Option<Arc<dyn EntityBase>>>,
     mob_flags: AtomicU8,
+    pub parts: MobParts,
 }
 /// Vanilla `Mob.DEFAULT_ATTACK_REACH`: `Math.sqrt(2.04F) - 0.6F`, from floats
 const DEFAULT_ATTACK_REACH: f64 = 0.828_285_648_512_600_4;
@@ -225,22 +231,39 @@ pub(crate) fn resolve_target_change<M: Mob + ?Sized>(
     if previous_id == target_id {
         return Ok(target);
     }
+    let entity_id = mob.living_entity.entity.entity_id;
     let world = mob.living_entity.entity.world.load_full();
     if let Some(server) = world.server.upgrade() {
-        let event = EntityTargetEvent::new(mob.living_entity.entity.entity_id, target_id, reason);
+        let find = |id: Option<i32>| {
+            id.and_then(|id| world.get_entity_by_id(id))
+                .filter(|entity| entity.get_living_entity().is_some())
+        };
+        let event = EntityTargetEvent::new(entity_id, target_id, reason);
         let event = server.plugin_manager.fire_blocking(&server, event);
         if event.cancelled {
             return Err(());
         }
-        if event.target_id != target_id {
-            target = event
-                .target_id
-                .and_then(|id| world.get_entity_by_id(id))
-                .filter(|entity| entity.get_living_entity().is_some());
+        let mut chosen_id = event.target_id;
+        if chosen_id != target_id {
+            target = find(chosen_id);
+        }
+        if let Some(event) = world.plugin_event(|| EntityTargetLivingEntityEvent {
+            entity_id,
+            target_id: chosen_id,
+            reason: format!("{reason:?}"),
+            cancelled: false,
+        }) {
+            if event.cancelled {
+                return Err(());
+            }
+            if event.target_id != chosen_id {
+                chosen_id = event.target_id;
+                target = find(chosen_id);
+            }
         }
         // A listener can invalidate the proposed target without changing its ID.
         if mob.brain_attack_target_filter.is_some()
-            && event.target_id.is_some()
+            && chosen_id.is_some()
             && target
                 .as_ref()
                 .is_none_or(|t| !mob.accepts_target(t.as_ref()))
@@ -374,6 +397,7 @@ impl MobEntity {
     pub fn new(entity: Entity) -> Self {
         let without = entity.entity_type.without();
         Self {
+            parts: MobParts::new(&entity),
             living_entity: LivingEntity::new(entity),
             goals_selector: GoalSelector::without(without),
             target_selector: GoalSelector::without(without),
@@ -1727,6 +1751,18 @@ pub(crate) fn drop_from_gift_loot_table(
     dropped
 }
 
+/// Whether the data map `pumpkin:safe_from` of blocks keeps this kind of mob from taking the block
+/// away. It gives a kind, a tag or a list of them.
+#[must_use]
+pub fn is_safe_from(block: &pumpkin_data::Block, kind: &EntityType) -> bool {
+    use crate::entity::player::advancement::predicate::matches_any_tag_or_id;
+    use pumpkin_data::{data_maps, tag::RegistryKey};
+
+    data_maps::value(RegistryKey::Block, "pumpkin:safe_from", block.id.as_u16()).is_some_and(
+        |kinds| matches_any_tag_or_id(RegistryKey::EntityType, &kinds, kind.resource_name),
+    )
+}
+
 pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     let living = &mob.get_mob_entity().living_entity;
     let entity = &living.entity;
@@ -1734,7 +1770,7 @@ pub(crate) fn pick_up_nearby_items(mob: &dyn Mob) {
     if !mob.can_pick_up_loot(None)
         || !living.is_alive()
         || living.dead.load(Relaxed)
-        || !world.level_info.load().game_rules.mob_griefing
+        || !world.may_grief(entity)
     {
         return;
     }
@@ -1821,6 +1857,7 @@ impl MobEntity {
             || entity.has_vehicle()
             || entity.has_passengers()
             || entity.is_leashed()
+            || !self.parts.all().is_empty()
         {
             return None;
         }
@@ -2627,6 +2664,11 @@ pub trait Mob: EntityBase + Send + Sync {
 
     fn base_tick(&self) {}
 
+    /// Whether `base_tick` runs the air rules itself, like for mobs that dry out on land.
+    fn handles_own_air_supply(&self) -> bool {
+        false
+    }
+
     fn travel(&self, _caller: &dyn EntityBase) -> bool {
         false
     }
@@ -3032,14 +3074,19 @@ pub trait Mob: EntityBase + Send + Sync {
             .store(-self.get_ambient_sound_interval(), Relaxed);
     }
 
-    fn tick_ambient_sound(&self) {
+    fn tick_ambient_sound(&self, caller: &dyn EntityBase) {
         let mob = self.get_mob_entity();
         if mob.living_entity.is_alive()
             && self.get_random().random_range(0..1000)
                 < mob.ambient_sound_time.fetch_add(1, Relaxed)
         {
             self.reset_ambient_sound_time();
-            self.play_ambient_sound();
+            let kind = mob.living_entity.entity.entity_type;
+            if let Some(sound) = kind.own_sound(Voice::Ambient) {
+                mob.living_entity.make_voice_sound(caller, sound);
+            } else {
+                self.play_ambient_sound();
+            }
         }
     }
 
@@ -3840,6 +3887,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
         }
         mob_entity.living_entity.tick(caller, server);
         self.post_tick();
+        mob_entity.parts.follow(&mob_entity.living_entity.entity);
         if mob_entity.living_entity.entity.tick_count.load(Relaxed)
             % MobEntity::CONTROL_FLAGS_UPDATE_INTERVAL
             == 0
@@ -4199,7 +4247,13 @@ mod tests {
     use crate::entity::ai::test_support::server;
     use crate::plugin::{
         BoxFuture, EventRwHandler,
-        api::events::{EventPriority, entity::entity_target::EntityTargetEvent},
+        api::events::{
+            EventPriority,
+            entity::{
+                entity_target::EntityTargetEvent,
+                entity_target_living_entity::EntityTargetLivingEntityEvent,
+            },
+        },
     };
     use crate::server::Server;
     use pumpkin_data::{dimension::Dimension, environment_attribute::Activity};
@@ -4351,6 +4405,51 @@ mod tests {
         assert_eq!(listener.calls.load(Ordering::Relaxed), 9);
         server.shutdown().await;
         Ok(())
+    }
+
+    /// Holds the first mob back and sends the second one after another target.
+    struct Interfere([i32; 3]);
+
+    impl EventRwHandler<EntityTargetLivingEntityEvent> for Interfere {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut EntityTargetLivingEntityEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let [held_back, redirected, other_target] = self.0;
+                assert_eq!(event.reason, "ClosestEntity");
+                event.cancelled = event.entity_id == held_back;
+                if event.entity_id == redirected {
+                    event.target_id = Some(other_target);
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_or_change_a_living_target() {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mobs = [(); 5].map(|()| zombie(&world, 64.0));
+        for mob in &mobs {
+            assert!(world.add_entity_silent(mob.clone()));
+        }
+        let [held_back, redirected, untouched, target, other_target] = &mobs;
+        let id = |mob: &Arc<ZombieEntity>| mob.get_entity().entity_id;
+        server.plugin_manager.register_blocking(
+            Arc::new(Interfere([id(held_back), id(redirected), id(other_target)])),
+            EventPriority::Normal,
+            None,
+        );
+        let hunt = |mob: &Arc<ZombieEntity>| {
+            mob.set_mob_target(Some(target.clone()), TargetReason::ClosestEntity);
+            let chosen = mob.get_mob_entity().get_target();
+            chosen.map(|chosen| chosen.get_entity().entity_id)
+        };
+        assert_eq!(hunt(held_back), None);
+        assert_eq!(hunt(redirected), Some(id(other_target)));
+        assert_eq!(hunt(untouched), Some(id(target)));
     }
 
     fn zombie(world: &Arc<World>, y: f64) -> Arc<ZombieEntity> {
@@ -4975,6 +5074,28 @@ mod lifecycle_tests {
         assert!(adult_in_love);
         assert!(!cooldown_in_love);
         assert!(!baby_in_love);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packs_protect_blocks_from_chosen_mobs() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{load_pack, server};
+        use pumpkin_data::Block;
+        use pumpkin_data::dimension::Dimension;
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let values = serde_json::json!({ "values": { "stone": ["wither", "enderman"], "dirt": "#minecraft:undead" } });
+        load_pack(
+            &server,
+            &[("pumpkin/data_maps/block/safe_from.json", values)],
+        )?;
+        assert!(world.server.upgrade().is_some());
+        assert!(is_safe_from(&Block::STONE, &EntityType::WITHER));
+        assert!(!is_safe_from(&Block::STONE, &EntityType::ENDER_DRAGON));
+        assert!(is_safe_from(&Block::DIRT, &EntityType::ZOMBIE));
+        assert!(!is_safe_from(&Block::GRAVEL, &EntityType::WITHER));
+        server.shutdown().await;
         Ok(())
     }
 }

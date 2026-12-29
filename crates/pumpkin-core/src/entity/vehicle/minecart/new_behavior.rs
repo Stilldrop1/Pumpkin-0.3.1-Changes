@@ -3,8 +3,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::{PoweredRailLikeProperties, RailShape};
+use pumpkin_data::block_properties::RailShape;
 use pumpkin_protocol::java::client::play::MinecartStep;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::rot_lerp;
@@ -260,8 +259,8 @@ impl AbstractMinecart {
             if let Some(rail) = rail {
                 entity.fall_distance.store(0.0);
                 entity.last_pos.store(entity.pos.load());
-                if rail.block == &Block::ACTIVATOR_RAIL {
-                    self.activate(PoweredRailLikeProperties::from_state_id(rail.state).powered);
+                if let Some(powered) = rail.activator_rail() {
+                    self.activate(powered);
                 }
                 let velocity = self.track_speed(world, horizontal(initial), &mut iteration, rail);
                 if iteration.first_iteration {
@@ -417,13 +416,13 @@ impl AbstractMinecart {
         }
         let speed = velocity.length();
         if speed > 0.01 {
-            return normalize(velocity) * (speed + POWERED_RAIL_BOOST);
+            return normalize(velocity) * (speed + POWERED_RAIL_BOOST * rail.boost());
         }
         let direction = Self::redstone_direction(world, rail);
         if direction.length_squared() <= 0.0 {
             velocity
         } else {
-            direction * (speed + POWERED_RAIL_START)
+            direction * (speed + POWERED_RAIL_START * rail.boost())
         }
     }
 

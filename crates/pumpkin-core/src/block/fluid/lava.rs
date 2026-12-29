@@ -6,7 +6,7 @@ use crate::{
         blocks::fire::{fire::FireBlock, soul_fire::SoulFireBlock},
         fluid::FluidBehaviour,
     },
-    entity::EntityBase,
+    entity::{Entity, EntityBase},
     world::World,
 };
 use pumpkin_data::fluid::FlowingFluidProperties;
@@ -23,6 +23,17 @@ use pumpkin_world::{tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
 
 pub struct FlowingLava;
+
+fn touched_lava(entity: &Entity) -> BlockPos {
+    let world = entity.world.load();
+    let bounds = entity.bounding_box.load();
+    BlockPos::iterate(
+        BlockPos::floored_v(bounds.min),
+        BlockPos::floored_v(bounds.max),
+    )
+    .find(|pos| world.get_fluid(pos).matches_type(&Fluid::LAVA))
+    .unwrap_or_else(|| entity.block_pos.load())
+}
 
 impl FluidMetadata for FlowingLava {
     fn ids() -> Box<[u16]> {
@@ -58,16 +69,16 @@ impl FlowingLava {
         })
     }
 
-    fn is_flammable(world: &Arc<World>, pos: &BlockPos) -> bool {
+    fn is_flammable(world: &Arc<World>, pos: &BlockPos, side: BlockDirection) -> bool {
         world
             .get_block_state_if_loaded(pos)
-            .is_some_and(|state| state.id.to_block().burns_from_lava(state))
+            .is_some_and(|state| Block::burns_from_lava(state, side))
     }
 
     fn has_flammable_neighbours(world: &Arc<World>, pos: &BlockPos) -> bool {
         BlockDirection::all()
             .iter()
-            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset())))
+            .any(|dir| Self::is_flammable(world, &pos.offset(dir.to_offset()), dir.opposite()))
     }
 
     fn can_resolve_fire_state_without_loading(world: &Arc<World>, pos: &BlockPos) -> bool {
@@ -182,7 +193,7 @@ impl FluidBehaviour for FlowingLava {
     fn on_entity_collision(&self, entity: &dyn EntityBase) {
         let base_entity = entity.get_entity();
         if !base_entity.is_fire_immune() {
-            entity.set_on_fire_for(15.0);
+            entity.set_on_fire_by_block(15.0, &|| touched_lava(base_entity));
 
             // Also apply lava damage
             base_entity.damage(entity, 4.0, DamageType::LAVA);
@@ -232,7 +243,7 @@ impl FluidBehaviour for FlowingLava {
                 };
 
                 let above_pos = test_pos.up();
-                if test_state.burnable()
+                if Block::burns_from_lava(test_state, BlockDirection::Up)
                     && world
                         .get_block_state_if_loaded(&above_pos)
                         .is_some_and(BlockState::is_air)

@@ -16,6 +16,7 @@ fn describe(permission: &str) -> &str {
         "pumpkin:change_players" => "change players and show them screens and texts",
         "pumpkin:hold_areas" => "keep chunks loaded",
         "pumpkin:explode" => "make explosions",
+        "pumpkin:run_commands" => "run commands like a data pack function",
         _ => "do something this server does not know",
     }
 }

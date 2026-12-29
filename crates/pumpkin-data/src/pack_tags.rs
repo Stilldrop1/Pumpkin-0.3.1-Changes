@@ -89,6 +89,23 @@ pub fn current(tag: &'static Tag) -> &'static Tag {
     }
 }
 
+/// Blocks that a feature names, one by one or with a tag.
+#[derive(Clone, Copy)]
+pub enum BlockList {
+    Tag(&'static Tag),
+    Ids(&'static [u16]),
+}
+
+impl BlockList {
+    #[must_use]
+    pub fn contains(&self, id: u16) -> bool {
+        match self {
+            Self::Tag(tag) => contains(tag, id),
+            Self::Ids(ids) => ids.contains(&id),
+        }
+    }
+}
+
 /// Whether the tag holds this number.
 #[inline]
 #[must_use]

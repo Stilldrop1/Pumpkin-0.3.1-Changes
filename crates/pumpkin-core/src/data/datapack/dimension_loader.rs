@@ -15,11 +15,14 @@ use crate::world::time::{ClockRules, publish_clock};
 impl DatapackManager {
     /// The dimensions that vanilla does not have. How they generate goes to `generators`.
     ///
+    /// Those with a number in `pumpkin:seed` get it as their own seed, in `seeds`.
+    ///
     /// One with a wrong file is left out. Its folder in the world stays as it is.
     pub(crate) fn own_dimensions(
         &self,
         definitions: &mut HashMap<String, Value>,
         generators: &mut Dimensions,
+        seeds: &mut HashMap<String, i64>,
     ) -> Vec<Dimension> {
         let mut names: Vec<String> = definitions.keys().cloned().collect();
         names.retain(|name| !name.starts_with("minecraft:"));
@@ -29,8 +32,12 @@ impl DatapackManager {
             let Some(definition) = definitions.remove(&name) else {
                 continue;
             };
+            let seed = own_seed(&definition);
             match self.own_dimension(&name, definition) {
                 Ok((dimension, form)) => {
+                    if let Some(seed) = seed {
+                        seeds.insert(name.clone(), seed);
+                    }
                     own.push(dimension);
                     generators.insert(name, form);
                 }
@@ -80,6 +87,10 @@ fn take_clock(definition: &mut Value) -> Result<ClockRules, String> {
     rules
         .map(Option::unwrap_or_default)
         .map_err(|error| format!("the clock is wrong: {error}"))
+}
+
+fn own_seed(definition: &Value) -> Option<i64> {
+    definition.get("pumpkin:seed")?.as_i64()
 }
 
 /// Whether the world can really generate like this, instead of like something else.
@@ -140,5 +151,15 @@ mod tests {
         assert_eq!(take_clock(&mut definition), Ok(ClockRules::default()));
         let mut wrong = serde_json::json!({"pumpkin:clock": {"speed": 2}});
         assert!(take_clock(&mut wrong).is_err());
+    }
+
+    #[test]
+    fn a_dimension_can_have_its_own_seed() {
+        assert_eq!(
+            own_seed(&serde_json::json!({ "pumpkin:seed": -7 })),
+            Some(-7)
+        );
+        assert_eq!(own_seed(&serde_json::json!({ "pumpkin:seed": "x" })), None);
+        assert_eq!(own_seed(&serde_json::json!({})), None);
     }
 }

@@ -327,9 +327,10 @@ impl Animal for ArmadilloEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack
-            .item
-            .has_tag(&tag::Item::MINECRAFT_ARMADILLO_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:armadillo_food")
     }
 
     fn can_fall_in_love(&self) -> bool {
@@ -435,7 +436,12 @@ impl Mob for ArmadilloEntity {
             if self.can_stay_rolled_up() {
                 self.roll_up();
             }
-        } else if damage_type.has_tag(&tag::DamageType::MINECRAFT_PANIC_ENVIRONMENTAL_CAUSES) {
+        } else if self
+            .get_entity()
+            .world
+            .load()
+            .has_live_tag(&damage_type, "minecraft:panic_environmental_causes")
+        {
             self.roll_out();
         }
     }

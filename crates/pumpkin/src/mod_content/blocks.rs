@@ -1,5 +1,6 @@
 //! The blocks and items of mods.
 use super::remember;
+use super::sounds::{SoundForm, sounds};
 use pumpkin_command::snbt::SnbtParser;
 use pumpkin_command::string_reader::StringReader;
 use pumpkin_core::entity::ai::pathfinder::node::PathType;
@@ -7,8 +8,11 @@ use pumpkin_core::mods::hooks::{BlockHook, ItemHook};
 use pumpkin_data::abilities::Ability;
 use pumpkin_data::block_state::PistonBehavior;
 use pumpkin_data::data_component::DataComponent;
+use pumpkin_data::data_component_impl::{EquipmentSlot, Operation};
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::{Fluid, FluidFlow};
 use pumpkin_data::item::Item;
+use pumpkin_data::mod_items::Launcher;
 use pumpkin_data::mod_stores::{Access, Holds, Store, Stores};
 use pumpkin_data::sound::Sound;
 use pumpkin_data::{
@@ -60,6 +64,9 @@ struct BlockForm {
     /// Whether there is no item that places it.
     #[serde(default)]
     no_item: bool,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     #[serde(default)]
     states: Vec<StateForm>,
     /// What it holds, by name.
@@ -192,12 +199,18 @@ struct StateForm {
     /// The fluid that is in it, such as `minecraft:lava`. A block takes those that one of its
     /// states has, and changes to that state when a bucket is emptied into it.
     fluid: Option<String>,
+    sounds: Option<SoundForm>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemForm {
     like: String,
+    /// A click throws it.
+    throw: Option<ThrowForm>,
+    /// Bonuses that grow with what is in the stack.
+    #[serde(default)]
+    bonuses: Vec<BonusForm>,
     /// Written as in the give command, such as `{max_stack_size:16}`.
     #[serde(default)]
     components: String,
@@ -207,11 +220,29 @@ struct ItemForm {
     /// What it can do as a tool, such as `axe_strip`. Without a list it can do what `like` can.
     abilities: Option<Vec<String>>,
     mending: Option<f32>,
+    /// How it shoots, if it is like a bow.
+    launcher: Option<LauncherForm>,
+    /// A number in the custom data or a store of the item that decides how worn it is.
+    durability: Option<DurabilityForm>,
     /// Whether two damaged ones can be crafted into one.
     #[serde(default = "yes")]
     combine: bool,
+    /// The kind of entity that it places, if `like` is a boat, a minecart, a spawn egg or a bucket
+    /// with a mob.
+    places: Option<String>,
+    /// The feature flag that the world has to have for this, such as `caves:deep`. A data pack
+    /// turns it on.
+    flag: Option<String>,
     #[serde(default = "yes")]
     grindstone: bool,
+    /// How many fit in a stack that has a component, such as `{"custom_data": 1}`.
+    #[serde(default)]
+    stack_limits: BTreeMap<String, u8>,
+    /// Whether players can throw it away.
+    #[serde(default = "yes")]
+    throwing: bool,
+    /// How many ticks it lies on the ground before it is gone.
+    lifetime: Option<i16>,
     /// Levels that every stack has, without showing them.
     #[serde(default)]
     enchantments: BTreeMap<String, i32>,
@@ -222,9 +253,136 @@ struct ItemForm {
     /// for clients, as the server goes on anyway.
     #[serde(default)]
     keep_mining_on: Vec<String>,
+    /// How a client shows that it is used, such as `drink` or an animation of the client half.
+    use_animation: Option<String>,
+    /// The tab for its recipes in the recipe book of clients, such as `kit:machines`.
+    recipe_tab: Option<String>,
     /// What a single one holds, by name. The sides mean nothing here.
     #[serde(default)]
     stores: BTreeMap<String, StoreForm>,
+}
+
+/// Everything that is not said is as with a bow.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LauncherForm {
+    /// The names of what it shoots, or tags with a `#`.
+    ammunition: Vec<String>,
+    /// More of that, which only counts in the other hand.
+    #[serde(default)]
+    held_ammunition: Vec<String>,
+    /// The ticks until it is drawn completely.
+    draw_time: Option<f32>,
+    /// The speed of a complete draw, in blocks per tick.
+    velocity: Option<f32>,
+    spread: Option<f32>,
+    /// What flies instead of an arrow, such as `snowball`.
+    projectile: Option<String>,
+    /// What it shoots in creative mode without ammunition.
+    creative_ammunition: Option<String>,
+}
+
+/// What a launcher can shoot besides arrows. Everything else needs more than a direction.
+const PROJECTILES: [&EntityType; 9] = [
+    &EntityType::SNOWBALL,
+    &EntityType::EGG,
+    &EntityType::ENDER_PEARL,
+    &EntityType::EXPERIENCE_BOTTLE,
+    &EntityType::FIREBALL,
+    &EntityType::SMALL_FIREBALL,
+    &EntityType::WITHER_SKULL,
+    &EntityType::DRAGON_FIREBALL,
+    &EntityType::WIND_CHARGE,
+];
+
+fn launcher(form: Option<LauncherForm>, like: &str) -> Result<Option<Launcher>, String> {
+    let Some(form) = form else {
+        return Ok(None);
+    };
+    if Item::from_registry_key(like) != Some(&Item::BOW) {
+        return Err("only an item that is like a bow can be a launcher".to_owned());
+    }
+    let find = |name: &str| {
+        let item = Item::from_registry_key(name.strip_prefix("minecraft:").unwrap_or(name));
+        item.ok_or_else(|| format!("there is no item {name}"))
+    };
+    let names = |names: Vec<String>| {
+        let names = names.into_iter().map(|name| {
+            if name.starts_with('#') || (name.contains(':') && !name.starts_with("minecraft:")) {
+                // Tags and the items of mods are only known later.
+                return Ok(name);
+            }
+            find(&name).map(Item::key)
+        });
+        names.collect::<Result<Vec<_>, String>>()
+    };
+    let projectile = form.projectile.map(|name| {
+        let kind = EntityType::from_name(&name).filter(|kind| PROJECTILES.contains(kind));
+        kind.ok_or_else(|| format!("a launcher can not shoot {name}"))
+    });
+    let creative = form.creative_ammunition.as_deref().map(find).transpose()?;
+    let (draw_time, velocity) = (form.draw_time.unwrap_or(20.0), form.velocity.unwrap_or(3.0));
+    let spread = form.spread.unwrap_or(1.0);
+    if !(draw_time > 0.0 && (0.0..=100.0).contains(&velocity) && spread >= 0.0) {
+        return Err("the numbers of the launcher make no sense".to_owned());
+    }
+    Ok(Some(Launcher {
+        ammunition: names(form.ammunition)?,
+        held_ammunition: names(form.held_ammunition)?,
+        draw_time,
+        velocity,
+        spread,
+        projectile: projectile.transpose()?,
+        creative_ammunition: creative.unwrap_or(&Item::ARROW),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurabilityForm {
+    per: String,
+    /// The value of an item without wear.
+    most: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BonusForm {
+    attribute: String,
+    /// Such as `mainhand` or `chest`.
+    slot: String,
+    /// A number in the custom data, or a store of the item.
+    per: String,
+    /// The bonus for each one of it.
+    amount: f64,
+    most: Option<f64>,
+    /// As for the modifiers of vanilla items. Without one this is `add_value`.
+    operation: Option<String>,
+}
+
+/// Everything that is not said is as for a snowball.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ThrowForm {
+    speed: f32,
+    gravity: f64,
+    drag: f64,
+    damage: f32,
+    explosion: Option<f32>,
+    sound: String,
+}
+
+impl Default for ThrowForm {
+    fn default() -> Self {
+        Self {
+            speed: 1.5,
+            gravity: 0.03,
+            drag: 0.99,
+            damage: 0.0,
+            explosion: None,
+            sound: "entity.snowball.throw".to_owned(),
+        }
+    }
 }
 
 const fn yes() -> bool {
@@ -249,7 +407,11 @@ impl Content {
                 let item = item(name, json).map_err(|error| format!("the item {name}: {error}"))?;
                 self.items.push(item);
             }
-            ContentKind::Mob | ContentKind::Effect => {}
+            ContentKind::Mob
+            | ContentKind::Effect
+            | ContentKind::Rarity
+            | ContentKind::MobGroup
+            | ContentKind::Job => {}
         }
         Ok(())
     }
@@ -279,7 +441,10 @@ impl Content {
                         name: name.clone(),
                         like: like.filter(|item| item.id != 0).unwrap_or(&Item::STONE),
                         components: NbtCompound::new(),
-                        rules: mod_items::Rules::default(),
+                        rules: mod_items::Rules {
+                            flag: block.rules.flag,
+                            ..mod_items::Rules::default()
+                        },
                         stores: Stores::default(),
                         retired: false,
                     });
@@ -310,6 +475,7 @@ impl Content {
                 slipperiness: None,
                 random_ticks: false,
                 no_item: true,
+                flag: None,
                 states: Vec::new(),
                 stores: BTreeMap::new(),
                 fluid: None,
@@ -365,8 +531,74 @@ pub fn read_components(text: &str) -> Result<NbtCompound, String> {
     read.ok_or_else(|| "the components can not be read".to_owned())
 }
 
+/// Checks what only clients use. The names of a mod start with its id.
+fn check_shown(form: &ItemForm) -> Result<(), String> {
+    let own = |name: &str| {
+        name.split_once(':')
+            .is_some_and(|(id, name)| !id.is_empty() && !name.is_empty())
+    };
+    if let Some(name) = &form.use_animation
+        && !own(name)
+        && name
+            .parse::<pumpkin_data::data_component_impl::ConsumeAnimation>()
+            .is_err()
+    {
+        return Err(format!("there is no animation {name}"));
+    }
+    if let Some(name) = &form.recipe_tab
+        && !own(name)
+    {
+        return Err(format!("the recipe tab {name} should be like mod:name"));
+    }
+    Ok(())
+}
+
+fn bonus(form: &BonusForm) -> Result<mod_items::Bonus, String> {
+    let attribute = pumpkin_data::mod_attributes::by_name(&form.attribute);
+    let attribute = attribute.ok_or_else(|| format!("there is no attribute {}", form.attribute))?;
+    let slot = EquipmentSlot::get_from_name(&form.slot);
+    let operation = match form.operation.as_deref() {
+        None | Some("add_value") => Operation::AddValue,
+        Some("add_multiplied_base") => Operation::AddMultipliedBase,
+        Some("add_multiplied_total") => Operation::AddMultipliedTotal,
+        Some(other) => return Err(format!("there is no operation {other}")),
+    };
+    Ok(mod_items::Bonus {
+        attribute: attribute.clone(),
+        operation,
+        slot: slot.ok_or_else(|| format!("there is no slot {}", form.slot))?,
+        per: form.per.clone(),
+        amount: form.amount,
+        most: form.most,
+    })
+}
+
+fn throw(form: &ThrowForm) -> Result<mod_items::Throw, String> {
+    let good = (0.0..=10.0).contains(&form.speed)
+        && (-1.0..=1.0).contains(&form.gravity)
+        && (0.0..=1.0).contains(&form.drag)
+        && (0.0..=10_000.0).contains(&form.damage)
+        && form
+            .explosion
+            .is_none_or(|size| (0.0..=16.0).contains(&size));
+    if !good {
+        return Err("it can not fly like that".to_owned());
+    }
+    let sound = form.sound.strip_prefix("minecraft:").unwrap_or(&form.sound);
+    let sound = Sound::from_name(sound).ok_or_else(|| format!("there is no sound {sound}"))?;
+    Ok(mod_items::Throw {
+        speed: form.speed,
+        gravity: form.gravity,
+        drag: form.drag,
+        damage: form.damage,
+        explosion: form.explosion,
+        sound,
+    })
+}
+
 fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
     let form: ItemForm = read(json)?;
+    check_shown(&form)?;
     let like = Item::from_registry_key(&form.like);
     for component in &form.keep_mining_on {
         let known = DataComponent::try_from_name(component);
@@ -391,12 +623,36 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
             Ok::<_, String>(bits | ability.bit())
         })
     };
+    let limits = form.stack_limits.iter().map(|(name, limit)| {
+        let component = DataComponent::try_from_name(name.trim_start_matches("minecraft:"));
+        let component = component.or_else(|| DataComponent::try_from_name(name));
+        let component = component.ok_or_else(|| format!("there is no component {name}"))?;
+        Ok::<_, String>((component, *limit))
+    });
+    let durability = |form: DurabilityForm| {
+        let durability = mod_items::Durability {
+            per: form.per,
+            most: form.most,
+        };
+        (form.most > 0)
+            .then_some(durability)
+            .ok_or("its durability needs a positive number")
+    };
     let rules = mod_items::Rules {
         hooks,
+        throw: form.throw.as_ref().map(throw).transpose()?,
+        bonuses: form.bonuses.iter().map(bonus).collect::<Result<_, _>>()?,
         abilities: form.abilities.map(abilities).transpose()?,
         mending: form.mending,
+        launcher: launcher(form.launcher, &form.like)?,
+        durability: form.durability.map(durability).transpose()?,
         no_combining: !form.combine,
+        places: form.places,
+        flag: flag(form.flag)?,
         no_grindstone: !form.grindstone,
+        stack_limits: limits.collect::<Result<_, _>>()?,
+        no_throwing: !form.throwing,
+        lifetime: form.lifetime.map(i32::from),
         enchantments: levels(&form.enchantments)?,
         enchantment_bonus: levels(&form.enchantment_bonus)?,
     };
@@ -408,6 +664,46 @@ fn item(name: &str, json: &[u8]) -> Result<mod_items::Declaration, String> {
         stores: stores(&form.stores)?,
         retired: false,
     })
+}
+
+/// The flags stay for as long as the server runs, like the things that depend on them.
+pub fn flag(name: Option<String>) -> Result<Option<&'static str>, String> {
+    name.map_or(Ok(None), |name| {
+        let good = name.contains(':');
+        let flag = || Some(&*Box::leak(name.clone().into_boxed_str()));
+        good.then(flag)
+            .ok_or_else(|| format!("the flag {name} needs the name of a mod"))
+    })
+}
+
+/// Looks whether items place kinds that are there and fit. This needs the mobs of mods.
+pub fn check_places() -> Result<(), String> {
+    use pumpkin_data::entity::{EntityType, entity_from_egg};
+
+    for item in mod_items::all() {
+        let Some(name) = mod_items::rules(item).and_then(|rules| rules.places.as_ref()) else {
+            continue;
+        };
+        let failed = |why: &str| Err(format!("the item {}: {why} {name}", item.registry_key));
+        let Some(kind) = EntityType::from_name(name) else {
+            return failed("there is no entity");
+        };
+        let like = mod_items::example(item.id).unwrap_or(item);
+        let is_cart = |kind: &EntityType| kind.resource_name.ends_with("minecart");
+        let example = kind.example();
+        let fits = entity_from_egg(like.id).map_or_else(
+            || kind.mob && like.registry_key.ends_with("_bucket"),
+            |usual| {
+                usual.mob == kind.mob
+                    && usual.boat.is_some() == kind.boat.is_some()
+                    && is_cart(usual) == is_cart(example)
+            },
+        );
+        if !fits {
+            return failed(&format!("{} can not place", like.registry_key));
+        }
+    }
+    Ok(())
 }
 
 /// The number of the bucket of a fluid, which is added if the mod did not declare it.
@@ -664,6 +960,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             power: state.power,
             comparator: state.comparator,
             shape: shape.transpose()?,
+            sounds: state.sounds.as_ref().map(sounds).transpose()?,
         })
     });
     let hooks = hooks(&form.hooks, |name| {
@@ -698,6 +995,7 @@ fn block(name: &str, form: &BlockForm) -> Result<mod_blocks::Declaration, String
             adjacent_path_type: path_type(form.adjacent_path_type.as_deref())?,
             // Without a word from the mod, a block that holds something stays, like in vanilla.
             moves_with_stores: matches!(form.push, Some(PushForm::Normal | PushForm::PushOnly)),
+            flag: flag(form.flag.clone())?,
         },
         stores: stores(&form.stores)?,
         fluid: form
@@ -793,6 +1091,18 @@ mod tests {
     }
 
     #[test]
+    fn items_say_how_clients_show_them() {
+        let good = r#"{"like": "potion", "use_animation": "kit:stir", "recipe_tab": "kit:drinks"}"#;
+        assert!(content(&[], &[("kit:tea", good)]).is_ok());
+        for bad in [
+            r#"{"like": "potion", "use_animation": "stir"}"#,
+            r#"{"like": "potion", "recipe_tab": "drinks"}"#,
+        ] {
+            assert!(content(&[], &[("kit:tea", bad)]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn blocks_and_items_are_there_and_those_of_a_lost_mod_stay() {
         let world = tempfile::tempdir().unwrap();
         let old = r#"{"kit:old": {"lit": ["false", "true"]}}"#;
@@ -811,7 +1121,8 @@ mod tests {
         let slime = r#"{"like": "lava", "fluid": {"drop_off": 3},
             "states": [{"when": {"level": "0"}, "light": 4}]}"#;
         let stairs = r#"{"like": "oak_stairs", "inherit": true, "push": "block"}"#;
-        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false,
+        let wrench = r#"{"like": "stick", "components": "{max_stack_size: 1}", "hooks": ["swing"], "grindstone": false, "throwing": false, "lifetime": 200,
+            "stack_limits": {"minecraft:custom_data": 1},
             "stores": {"power": {"unit": "pumpkin:power", "capacity": 80}},
             "abilities": ["shears_carve", "axe_strip"],
             "enchantments": {"minecraft:efficiency": 2}}"#;
@@ -845,6 +1156,8 @@ mod tests {
         assert_eq!(mod_items::stores(wrench).unwrap().list()[0].name, "power");
         assert_eq!(rules.hooks, ItemHook::Swing.bit());
         assert!(rules.no_grindstone && !rules.no_combining);
+        assert_eq!(rules.stack_limits, [(DataComponent::CustomData, 1)]);
+        assert_eq!((rules.no_throwing, rules.lifetime), (true, Some(200)));
         assert!(wrench.can(Ability::ShearsCarve) && !wrench.can(Ability::ShearsTrim));
         assert!(rules.enchantments == [(&Enchantment::EFFICIENCY, 2)]);
 
@@ -876,5 +1189,39 @@ mod tests {
         let saved = fs::read_to_string(world.path().join("mod_blocks.json")).unwrap();
         assert!(saved.contains("straight"));
         assert!(saved.contains("kit:lamp") && saved.contains("kit:old"));
+    }
+
+    #[test]
+    fn thrown_items_have_numbers_that_make_sense() -> Result<(), String> {
+        let throw = |json: &str| item("kit:rock", json.as_bytes()).map(|item| item.rules.throw);
+        let rock = throw(r#"{"like": "stick", "throw": {"damage": 4}}"#)?.ok_or("no throw")?;
+        assert_eq!((rock.damage, rock.speed), (4.0, 1.5));
+        assert_eq!(rock.sound, Sound::EntitySnowballThrow);
+        assert!(throw(r#"{"like": "stick", "throw": {"drag": 3}}"#).is_err());
+        assert_eq!(throw(r#"{"like": "stick"}"#)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn bonuses_grow_with_the_data_of_an_item() -> Result<(), String> {
+        let bonus = |operation: &str| {
+            let json = format!(
+                r#"{{"like": "stick", "bonuses": [{{"attribute": "minecraft:attack_damage", "most": 5,
+                "slot": "mainhand", "per": "souls", "amount": 0.5, "operation": "{operation}"}}]}}"#
+            );
+            item("kit:blade", json.as_bytes()).map(|item| item.rules.bonuses)
+        };
+        let made = bonus("add_value")?;
+        let of = |souls| {
+            use pumpkin_data::data_component_impl::CustomDataImpl;
+            let mut stack = pumpkin_data::item_stack::ItemStack::new(1, &Item::STICK);
+            let mut data = NbtCompound::new();
+            data.put_int("souls", souls);
+            stack.set_data_component(CustomDataImpl::new(data));
+            made[0].of(&stack)
+        };
+        assert_eq!([of(0), of(4), of(90)], [0.0, 2.0, 5.0]);
+        assert!(bonus("twice").is_err());
+        Ok(())
     }
 }

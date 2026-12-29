@@ -532,7 +532,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
         {
             return None;
         }
-        if self.is_food(stack) {
+        if self.eats(stack) {
             return Some(self.fed_food(player, stack));
         }
         if !self.is_tamed() {
@@ -918,7 +918,7 @@ pub fn cause_fall_damage(
     living
         .entity
         .propagate_fall_to_passengers(fall_distance, damage_modifier, damage_type);
-    living.play_block_fall_sound(caller);
+    living.play_block_fall_sound(caller, damage);
     true
 }
 
@@ -977,7 +977,7 @@ pub fn add_horse_behaviour_goals(horse: &dyn Mob) {
         3,
         Box::new(TemptGoal::with_tag(
             1.25,
-            &tag::Item::MINECRAFT_HORSE_TEMPT_ITEMS,
+            "minecraft:horse_tempt_items",
             false,
         )),
     );

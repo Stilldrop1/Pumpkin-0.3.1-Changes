@@ -26,6 +26,7 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
 use crate::plugin::block::block_can_build::BlockCanBuildEvent;
+use crate::plugin::block::block_multi_place::BlockMultiPlaceEvent;
 use crate::plugin::block::block_place::BlockPlaceEvent;
 use crate::server::Server;
 use crate::world::World;
@@ -322,6 +323,10 @@ impl BlockRegistry {
             }
         }
 
+        if self.multi_place_cancelled(player, &world, new_state, final_block_pos) {
+            return Ok(None);
+        }
+
         // A placement callback may have replaced the validated target, even with the same block.
         if world
             .set_block_state_if(
@@ -406,6 +411,30 @@ impl BlockRegistry {
             ),
         );
         Ok(Some((final_block_pos, new_state)))
+    }
+
+    /// Whether a plugin stopped a block that places a second part next to it.
+    fn multi_place_cancelled(
+        &self,
+        player: &Arc<Player>,
+        world: &Arc<World>,
+        state_id: BlockStateId,
+        position: BlockPos,
+    ) -> bool {
+        let block = state_id.to_block();
+        let Some(second) = self
+            .get_pumpkin_block(block.id)
+            .and_then(|behaviour| behaviour.second_part(world, block, state_id, &position))
+        else {
+            return false;
+        };
+        world.cancelled_by_plugin(|| {
+            BlockMultiPlaceEvent::new(
+                player.clone(),
+                world.clone(),
+                vec![(position, state_id), second],
+            )
+        }) || !Arc::ptr_eq(&player.world(), world)
     }
 }
 
@@ -492,5 +521,108 @@ mod replacement_tests {
                 expected
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod multi_place_tests {
+    use std::sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+
+    use pumpkin_data::{
+        Block, BlockDirection, BlockId, dimension::Dimension, item::Item, item_stack::ItemStack,
+    };
+    use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    use crate::{
+        block::BlockPlaceContext,
+        entity::{EntityBase, ai::test_support::java_sound_recipient},
+        plugin::{
+            BoxFuture, EventPriority, EventRwHandler,
+            block::block_multi_place::BlockMultiPlaceEvent,
+        },
+        server::Server,
+        test_support::TestServer,
+    };
+
+    #[derive(Default)]
+    struct Parts(AtomicBool, Mutex<Vec<BlockPos>>);
+
+    impl EventRwHandler<BlockMultiPlaceEvent> for Parts {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockMultiPlaceEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = !self.0.load(Relaxed);
+                *self.1.lock().unwrap_or_else(PoisonError::into_inner) =
+                    event.placed_blocks.iter().map(|(pos, _)| *pos).collect();
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_block_of_two_parts() -> Result<(), Box<dyn std::error::Error>> {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Builder")?;
+        player
+            .permission_lvl
+            .store(pumpkin_util::permission::PermissionLvl::Four);
+        // Facing south, so the head of a bed goes one block south.
+        player.get_entity().set_pos(Vector3::new(8.5, 64.0, 4.5));
+        player.get_entity().set_rotation(0.0, 0.0);
+        let parts = Arc::new(Parts::default());
+        server
+            .plugin_manager
+            .register_blocking(parts.clone(), EventPriority::Normal, None);
+        let pos = BlockPos::new(8, 64, 8);
+        for (block, item, second) in [
+            (&Block::OAK_DOOR, &Item::OAK_DOOR, pos.up()),
+            (&Block::SUNFLOWER, &Item::SUNFLOWER, pos.up()),
+            (&Block::RED_BED, &Item::RED_BED, pos.south()),
+        ] {
+            world
+                .level
+                .loaded_chunks
+                .insert(pos.chunk_position(), ChunkData::empty_sync(0, 0));
+            for floor in [pos.down(), pos.south().down()] {
+                world.set_block_state(
+                    &floor,
+                    Block::GRASS_BLOCK.default_state.id,
+                    BlockFlags::empty(),
+                );
+            }
+            for allowed in [false, true] {
+                parts.0.store(allowed, Relaxed);
+                let placed = server
+                    .block_registry
+                    .place_block(
+                        &player,
+                        block,
+                        &server,
+                        &BlockPlaceContext {
+                            clicked_pos: pos.down(),
+                            clicked_face: BlockDirection::Up,
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                        },
+                        &ItemStack::new(1, item),
+                    )
+                    .map_err(|_| "the placement was refused")?;
+                assert_eq!(placed.is_some(), allowed);
+                let expected = if allowed { block.id } else { BlockId::AIR };
+                for part in [pos, second] {
+                    assert_eq!(world.get_block(&part).id, expected, "{}", block.name);
+                }
+                let seen =
+                    std::mem::take(&mut *parts.1.lock().unwrap_or_else(PoisonError::into_inner));
+                assert_eq!(seen, [pos, second]);
+            }
+        }
+        Ok(())
     }
 }

@@ -55,6 +55,17 @@ impl Hit<'_> {
         }
     }
 
+    /// The damage of a hit on a part, or none if it does nothing.
+    pub fn on_part(&self, part: &str, damage: f32) -> Option<f32> {
+        let world = self.target.world.load();
+        let part = part.to_owned();
+        let data = |call| self.data(call).with(&part);
+        match questions::ask(&world, questions::PART_HIT, data, damage) {
+            (Answer::No, _) => None,
+            (_, damage) => Some(damage.max(0.0)),
+        }
+    }
+
     pub fn landed(&self, lost_health: f32) {
         let world = self.target.world.load();
         questions::tell(&world, questions::HIT_LANDED, |call| {

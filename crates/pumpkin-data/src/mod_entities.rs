@@ -4,10 +4,12 @@
 use crate::attributes::Attributes;
 use crate::biome::Spawner;
 use crate::chunk::Biome;
+use crate::data_component_impl::{IdOr, SoundEvent};
 use crate::entity::{EntityType, MobCategory};
 use crate::mod_stores::Stores;
 use crate::sound::Sound;
 use pumpkin_util::math::boundingbox::EntityDimensions;
+use pumpkin_util::math::vector3::Vector3;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -17,22 +19,29 @@ pub struct Declaration {
     pub name: String,
     /// The vanilla mob that decides everything which is not said here.
     pub like: &'static EntityType,
+    /// Its group, if it has not the one of the vanilla mob.
+    pub group: Option<&'static MobCategory>,
     pub size: Option<Size>,
     /// These replace the values of the vanilla mob.
     pub attributes: Vec<(Attributes, f64)>,
     pub fire_immune: Option<bool>,
     pub experience: Option<u32>,
-    pub hurt_sound: Option<Sound>,
-    pub death_sound: Option<Sound>,
-    pub ambient_sound: Option<Sound>,
+    pub hurt_sound: Option<IdOr<SoundEvent>>,
+    pub death_sound: Option<IdOr<SoundEvent>>,
+    pub ambient_sound: Option<IdOr<SoundEvent>>,
     /// Parts of the behavior that it does not have, such as `melee_attack`.
     pub without: Vec<String>,
+    /// Parts of the behavior that it has on top.
+    pub goals: Vec<Goal>,
     pub spawns: Vec<Spawn>,
     /// What each one carries. The sides mean nothing here.
     pub stores: Stores,
     pub code: Code,
+    pub parts: Vec<Part>,
     /// Its mod is gone. It is only kept.
     pub retired: bool,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
 }
 
 /// What its mod has code for.
@@ -49,6 +58,79 @@ pub struct Size {
     pub width: f32,
     pub height: f32,
     pub eye_height: f32,
+}
+
+/// A box of its own that players and arrows can hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// From the feet: to its left, up and forward.
+    pub offset: Vector3<f64>,
+    pub width: f32,
+    pub height: f32,
+    /// A hit there does this many times the damage.
+    pub damage: f32,
+}
+
+/// When a mob makes a sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Voice {
+    Hurt,
+    Death,
+    Ambient,
+}
+
+/// A part of the behavior of vanilla mobs, with its own numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal {
+    pub kind: GoalKind,
+    /// Lower ones go first.
+    pub priority: u8,
+    /// Compared to how fast the mob usually is.
+    pub speed: f64,
+    /// In blocks.
+    pub range: f32,
+    /// The kind of entity it is about. Without one these are players.
+    pub target: Option<String>,
+}
+
+macro_rules! goal_kinds {
+    ($($(#[$text:meta])* $kind:ident = $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum GoalKind {
+            $($(#[$text])* $kind,)*
+        }
+
+        impl GoalKind {
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$kind),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+goal_kinds! {
+    Swim = "swim",
+    /// Runs away after a hit or from fire.
+    Panic = "panic",
+    Wander = "wander",
+    LookAround = "look_around",
+    LookAt = "look_at",
+    /// Keeps away from the target.
+    Avoid = "avoid",
+    FleeSun = "flee_sun",
+    OpenDoor = "open_door",
+    /// Goes to the one it wants to attack, and hits it.
+    MeleeAttack = "melee_attack",
+    Leap = "leap",
+    /// Wants to attack the nearest target.
+    Hunt = "hunt",
+    /// Wants to attack who hurt it.
+    FightBack = "fight_back",
 }
 
 /// Where it appears by itself.
@@ -69,15 +151,22 @@ pub enum Refusal {
     NameTwice(String),
     /// The vanilla thing is not a mob that others can be like.
     NotAMob(String),
+    /// The mob, and the target of a goal that does not exist.
+    NoTarget(String, String),
 }
 
 struct Table {
     kinds: Vec<EntityType>,
     examples: Vec<&'static EntityType>,
     without: Vec<Vec<String>>,
+    goals: Vec<Vec<Goal>>,
     retired: Vec<bool>,
+    flags: Vec<Option<&'static str>>,
     stores: Vec<Stores>,
     code: Vec<Code>,
+    parts: Vec<Vec<Part>>,
+    /// In the order of [`Voice`].
+    voices: Vec<[Option<IdOr<SoundEvent>>; 3]>,
     /// The spawners of vanilla and of mods, for biomes that have some of mods.
     spawners: HashMap<(u8, usize), Vec<Spawner>>,
 }
@@ -98,10 +187,12 @@ const fn count() -> usize {
     EntityType::ALL.len()
 }
 
-/// Whether a mob of a mod can be based on this.
+/// Whether an entity of a mod can be based on this: a mob, a boat or a minecart.
 #[must_use]
 pub fn can_be_example(kind: &EntityType) -> bool {
-    kind.mob && *kind != EntityType::ENDER_DRAGON && *kind != EntityType::PLAYER
+    let is_vehicle = kind.boat.is_some() || kind.resource_name.ends_with("minecart");
+    let is_mob = kind.mob && *kind != EntityType::ENDER_DRAGON && *kind != EntityType::PLAYER;
+    is_mob || is_vehicle
 }
 
 fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
@@ -110,9 +201,13 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         kinds: Vec::new(),
         examples: Vec::new(),
         without: Vec::new(),
+        goals: Vec::new(),
         retired: Vec::new(),
+        flags: Vec::new(),
         stores: Vec::new(),
         code: Vec::new(),
+        parts: Vec::new(),
+        voices: Vec::new(),
         spawners: HashMap::new(),
     };
     for declared in declarations {
@@ -131,16 +226,41 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         // These stay for as long as the server runs, like the vanilla types.
         let name: &'static str = Box::leak(name.into_boxed_str());
         for spawn in &declared.spawns {
-            add_spawn(&mut table.spawners, name, declared.like.category, spawn);
+            let group = declared.group.unwrap_or(declared.like.category);
+            add_spawn(&mut table.spawners, name, group, spawn);
         }
         table.kinds.push(kind(id, name, &declared));
         table.examples.push(declared.like);
         table.without.push(declared.without);
+        table.goals.push(declared.goals);
         table.retired.push(declared.retired);
+        table.flags.push(declared.flag);
         table.stores.push(declared.stores);
         table.code.push(declared.code);
+        table.parts.push(declared.parts);
+        table.voices.push([
+            declared.hurt_sound,
+            declared.death_sound,
+            declared.ambient_sound,
+        ]);
     }
+    check_targets(&table)?;
     Ok(table)
+}
+
+/// Goals can also be about the mobs of other mods, so this comes after all of them are there.
+fn check_targets(table: &Table) -> Result<(), Refusal> {
+    for (mob, goals) in table.kinds.iter().zip(&table.goals) {
+        for target in goals.iter().filter_map(|goal| goal.target.as_ref()) {
+            let own = || table.kinds.iter().any(|kind| kind.resource_name == target);
+            let vanilla = target.strip_prefix("minecraft:").unwrap_or(target);
+            if EntityType::from_name(vanilla).is_none() && !own() {
+                let mob = mob.resource_name.to_owned();
+                return Err(Refusal::NoTarget(mob, target.clone()));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
@@ -171,12 +291,20 @@ fn kind(id: u16, name: &'static str, declared: &Declaration) -> EntityType {
             eye_height: size.eye_height / 2.0,
         });
     }
+    kind.category = declared.group.unwrap_or(like.category);
     kind.fire_immune = declared.fire_immune.unwrap_or(like.fire_immune);
     kind.experience_reward = declared.experience.unwrap_or(like.experience_reward);
-    kind.hurt_sound = declared.hurt_sound.or(like.hurt_sound);
-    kind.death_sound = declared.death_sound.or(like.death_sound);
-    kind.ambient_sound = declared.ambient_sound.or(like.ambient_sound);
+    kind.hurt_sound = vanilla_sound(declared.hurt_sound.as_ref()).or(like.hurt_sound);
+    kind.death_sound = vanilla_sound(declared.death_sound.as_ref()).or(like.death_sound);
+    kind.ambient_sound = vanilla_sound(declared.ambient_sound.as_ref()).or(like.ambient_sound);
     kind
+}
+
+const fn vanilla_sound(sound: Option<&IdOr<SoundEvent>>) -> Option<Sound> {
+    match sound {
+        Some(IdOr::Id(sound)) => Some(*sound),
+        _ => None,
+    }
 }
 
 fn add_spawn(
@@ -212,13 +340,17 @@ fn vanilla_spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner]
         }
         id if id == MobCategory::WATER_CREATURE.id => spawners.water_creature,
         id if id == MobCategory::WATER_AMBIENT.id => spawners.water_ambient,
-        _ => spawners.misc,
+        id if id == MobCategory::MISC.id => spawners.misc,
+        _ => &[],
     }
 }
 
 /// What can appear by itself in a biome, from vanilla and from mods.
 #[must_use]
 pub fn spawners(biome: &Biome, category: &MobCategory) -> &'static [Spawner] {
+    if crate::pack_biomes::has_whole_spawns(biome.id) {
+        return vanilla_spawners(biome, category);
+    }
     TABLE
         .get()
         .and_then(|table| table.spawners.get(&(biome.id, category.id)))
@@ -260,12 +392,25 @@ impl EntityType {
         example.unwrap_or(self)
     }
 
+    /// The number of the vanilla type that this one is like.
+    #[must_use]
+    pub fn example_id(&self) -> u16 {
+        let example = self
+            .mod_index()
+            .and_then(|index| TABLE.get()?.examples.get(index));
+        example.map_or(self.id, |example| example.id)
+    }
+
     /// Whether the mod of this mob is gone.
     #[must_use]
     pub fn is_retired(&self) -> bool {
         self.mod_index()
             .and_then(|index| TABLE.get()?.retired.get(index).copied())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn flag(&self) -> Option<&'static str> {
+        *TABLE.get()?.flags.get(self.mod_index()?)?
     }
 
     /// What each mob of this type carries.
@@ -283,11 +428,34 @@ impl EntityType {
             .unwrap_or_default()
     }
 
+    /// The sound that its mod chose for this, whatever the vanilla mob does.
+    #[must_use]
+    pub fn own_sound(&self, voice: Voice) -> Option<&'static IdOr<SoundEvent>> {
+        let index = self.mod_index()?;
+        TABLE.get()?.voices.get(index)?[voice as usize].as_ref()
+    }
+
+    /// The boxes that can be hit besides its body.
+    #[must_use]
+    pub fn parts(&self) -> &'static [Part] {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.parts.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Parts of the behavior that a mod took away.
     #[must_use]
     pub fn without(&self) -> &'static [String] {
         self.mod_index()
             .and_then(|index| TABLE.get()?.without.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// What a mob of a mod does on top of its example.
+    #[must_use]
+    pub fn goals(&self) -> &'static [Goal] {
+        self.mod_index()
+            .and_then(|index| TABLE.get()?.goals.get(index))
             .map_or(&[], Vec::as_slice)
     }
 
@@ -333,6 +501,7 @@ mod tests {
         Declaration {
             name: name.to_owned(),
             like: &EntityType::ZOMBIE,
+            group: None,
             size: Some(Size {
                 width: 1.0,
                 height: 3.0,
@@ -345,6 +514,7 @@ mod tests {
             death_sound: None,
             ambient_sound: None,
             without: vec!["zombie_attack".to_owned()],
+            goals: Vec::new(),
             spawns: vec![Spawn {
                 biomes: vec![&Biome::PLAINS],
                 weight: 10,
@@ -353,7 +523,9 @@ mod tests {
             }],
             stores: Stores::default(),
             code: Code::default(),
+            parts: Vec::new(),
             retired: false,
+            flag: None,
         }
     }
 
@@ -362,14 +534,30 @@ mod tests {
         let refused = |mobs| build(mobs).err();
         let twice = refused(vec![brute("caves:brute"), brute("caves:brute")]);
         assert_eq!(twice, Some(Refusal::NameTwice("caves:brute".into())));
-        let boat = Declaration {
-            like: &EntityType::OAK_BOAT,
-            ..brute("caves:boat")
+        let dart = Declaration {
+            like: &EntityType::ARROW,
+            ..brute("caves:dart")
         };
         assert_eq!(
-            refused(vec![boat]),
-            Some(Refusal::NotAMob("caves:boat".into()))
+            refused(vec![dart]),
+            Some(Refusal::NotAMob("caves:dart".into()))
         );
+
+        let hunter = |target: &str| {
+            let mut mob = brute("caves:brute");
+            mob.goals.push(Goal {
+                kind: GoalKind::Hunt,
+                priority: 1,
+                speed: 1.0,
+                range: 8.0,
+                target: Some(target.to_owned()),
+            });
+            refused(vec![mob])
+        };
+        assert_eq!(hunter("minecraft:cow"), None);
+        assert_eq!(hunter("caves:brute"), None);
+        let nobody = Refusal::NoTarget("caves:brute".into(), "caves:moth".into());
+        assert_eq!(hunter("caves:moth"), Some(nobody));
 
         let mut gone = brute("caves:gone");
         gone.retired = true;

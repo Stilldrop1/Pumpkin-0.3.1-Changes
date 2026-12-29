@@ -8,13 +8,14 @@ use crate::{
 };
 use pumpkin_config::{op::Op, whitelist::WhitelistEntry as CoreWhitelistEntry};
 use pumpkin_core::{
-    command::CommandSender as CoreCommandSender,
+    command::{CapturedOutput, CommandSender as CoreCommandSender},
     data::{
         SaveJSONConfiguration,
         banlist_serializer::{
             BannedIpEntry as CoreBannedIpEntry, BannedPlayerEntry as CoreBannedPlayerEntry,
         },
         datapack::dynamic_registry_manager::RegisterEntryError,
+        saved_player::SavedPlayer as CoreSavedPlayer,
     },
     net::DisconnectReason,
     plugin::permissions,
@@ -22,7 +23,7 @@ use pumpkin_core::{
 };
 use pumpkin_data::dimension::Dimension as CoreDimension;
 use pumpkin_macros::api;
-use pumpkin_nbt::{Nbt, compound::NbtCompound};
+use pumpkin_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use pumpkin_protocol::java::client::play::CDeleteChat;
 use pumpkin_util::{PermissionLvl, identifier::Identifier};
 use pumpkin_world::generation::generator::{
@@ -45,6 +46,12 @@ pub const API_REEXPORTS: &[&str] = &[
     "datapack.datapack-info",
 ];
 
+#[api(import = "common")]
+pub type Position = (f64, f64, f64);
+#[api(import = "common")]
+pub type BlockPos = crate::common::BlockPos;
+#[api(import = "common", name = "nbt-tree")]
+pub type NbtOutput = crate::item_stack::NbtOutput;
 #[api(import = "player")]
 pub type Player = Arc<pumpkin_core::entity::player::Player>;
 #[api(import = "world")]
@@ -155,6 +162,87 @@ pub struct SysInfo {
     pub pumpkin_version: String,
 }
 
+/// What a command did and said.
+#[api(since = "0.2.1")]
+pub struct CommandOutput {
+    pub success: bool,
+    /// The number the command returned, or 0 if it failed.
+    pub value: i32,
+    /// The messages for the sender, also if they were not shown.
+    pub messages: Vec<TextComponent>,
+}
+
+/// A command of the server with its other names.
+#[api(since = "0.2.1")]
+pub struct CommandInfo {
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub description: String,
+}
+
+/// Figures about the process of the server.
+#[api(since = "0.2.1")]
+pub struct ProcessInfo {
+    /// The memory in use, in bytes.
+    pub used_memory: Option<u64>,
+    /// How long the server has been running, in seconds.
+    pub uptime_seconds: Option<u64>,
+}
+
+/// The place where a player respawns.
+#[api(since = "0.2.1")]
+pub struct SavedRespawn {
+    /// The dimension, such as `minecraft:overworld`.
+    pub dimension: String,
+    pub pos: BlockPos,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Set by a command, not by a bed or respawn anchor.
+    pub forced: bool,
+}
+
+/// What is saved about a player. For somebody online, it is the present state.
+#[api(since = "0.2.1")]
+pub struct OfflinePlayer {
+    /// The last known name.
+    pub name: Option<String>,
+    pub online: bool,
+    /// The dimension the player was last in, such as `minecraft:overworld`.
+    pub dimension: Option<String>,
+    pub position: Option<Position>,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub game_mode: Option<GameMode>,
+    /// The saved respawn point. The bed or anchor may be gone by now.
+    pub respawn: Option<SavedRespawn>,
+    /// The dimension and place of the last death.
+    pub last_death: Option<(String, BlockPos)>,
+}
+
+impl From<CoreSavedPlayer> for OfflinePlayer {
+    fn from(saved: CoreSavedPlayer) -> Self {
+        Self {
+            name: saved.name,
+            online: saved.online,
+            dimension: saved.dimension,
+            position: saved.position.map(Into::into),
+            yaw: saved.yaw,
+            pitch: saved.pitch,
+            game_mode: saved.game_mode,
+            respawn: saved.respawn.map(|respawn| SavedRespawn {
+                dimension: respawn.dimension,
+                pos: respawn.position.into(),
+                yaw: respawn.yaw,
+                pitch: respawn.pitch,
+                forced: respawn.forced,
+            }),
+            last_death: saved
+                .last_death
+                .map(|(dimension, pos)| (dimension, pos.into())),
+        }
+    }
+}
+
 /// Snapshot of server tick timing and tick-rate state.
 #[api]
 pub struct ServerTickInfo {
@@ -178,6 +266,30 @@ pub struct SoundEntry {
 pub enum CommandSender {
     Console,
     Player(Player),
+}
+
+impl CommandSender {
+    fn into_core(self) -> CoreCommandSender {
+        match self {
+            Self::Console => CoreCommandSender::Console,
+            Self::Player(player) => CoreCommandSender::Player(player),
+        }
+    }
+}
+
+fn read_process_info(may_read_memory: bool) -> Option<ProcessInfo> {
+    let pid = sysinfo::get_current_pid().ok()?;
+    let mut system = sysinfo::System::new().ok()?;
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_memory(),
+    );
+    let process = system.process(pid)?;
+    Some(ProcessInfo {
+        used_memory: may_read_memory.then(|| process.memory()),
+        uptime_seconds: Some(process.run_time()),
+    })
 }
 
 /// Interface for querying and managing server operators.
@@ -638,6 +750,20 @@ impl Server {
         }
     }
 
+    /// Returns figures about the process of the server.
+    /// The memory needs the same permission as in `get-sys-info`.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_process_info(&self, ctx: &HostContext<'_>) -> ProcessInfo {
+        let may_read_memory = ctx.permissions.iter().any(|permission| {
+            permission == permissions::SYS_INFO || permission == permissions::SYS_INFO_RAM
+        });
+        read_process_info(may_read_memory).unwrap_or(ProcessInfo {
+            used_memory: None,
+            uptime_seconds: None,
+        })
+    }
+
     /// Returns the current difficulty level of the server.
     #[must_use]
     pub fn get_difficulty(&self) -> Difficulty {
@@ -682,6 +808,13 @@ impl Server {
         self.0.get_tps()
     }
 
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_tps_averages(&self) -> (f64, f64, f64) {
+        self.0.get_tps_averages().into()
+    }
+
     /// Returns a list of all online players across all worlds.
     #[must_use]
     pub fn get_all_players(&self) -> Vec<Player> {
@@ -698,6 +831,27 @@ impl Server {
     #[must_use]
     pub fn get_player_by_uuid(&self, id: Uuid) -> Option<Player> {
         self.0.get_player_by_uuid(id.into())
+    }
+
+    /// Searches for a player by entity ID, for events that give only the number.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Player> {
+        self.0.get_player_by_entity_id(id)
+    }
+
+    /// Reads what is saved about a player, also while they are offline.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_offline_player(&self, id: Uuid) -> Option<OfflinePlayer> {
+        self.0.saved_player(id.into()).map(Into::into)
+    }
+
+    /// Reads all saved data of a player, also while they are offline.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_offline_player_data(&self, id: Uuid) -> Option<NbtOutput> {
+        self.0.saved_player_data(id.into()).map(NbtTag::Compound)
     }
 
     /// Returns a list of all worlds on this server.
@@ -720,12 +874,50 @@ impl Server {
 
     #[api(blocking)]
     pub fn execute_command(&self, command: &str, sender: CommandSender) {
-        let native_sender = match sender {
-            CommandSender::Console => CoreCommandSender::Console,
-            CommandSender::Player(player) => CoreCommandSender::Player(player),
-        };
         let dispatcher = self.0.command_dispatcher.load();
-        dispatcher.handle_command(&native_sender.into_source(&self.0), command);
+        dispatcher.handle_command(&sender.into_core().into_source(&self.0), command);
+    }
+
+    /// Runs a command and returns its result and messages.
+    /// If silent, the sender and the operators don't see the messages.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn execute_command_with_output(
+        &self,
+        command: &str,
+        sender: CommandSender,
+        silent: bool,
+    ) -> CommandOutput {
+        let output = CapturedOutput::new(sender.into_core(), silent);
+        let source = CoreCommandSender::Captured(output.clone()).into_source(&self.0);
+        let value = self
+            .0
+            .command_dispatcher
+            .load()
+            .run_command(&source, command);
+        CommandOutput {
+            success: value.is_some(),
+            value: value.unwrap_or(0),
+            messages: output.take_messages(),
+        }
+    }
+
+    /// Lists the commands of the server, or only those a player may use.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_commands(&self, for_player: Option<Player>) -> Vec<CommandInfo> {
+        let source =
+            for_player.map(|player| CoreCommandSender::Player(player).into_source(&self.0));
+        let dispatcher = self.0.command_dispatcher.load();
+        let commands = dispatcher.list_commands(source.as_ref());
+        commands
+            .into_iter()
+            .map(|command| CommandInfo {
+                name: command.name,
+                aliases: command.aliases,
+                description: command.description,
+            })
+            .collect()
     }
 
     /// Creates or loads a world by its name and dimension.
@@ -850,6 +1042,13 @@ impl Server {
     pub fn delete_message_by_id(&self, signature_id: i32) {
         let packet = CDeleteChat::from_cache_id(signature_id);
         self.0.broadcast_packet_all(&packet);
+    }
+
+    /// Returns the chat format of the server config, with its placeholders.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_chat_format(&self) -> String {
+        self.0.advanced_config.chat.format.clone()
     }
 
     /// Broadcasts a tab list header and footer to all players.
@@ -1292,5 +1491,21 @@ impl From<Dimension> for CoreDimension {
             Dimension::Nether => Self::THE_NETHER,
             Dimension::End => Self::THE_END,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_of_the_process_needs_a_permission() -> Result<(), Box<dyn std::error::Error>> {
+        let allowed = read_process_info(true).ok_or("no process")?;
+        assert!(allowed.used_memory.is_some_and(|memory| memory > 0));
+        assert!(allowed.uptime_seconds.is_some());
+
+        let refused = read_process_info(false).ok_or("no process")?;
+        assert_eq!(refused.used_memory, None);
+        Ok(())
     }
 }

@@ -39,7 +39,7 @@ impl Goal for PlaceBlockGoal {
 
         let entity = &mob.get_mob_entity().living_entity.entity;
         let world = entity.world.load();
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return false;
         }
 
@@ -118,6 +118,7 @@ impl PlaceBlockGoal {
             || !below_state.is_solid()
             || !below_state.is_full_cube()
             || below_block == &Block::BEDROCK
+            || world.has_live_tag(below_block, "#pumpkin:enderman_place_on_blacklist")
         {
             return false;
         }

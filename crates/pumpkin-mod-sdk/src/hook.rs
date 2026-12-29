@@ -59,6 +59,11 @@ kinds! {
         "touch" => Touch { entity: Id },
         "projectile" => Projectile { projectile: Id, place: Vec3 },
         "explode" => Explode,
+        /// It came with a structure that is turned. Its state is turned already, and this is the
+        /// time to turn the data that the mod saved with it. The rotation is `none`,
+        /// `clockwise_90`, `180` or `counterclockwise_90`, and the mirror is `none`, `left_right`
+        /// or `front_back`.
+        "structure" => Structure { rotation: String, mirror: String },
     }
 }
 
@@ -73,6 +78,12 @@ kinds! {
         "use_on_block" => UseOnBlock { hand: String, block: Pos, side: String, cursor: Cursor },
         /// A player clicks an entity with it.
         "use_on_entity" => UseOnEntity { entity: Id },
+        /// It was thrown and hit something, an entity or a block. The holder is the thrown entity.
+        /// There is no reply.
+        "landed" => Landed { owner: Option<Id>, entity: Option<Id>, place: Vec3 },
+        /// Someone wears it, and not in a hand. This comes in every tick. The slot is such as
+        /// `chest`, `body` or `saddle`. The reply can be the stack that is there now.
+        "worn" => Worn { slot: String },
         /// It is held in use. There is no reply.
         "use_tick" => UseTick { ticks_left: i32 },
         /// The player let go. There is no reply.
@@ -106,6 +117,12 @@ kinds! {
         "mob_died" => Died { damage_type: String, attacker: Option<Id> },
         /// A player clicks it. The reply can end with the stack that is there now.
         "mob_use" => Use { player: Id, hand: String, stack: Stack },
+        /// It wears because a player used it. Reply with how much is left to wear, and the stack if
+        /// it changed.
+        "wear" => Wear { amount: i32 },
+        /// It lies on the ground, and something such as fire destroys it. Reply with a list of the
+        /// stacks that stay.
+        "destroyed" => Destroyed,
     }
 }
 

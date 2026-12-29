@@ -34,6 +34,19 @@ pub fn convert_to(
     params: ConversionParams,
     after_conversion: impl FnOnce(&dyn Mob),
 ) -> Option<Arc<dyn EntityBase>> {
+    convert_to_if(from, entity_type, params, |to| {
+        after_conversion(to);
+        true
+    })
+}
+
+/// [`convert_to`] that stops when `after_conversion` returns `false`. Nothing changes then.
+pub fn convert_to_if(
+    from: &dyn Mob,
+    entity_type: &'static EntityType,
+    params: ConversionParams,
+    after_conversion: impl FnOnce(&dyn Mob) -> bool,
+) -> Option<Arc<dyn EntityBase>> {
     let from_entity = from.get_entity();
     if from_entity.is_removed() {
         return None;
@@ -50,7 +63,9 @@ pub fn convert_to(
         return None;
     }
     convert_single(from, to, params);
-    after_conversion(to);
+    if !after_conversion(to) {
+        return None;
+    }
     let leash_holder = from_entity.get_leash_holder();
     world.spawn_entity(converted.clone());
     if let Some(holder) = leash_holder {
@@ -118,6 +133,16 @@ fn convert_single(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
     let to_living = &to_mob.living_entity;
     let from_entity = &from_living.entity;
     let to_entity = &to_living.entity;
+
+    // What plugins and mods keep in the mob stays with it.
+    let own_data = from_entity.custom_data.lock();
+    let own_data = own_data
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    *to_entity
+        .custom_data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = own_data;
 
     to_entity.set_rotation(from_entity.yaw.load(), from_entity.pitch.load());
     to_entity.velocity.store(from_entity.velocity.load());
@@ -373,5 +398,31 @@ impl ConversionTracker {
             NOT_CONVERTING => self.set_converting(entity, false),
             time => self.start_conversion(entity, time),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConversionParams, convert_to};
+    use crate::entity::{Entity, EntityBase, mob::zombie::zombie::ZombieEntity};
+    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use pumpkin_nbt::tag::NbtTag;
+    use pumpkin_util::math::vector3::Vector3;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_converted_mob_keeps_the_data_of_mods() -> Result<(), Box<dyn std::error::Error>> {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.5, 80.0, 0.5);
+        let zombie = ZombieEntity::new(Entity::new(world, place, &EntityType::ZOMBIE));
+        zombie
+            .get_entity()
+            .set_custom_data("kit", "owner", NbtTag::Int(7));
+        let params = ConversionParams::single(true, true);
+        let drowned = convert_to(zombie.as_ref(), &EntityType::DROWNED, params, |_| {});
+        let drowned = drowned.ok_or("not converted")?;
+        let kept = drowned.get_entity().get_custom_data("kit", "owner");
+        assert_eq!(kept, Some(NbtTag::Int(7)));
+        Ok(())
     }
 }

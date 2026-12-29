@@ -8,12 +8,14 @@ use crate::entity::NBTStorage;
 use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
+use crate::mods::hooks::Call;
+use crate::mods::questions::{self, CHANGING_OPERATOR, DIFFICULTY};
 use crate::net::authentication::fetch_mojang_public_keys;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
-use crate::plugin::PluginManager;
 use crate::plugin::loader::PluginLoader;
 use crate::plugin::player::player_login::PlayerLoginEvent;
 use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
+use crate::plugin::{PluginManager, PluginStatus};
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
 use crate::world::custom_bossbar::CustomBossbars;
@@ -27,8 +29,9 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::sound::Sound;
 use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
-use pumpkin_protocol::java::client::play::{CRecipeBookAdd, RecipeBookContents};
+use pumpkin_util::permission::PermissionLvl;
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_util::version::JavaMinecraftVersion;
@@ -39,6 +42,7 @@ use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
 use pumpkin_world::world_info::data_files::read_world_gen_settings;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
 use pumpkin_protocol::java::client::play::{CChangeDifficulty, CPlayerInfoUpdate, CTabList};
@@ -77,12 +81,14 @@ pub mod journal;
 mod key_store;
 pub mod perf_profiler;
 pub mod recipe;
+pub mod saved_tasks;
 pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
 pub mod session_key_exchange;
 pub mod structure_editor;
 mod test_environment;
+mod tick_history;
 pub mod tick_rate_manager;
 pub mod ticker;
 pub mod timings;
@@ -126,6 +132,8 @@ pub struct Server {
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
 
+    /// The sounds that mods are asked about before they are played.
+    pub(crate) asked_sounds: std::sync::OnceLock<Vec<Sound>>,
     /// The mods, if this server has any.
     pub mods: Option<Arc<dyn crate::mods::Mods>>,
 
@@ -196,6 +204,7 @@ pub struct Server {
     pub tick_times_nanos: std::sync::Mutex<[i64; 100]>,
     /// Aggregated tick times for efficient rolling average calculation
     pub aggregated_tick_times_nanos: AtomicI64,
+    tick_history: std::sync::Mutex<tick_history::TickHistory>,
     /// Total number of ticks processed by the server
     pub tick_count: AtomicI32,
     /// Owns the server-wide tick profiling session used by `/debug`.
@@ -212,6 +221,8 @@ pub struct Server {
     pub player_idle_timeout: AtomicI32,
     /// Manages scheduled tasks (e.g. from plugins)
     /// Manages scheduled datapack functions (`/schedule`)
+    /// Plugin tasks that are saved with the world
+    pub saved_tasks: saved_tasks::SavedTasks,
     pub scheduled_functions: Arc<crate::server::scheduler::ScheduledFunctionQueue>,
     tasks: TaskTracker,
     pub runtime: tokio::runtime::Handle,
@@ -346,6 +357,8 @@ impl Server {
                 );
                 let mut default_data =
                     LevelData::from_world_generator(basic_config.seed, &overworld_gen);
+                default_data.world_gen_settings =
+                    crate::data::datapack::new_world_type(&world_path, &mod_packs, &basic_config)?;
                 if basic_config.hardcore {
                     default_data.enable_hardcore();
                 }
@@ -360,7 +373,8 @@ impl Server {
             }
             Err(
                 error @ (WorldInfoError::UnsupportedDataVersion(_)
-                | WorldInfoError::UnsupportedLevelVersion(_)),
+                | WorldInfoError::UnsupportedLevelVersion(_)
+                | WorldInfoError::NeedsNewerBuild(_)),
             ) => {
                 error!("Failed to load world info!");
                 error!("{error}");
@@ -386,6 +400,7 @@ impl Server {
             }
         }
 
+        pumpkin_data::mod_flags::turn_on(&level_info.enabled_features);
         let seed = level_info.world_gen_settings.seed;
         let level_info = Arc::new(ArcSwap::new(Arc::new(level_info)));
 
@@ -476,6 +491,7 @@ impl Server {
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders).with_mods(mods.clone())),
             recipe_manager: Arc::new(recipe::RecipeManager::with_mods(mods.clone())),
+            asked_sounds: std::sync::OnceLock::new(),
             mods,
             permission_manager,
             container_id: 0.into(),
@@ -514,6 +530,7 @@ impl Server {
             tick_rate_manager,
             tick_times_nanos: std::sync::Mutex::new([0; 100]),
             aggregated_tick_times_nanos: AtomicI64::new(0),
+            tick_history: std::sync::Mutex::new(tick_history::TickHistory::new()),
             tick_count: AtomicI32::new(0),
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
@@ -525,7 +542,10 @@ impl Server {
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
-            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::new()),
+            saved_tasks: saved_tasks::SavedTasks::read(&world_path),
+            scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::read(
+                &world_path,
+            )),
             server_guid: rand::random(),
             player_idle_timeout: AtomicI32::new(0),
             mojang_public_keys: ArcSwap::from_pointee(Vec::new()),
@@ -613,9 +633,12 @@ impl Server {
             server.accept_initial_spawn()?;
         }
         let mut generators = level_data.world_gen_settings.dimensions.clone();
-        let own = server
-            .datapack_manager
-            .own_dimensions(&mut dimension_definitions, &mut generators);
+        let mut seeds = std::collections::HashMap::new();
+        let own = server.datapack_manager.own_dimensions(
+            &mut dimension_definitions,
+            &mut generators,
+            &mut seeds,
+        );
         let dimensions = DatapackManager::resolve_dimensions(
             generators,
             dimension_definitions,
@@ -640,7 +663,7 @@ impl Server {
             let level = Level::from_root_folder_with_generator(
                 &config,
                 world_path.clone(),
-                seed,
+                seeds.get(dim.minecraft_name).copied().unwrap_or(seed),
                 dim.clone(),
                 generator,
             )
@@ -1151,11 +1174,32 @@ impl Server {
             level_data.day_time = time.time_of_day;
             level_data.time = time.world_age;
         }
+        for world in self.worlds.load().iter() {
+            // The Nether has no clock in vanilla, which does not read a file with one.
+            if world.dimension == Dimension::THE_NETHER
+                || !Arc::ptr_eq(&world.level_info, &self.level_info)
+            {
+                continue;
+            }
+            let time = world
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let clock = pumpkin_world::world_info::data_files::DimensionClock {
+                total_ticks: time.time_of_day,
+                partial_tick: time.partial_tick,
+                rate: time.rate,
+                paused: time.paused,
+            };
+            let name = world.dimension.minecraft_name.to_owned();
+            level_data.clocks.insert(name, clock);
+        }
         self.world_info_writer
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
-    /// If a file of a mod is broken, everything stays as it is and the error names the file.
+    /// Loads the enabled data packs again. If a file cannot be loaded, the old data stays and the
+    /// error names every such file.
     pub fn reload_datapacks(&self, server: &Arc<Self>) -> Result<(), String> {
         use crate::mods::clients::{DATA_MAPS, data_map_messages};
         use pumpkin_protocol::java::client::play::CCustomPayload;
@@ -1166,8 +1210,17 @@ impl Server {
             .iter()
             .any(|map| map.for_clients);
         self.datapack_manager.check_mods()?;
+        let problems = crate::data::datapack::find_enabled_problems(&world_path, &enabled_packs);
+        if !problems.is_empty() {
+            for problem in &problems {
+                error!("Failed to load data pack file {problem}");
+            }
+            error!("Failed to reload data packs, keeping the old data");
+            return Err(problems.join("\n"));
+        }
         self.datapack_manager
             .load_all(&world_path, &enabled_packs, &self.recipe_manager);
+        self.datapack_manager.log_wrong_commands(server);
 
         let source = crate::command::CommandSender::Console.into_source(server);
         let _ = self
@@ -1209,14 +1262,32 @@ impl Server {
         }
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes();
         let hidden = self.recipe_manager.hidden_recipes();
-        let book = RecipeBookContents(CRecipeBookAdd::new(true, &dynamic_recipes), &hidden);
         for player in self.get_all_players() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
                 && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
-                && let Ok(data) = java_client.serialize_packet(&book)
             {
-                java_client.try_enqueue_packet(data);
+                let book = player
+                    .recipe_book
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .encode(&dynamic_recipes, &hidden, java_client);
+                if let Some(data) = book {
+                    java_client.try_enqueue_packet(data);
+                }
             }
+        }
+    }
+
+    /// Releases the chunks held by plugins that are gone since the last start.
+    pub(crate) async fn release_missing_chunk_owners(&self) {
+        let plugins = self.plugin_manager.plugin_entries().await;
+        for world in self.worlds.load().iter() {
+            world.retain_chunk_owners(|owner| {
+                plugins.iter().any(|plugin| {
+                    matches!(plugin.status, PluginStatus::Active | PluginStatus::Loading)
+                        && plugin.name() == owner
+                })
+            });
         }
     }
 
@@ -1870,6 +1941,29 @@ impl Server {
                 },
             );
         }
+        self.tell_difficulty();
+    }
+
+    pub(crate) fn tell_difficulty(&self) {
+        if let Some(mods) = self.mods.as_ref().filter(|mods| mods.listens(DIFFICULTY)) {
+            let difficulty = format!("{:?}", self.level_info.load().difficulty).to_lowercase();
+            mods.notify(DIFFICULTY, Call::data_only().with(&difficulty).data());
+        }
+    }
+
+    /// Whether mods let someone become an operator of this level, where zero is none. Do not ask
+    /// while the list of operators is locked.
+    pub fn may_change_operator(&self, name: &str, uuid: Uuid, level: PermissionLvl) -> bool {
+        let data = |data: Call| {
+            let data = data.with(&name.to_owned()).with(&uuid);
+            data.with(&(level as u8))
+        };
+        questions::decided(questions::ask_mods(
+            self.mods.as_deref(),
+            CHANGING_OPERATOR,
+            data,
+            true,
+        ))
     }
 
     /// Sets the difficulty lock status of the server and broadcasts the update to all players.
@@ -2012,6 +2106,12 @@ impl Server {
             }
         }
         None
+    }
+
+    /// Finds an online player by the entity number that events and packets use.
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Arc<Player>> {
+        let worlds = self.worlds.load();
+        worlds.iter().find_map(|world| world.get_player_by_id(id))
     }
 
     /// Counts connected players across all worlds, excluding simulated players.
@@ -2206,6 +2306,13 @@ impl Server {
         }
     }
 
+    /// The game time of the overworld, which is saved with the world.
+    #[must_use]
+    pub fn game_time(&self) -> u64 {
+        let world = self.get_world_from_dimension(&Dimension::OVERWORLD);
+        u64::try_from(world.get_world_age()).unwrap_or(0)
+    }
+
     /// Ticks the game logic for all worlds. This is the part that is affected by `/tick freeze`.
     pub fn tick_worlds(self: &Arc<Self>) {
         let source = crate::command::CommandSender::Console
@@ -2215,22 +2322,23 @@ impl Server {
             .datapack_manager
             .execute_function(self, &source, "#minecraft:tick");
 
+        self.saved_tasks.tick();
         self.plugin_manager.tick_loaders(self);
         if let Some(mods) = &self.mods
             && let Some(time) = self.overworld_time()
         {
             mods.tick(time);
         }
-        self.scheduled_functions.tick(
-            self,
-            self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,
-        );
+        // The worlds count this tick later, vanilla counts it before running the functions.
+        self.scheduled_functions.tick(self, self.game_time() + 1);
 
         self.sync_game_time();
 
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
+            let start = std::time::Instant::now();
             world.tick(self);
+            world.add_tick_time(start.elapsed());
         });
 
         self.journal.write(self);
@@ -2267,6 +2375,13 @@ impl Server {
     /// Updates the tick time statistics with the duration of the last tick.
     pub fn update_tick_times(&self, tick_duration_nanos: i64) {
         let tick_count = self.tick_count.fetch_add(1, Ordering::Relaxed);
+        let mut history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let second = history.start.elapsed().as_secs();
+        history.record(second);
+        drop(history);
         let index = (tick_count % 100) as usize;
 
         let mut tick_times = self
@@ -2330,6 +2445,19 @@ impl Server {
             return 0.0;
         }
         1000.0 / mspt
+    }
+
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    ///
+    /// Until a full second has passed, this is the target rate.
+    pub fn get_tps_averages(&self) -> [f64; 3] {
+        let history = self
+            .tick_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = history.start.elapsed().as_secs_f64();
+        let target = f64::from(self.tick_rate_manager.tickrate());
+        [1, 5, 15].map(|minutes| history.average(now, minutes * 60).unwrap_or(target))
     }
 
     /// Returns a copy of the last 100 tick times.
@@ -2897,5 +3025,30 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod player_lookup_tests {
+    use std::sync::Arc;
+
+    use pumpkin_data::dimension::Dimension;
+
+    use crate::entity::{EntityBase, ai::test_support};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn players_are_found_by_entity_number() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (steve, _steve_peer) = test_support::java_sound_recipient(&server, &world, "Steve")?;
+        let (alex, _alex_peer) = test_support::java_sound_recipient(&server, &world, "Alex")?;
+        for player in [&steve, &alex] {
+            let found = server.get_player_by_entity_id(player.get_entity().entity_id);
+            assert!(found.is_some_and(|found| Arc::ptr_eq(&found, player)));
+        }
+        assert!(server.get_player_by_entity_id(-1).is_none());
+        server.shutdown().await;
+        Ok(())
     }
 }

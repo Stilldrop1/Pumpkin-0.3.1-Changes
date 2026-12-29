@@ -72,6 +72,8 @@ mod test_support;
 pub mod update_checker;
 pub mod world;
 
+/// Tells this build apart from the public one, next to its version.
+pub const BUILD_MARK: &str = "modded";
 pub const GIT_HASH: &str = env!("GIT_HASH");
 pub const GIT_HASH_FULL: &str = env!("GIT_HASH_FULL");
 
@@ -488,6 +490,7 @@ impl PumpkinServer {
     pub async fn init_plugins(&self) -> std::time::Duration {
         if !self.server.advanced_config.plugins.enabled {
             info!("Plugin system is disabled in configuration.");
+            self.server.release_missing_chunk_owners().await;
             return std::time::Duration::ZERO;
         }
 
@@ -498,6 +501,8 @@ impl PumpkinServer {
                 std::time::Duration::ZERO
             }
         };
+
+        self.server.release_missing_chunk_owners().await;
 
         if self.server.advanced_config.plugins.hot_reload {
             if let Err(err) = self.server.plugin_manager.start_watcher(&self.server).await {
@@ -520,6 +525,11 @@ impl PumpkinServer {
     }
 
     pub async fn start(&self) {
+        // Not while loading the packs, because plugins can still add commands after that.
+        self.server
+            .datapack_manager
+            .log_wrong_commands(&self.server);
+
         // Console input belongs to the process, so an embedded server leaves it to the host
         if self.standalone
             && self.server.advanced_config.commands.use_console
@@ -548,6 +558,7 @@ impl PumpkinServer {
 
         if let Some(mods) = &self.server.mods {
             mods.notify(mods::SERVER_STARTED, &[]);
+            self.server.tell_difficulty();
         }
 
         self.server.start_telemetry();
@@ -814,7 +825,8 @@ fn setup_stdin_console(server: &Arc<Server>) {
             let mut event = ServerCommandEvent::new(command);
             event = server_clone.plugin_manager.fire(&server_clone, event).await;
             if !event.cancelled {
-                server_clone.command_dispatcher.load().handle_command(
+                command::run_command(
+                    &server_clone,
                     &command::CommandSender::Console.into_source(&server_clone),
                     &event.command,
                 );
@@ -886,7 +898,8 @@ fn setup_console(mut rl: Editor<PumpkinCommandCompleter, FileHistory>, server: A
                 let mut event = ServerCommandEvent::new(line);
                 event = server.plugin_manager.fire(&server, event).await;
                 if !event.cancelled {
-                    server.command_dispatcher.load().handle_command(
+                    command::run_command(
+                        &server,
                         &command::CommandSender::Console.into_source(&server),
                         &event.command,
                     );

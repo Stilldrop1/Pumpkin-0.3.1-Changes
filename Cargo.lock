@@ -3055,6 +3055,7 @@ dependencies = [
  "terminal_size",
  "tokio",
  "tracing",
+ "uuid",
  "zip",
 ]
 
@@ -3210,6 +3211,7 @@ dependencies = [
  "pumpkin-world",
  "rand 0.10.5",
  "rayon",
+ "regex",
  "reqwest",
  "ringmap",
  "rsa",

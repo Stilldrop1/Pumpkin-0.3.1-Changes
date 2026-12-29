@@ -1,7 +1,7 @@
 //! What mods change in the game.
 //!
 //! This needs permissions, which `mod.toml` lists and the owner of the server gives: `pumpkin:change_world`, `pumpkin:change_entities`, `pumpkin:change_players`,
-//! `pumpkin:hold_areas` and `pumpkin:explode`.
+//! `pumpkin:hold_areas`, `pumpkin:explode` and `pumpkin:run_commands`.
 use crate::data::write_text;
 use crate::request::path;
 use crate::types::{Id, Pos, Stack, State, Text, Vec3};
@@ -130,6 +130,14 @@ impl Changes {
         })
     }
 
+    /// Lets clients play an animation of the client half of this mod, such as `kit:wave`, for an
+    /// entity. The speed is usually 1. Without a name the ones that play now stop.
+    pub fn animate(&mut self, entity: Id, name: Option<&str>, speed: f32) -> &mut Self {
+        self.add(39, |out| {
+            (entity, name.map(String::from), speed).write(out);
+        })
+    }
+
     pub fn heal(&mut self, target: Id, amount: f32) -> &mut Self {
         self.add(4, |out| (target, amount).write(out))
     }
@@ -140,6 +148,18 @@ impl Changes {
             (target, position).write(out);
             (look.map(|(yaw, _)| yaw), look.map(|(_, pitch)| pitch)).write(out);
         })
+    }
+
+    /// Sets how fast the day of this world goes. With 0.5, it takes twice as long. The server keeps
+    /// it after a restart, and all clients move the sun with it.
+    pub fn clock_rate(&mut self, rate: f32) -> &mut Self {
+        self.add(30, |out| rate.write(out))
+    }
+
+    /// Holds an entity still for some ticks: it does not move, act or age. With 0 it goes on. This
+    /// is not for players.
+    pub fn freeze(&mut self, target: Id, ticks: i32) -> &mut Self {
+        self.add(29, |out| (target, ticks).write(out))
     }
 
     /// Adds to the movement of an entity.
@@ -171,6 +191,11 @@ impl Changes {
             target.write(out);
             write_text(name, out);
         })
+    }
+
+    /// Says whether a mob stays when no player is near, like one with a name tag.
+    pub fn keep_mob(&mut self, target: Id, stays: bool) -> &mut Self {
+        self.add(26, |out| (target, stays).write(out))
     }
 
     /// Gives a player experience points, or takes them away.
@@ -317,6 +342,15 @@ impl Changes {
             write_text(table, out);
             (position, tool).write(out);
             (luck, entity).write(out);
+        })
+    }
+
+    /// Runs a command at a place, with the rights of a data pack function. Commands of plugins work
+    /// too, so this is how a mod calls a plugin.
+    pub fn command(&mut self, command: &str, position: Vec3) -> &mut Self {
+        self.add(38, |out| {
+            write_text(command, out);
+            position.write(out);
         })
     }
 

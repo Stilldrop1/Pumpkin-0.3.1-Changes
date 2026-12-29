@@ -208,9 +208,9 @@ impl ChunkHandle {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if forced {
-                loading.add_force_ticket(pos);
+                loading.add_ticking_ticket(pos);
             } else {
-                loading.remove_force_ticket(pos);
+                loading.remove_ticking_ticket(pos);
             }
             loading.send_change();
             drop(loading);
@@ -386,6 +386,13 @@ impl ChunkHandle {
             .0
             .get_block_entity(&absolute_pos)
             .and_then(BlockEntityType::from_entity))
+    }
+
+    /// The number of block entities in this chunk.
+    #[api(since = "0.2.1")]
+    pub fn count_block_entities(&self) -> HostResult<u32> {
+        let chunk_data = self.loaded_data()?;
+        Ok(self.0.0.count_block_entities(&chunk_data) as u32)
     }
 
     /// Gets the highest non-air block Y coordinate at the specified X and Z relative to the chunk.

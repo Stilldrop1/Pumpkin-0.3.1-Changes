@@ -79,9 +79,7 @@ impl AdvancementManager {
             return Err(AdvancementDataError::Io(e));
         }
         for (path, json) in to_write {
-            tokio::fs::write(&path, json)
-                .await
-                .map_err(AdvancementDataError::Io)?;
+            write_file(path, json).await?;
         }
         Ok(())
     }
@@ -90,6 +88,16 @@ impl AdvancementManager {
     pub async fn save_player(&self, player: &Arc<Player>) -> Result<(), AdvancementDataError> {
         self.save_all_players(slice::from_ref(player)).await
     }
+}
+
+/// A stop in the middle leaves the old file.
+pub(crate) async fn write_file(path: PathBuf, text: String) -> Result<(), AdvancementDataError> {
+    let write =
+        move || pumpkin_world::chunk::io::write_file_atomically(&path, text.as_bytes(), false);
+    let written = tokio::task::spawn_blocking(write).await;
+    written
+        .unwrap_or_else(|error| Err(error.into()))
+        .map_err(AdvancementDataError::Io)
 }
 
 #[cfg(test)]

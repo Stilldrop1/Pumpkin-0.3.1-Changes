@@ -3,6 +3,8 @@ use super::*;
 use crate::plugin::api::PluginFuture;
 use crate::test_support::TestServer;
 
+mod with_mods;
+
 type Hook = Box<dyn Fn(Arc<Context>) -> PluginFuture<'static, Result<(), String>> + Send + Sync>;
 
 fn hook<F>(f: impl Fn(Arc<Context>) -> F + Send + Sync + 'static) -> Hook
@@ -262,6 +264,13 @@ impl PluginManager {
 }
 
 fn test_server(loader: Arc<TestLoader>) -> TestServer {
+    test_server_with(loader, None)
+}
+
+fn test_server_with(
+    loader: Arc<TestLoader>,
+    mods: Option<Arc<dyn crate::mods::Mods>>,
+) -> TestServer {
     let world = tempfile::tempdir().unwrap();
     let basic = pumpkin_config::BasicConfiguration {
         default_level_name: world.path().to_string_lossy().into_owned(),
@@ -281,12 +290,13 @@ fn test_server(loader: Arc<TestLoader>) -> TestServer {
     advanced.networking.bedrock.online_mode = false;
     TestServer::for_plugins(
         world,
-        Server::new(
+        Server::with_mods(
             basic,
             advanced,
             pumpkin_config::TelemetryConfig::default(),
             vanilla_data,
             vec![loader],
+            mods,
         ),
     )
     .expect("a fresh world sets up")
@@ -964,6 +974,34 @@ fn unloading_an_old_load_does_not_wait_on_a_new_one() {
         );
         assert!(matches!(task.await, Ok(Ok(()))));
     });
+}
+
+#[test]
+fn held_chunks_go_with_their_plugin() -> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_util::math::vector2::Vector2;
+
+    let loader = Arc::new(TestLoader::default());
+    let path = loader.add("a", ok(), ok());
+    let server = test_server(Arc::clone(&loader));
+    server.runtime.block_on(async {
+        server
+            .plugin_manager
+            .try_load_plugin(&server, &path)
+            .await?;
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let pos = Vector2::new(100, 100);
+        world.hold_chunk("a", pos, None);
+        world.hold_chunk("gone", pos, None);
+
+        server.release_missing_chunk_owners().await;
+        assert!(!world.release_chunk("gone", pos));
+        assert!(world.release_chunk("a", pos));
+
+        world.hold_chunk("a", pos, None);
+        server.plugin_manager.unload_plugin("a").await?;
+        assert!(!world.release_chunk("a", pos));
+        Ok(())
+    })
 }
 
 #[test]

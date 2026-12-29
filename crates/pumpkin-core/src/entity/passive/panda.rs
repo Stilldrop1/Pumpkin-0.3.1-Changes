@@ -245,11 +245,7 @@ impl PandaEntity {
             goal_selector.add_goal(3, Box::new(attack_goal(ATTACK_SPEED_MODIFIER)));
             goal_selector.add_goal(
                 4,
-                Box::new(TemptGoal::with_tag(
-                    1.0,
-                    &tag::Item::MINECRAFT_PANDA_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.0, "minecraft:panda_food", false)),
             );
             fleeing::apply(goal_selector, PANDA_FLEES);
             goal_selector.add_goal(7, Box::new(PandaSitGoal::default()));
@@ -656,7 +652,10 @@ impl AgeableMob for PandaEntity {
 
 impl Animal for PandaEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_PANDA_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:panda_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -858,7 +857,7 @@ impl Mob for PandaEntity {
             self.set_on_back(false);
             return true;
         }
-        let is_food = self.is_food(item_stack);
+        let is_food = self.eats(item_stack);
         if is_food && self.mob_entity.get_target().is_some() {
             self.got_bamboo.store(true, Ordering::Relaxed);
         }

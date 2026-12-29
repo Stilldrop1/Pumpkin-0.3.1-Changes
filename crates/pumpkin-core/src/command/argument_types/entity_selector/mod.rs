@@ -12,6 +12,12 @@ use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::string_reader::StringReader;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::entity::player::visibility::HiddenEntities;
+use crate::mods::{
+    Answer,
+    hooks::Call,
+    questions::{SELECTING, ask},
+};
 use crate::world::World;
 use pumpkin_data::Advancement;
 use pumpkin_data::entity::EntityType;
@@ -62,6 +68,8 @@ pub struct EntitySelector {
     pub uses_selector_variable: bool,
     /// Whether this selector limits entities to a certain world.
     pub is_world_limited: bool,
+    /// The name of a selector of a mod, such as `town:mayors`.
+    pub own_name: Option<String>,
 }
 
 impl EntitySelector {
@@ -72,6 +80,19 @@ impl EntitySelector {
             Err(SELECTORS_NOT_ALLOWED_ERROR_TYPE.create_without_context())
         } else {
             Ok(())
+        }
+    }
+
+    /// The entities that a mod chooses, if this is one of its selectors.
+    fn chosen(&self, source: &CommandSource) -> Result<Option<Vec<Uuid>>, CommandSyntaxError> {
+        let Some(name) = &self.own_name else {
+            return Ok(None);
+        };
+        let data = |data: Call| data.with(name).with(&source.position);
+        match ask(source.world().as_ref(), SELECTING, data, Vec::new()) {
+            (Answer::Yes, chosen) => Ok(Some(chosen)),
+            _ => Err(UNKNOWN_SELECTOR_TYPE_ERROR_TYPE
+                .create_without_context(TextComponent::text(format!("@{name}")))),
         }
     }
 
@@ -102,6 +123,7 @@ impl EntitySelector {
         source: &CommandSource,
     ) -> Result<Vec<Arc<dyn EntityBase>>, CommandSyntaxError> {
         self.check_permissions(source)?;
+        let hidden = source.hidden_entities();
         if !self.includes_entities {
             self.find_players(source)
                 .map(|v| v.into_iter().map(|p| p as Arc<dyn EntityBase>).collect())
@@ -111,8 +133,13 @@ impl EntitySelector {
                 .server
                 .as_ref()
                 .and_then(|s| s.get_player_by_name(name));
-            Ok(player.map_or_else(Vec::new, |p| vec![p as Arc<dyn EntityBase>]))
+            Ok(player
+                .filter(|p| !hidden.contains_key(&p.gameprofile.id))
+                .map_or_else(Vec::new, |p| vec![p as Arc<dyn EntityBase>]))
         } else if let Some(uuid) = self.entity_uuid.as_ref() {
+            if hidden.contains_key(uuid) {
+                return Ok(Vec::new());
+            }
             // Try to get an entity by UUID.
             for world in source.server().worlds.load().iter() {
                 if let Some(entity) = world.get_entity_by_uuid(*uuid) {
@@ -123,7 +150,7 @@ impl EntitySelector {
         } else {
             let origin = self.position_function.apply(source.position);
             let bounding_box = self.absolute_bounding_box(origin);
-            let predicate = self.predicate(origin, bounding_box);
+            let predicate = self.predicate(origin, bounding_box, self.chosen(source)?, hidden);
             if self.is_current_entity {
                 Ok(source
                     .entity
@@ -179,14 +206,20 @@ impl EntitySelector {
         source: &CommandSource,
     ) -> Result<Vec<Arc<Player>>, CommandSyntaxError> {
         self.check_permissions(source)?;
+        let hidden = source.hidden_entities();
         if let Some(name) = self.player_name.as_ref() {
             // Try to get the player by name.
             let player = source
                 .server
                 .as_ref()
                 .and_then(|s| s.get_player_by_name(name));
-            Ok(player.map_or_else(Vec::new, |p| vec![p]))
+            Ok(player
+                .filter(|p| !hidden.contains_key(&p.gameprofile.id))
+                .map_or_else(Vec::new, |p| vec![p]))
         } else if let Some(uuid) = self.entity_uuid.as_ref() {
+            if hidden.contains_key(uuid) {
+                return Ok(Vec::new());
+            }
             // Try to get an entity by UUID.
             for world in source.server().worlds.load().iter() {
                 if let Some(player) = world.get_online_player_by_uuid(*uuid) {
@@ -197,7 +230,7 @@ impl EntitySelector {
         } else {
             let origin = self.position_function.apply(source.position);
             let bounding_box = self.absolute_bounding_box(origin);
-            let predicate = self.predicate(origin, bounding_box);
+            let predicate = self.predicate(origin, bounding_box, self.chosen(source)?, hidden);
             if self.is_current_entity {
                 Ok(source
                     .entity
@@ -276,9 +309,15 @@ impl EntitySelector {
         &self,
         pos: Vector3<f64>,
         bounding_box: Option<BoundingBox>,
+        chosen: Option<Vec<Uuid>>,
+        hidden: Arc<HiddenEntities>,
     ) -> EntitySelectorPredicate {
         let mut list = self.predicates.clone();
+        list.extend(chosen.map(EntitySelectorPredicate::OneOf));
 
+        if !hidden.is_empty() {
+            list.push(EntitySelectorPredicate::NotHidden(hidden));
+        }
         if let Some(bounding_box) = bounding_box {
             list.push(EntitySelectorPredicate::BoundingBox(bounding_box));
         }
@@ -450,6 +489,8 @@ impl Order {
 pub enum EntitySelectorPredicate {
     /// A predicate to check whether an entity is alive.
     IsAlive,
+    /// A predicate to leave out entities that plugins hid from the player who runs the command.
+    NotHidden(Arc<HiddenEntities>),
     /// A predicate to check the game mode of a player. This check can also be inverted.
     GameMode(GameMode, bool),
     /// A predicate to check the experience level of an entity, if any.
@@ -477,6 +518,8 @@ pub enum EntitySelectorPredicate {
     /// A predicate to check loot table conditions / predicates.
     Predicate(String, bool),
 
+    /// Those that a mod chose.
+    OneOf(Vec<Uuid>),
     /// Used to combine sub-predicates.
     AllOf(Vec<Self>),
 }
@@ -561,6 +604,8 @@ impl EntitySelectorPredicate {
     pub fn test(&self, entity: &dyn EntityBase) -> bool {
         match self {
             Self::IsAlive => entity.get_entity().is_alive(),
+            Self::OneOf(chosen) => chosen.contains(&entity.get_entity().entity_uuid),
+            Self::NotHidden(hidden) => !hidden.contains_key(&entity.get_entity().entity_uuid),
             Self::GameMode(mode, invert) => entity
                 .get_player()
                 .is_some_and(|p| (p.gamemode.load() == *mode) ^ invert),

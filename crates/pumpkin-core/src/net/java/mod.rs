@@ -16,7 +16,7 @@ use pumpkin_protocol::java::server::play::{
     SClientCommand, SClientInformationPlay, SClientTickEnd, SCloseContainer, SCommandSuggestion,
     SConfigurationAcknowledged, SConfirmTeleport, SContainerButtonClick,
     SContainerSlotStateChanged, SCookieResponse as SPCookieResponse, SCustomPayload,
-    SDebugSampleSubscription, SDebugSubscriptionRequest, SEditBook, SEntityTagQuery, SInteract,
+    SDebugSampleSubscription, SDebugSubscriptions, SEditBook, SEntityTagQuery, SInteract,
     SJigsawGenerate, SLockDifficulty, SMoveVehicle, SPaddleBoat, SPickItemFromBlock, SPlaceRecipe,
     SPlayPingRequest, SPlayPong, SPlayResourcePack, SPlayerAbilities, SPlayerAction,
     SPlayerCommand, SPlayerInput, SPlayerLoaded, SPlayerPosition, SPlayerPositionRotation,
@@ -91,7 +91,7 @@ use pending::PendingConnection;
 use crate::entity::player::Player;
 use crate::mods::clients::MessageLimit;
 use crate::mods::hooks::Call;
-use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
+use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure, encode_unchanged};
 use crate::net::{
     ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig, decrement_pending_bytes,
 };
@@ -175,6 +175,8 @@ pub struct JavaClient {
     pub config: ArcSwap<PlayerConfig>,
     /// The Address used to connect to the Server, Sent in the Handshake. Direct field.
     pub server_address: String,
+    /// Whether another server sent the client here.
+    pub transferred: bool,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub connection_state: AtomicCell<ConnectionState>,
     /// The client's IP address. Direct field (lock-free).
@@ -287,6 +289,7 @@ impl JavaClient {
             gameprofile,
             config: ArcSwap::from_pointee(config),
             server_address: pending.server_address,
+            transferred: pending.transferred,
             address: pending.address,
             connection_state: pending.connection_state,
             close_token: pending.close_token,
@@ -565,15 +568,19 @@ impl JavaClient {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                let mut buf = Vec::with_capacity(32 * 1024);
                 let biomes = chunk_data::section_biomes(&chunk, &level);
                 let packet = CChunkData::new(&chunk, &biomes, has_skylight);
-                if let Err(err) = Self::write_packet(&packet, &mut buf) {
-                    error!("Failed to write chunk data: {err:?}");
-                    serialized.push((pos, None));
-                    continue;
+                let (revision, written) = encode_unchanged(&chunk, || {
+                    let mut buf = Vec::with_capacity(32 * 1024);
+                    Self::write_packet(&packet, &mut buf).map(|()| buf)
+                });
+                match written {
+                    Ok(buf) => serialized.push((pos, Some((chunk, revision, Bytes::from(buf))))),
+                    Err(err) => {
+                        error!("Failed to write chunk data: {err:?}");
+                        serialized.push((pos, None));
+                    }
                 }
-                serialized.push((pos, Some(Bytes::from(buf))));
             }
             let _ = tx.send(serialized);
         });
@@ -615,10 +622,14 @@ impl JavaClient {
 
         // One FIFO per connection: batch start/data/end stay in enqueue order.
         for (pos, chunk_data) in serialized {
-            let Some(chunk_data) = chunk_data else {
+            let Some((chunk, revision, chunk_data)) = chunk_data else {
                 outcome.failed.push((pos, DeliveryFailure::Unencodable));
                 continue;
             };
+            if chunk.section.revision() != revision {
+                outcome.failed.push((pos, DeliveryFailure::Deferred));
+                continue;
+            }
             match self.send_tracked_chunk_packet(chunk_data).await {
                 Ok(()) => outcome.sent.push(pos),
                 Err(failure) => outcome.failed.push((pos, failure)),
@@ -1405,10 +1416,10 @@ impl JavaClient {
             id if id == SSetTestBlock::to_id(version) => {
                 self.handle_set_test_block(player, &SSetTestBlock::read(&mut payload, &version)?);
             }
-            id if id == SDebugSubscriptionRequest::to_id(version) => {
+            id if id == SDebugSubscriptions::to_id(version) => {
                 self.handle_debug_subscription_request(
                     player,
-                    &SDebugSubscriptionRequest::read(&mut payload, &version)?,
+                    &SDebugSubscriptions::read(&mut payload, &version)?,
                 );
             }
             id if id == SDebugSampleSubscription::to_id(version) => {

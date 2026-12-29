@@ -1,3 +1,4 @@
+use crate::entity::mob::is_safe_from;
 use std::sync::Weak;
 
 use super::{Goal, to_goal_ticks};
@@ -34,7 +35,7 @@ impl Goal for PickUpBlockGoal {
 
         let entity = &mob.get_mob_entity().living_entity.entity;
         let world = entity.world.load();
-        if !world.level_info.load().game_rules.mob_griefing {
+        if !world.may_grief(entity) {
             return false;
         }
 
@@ -66,7 +67,9 @@ impl Goal for PickUpBlockGoal {
 
         let block = world.get_block(&target_pos);
 
-        if !block.has_tag(&tag::Block::MINECRAFT_ENDERMAN_HOLDABLE) {
+        if !block.has_tag(&tag::Block::MINECRAFT_ENDERMAN_HOLDABLE)
+            || is_safe_from(block, entity.entity_type)
+        {
             return;
         }
 

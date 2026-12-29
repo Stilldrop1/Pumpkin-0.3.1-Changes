@@ -5,6 +5,7 @@ use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
 use pumpkin_util::text::color::NamedColor;
+use pumpkin_world::world_info::LevelData;
 use tracing::error;
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
@@ -17,6 +18,7 @@ use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
+use crate::data::datapack::DatapackManager;
 use crate::server::Server;
 
 const DESCRIPTION: &str = "Controls loaded data packs.";
@@ -275,6 +277,7 @@ impl CommandExecutor for DatapackEnableExecutor {
 
         let target = resolved_name.clone();
         let pos = self.0;
+        let before = server.level_info.load_full();
         server.level_info.rcu(|level_info| {
             let mut new_info = (**level_info).clone();
             new_info.data_packs.disabled.retain(|p| p != &target);
@@ -290,12 +293,6 @@ impl CommandExecutor for DatapackEnableExecutor {
             new_info
         });
 
-        if let Err(err) = server.save_world_info() {
-            error!("Failed to save world info: {err}");
-        }
-
-        super::reload::reload(server, &context.source);
-
         context.source.send_feedback(
             TextComponent::translate_cross(
                 translation::java::COMMANDS_DATAPACK_MODIFY_ENABLE,
@@ -305,7 +302,7 @@ impl CommandExecutor for DatapackEnableExecutor {
             true,
         );
 
-        Ok(server.level_info.load().data_packs.enabled.len() as i32)
+        Ok(reload_selection(context, &before))
     }
 }
 
@@ -351,6 +348,7 @@ impl CommandExecutor for DatapackEnableExistingExecutor {
         let target = target_pack.clone();
         let existing = existing_pack;
         let before_or_after = self.0;
+        let before = server.level_info.load_full();
         server.level_info.rcu(|level_info| {
             let mut new_info = (**level_info).clone();
             new_info.data_packs.disabled.retain(|p| p != &target);
@@ -376,12 +374,6 @@ impl CommandExecutor for DatapackEnableExistingExecutor {
             new_info
         });
 
-        if let Err(err) = server.save_world_info() {
-            error!("Failed to save world info: {err}");
-        }
-
-        super::reload::reload(server, &context.source);
-
         context.source.send_feedback(
             TextComponent::translate_cross(
                 translation::java::COMMANDS_DATAPACK_MODIFY_ENABLE,
@@ -391,8 +383,19 @@ impl CommandExecutor for DatapackEnableExistingExecutor {
             true,
         );
 
-        Ok(server.level_info.load().data_packs.enabled.len() as i32)
+        Ok(reload_selection(context, &before))
     }
+}
+
+/// Loads the packs that were just selected. Vanilla returns the size of that selection, even when
+/// the reload fails.
+fn reload_selection(context: &CommandContext, before: &LevelData) -> i32 {
+    let server = context.server();
+    let count = server.level_info.load().data_packs.enabled.len() as i32;
+    if DatapackManager::reload_selection(server, before).is_err() {
+        super::reload::send_failure(&context.source);
+    }
+    count
 }
 
 struct DatapackDisableExecutor;
@@ -424,6 +427,7 @@ impl CommandExecutor for DatapackDisableExecutor {
         check_flags(server, &target_pack, false)?;
 
         let target = target_pack.clone();
+        let before = server.level_info.load_full();
         server.level_info.rcu(|level_info| {
             let mut new_info = (**level_info).clone();
             new_info.data_packs.enabled.retain(|p| p != &target);
@@ -432,12 +436,6 @@ impl CommandExecutor for DatapackDisableExecutor {
             }
             new_info
         });
-
-        if let Err(err) = server.save_world_info() {
-            error!("Failed to save world info: {err}");
-        }
-
-        super::reload::reload(server, &context.source);
 
         context.source.send_feedback(
             TextComponent::translate_cross(
@@ -448,7 +446,7 @@ impl CommandExecutor for DatapackDisableExecutor {
             true,
         );
 
-        Ok(server.level_info.load().data_packs.enabled.len() as i32)
+        Ok(reload_selection(context, &before))
     }
 }
 

@@ -35,7 +35,9 @@ use crate::{
     inventory::{ComparableInventory, Inventory},
     window_property::PropertyDelegate,
 };
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
     Enchantment,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
@@ -127,6 +129,15 @@ impl ScreenProperty {
     }
 }
 
+/// Whether an item is in a tag.
+pub type ItemTagLookup = Arc<dyn Fn(&Item, &str) -> bool + Send + Sync>;
+
+/// The item tags without data packs.
+#[must_use]
+pub fn built_in_item_tags() -> ItemTagLookup {
+    Arc::new(|item, tag| item.is_tagged_with(tag).unwrap_or(false))
+}
+
 /// Interface for player interactions with containers.
 ///
 /// This trait abstracts the player's ability to:
@@ -138,6 +149,12 @@ impl ScreenProperty {
 /// Implementors are typically player entities that can open containers.
 pub trait InventoryPlayer: Send + Sync {
     fn as_any(&self) -> &dyn std::any::Any;
+
+    /// The item tags of the server the player is on, with the loaded data packs.
+    fn item_tags(&self) -> ItemTagLookup {
+        built_in_item_tags()
+    }
+
     /// Drops an item into the world.
     ///
     /// # Arguments
@@ -335,6 +352,12 @@ pub struct AnvilWork {
 pub fn offer_or_drop_stack(player: &dyn InventoryPlayer, stack: ItemStack) {
     // TODO: Super weird disconnect logic in vanilla, investigate this later
     player.get_inventory().offer_or_drop_stack(stack, player);
+}
+
+/// Items of mods can refuse to be thrown away.
+fn can_be_thrown(stack: &ItemStack) -> bool {
+    let rules = pumpkin_data::mod_items::rules(stack.item);
+    !stack.is_empty() && !rules.is_some_and(|rules| rules.no_throwing)
 }
 
 /// The main trait for container screen handlers.
@@ -1049,7 +1072,7 @@ pub trait ScreenHandler: Send + Sync {
             {
                 let slot = self.get_behaviour().slots[slot_index as usize].clone();
                 let prev_stack = slot.get_cloned_stack();
-                if !prev_stack.is_empty() {
+                if can_be_thrown(&prev_stack) {
                     if button == 1 {
                         // Throw all
                         while slot
@@ -1119,7 +1142,7 @@ pub trait ScreenHandler: Send + Sync {
                     .cursor_stack
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !cursor_stack.is_empty() {
+                if can_be_thrown(&cursor_stack) {
                     if click_type == MouseClick::Left {
                         player.drop_item(cursor_stack.clone(), true);
                         *cursor_stack = ItemStack::EMPTY.clone();

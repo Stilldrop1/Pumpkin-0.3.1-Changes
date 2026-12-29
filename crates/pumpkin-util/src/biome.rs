@@ -73,7 +73,6 @@ pub struct Weather {
     /// Modifier affecting the base temperature.
     temperature_modifier: TemperatureModifier,
     /// Rate of rainfall or snowfall in the biome.
-    #[expect(dead_code)]
     downfall: f32,
 }
 
@@ -97,6 +96,22 @@ impl Weather {
             temperature,
             temperature_modifier,
             downfall,
+        }
+    }
+
+    /// Replaces what is given and keeps the rest.
+    pub fn change(
+        &mut self,
+        has_precipitation: Option<bool>,
+        temperature: Option<f32>,
+        temperature_modifier: Option<TemperatureModifier>,
+        downfall: Option<f32>,
+    ) {
+        self.has_precipitation = has_precipitation.unwrap_or(self.has_precipitation);
+        self.temperature = temperature.unwrap_or(self.temperature);
+        self.temperature_modifier = temperature_modifier.unwrap_or(self.temperature_modifier);
+        if let Some(downfall) = downfall {
+            self.downfall = downfall;
         }
     }
 

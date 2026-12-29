@@ -311,6 +311,13 @@ pub struct BasicConfiguration {
     /// The log of a new world says which ones propose one.
     #[toml(default = Self::default().initial_spawn_from)]
     pub initial_spawn_from: String,
+    /// The type of a new world, such as `minecraft:flat` or one of a mod or data pack.
+    /// Empty means the usual one.
+    #[toml(default = Self::default().initial_world_type)]
+    pub initial_world_type: String,
+    /// Values for the settings that the type of a new world lists, such as `height=8`.
+    #[toml(default = Self::default().initial_world_settings)]
+    pub initial_world_settings: Vec<String>,
 }
 
 impl Default for BasicConfiguration {
@@ -339,6 +346,8 @@ impl Default for BasicConfiguration {
             initial_enabled_packs: vec!["vanilla".to_string()],
             initial_disabled_packs: Vec::new(),
             initial_spawn_from: String::new(),
+            initial_world_type: String::new(),
+            initial_world_settings: Vec::new(),
         }
     }
 }

@@ -113,7 +113,9 @@ pub fn bucket_mob_pickup(
             &entity.pos.load(),
         );
     }
-    let mut bucket = ItemStack::new(1, mob.bucket_item());
+    let usual = mob.bucket_item();
+    let own = entity.entity_type.placed_by(|example| example == usual);
+    let mut bucket = ItemStack::new(1, own.unwrap_or(usual));
     mob.save_to_bucket_tag(&mut bucket);
     crate::item::items::bucket::give_filled_mob_bucket(stack, player, bucket);
     entity.remove();

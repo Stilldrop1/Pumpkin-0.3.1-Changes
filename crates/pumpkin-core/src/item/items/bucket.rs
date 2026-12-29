@@ -1,3 +1,4 @@
+use pumpkin_data::mod_items;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -66,7 +67,14 @@ impl ItemMetadata for MilkBucketItem {
     }
 }
 
-const fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+/// The mob in a bucket, and how it sounds when it comes out.
+fn get_mob_for_bucket(item: &Item) -> Option<(&'static EntityType, Sound)> {
+    let example = mod_items::example(item.id);
+    let (usual, sound) = usual_mob(example.unwrap_or(item))?;
+    Some((mod_items::places(item).unwrap_or(usual), sound))
+}
+
+const fn usual_mob(item: &Item) -> Option<(&'static EntityType, Sound)> {
     if item.id == Item::AXOLOTL_BUCKET.id {
         Some((&EntityType::AXOLOTL, Sound::ItemBucketEmptyAxolotl))
     } else if item.id == Item::COD_BUCKET.id {
@@ -485,11 +493,11 @@ fn can_be_replaced_by_fluid(block: &Block, state: &BlockState) -> bool {
 
 fn allow_player_bucket_empty(
     world: &Arc<World>,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
     pos: BlockPos,
     item: &Item,
 ) -> bool {
-    let Some(player) = player else {
+    let Some((player, hand)) = player else {
         return true;
     };
     let Some(server) = world.server.upgrade() else {
@@ -503,6 +511,7 @@ fn allow_player_bucket_empty(
         player_arc,
         pos,
         item.registry_key.to_string(),
+        hand,
     );
     event = server.plugin_manager.fire_blocking(&server, event);
     !event.cancelled
@@ -513,7 +522,7 @@ fn try_place_powder_snow(
     item: &Item,
     pos: BlockPos,
     direction: BlockDirection,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
 ) -> Option<BlockPos> {
     let state = world.get_block_state(&pos);
     let target_pos = if state.replaceable() {
@@ -572,7 +581,7 @@ fn fill_block(
     world: &Arc<World>,
     item: &Item,
     place: BlockPos,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
 ) -> Option<BlockPos> {
     if !allow_player_bucket_empty(world, player, place, item) {
         return None;
@@ -597,7 +606,7 @@ fn try_place_liquid(
     pos: BlockPos,
     direction: BlockDirection,
     is_sneaking: bool,
-    player: Option<&Player>,
+    player: Option<(&Player, Hand)>,
 ) -> Option<BlockPos> {
     if item.id == Item::SULFUR_CUBE_BUCKET.id {
         if !allow_player_bucket_empty(world, player, pos, item) {
@@ -836,6 +845,7 @@ impl ItemBehaviour for EmptyBucketItem {
                     player_arc,
                     block_pos,
                     filled_item.registry_key.to_string(),
+                    hand,
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled || !Arc::ptr_eq(&player.world(), &world) {
@@ -916,9 +926,14 @@ impl ItemBehaviour for FilledBucketItem {
         let direction = hit.direction;
         let is_sneaking = player.get_entity().is_sneaking();
 
-        let Some(place_pos) =
-            try_place_liquid(&world, item, pos, direction, is_sneaking, Some(player))
-        else {
+        let Some(place_pos) = try_place_liquid(
+            &world,
+            item,
+            pos,
+            direction,
+            is_sneaking,
+            Some((player, hand)),
+        ) else {
             return;
         };
 
@@ -1091,5 +1106,14 @@ mod tests {
             &lava
         ));
         assert_eq!(world.get_block(&pos), &Block::LAVA);
+    }
+
+    #[test]
+    fn a_bucket_of_a_mod_holds_another_mob() {
+        crate::stores::moves::tests::add_test_items();
+        let pail = Item::from_registry_key("test:pail").unwrap();
+        let (kind, _) = get_mob_for_bucket(pail).unwrap();
+        assert_eq!(kind, &EntityType::SALMON);
+        assert!(bucket_content(pail) == &Fluid::WATER);
     }
 }

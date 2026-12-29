@@ -112,15 +112,6 @@ impl TridentEntity {
         entity.set_pos(owner_pos);
         entity.data.store(shooter.entity_id, Ordering::Relaxed);
 
-        let launch_event =
-            crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                entity.entity_id,
-                Some(shooter.entity_id),
-            );
-        if let Some(server) = entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, launch_event);
-        }
-
         Self::with_item(
             entity,
             ProjectileOwner::new(Some(shooter)),
@@ -655,32 +646,13 @@ impl EntityBase for TridentEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (event_pos, hit_entity_id) = match &hit {
-            ProjectileHit::Block { hit_pos, .. } => (*hit_pos, None),
-            ProjectileHit::Entity {
-                entity, hit_pos, ..
-            } => (*hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-            self.entity.entity_id,
-            event_pos,
-            hit_entity_id,
-        );
-        // A cancelled hit goes through an entity, and does nothing to a block.
-        let server = self.entity.world.load().server.upgrade();
-        let cancelled = server.is_some_and(|server| {
-            let plugins = &server.plugin_manager;
-            plugins.fire_blocking(&server, hit_event).cancelled
-        });
-
         match hit {
-            ProjectileHit::Entity { .. } if cancelled => {}
             ProjectileHit::Block {
                 pos,
                 hit_pos,
                 world_border,
                 ..
-            } => self.on_hit_block(&pos, hit_pos, world_border || cancelled),
+            } => self.on_hit_block(&pos, hit_pos, world_border),
             ProjectileHit::Entity {
                 entity: target,
                 hit_pos,

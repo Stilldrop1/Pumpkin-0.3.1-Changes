@@ -16,14 +16,22 @@ pub use pumpkin_util::loot_table::{
 use pumpkin_util::random::{RandomImpl, xoroshiro128::Xoroshiro};
 
 mod by_mods;
+mod components;
+mod copied_functions;
+mod functions;
 mod generation;
+mod modifiers;
+mod numbers;
 mod predicates;
+mod rolled_functions;
 
 #[derive(Default, Clone)]
 pub struct LootContextParameters<'a> {
     pub world: Option<&'a World>,
     pub explosion_radius: Option<f32>,
     pub block_state: Option<&'static BlockState>,
+    /// The entity of the broken block, still readable once the block is gone.
+    pub block_entity: Option<std::sync::Arc<dyn crate::block::entities::BlockEntity>>,
     pub killed_by_player: Option<bool>,
     pub luck: f32,
     pub this_entity: Option<&'a dyn EntityBase>,
@@ -144,6 +152,7 @@ fn tool_can(params: &LootContextParameters, ability: &str) -> bool {
         .is_some_and(|(ability, tool)| tool.item.can(ability))
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_dynamic_condition(
     cond: &DynamicLootCondition,
     has_silk_touch: bool,
@@ -183,6 +192,10 @@ fn check_dynamic_condition(
             .explosion_radius
             .is_none_or(|radius| radius <= 1.0 || rng.next_f32() <= 1.0 / radius),
         DynamicLootCondition::RandomChance { chance } => rng.next_f32() < *chance,
+        DynamicLootCondition::RandomChanceOf(chance) => {
+            let chance = numbers::Roll::new(params, rng).provider_float(chance);
+            rng.next_f32() < chance
+        }
         DynamicLootCondition::RandomChanceWithEnchantmentLevel {
             base,
             per_level_above_first,
@@ -245,7 +258,13 @@ fn check_dynamic_condition(
             predicates::matches_time(value, *period, params)
         }
         DynamicLootCondition::ValueCheck { value, range } => {
-            predicates::matches_value(*value, range, params, rng)
+            predicates::matches_value(value, range, params, rng)
+        }
+        DynamicLootCondition::EntityScores { target, scores } => {
+            predicates::matches_scores(*target, scores, params)
+        }
+        DynamicLootCondition::EnvironmentAttributeCheck { attribute, value } => {
+            predicates::matches_environment(attribute, value, params).unwrap_or(false)
         }
         DynamicLootCondition::Reference(name) => evaluate_predicate(name, params),
         DynamicLootCondition::Code { name, json } => {
@@ -295,6 +314,10 @@ fn check_condition(
             .explosion_radius
             .is_none_or(|radius| radius <= 1.0 || rng.next_f32() <= 1.0 / radius),
         LootCondition::RandomChance { chance } => rng.next_f32() < chance,
+        LootCondition::RandomChanceOf(chance) => {
+            let chance = numbers::Roll::new(params, rng).provider_float(chance);
+            rng.next_f32() < chance
+        }
         LootCondition::RandomChanceWithEnchantmentLevel {
             base,
             per_level_above_first,
@@ -515,6 +538,19 @@ pub fn evaluate_predicate(predicate_name: &str, params: &LootContextParameters<'
     pumpkin_data::loot_table::get_loot_predicate(&full_key)
         .or_else(|| pumpkin_data::loot_table::get_loot_predicate(predicate_name))
         .is_some_and(|val| evaluate_predicate_value(val, params))
+}
+
+/// Changes a stack with an item modifier of a data pack.
+#[must_use]
+pub fn modify_item(
+    modifier: &serde_json::Value,
+    stack: ItemStack,
+    params: &LootContextParameters<'_>,
+) -> ItemStack {
+    let functions = pumpkin_util::loot_table::parser::parse_item_modifier(modifier, &|name| {
+        pumpkin_data::loot_table::get_loot_predicate(name).cloned()
+    });
+    generation::modify(&functions, stack, params)
 }
 
 #[must_use]
@@ -804,5 +840,9 @@ pub(crate) fn add_stew_effect(
     }
 }
 
+#[cfg(test)]
+mod function_tests;
+#[cfg(test)]
+mod number_tests;
 #[cfg(test)]
 mod tests;

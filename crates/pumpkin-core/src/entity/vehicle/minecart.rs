@@ -10,6 +10,7 @@ mod rideable;
 mod spawner;
 mod tnt;
 
+use pumpkin_data::mod_items;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
@@ -96,7 +97,7 @@ impl MinecartType {
     pub fn of(entity_type: &EntityType) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|kind| kind.entity_type().id == entity_type.id)
+            .find(|kind| kind.entity_type().id == entity_type.example_id())
     }
 
     /// The item that places this cart, `None` for the spawner cart, which has no item
@@ -117,9 +118,13 @@ impl MinecartType {
     /// Vanilla `MinecartItem.type`: the cart an item places.
     #[must_use]
     pub fn from_item(item: &Item) -> Option<Self> {
+        if let Some(own) = mod_items::places(item) {
+            return Self::of(own);
+        }
+        let id = mod_items::example(item.id).map_or(item.id, |example| example.id);
         Self::ALL
             .into_iter()
-            .find(|kind| kind.item().is_some_and(|placed| placed.id == item.id))
+            .find(|kind| kind.item().is_some_and(|placed| placed.id == id))
     }
 
     /// Vanilla `getDropItem`.
@@ -217,7 +222,7 @@ pub struct AbstractMinecart {
 impl AbstractMinecart {
     #[must_use]
     pub fn new(world: Arc<World>, position: Vector3<f64>, kind: MinecartType) -> Self {
-        Self::from_uuid(Uuid::new_v4(), world, position, kind)
+        Self::from_uuid(Uuid::new_v4(), world, position, kind.entity_type(), kind)
     }
 
     #[must_use]
@@ -225,10 +230,11 @@ impl AbstractMinecart {
         uuid: Uuid,
         world: Arc<World>,
         position: Vector3<f64>,
+        entity_type: &'static EntityType,
         kind: MinecartType,
     ) -> Self {
         let behavior = MinecartBehavior::for_world(&world);
-        let mut entity = Entity::from_uuid(uuid, world, position, kind.entity_type());
+        let mut entity = Entity::from_uuid(uuid, world, position, entity_type);
         entity.blocks_building = true;
         Self {
             vehicle: VehicleEntity::new(entity),
@@ -252,7 +258,8 @@ impl AbstractMinecart {
         stack: &ItemStack,
         player: Option<&Player>,
     ) -> Self {
-        let minecart = Self::new(world, position, kind);
+        let entity_type = mod_items::places(stack.item).unwrap_or_else(|| kind.entity_type());
+        let minecart = Self::from_uuid(Uuid::new_v4(), world, position, entity_type, kind);
         crate::item::items::spawn_egg::apply_entity_variant(stack, &minecart, player);
         if let Some(behavior) = minecart.behavior.new_behavior() {
             let (pos, rail) = minecart.current_rail(&minecart.vehicle.entity.world.load());
@@ -441,7 +448,7 @@ impl AbstractMinecart {
     fn destroy(&self, damage_type: &DamageType, source: Option<&dyn EntityBase>) {
         let entity = &self.vehicle.entity;
         if let MinecartKind::Tnt(minecart) = &self.kind
-            && (tnt::damage_source_ignites_tnt(damage_type, source)
+            && (tnt::damage_source_ignites_tnt(&entity.world.load(), damage_type, source)
                 || entity.velocity.load().horizontal_length_squared() >= tnt::IGNITE_SPEED_SQUARED)
         {
             if !minecart.is_primed() {
@@ -459,7 +466,9 @@ impl AbstractMinecart {
         self.vehicle.kill();
         let world = entity.world.load();
         if world.level_info.load().game_rules.entity_drops {
-            let mut stack = ItemStack::new(1, self.minecart_type().drop_item());
+            let own = entity.entity_type.placed_by(|_| true);
+            let item = own.unwrap_or_else(|| self.minecart_type().drop_item());
+            let mut stack = ItemStack::new(1, item);
             if let Some(custom_name) = entity.custom_name.load().as_ref() {
                 stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl {
                     name: custom_name.clone(),
@@ -673,6 +682,10 @@ impl EntityBase for AbstractMinecart {
         if this.no_physics.load(Ordering::Relaxed)
             || other_entity.no_physics.load(Ordering::Relaxed)
             || this.has_passenger(other_entity.entity_id)
+            || other_entity
+                .entity_type
+                .is_tagged_with("#pumpkin:does_not_push_minecarts")
+                == Some(true)
         {
             return;
         }
@@ -765,7 +778,7 @@ impl EntityBase for AbstractMinecart {
 
         // `MinecartTNT.shouldSourceDestroy`
         let should_source_destroy = matches!(self.kind, MinecartKind::Tnt(_))
-            && tnt::damage_source_ignites_tnt(&damage_type, source);
+            && tnt::damage_source_ignites_tnt(&entity.world.load(), &damage_type, source);
         if self.vehicle.hurt(amount, cause, should_source_destroy) {
             self.destroy(&damage_type, source);
         } else if creative_attacker(cause) && self.vehicle.destroy_event_allows(source) {

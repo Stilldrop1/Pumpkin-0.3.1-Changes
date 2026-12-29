@@ -67,6 +67,8 @@ record! {
         pub ip_address: Fixed<String>,
         /// The kick message if the connection is rejected.
         pub kick_message: Text,
+        /// What the server decided.
+        pub result: Fixed<String>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -1258,12 +1260,20 @@ impl Event for EntityDamage {
 }
 
 record! {
-    /// An event that occurs when an entity dies.
+    /// An event that occurs when an entity dies, before its drops appear.
     pub struct EntityDeath {
         /// The ID of the entity that died.
         pub entity_id: i32,
         /// The amount of experience dropped by the entity.
         pub dropped_exp: i32,
+        /// The dropped items.
+        pub drops: Vec<Stack>,
+        /// The kind of damage that killed the entity.
+        pub damage_type: Fixed<String>,
+        /// Who is responsible, such as the shooter of an arrow.
+        pub killer: Fixed<Option<Id>>,
+        /// What touched the entity, such as the arrow.
+        pub direct_killer: Fixed<Option<Id>>,
     }
 }
 
@@ -2409,10 +2419,16 @@ impl Event for LingeringPotionSplash {
 }
 
 record! {
-    /// An event that occurs when loot is generated.
+    /// An event that occurs when the loot of a container is generated, before it goes in.
     pub struct LootGenerate {
-        /// Loot table identifier.
-        pub loot_table: Fixed<String>,
+        /// Loot table identifier. The loot is already made, so changing it does nothing.
+        pub loot_table: String,
+        /// What goes into the container.
+        pub items: Vec<Stack>,
+        /// The place of the container.
+        pub position: Option<Pos>,
+        /// The ID of the entity that opened or broke it. Hoppers have none.
+        pub entity_id: Option<i32>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -2638,6 +2654,8 @@ record! {
         pub block_pos: Pos,
         /// The bucket item used.
         pub bucket: String,
+        /// The hand holding the bucket.
+        pub hand: Fixed<String>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -2675,6 +2693,8 @@ record! {
         pub block_pos: Pos,
         /// The bucket item used.
         pub bucket: String,
+        /// The hand holding the bucket.
+        pub hand: Fixed<String>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }
@@ -3573,6 +3593,8 @@ record! {
         /// Whether the player kept their data (`true` when respawning while still
         /// alive, e.g. when leaving the End).
         pub alive: bool,
+        /// What decided the position.
+        pub place: Fixed<String>,
     }
 }
 
@@ -3729,6 +3751,10 @@ record! {
         pub pitch: Option<f32>,
         /// Why the player is teleported.
         pub cause: Fixed<String>,
+        /// The world the player leaves. Changing it does nothing.
+        pub from_world: Fixed<String>,
+        /// The world the player ends up in. Changing it does nothing.
+        pub to_world: Fixed<String>,
         /// Whether it was refused so far. Answer to change this.
         pub cancelled: Fixed<bool>,
     }

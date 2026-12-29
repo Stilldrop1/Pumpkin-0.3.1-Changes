@@ -9,6 +9,8 @@ macro_rules! names {
     ($($(#[$text:meta])* $name:ident = $value:literal;)*) => {
         $($(#[$text])* pub const $name: &str = $value;)*
         pub(super) const ALL: &[&str] = &[$($name,)*];
+        #[cfg(test)]
+        pub(super) const ALL_NAMES: &[&str] = &[$(stringify!($name),)*];
     };
 }
 
@@ -17,6 +19,11 @@ names! {
     /// the state of the block and what the tool does, such as `axe_strip`. The value is the new
     /// state.
     TOOL_USING = "pumpkin:tool_using";
+    /// A player is about to sleep, and nothing of the game is against it.
+    ///
+    /// The data is the player and the position of the bed. The value is a text that says why not, if
+    /// there is one. With no, or with a text, the player stays awake.
+    SLEEPING = "pumpkin:sleeping";
     /// A player breaks a block, or starts to. The data is the player and the state of the block.
     /// The value is whether the block gives its drops.
     HARVESTING = "pumpkin:harvesting";
@@ -40,6 +47,9 @@ names! {
     /// Armor, effects and enchantments made a hit weaker. The data is like for `immune`, and then
     /// the damage before that. The value is what is left. With no, there is none.
     HIT_REDUCED = "pumpkin:hit_reduced";
+    /// A part of a mob of a mod is hit. The data is like for `immune`, and then the name of the part.
+    /// The value is the damage. With no, nothing happens.
+    PART_HIT = "pumpkin:part_hit";
     /// A hit landed. The data is like for `immune`, and then the lost health.
     HIT_LANDED = "pumpkin:hit_landed";
     /// A teleport of a player ended, and the client of the player is there too. The data is the
@@ -48,16 +58,64 @@ names! {
     /// A hit also reaches others. The data is the player and the entity that was hit. The value is
     /// how far around it the others can be, to the sides and up.
     SWEEPING = "pumpkin:sweeping";
+    /// The server wants to know whether a player has a permission.
+    ///
+    /// The data is the player and the name of the permission, such as `minecraft:command.give`. The
+    /// value is what the files of the server say. Only one mod can listen to this, and its answers
+    /// are kept for a second.
+    PERMISSION = "pumpkin:permission";
     /// A living entity landed. The data is the entity, and the value is how far it fell and what
     /// its damage is multiplied with.
     FALLING = "pumpkin:falling";
+    /// A player looks for ammunition, before the inventory is searched.
+    ///
+    /// The data is the player, the weapon and whether to take it. The value is one item, or none. Take it out of your quiver only
+    /// if the data says so.
+    FINDING_AMMO = "pumpkin:finding_ammo";
     /// A living entity jumped. The data is the entity.
     JUMPED = "pumpkin:jumped";
+    /// A living entity wears or holds something else than a tick ago. The data is the entity, the
+    /// slot such as `mainhand`, and the old and the new stack.
+    EQUIPMENT_CHANGED = "pumpkin:equipment_changed";
+    /// An entity is in another section of 16 by 16 by 16 blocks than a tick ago.
+    ///
+    /// The data is the entity, and the old and the new place of the section, counted in sections.
+    /// The world is the new one. This is told for players and for kinds of entities with the tag
+    /// `pumpkin:tells_sections`.
+    SECTION_CHANGED = "pumpkin:section_changed";
+    /// An entity came into the world, new or from the saved ones of a chunk.
+    ///
+    /// The data is the entity, its kind, where it is and whether it was saved. This is told once a
+    /// tick, so it can be gone again. Players are told by the events of plugins.
+    ENTITY_ADDED = "pumpkin:entity_added";
+    /// The data is a saved entity, its kind and where it is. The value is whether it comes back.
+    ///
+    /// If not, it is gone for good, with everything that rides it. This is asked before its chunk
+    /// comes to life, so the entity can not be found yet.
+    ENTITY_LOADING = "pumpkin:entity_loading";
+    /// An entity is not in the world any more.
+    ///
+    /// The data is the entity, its kind, where it was and why it left: `killed`, `discarded`,
+    /// `unloaded` or `changed_dimension`. This is told once a tick.
+    ENTITY_REMOVED = "pumpkin:entity_removed";
+    /// A mob is about to spawn by itself, and the place fits it.
+    ///
+    /// The data is the kind of mob and the position. The value is whether it may. This does not come
+    /// for spawners, eggs, commands and new chunks, and not more than 200 times in a tick.
+    SPAWN_TRIED = "pumpkin:spawn_tried";
     /// The data is a living entity. The value is whether it can breathe here.
     BREATHING = "pumpkin:breathing";
+    /// An entity of a mod is about to tick. The data is the entity and its kind.
+    MOB_TICKING = "pumpkin:mob_ticking";
     /// The data is an entity. The value is how well mobs see it: they notice it from that part of
     /// the usual distance.
     VISIBILITY = "pumpkin:visibility";
+    /// A mob is ready to be put into the world. Nobody sees it yet.
+    ///
+    /// The data is the kind of mob, its id and position, and why it spawns, such as `Spawner`. The
+    /// value is what it gets on top: stacks with their slots, such as `mainhand`, and base values of
+    /// attributes with their names.
+    MOB_SPAWNING = "pumpkin:mob_spawning";
     /// The data is an enderman or a creaking, and a player. The value is whether the mob takes
     /// this as staring at it.
     STARING = "pumpkin:staring";
@@ -68,8 +126,8 @@ names! {
     /// them or answers yes decides what happens. With no, nothing happens.
     STACKING = "pumpkin:stacking";
     /// A player took what a station made. The data is the player, the station and the items. The
-    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
-    /// `grindstone`.
+    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil`,
+    /// `grindstone` or `trading`.
     RESULT_TAKEN = "pumpkin:result_taken";
     /// An anvil works out its result.
     ///
@@ -77,13 +135,39 @@ names! {
     /// typed in. The value is the result, the levels it costs, and how many items of the second
     /// slot are used, where 0 means all of them. With no, there is no result.
     ANVIL_WORKING = "pumpkin:anvil_working";
+    /// A chunk is loaded. The data is its position, counted in chunks. This is told once a tick, so
+    /// the chunk can be gone again.
+    CHUNK_LOADED = "pumpkin:chunk_loaded";
+    /// A chunk was made just now and not read from a file. This comes after `chunk_loaded` and has
+    /// the same data.
+    CHUNK_GENERATED = "pumpkin:chunk_generated";
+    /// A chunk is not loaded any more. The data is like for `chunk_loaded`.
+    CHUNK_UNLOADED = "pumpkin:chunk_unloaded";
+    /// Tickets changed how far a chunk is loaded. The data is its position and the old and the new
+    /// level, or nothing for a level that is not loaded. 33 is a whole chunk, and less is nearer to
+    /// what loads it.
+    CHUNK_LEVEL = "pumpkin:chunk_level";
     /// The data is the player and the position. The value is how likely the anvil gets damaged.
     ANVIL_BREAKING = "pumpkin:anvil_breaking";
+    /// A command is about to run, from a player, the console, a command block or a function.
+    ///
+    /// The data is where it comes from (`player`, `console`, `command_block` or `other`), the name
+    /// that the source has, and the player if there is one. The value is the command. With no, it
+    /// does not run.
+    COMMAND_RUNNING = "pumpkin:command_running";
     /// A grindstone works out its result, which is the value. The data is the player and both
     /// items. With no, there is no result.
     GRINDING = "pumpkin:grinding";
     /// The data is like for `grinding`. The value is the experience the player gets.
     GRINDSTONE_EXPERIENCE = "pumpkin:grindstone_experience";
+    /// Which sounds mods want to be asked about in `sound_playing`. This is asked once, without a
+    /// world. The value is a list of names such as `entity.cow.ambient`, to which mods add theirs.
+    ASKED_SOUNDS = "pumpkin:asked_sounds";
+    /// One of the sounds in `asked_sounds` is about to be played for the players near it.
+    ///
+    /// The data is the place. The value is the name of the sound, the volume and the pitch. With no,
+    /// it is not played. This can come in the middle of other work, so only answer it.
+    SOUND_PLAYING = "pumpkin:sound_playing";
     /// A recipe has an ingredient with a `test`. The data is that name, the JSON of the ingredient
     /// and the stack, without a world. The value is whether the stack passes, and is no until a mod
     /// says yes.
@@ -95,9 +179,22 @@ names! {
     /// first on, what stays there: nothing for as usual, or an item, which can be empty. With no,
     /// the recipe does not fit.
     CRAFTING = "pumpkin:crafting";
+    /// The remote control calls a method that the server does not have, such as `shop:prices`.
+    ///
+    /// The data is the name of the method and its parameters as JSON, without a world. The value is
+    /// the result as JSON. Say yes for your own methods. With no, the value says what is wrong.
+    REMOTE_CALL = "pumpkin:remote_call";
+    /// Which methods mods answer in `remote_call`, for the list that `rpc.discover` gives. This comes
+    /// without a world. The value is a list of JSON objects as in `OpenRPC`, to which mods add theirs.
+    REMOTE_METHODS = "pumpkin:remote_methods";
     /// The data is the player, an item, an enchantment and whether this is an enchanting table
     /// and not an anvil. The value is whether the item can get the enchantment.
     ACCEPTING_ENCHANTMENT = "pumpkin:accepting_enchantment";
+    /// The client of a player has got a chunk. The data is the player and the position of the chunk.
+    CHUNK_SHOWN = "pumpkin:chunk_shown";
+    /// The client of a player drops a chunk. The data is the same. There is no news of it if the
+    /// player leaves the world.
+    CHUNK_HIDDEN = "pumpkin:chunk_hidden";
     /// An enchanting table enchanted an item. The data is the player. The value is what comes
     /// out, which can be another item.
     ENCHANTED = "pumpkin:enchanted";
@@ -117,9 +214,56 @@ names! {
     /// A loot table has a function of a mod. The data is like for `testing_loot`. The value is the
     /// item and how many of it there are. With no, there are none.
     CHANGING_LOOT = "pumpkin:changing_loot";
+    /// A command has a selector of a mod, such as `@town:mayors`.
+    ///
+    /// The data is the name, `town:mayors`, and the place it is used at. The value is the UUIDs of
+    /// the entities. Say yes for your own names.
+    SELECTING = "pumpkin:selecting";
     /// A block is about to tell the blocks next to it that it changed. The data is the position
     /// and the block. The value has a bit for each side: down, up, north, south, west and east.
     TELLING_NEIGHBORS = "pumpkin:telling_neighbors";
+    /// A player is about to hit an entity.
+    ///
+    /// The data is the player and the entity. The value is whether the hit is critical, whether it
+    /// sweeps, and what a critical one multiplies the damage with. A critical one does not sweep.
+    HITTING = "pumpkin:hitting";
+    /// A player touches an experience orb.
+    ///
+    /// The data is the player and the orb. The value is how
+    /// much the player gets. With no, the orb stays.
+    PICKING_UP_EXPERIENCE = "pumpkin:picking_up_experience";
+    /// A player changed the settings of the game.
+    ///
+    /// The data is the player, the language, the view
+    /// distance and whether the right hand is the main one.
+    CLIENT_SETTINGS = "pumpkin:client_settings";
+    /// Someone is about to become an operator, get another level or lose it.
+    ///
+    /// The data is the name, the UUID and the new level, which is 0 for no operator, without a
+    /// world. The value is whether it happens.
+    CHANGING_OPERATOR = "pumpkin:changing_operator";
+    /// Phantoms, a patrol, cats, a village siege or a wandering trader are about to come.
+    ///
+    /// The data is which of them, such as `phantoms`, `patrol`, `cats`, `village_siege` or
+    /// `wandering_trader`, and the place. That of a siege is in the village. The value is whether
+    /// they come.
+    SPAWNER_RUNNING = "pumpkin:spawner_running";
+    /// Lightning is about to strike an entity. The data is the entity and the lightning. The value
+    /// is whether something happens to the entity.
+    LIGHTNING_STRIKING = "pumpkin:lightning_striking";
+    /// The server started or its difficulty changed. The data is the difficulty, such as `hard`,
+    /// without a world.
+    DIFFICULTY = "pumpkin:difficulty";
+    /// A mob, or something of a mob, is about to change blocks or pick up an item.
+    ///
+    /// The data is the entity and where it is. The value is whether it may, which is the game rule
+    /// `mob_griefing` at first.
+    GRIEFING = "pumpkin:griefing";
+    /// The client of a player is told of an entity. The data is the player, the entity and its
+    /// kind.
+    ENTITY_SHOWN = "pumpkin:entity_shown";
+    /// The client of a player forgets an entity that is still there. The data is the same.
+    ENTITY_HIDDEN = "pumpkin:entity_hidden";
 }
 
 /// Whether it is worth to put a question together.
@@ -136,9 +280,13 @@ pub(crate) fn decide(
     data: impl FnOnce(Call) -> Call,
     usual: bool,
 ) -> bool {
-    match ask(world, question, data, usual) {
-        (Answer::Usual, value) => value,
-        (answer, _) => answer == Answer::Yes,
+    decided(ask(world, question, data, usual))
+}
+
+pub(crate) fn decided((answer, value): (Answer, bool)) -> bool {
+    match answer {
+        Answer::Usual => value,
+        answer => answer == Answer::Yes,
     }
 }
 
@@ -190,10 +338,12 @@ pub(crate) fn ask_mods<T: Value>(
 pub mod tests {
     use super::*;
     use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
-    use crate::entity::{Entity, living::LivingEntity};
+    use crate::entity::experience_orb::ExperienceOrbEntity;
+    use crate::entity::{Entity, EntityBase, combat::AttackType, living::LivingEntity};
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
+    use crate::world::entity_tracker::TrackedEntity;
     use crate::world::loot::{LootContextParameters, generate_dynamic_loot_with_context};
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
@@ -205,6 +355,8 @@ pub mod tests {
     use pumpkin_protocol::java::server::play::SlotActionType;
     use pumpkin_util::loot_table::parser::parse_loot_table;
     use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_util::permission::PermissionLvl;
+    use pumpkin_util::{Difficulty, math::position::BlockPos};
     use std::sync::{Arc, Mutex, Weak};
 
     /// Answers with these ends of the data, and keeps the news.
@@ -464,6 +616,115 @@ pub mod tests {
         let health = cow.health.load();
         cow.handle_fall_damage_from(&cow, 1.0, 1.0, DamageType::FALL);
         assert!((health - cow.health.load() - 10.0).abs() < 0.01);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_choose_the_kind_of_a_hit() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(HITTING, Answer::Usual, bytes(&((true, false), 2.0f64)))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "hits")?;
+        let (kind, factor) = AttackType::Strong.after_mods(&player, player.as_ref());
+        assert_eq!(
+            (kind, factor.to_bits()),
+            (AttackType::Critical, 2.0f64.to_bits())
+        );
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_keeps_experience_from_a_player() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(PICKING_UP_EXPERIENCE, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "orbs")?;
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let orb = Entity::new(world.clone(), place, &EntityType::EXPERIENCE_ORB);
+        let orb = ExperienceOrbEntity::new(orb, 7);
+        orb.on_player_collision(&player);
+        assert!(!orb.get_entity().is_removed());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_refuses_operators() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(CHANGING_OPERATOR, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let changed = server.may_change_operator("someone", uuid::Uuid::nil(), PermissionLvl::Four);
+        assert!(world.server.upgrade().is_some() && !changed);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_have_a_say_in_the_world() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(SPAWNER_RUNNING, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = BlockPos::new(0, 80, 0);
+        assert!(!crate::world::spawner::may_run(&world, "cats", place));
+        server.set_difficulty(Difficulty::Hard, true);
+        assert_eq!(*mods.news.lock().map_err(|_| "lock")?, [DIFFICULTY]);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_stops_the_griefing_of_a_mob() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(GRIEFING, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let creeper = Entity::new(world.clone(), place, &EntityType::CREEPER);
+        assert!(world.level_info.load().game_rules.mob_griefing);
+        assert!(!world.may_grief(&creeper));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_hear_who_sees_an_entity() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "watcher")?;
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let entity = Entity::new(world.clone(), place, &EntityType::EXPERIENCE_ORB);
+        let orb = TrackedEntity::new(Arc::new(ExperienceOrbEntity::new(entity, 7)), 64, 1, true);
+        orb.add_pairing(&player);
+        orb.remove_player(&player);
+        orb.remove_player(&player);
+        let news = mods.news.lock().map_err(|_| "lock")?.clone();
+        assert_eq!(news, [ENTITY_SHOWN, ENTITY_HIDDEN]);
         server.shutdown().await;
         Ok(())
     }

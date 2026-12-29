@@ -190,7 +190,9 @@ fn field_type(kind: &str) -> Option<(String, bool)> {
         | "ServerListPingAddress"
         | "CauldronChangeReason"
         | "PortalType"
-        | "TreeType" => ("String", false),
+        | "TreeType"
+        | "LoginResult"
+        | "RespawnPlace" => ("String", false),
         _ => return None,
     };
     Some((kind.to_owned(), replaceable))

@@ -2,8 +2,11 @@
 //!
 //! They get the numbers after vanilla's, once, before a world is opened. Worlds save names, so
 //! the numbers may be different after a restart.
-use crate::block_properties::{BLOCK_ENTITY_TYPES, BlockProperties, COLLISION_SHAPES, Property};
+use crate::block_properties::{
+    BLOCK_ENTITY_TYPES, BlockProperties, COLLISION_SHAPES, Property, SOUND_TYPES,
+};
 use crate::block_state::PistonBehavior;
+use crate::block_state::SoundType;
 use crate::block_state::{
     CAN_OCCLUDE, DOWN_CENTER_SOLID, HAS_ANALOG_OUTPUT_SIGNAL, HAS_RANDOM_TICKS, IS_FULL_CUBE,
     IS_LIQUID, IS_SOLID_BLOCK, IS_SOLID_RENDER, IS_WATERLOGGED, UP_CENTER_SOLID,
@@ -71,6 +74,8 @@ pub struct Rules {
     pub scaffolding: bool,
     /// Pistons move it although it holds something, and that moves along.
     pub moves_with_stores: bool,
+    /// The feature flag that the world has to have for this. Without one it is always there.
+    pub flag: Option<&'static str>,
 }
 
 /// How a block explodes that is like TNT.
@@ -98,6 +103,7 @@ pub struct StateChange {
     pub shape: Option<Vec<BoundingBox>>,
     /// The name of the fluid that is in it, such as `minecraft:lava`.
     pub fluid: Option<String>,
+    pub sounds: Option<SoundType>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,7 +116,8 @@ pub enum Refusal {
     BadProperties(String),
     /// A state holds a fluid that is not known.
     NoFluid(String),
-    /// Air and fluids are no good example for a block. One with stores can not inherit.
+    /// Fluids are no good example for a block, and air only for one without properties and stores.
+    /// One with stores can not inherit.
     BadExample(String),
 }
 
@@ -131,6 +138,8 @@ struct Table {
     /// The number of the fluid in each state, or 0.
     contents: Vec<u16>,
     shapes: Vec<BoundingBox>,
+    /// The numbers go on after those of vanilla.
+    sounds: Vec<SoundType>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -162,6 +171,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         signals: Vec::new(),
         contents: Vec::new(),
         shapes: Vec::new(),
+        sounds: Vec::new(),
     };
     let mut holders = Vec::new();
     let mut names = HashSet::new();
@@ -176,7 +186,7 @@ fn build(declarations: Vec<Declaration>) -> Result<Table, Refusal> {
         }
         let holds = !declared.stores.list().is_empty();
         if (holds && declared.inherits)
-            || declared.like.is_air()
+            || (declared.like.is_air() && (holds || !declared.properties.is_empty()))
             || declared.like.default_state.is_liquid() != declared.fluid.is_some()
             || (declared.fluid.is_some() && !declared.inherits)
         {
@@ -230,7 +240,12 @@ impl Table {
         // SAFETY: the block is added below, and the table is not read before that.
         let id = unsafe { BlockId::new_unchecked(block as u16) };
         let mut shapes = Vec::new();
+        let mut sounds = Vec::new();
         for change in &declared.states {
+            sounds.push(match &change.sounds {
+                Some(set) => Some(self.add_sounds(set).ok_or(Refusal::TooMany)?),
+                None => None,
+            });
             shapes.push(match &change.shape {
                 Some(boxes) => Some(self.add_shape(boxes).ok_or(Refusal::TooMany)?),
                 None => None,
@@ -250,8 +265,9 @@ impl Table {
             let mut signal = Signal::default();
             // SAFETY: the state is added below, and the table is not read before that.
             state.id = unsafe { BlockStateId::new_unchecked((first + offset) as u16) };
-            for (change, shape) in declared.states.iter().zip(&shapes) {
+            for ((change, shape), sounds) in declared.states.iter().zip(&shapes).zip(&sounds) {
                 if change.when.iter().all(|value| values.contains(value)) {
+                    state.sound_type = sounds.unwrap_or(state.sound_type);
                     if let Some(light) = change.light {
                         state.luminance = light.min(15);
                     }
@@ -321,6 +337,18 @@ impl Table {
         self.rules.push(declared.rules);
         self.stores.push(declared.stores);
         Ok(())
+    }
+
+    fn add_sounds(&mut self, set: &SoundType) -> Option<u8> {
+        let known = self.sounds.iter().position(|known| known == set);
+        let place = known.unwrap_or(self.sounds.len());
+        // The last number says that there are none.
+        let number = u8::try_from(SOUND_TYPES.len() + place).ok();
+        let number = number.filter(|number| *number != u8::MAX)?;
+        if known.is_none() {
+            self.sounds.push(set.clone());
+        }
+        Some(number)
     }
 
     fn add_shape(&mut self, boxes: &[BoundingBox]) -> Option<&'static [u16]> {
@@ -473,6 +501,12 @@ pub(crate) fn owner(id: BlockStateId) -> BlockId {
     found.unwrap_or(BlockId::AIR)
 }
 
+/// The sounds of a mod. The number is not one of vanilla.
+pub(crate) fn sounds(number: u8) -> Option<&'static SoundType> {
+    let index = usize::from(number).checked_sub(SOUND_TYPES.len())?;
+    TABLE.get()?.sounds.get(index)
+}
+
 #[cold]
 pub(crate) fn shape(id: u16) -> BoundingBox {
     let index = usize::from(id) - COLLISION_SHAPES.len();
@@ -589,11 +623,11 @@ pub(crate) fn state_count() -> u16 {
     TABLE.get().map_or(0, |table| table.states.len() as u16)
 }
 
-/// The names of those whose mod is still there.
+/// The names of those whose mod is still there and whose flag is on.
 pub fn names() -> impl Iterator<Item = &'static str> {
     let table = TABLE.get().into_iter();
     let all = table.flat_map(|table| table.blocks.iter().zip(&table.retired));
-    all.filter_map(|(entry, retired)| (!retired).then_some(entry.name))
+    all.filter_map(|(entry, retired)| (!retired && entry.is_enabled()).then_some(entry.name))
 }
 
 pub(crate) fn by_name(name: &str) -> Option<&'static Block> {
@@ -692,6 +726,7 @@ mod tests {
                     comparator: Some(3),
                     shape: Some(vec![half]),
                     fluid: None,
+                    sounds: None,
                 },
                 StateChange {
                     when: vec![Property::Lit(true)],
@@ -700,6 +735,10 @@ mod tests {
                     comparator: None,
                     shape: None,
                     fluid: None,
+                    sounds: Some(SoundType {
+                        volume: 0.5,
+                        ..SoundType::EMPTY
+                    }),
                 },
             ],
         }
@@ -727,6 +766,11 @@ mod tests {
         let bad = refusal(&|lamp| {
             lamp.name = other();
             lamp.like = &Block::WATER;
+        });
+        assert_eq!(bad, Refusal::BadExample(other()));
+        let bad = refusal(&|lamp| {
+            lamp.name = other();
+            lamp.like = &Block::AIR;
         });
         assert_eq!(bad, Refusal::BadExample(other()));
 
