@@ -6026,7 +6026,7 @@ impl World {
         let (broken_state_id, new_state_id) =
             removed.unwrap_or_else(|| self.replace_broken_block_state(position, flags, committed));
         if let Some(stack) = creative_beehive_drop {
-            self.drop_creative_hive(position, stack);
+            self.drop_creative_hive(position, stack, &params);
         }
         if release {
             let spawn_tool = tool.as_ref().unwrap_or(ItemStack::EMPTY);
@@ -6041,9 +6041,15 @@ impl World {
         Some(broken_state_id)
     }
 
-    fn drop_creative_hive(self: &Arc<Self>, position: &BlockPos, stack: ItemStack) {
+    fn drop_creative_hive(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        stack: ItemStack,
+        params: &loot::LootContextParameters<'_>,
+    ) {
         // The stack already owns the outgoing hive's components.
-        for item in crate::block::fire_block_drop_event(self, position, None, vec![stack]) {
+        let items = vec![stack];
+        for item in crate::block::drop_event_with_bees(self, position, None, items, params) {
             self.spawn_item_at(position.to_f64(), item);
         }
     }

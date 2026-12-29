@@ -1105,4 +1105,132 @@ mod tests {
         world.level.shutdown().await;
         Ok(())
     }
+
+    /// Changes nothing, takes the drops away or makes something else of them.
+    struct Drops(std::sync::atomic::AtomicU8);
+
+    impl crate::plugin::EventRwHandler<crate::plugin::block::block_drop_item::BlockDropItemEvent>
+        for Drops
+    {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<crate::server::Server>,
+            event: &'a mut crate::plugin::block::block_drop_item::BlockDropItemEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            match self.0.load(Relaxed) {
+                0 => {}
+                1 => event.cancelled = true,
+                _ => event.items = vec![ItemStack::new(1, &pumpkin_data::item::Item::EMERALD)],
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bees_are_never_lost_when_a_player_or_a_piston_wants_the_hive()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::block::blocks::piston::piston::try_move;
+        use crate::entity::ai::test_support::java_sound_recipient;
+        use pumpkin_data::block_properties::{Facing, StickyPistonLikeProperties as PistonProps};
+        use pumpkin_data::{BlockDirection, Enchantment, dimension::Dimension, item::Item};
+        use pumpkin_util::GameMode;
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let chunk = pumpkin_world::chunk::ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(pos.chunk_position(), chunk);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Miner")?;
+        let drops = Arc::new(Drops(0.into()));
+        server.plugin_manager.register_blocking(
+            drops.clone(),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        let state = Block::BEEHIVE.default_state.id;
+        let place_hive = || {
+            world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+            let hive = Arc::new(BeehiveBlockEntity::new(pos));
+            world.add_block_entity(hive.clone());
+            let place = pos.to_centered_f64();
+            let bee = BeeEntity::new(Entity::new(world.clone(), place, &EntityType::BEE));
+            world.spawn_entity(bee.clone());
+            hive.add_occupant(&world, &bee);
+            hive
+        };
+        // How many bees fly, how many are in dropped hives, and how many items there are.
+        let count_and_clear = || {
+            let mut found = [0; 3];
+            for entity in world.entities.load().iter() {
+                if entity.get_entity().entity_type == &EntityType::BEE {
+                    found[0] += 1;
+                } else if let Some(item) = entity.get_item_entity() {
+                    let stack = item.get_item_stack().lock();
+                    let stack = stack.unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let bees = stack.get_data_component::<BeesImpl>();
+                    found[1] += bees.map_or(0, |bees| bees.bees.len());
+                    found[2] += 1;
+                } else {
+                    continue;
+                }
+                world.remove_entity(entity.as_ref());
+            }
+            found
+        };
+
+        let axe = ItemStack::new(1, &Item::DIAMOND_AXE);
+        let mut silk = axe.clone();
+        silk.enchant(&Enchantment::SILK_TOUCH, 1);
+        let (survival, creative) = (GameMode::Survival, GameMode::Creative);
+        for (mode, tool, change, expected) in [
+            (survival, &axe, 0, [1, 0, 1]),
+            (survival, &axe, 1, [1, 0, 0]),
+            (survival, &silk, 0, [0, 1, 1]),
+            (survival, &silk, 1, [1, 0, 0]),
+            (survival, &silk, 2, [1, 0, 1]),
+            (creative, &axe, 0, [0, 1, 1]),
+            (creative, &axe, 1, [1, 0, 0]),
+        ] {
+            player.gamemode.store(mode);
+            place_hive();
+            drops.0.store(change, Relaxed);
+            let mined = world.mine_block(&pos, &player, BlockFlags::NOTIFY_ALL, tool);
+            assert_eq!(mined, Some(state));
+            assert!(world.get_block_state(&pos).is_air());
+            let silk = std::ptr::eq(tool, &raw const silk);
+            assert_eq!(
+                count_and_clear(),
+                expected,
+                "{mode:?}, silk {silk}, change {change}"
+            );
+        }
+        drops.0.store(0, Relaxed);
+
+        // As in vanilla, a piston can't push a hive or break it. A stone shows that it works.
+        let piston = pos.west();
+        let mut props = PistonProps::default(&Block::PISTON);
+        props.facing = Facing::East;
+        let retracted = props.to_state_id(&Block::PISTON);
+        let power = Block::REDSTONE_BLOCK.default_state.id;
+        world.set_block_state(&piston, retracted, BlockFlags::FORCE_STATE);
+        world.set_block_state(&piston.west(), power, BlockFlags::FORCE_STATE);
+        let hive = place_hive();
+        let east = BlockDirection::East.to_index();
+        let push = || {
+            try_move(&world, &Block::PISTON, &piston);
+            let blocks = &server.block_registry;
+            blocks.on_synced_block_event(&Block::PISTON, &world, &piston, 0, east)
+        };
+        assert!(!push());
+        assert_eq!(world.get_block_state_id(&piston), retracted);
+        assert_eq!(world.get_block_state_id(&pos), state);
+        assert_eq!((hive.occupant_count(), count_and_clear()), (1, [0; 3]));
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&pos, stone, BlockFlags::FORCE_STATE);
+        assert!(push());
+        Ok(())
+    }
 }
