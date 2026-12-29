@@ -6,6 +6,7 @@ use pumpkin_data::{
     BlockStateId, block_properties::FurnaceLikeProperties, screen::WindowType, translation,
 };
 use pumpkin_inventory::Inventory;
+use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
 use pumpkin_inventory::{
     furnace_like::furnace_like_screen_handler::FurnaceLikeScreenHandler,
     player::player_inventory::PlayerInventory,
@@ -16,7 +17,7 @@ use pumpkin_macros::pumpkin_block;
 use crate::{
     block::{
         BlockBehaviour, BrokenArgs, GetComparatorOutputArgs, GetScreenHandlerFactoryArgs,
-        NormalUseArgs, OnPlaceArgs, registry::BlockActionResult,
+        NormalUseArgs, OnPlaceArgs, OnStateReplacedArgs, registry::BlockActionResult,
     },
     entity::experience_orb::ExperienceOrbEntity,
 };
@@ -25,6 +26,7 @@ struct SmokerScreenFactory {
     inventory: Arc<dyn Inventory>,
     property_delegate: Arc<dyn PropertyDelegate>,
     experience_container: Arc<dyn ExperienceContainer>,
+    recipe_provider: Arc<dyn RecipeProvider>,
 }
 
 impl SmokerScreenFactory {
@@ -32,11 +34,13 @@ impl SmokerScreenFactory {
         inventory: Arc<dyn Inventory>,
         property_delegate: Arc<dyn PropertyDelegate>,
         experience_container: Arc<dyn ExperienceContainer>,
+        recipe_provider: Arc<dyn RecipeProvider>,
     ) -> Self {
         Self {
             inventory,
             property_delegate,
             experience_container,
+            recipe_provider,
         }
     }
 }
@@ -55,6 +59,7 @@ impl ScreenHandlerFactory for SmokerScreenFactory {
             &self.property_delegate,
             self.experience_container.clone(),
             WindowType::Smoker,
+            Some(self.recipe_provider.clone()),
         );
 
         let concrete_arc = Arc::new(Mutex::new(concrete_handler));
@@ -104,6 +109,7 @@ impl BlockBehaviour for SmokerBlock {
             inventory,
             property_delegate,
             experience_container,
+            args.server.recipe_manager.clone(),
         )))
     }
 
@@ -131,6 +137,11 @@ impl BlockBehaviour for SmokerBlock {
             }
         }
         args.world.remove_block_entity(args.position);
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {

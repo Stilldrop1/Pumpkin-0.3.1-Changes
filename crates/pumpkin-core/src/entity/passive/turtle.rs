@@ -155,11 +155,7 @@ impl TurtleEntity {
             goal_selector.add_goal(1, Box::new(TurtleLayEggGoal::new(1.0)));
             goal_selector.add_goal(
                 2,
-                Box::new(TemptGoal::with_tag(
-                    1.1,
-                    &tag::Item::MINECRAFT_TURTLE_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.1, "minecraft:turtle_food", false)),
             );
             goal_selector.add_goal(3, Box::new(TurtleGoToWaterGoal::new(1.0)));
             goal_selector.add_goal(4, Box::new(TurtleGoHomeGoal::new(1.0)));
@@ -246,7 +242,10 @@ impl AgeableMob for TurtleEntity {
 
 impl Animal for TurtleEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_TURTLE_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:turtle_food")
     }
 
     fn can_fall_in_love(&self) -> bool {

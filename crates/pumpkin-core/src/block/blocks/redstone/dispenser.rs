@@ -17,7 +17,7 @@ use crate::block::blocks::wither_skull;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, GetComparatorOutputArgs, GetScreenHandlerFactoryArgs, NormalUseArgs,
-    OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs,
+    OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs, OnStateReplacedArgs,
 };
 use crate::entity::decoration::armor_stand::ArmorStandEntity;
 use crate::entity::item::ItemEntity;
@@ -47,6 +47,7 @@ use crate::item::items::bucket::{dispense_filled_bucket_at, try_pickup_fluid_at}
 use crate::item::items::honeycomb::try_wax_block;
 use crate::item::items::ignite::ignition::Ignition;
 use crate::item::items::spawn_egg::prepare_egg_mob;
+use crate::plugin::api::events::block::block_dispense_armor::BlockDispenseArmorEvent;
 use crate::plugin::api::events::block::block_shear_entity::BlockShearEntityEvent;
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::world::World;
@@ -59,7 +60,7 @@ use pumpkin_data::block_properties::{
 };
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{EquippableImpl, IDSet, PotionContentsImpl};
-use pumpkin_data::entity::{EntityType, entity_from_egg};
+use pumpkin_data::entity::EntityType;
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -214,7 +215,7 @@ impl BlockBehaviour for DispenserBlock {
         &self,
         args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let block_entity = args.world.get_block_entity(args.position)?;
+        let block_entity = crate::block::blocks::chests::open_container(&args)?;
         let inventory = block_entity.get_inventory()?;
         Some(Box::new(DispenserScreenFactory(inventory)))
     }
@@ -274,6 +275,7 @@ impl BlockBehaviour for DispenserBlock {
     fn on_scheduled_tick(&self, args: OnScheduledTickArgs<'_>) {
         let (_block, state) = args.world.get_block_and_state(args.position);
         if let Some(block_entity) = args.world.get_block_entity(args.position) {
+            crate::block::blocks::chests::unpack_loot_table(args.world, &block_entity, None);
             let Some(dispenser) = block_entity.as_any().downcast_ref::<DispenserBlockEntity>()
             else {
                 return;
@@ -297,6 +299,11 @@ impl BlockBehaviour for DispenserBlock {
                 );
             }
         }
+    }
+
+    fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
+        args.world
+            .update_neighbour_for_output_signal(args.position, args.block);
     }
 
     fn get_comparator_output(&self, args: GetComparatorOutputArgs<'_>) -> Option<u8> {
@@ -422,7 +429,7 @@ impl DispenserBlock {
             DispenseBehaviorKind::TransformBlock => Self::dispense_honeycomb(ctx, item).into(),
             DispenseBehaviorKind::SpawnMob => {
                 (crate::item::items::spawn_egg::entity_type_from_spawn_egg_stack(item).is_some()
-                    && entity_from_egg(item.item.id).is_some()
+                    && crate::item::items::spawn_egg::is_spawn_egg(item.item)
                     && Self::dispense_spawn_egg(ctx, item))
                 .into()
             }
@@ -969,7 +976,7 @@ impl DispenserBlock {
 
         let ignited = if Self::try_ignite_explosive_entities(ctx.world, &front) {
             true
-        } else if front_block == &Block::TNT {
+        } else if front_block.id.kind() == pumpkin_data::BlockId::TNT {
             TNTBlock::prime(ctx.world, &front)
         } else {
             Ignition::ignite_block(
@@ -1386,6 +1393,9 @@ impl DispenserBlock {
         if let Some(block_entity) = ctx.world.get_block_entity(&target) {
             block_entity.apply_item_components(&placed);
         }
+        let sound_type = ctx.world.get_block_state(&target).get_sound_type();
+        ctx.world
+            .play_block_place_sound(None, sound_type.place_sound, sound_type, target);
 
         true
     }
@@ -1429,6 +1439,25 @@ impl DispenserBlock {
                 })
             {
                 continue;
+            }
+
+            let slot_is_free = living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(slot)
+                .is_empty();
+            if slot_is_free
+                && ctx.world.cancelled_by_plugin(|| {
+                    BlockDispenseArmorEvent::new(
+                        *ctx.position,
+                        ctx.world.clone(),
+                        entity.clone(),
+                        item.copy_with_count(1),
+                    )
+                })
+            {
+                return true;
             }
 
             let mut equipment = living
@@ -1626,6 +1655,65 @@ mod tests {
     }
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Keeps armor off the entity with this id.
+    struct NoArmor(i32);
+
+    impl crate::plugin::EventRwHandler<BlockDispenseArmorEvent> for NoArmor {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<crate::server::Server>,
+            event: &'a mut BlockDispenseArmorEvent,
+        ) -> crate::plugin::BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(event.block_pos, BlockPos::new(8, 64, 8));
+                assert_eq!(event.item.item, &Item::IRON_HELMET);
+                assert_eq!(event.item.item_count, 1);
+                event.cancelled = event.target.get_entity().entity_id == self.0;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_stop_a_dispenser_from_putting_on_armor() -> TestResult {
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+        let pos = BlockPos::new(8, 64, 8);
+        let stand = |target: BlockPos| {
+            let stand = from_type(
+                &EntityType::ARMOR_STAND,
+                target.to_f64(),
+                &world,
+                Uuid::new_v4(),
+            );
+            world.add_entity_silent(stand.clone());
+            stand
+        };
+        let (bare, dressed) = (stand(pos.south()), stand(pos.north()));
+        server.plugin_manager.register_blocking(
+            Arc::new(NoArmor(bare.get_entity().entity_id)),
+            crate::plugin::EventPriority::Normal,
+            None,
+        );
+        for (entity, facing, left) in [(bare, Facing::South, 2), (dressed, Facing::North, 1)] {
+            let mut helmets = ItemStack::new(1, &Item::IRON_HELMET);
+            helmets.item_count = 2;
+            let rest = fire_dispenser(&world, pos, facing, helmets);
+            assert_eq!(rest.item_count, left);
+            let living = entity
+                .get_living_entity()
+                .ok_or("an armor stand is alive")?;
+            let helmet = living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&pumpkin_data::data_component_impl::EquipmentSlot::HEAD);
+            assert_eq!(helmet.is_empty(), left == 2);
+        }
+        // Nothing fell out of the dispenser either.
+        assert_eq!(world.entities.load().len(), 2);
+        Ok(())
+    }
 
     fn fire_dispenser(
         world: &Arc<World>,

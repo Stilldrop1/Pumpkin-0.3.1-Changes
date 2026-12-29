@@ -29,6 +29,7 @@ impl World {
                 translate,
                 bedrock_translate,
                 with,
+                ..
             } => {
                 let key = bedrock_translate.as_deref().unwrap_or(translate.as_ref());
                 if pumpkin_util::translation::has_bedrock_translation(key) {
@@ -110,8 +111,9 @@ impl World {
         }
     }
 
+    /// Sends to the recipients.
     pub fn broadcast_secure_player_chat(
-        &self,
+        recipients: &[Arc<Player>],
         sender: &Arc<Player>,
         chat_message: &SChatMessage<'_>,
         decorated_message: &TextComponent,
@@ -149,25 +151,15 @@ impl World {
         );
 
         let sender_name = TextComponent::empty();
-        if let Some(server) = self.server.upgrade() {
-            server.broadcast_chat_message(
-                &player_chat_msg,
-                Player::is_text_filtering_enabled,
-                Some(sender),
-                (RAW + 1).into(),
-                &sender_name,
-                None,
-            );
-        } else {
-            self.broadcast_chat_message(
-                &player_chat_msg,
-                Player::is_text_filtering_enabled,
-                Some(sender),
-                (RAW + 1).into(),
-                &sender_name,
-                None,
-            );
-        }
+        Self::send_chat_message_to(
+            recipients.iter(),
+            &player_chat_msg,
+            Player::is_text_filtering_enabled,
+            Some(sender),
+            (RAW + 1).into(),
+            &sender_name,
+            None,
+        );
 
         sender
             .chat_session

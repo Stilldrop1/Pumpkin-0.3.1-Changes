@@ -54,7 +54,10 @@ pub enum AdvancementTrigger {
         damage: f64,
         direct_entity_type: Option<String>,
     },
-    Bullseye,
+    TargetHit {
+        signal_strength: u8,
+        horizontal_distance: f64,
+    },
     CuredZombieVillager,
     TradedWithVillager,
     AllayDropItemOnBlock {
@@ -181,6 +184,15 @@ pub enum AdvancementTrigger {
 
 impl Player {
     /// Evaluates any active criteria listeners for the given trigger type against the provided predicate.
+    /// Something of a mod happened. A criterion with this trigger is met if `fields` has all of its
+    /// conditions with the same values.
+    pub fn trigger_own_criterion(&self, trigger: &str, fields: &serde_json::Value) {
+        self.trigger_criterion_event(trigger, |conditions| match conditions {
+            CriterionConditions::Custom { conditions, .. } => has_all(fields, conditions),
+            _ => false,
+        });
+    }
+
     pub fn trigger_criterion_event(
         &self,
         trigger_type: &str,
@@ -269,7 +281,7 @@ impl Player {
         trigger: AdvancementTrigger,
     ) {
         if let Some(adv) = self.try_kill_advancements() {
-            self.award_kill(adv, trigger);
+            Self::award_kill(adv, trigger);
         } else {
             pending.push(trigger);
         }
@@ -292,13 +304,12 @@ impl Player {
                 break;
             };
             if let Some(trigger) = pending.pop() {
-                self.award_kill(adv, trigger);
+                Self::award_kill(adv, trigger);
             }
         }
     }
 
     pub(in crate::entity::player) fn award_kill(
-        &self,
         adv: std::sync::MutexGuard<'_, PlayerAdvancement>,
         trigger: AdvancementTrigger,
     ) {
@@ -318,21 +329,8 @@ impl Player {
             }
 
             AdvancementTrigger::KillMobNearSculkCatalyst => {
-                Self::evaluate_criteria(adv, "minecraft:kill_mob_near_sculk_catalyst", |_cond| {
-                    let pos = self.position().to_block_pos();
-                    let world = self.world();
-                    for dx in -8..=8 {
-                        for dy in -8..=8 {
-                            for dz in -8..=8 {
-                                let check = BlockPos::new(pos.0.x + dx, pos.0.y + dy, pos.0.z + dz);
-                                if world.get_block(&check) == &pumpkin_data::Block::SCULK_CATALYST {
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                    false
-                });
+                let trigger = "minecraft:kill_mob_near_sculk_catalyst";
+                Self::evaluate_criteria(adv, trigger, |_cond| true);
             }
 
             AdvancementTrigger::PlayerKilledEntity {
@@ -360,7 +358,7 @@ impl Player {
 
     pub(crate) fn trigger_interacted_with_entity(&self, entity: &Entity, stack: &ItemStack) {
         self.trigger_advancement(AdvancementTrigger::PlayerInteractedWithEntity {
-            entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+            entity_type: entity.entity_type.key(),
             item_id: stack.item.registry_key.to_string(),
             is_baby: entity.age.load(Ordering::Relaxed) < 0,
             player_wearing_safe_armor: PiglinAi::is_wearing_safe_armor(&self.living_entity),
@@ -584,9 +582,14 @@ impl Player {
                 });
             }
 
-            AdvancementTrigger::Bullseye => {
+            AdvancementTrigger::TargetHit {
+                signal_strength,
+                horizontal_distance,
+            } => {
                 self.trigger_criterion_event("minecraft:target_hit", |cond| match cond {
-                    CriterionConditions::TargetHit(pred) => pred.matches(15, Some(30.0)),
+                    CriterionConditions::TargetHit(pred) => {
+                        pred.matches(i32::from(signal_strength), Some(horizontal_distance))
+                    }
                     CriterionConditions::Custom { .. } => true,
                     _ => false,
                 });
@@ -1131,6 +1134,11 @@ impl Player {
     }
 }
 
+fn has_all(fields: &serde_json::Value, conditions: &serde_json::Value) -> bool {
+    let mut wanted = conditions.as_object().into_iter().flatten();
+    wanted.all(|(name, value)| fields.get(name) == Some(value))
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn busy_advancements_preserve_blowback_on_tick_or_disconnect()
@@ -1187,4 +1195,19 @@ async fn busy_advancements_preserve_blowback_on_tick_or_disconnect()
     server.stop();
     server.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod own_trigger_tests {
+    use super::has_all;
+    use serde_json::json;
+
+    #[test]
+    fn own_triggers_compare_their_conditions() {
+        let fields = json!({"bell": "gold", "times": 3});
+        assert!(has_all(&fields, &json!({})));
+        assert!(has_all(&fields, &json!({"times": 3})));
+        assert!(!has_all(&fields, &json!({"times": 4})));
+        assert!(!has_all(&fields, &json!({"player": {}})));
+    }
 }

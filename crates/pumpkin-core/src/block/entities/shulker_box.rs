@@ -16,6 +16,7 @@ use crate::entity::mob::shulker::ShulkerEntity;
 use crate::world::{BlockFlags, World};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::{FacingExt, block_properties::ShulkerBoxProperties};
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,9 +38,12 @@ pub struct ShulkerBoxBlockEntity {
     // Viewer
     pub viewers: ViewerCountTracker,
     pub metadata: super::ContainerMetadata,
+    pub loot: super::PendingLoot,
 }
 
 impl BlockEntity for ShulkerBoxBlockEntity {
+    super::container_loot!();
+
     fn resource_location(&self) -> &'static str {
         Self::ID
     }
@@ -61,21 +65,26 @@ impl BlockEntity for ShulkerBoxBlockEntity {
             progress: AtomicCell::new(0.0),
             viewers: ViewerCountTracker::new(),
             metadata: super::ContainerMetadata::from_nbt(nbt),
+            loot: super::PendingLoot::from_nbt(nbt),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
-            nbt,
-            shulker_box
-                .items
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        if shulker_box.loot.table().is_none() {
+            pumpkin_inventory::sync_read_items_from_nbt(
+                nbt,
+                shulker_box
+                    .items
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
 
         shulker_box
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        self.write_inventory_nbt(nbt, true);
+        if !self.loot.write_nbt(nbt) {
+            self.write_inventory_nbt(nbt, true);
+        }
         self.metadata.write_nbt(nbt);
     }
 
@@ -113,10 +122,12 @@ impl BlockEntity for ShulkerBoxBlockEntity {
         if !contents.is_empty() {
             stack.set_data_component(ContainerImpl { items: contents });
         }
+        self.loot.collect_item_components(stack);
     }
 
     fn apply_item_components(&self, stack: &ItemStack) {
         self.metadata.apply_item_components(stack);
+        self.loot.apply_item_components(stack);
         if let Some(container) = stack.get_data_component::<ContainerImpl>() {
             let mut items = self
                 .items
@@ -229,6 +240,7 @@ impl ShulkerBoxBlockEntity {
             progress: AtomicCell::new(0.0),
             viewers: ViewerCountTracker::new(),
             metadata: super::ContainerMetadata::default(),
+            loot: super::PendingLoot::default(),
         }
     }
 
@@ -387,9 +399,7 @@ impl Inventory for ShulkerBoxBlockEntity {
     }
 
     fn is_valid_slot_for(&self, _slot: usize, stack: &ItemStack) -> bool {
-        !stack
-            .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SHULKER_BOXES)
+        stack.fits_into_items()
     }
 
     fn is_sided(&self) -> bool {
@@ -411,6 +421,10 @@ impl Inventory for ShulkerBoxBlockEntity {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
         self.comparator_dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        self.still_valid_for(player)
     }
 
     fn as_any(&self) -> &dyn Any {

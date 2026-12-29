@@ -1,6 +1,9 @@
 use pumpkin_util::loot_table::DynamicLootTable;
-use pumpkin_util::loot_table::parser::parse_loot_table_with_predicates;
+use pumpkin_util::loot_table::parser::{
+    parse_loot_table_with_predicates, parse_loot_table_with_problems,
+};
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
+use tracing::warn;
 
 #[must_use]
 pub fn parse_loot_table(json: &str) -> Option<DynamicLootTable> {
@@ -48,8 +51,8 @@ fn load_loot_tables_recursive<S: std::hash::BuildHasher>(
             let stem_path = stem_path.replace('\\', "/");
             let loot_table_id = format!("{namespace}:{stem_path}");
 
-            if let Ok(content) = super::read_json_file(&path)
-                && let Some(table) = parse_loot_table_with_predicates(&content, &|name| {
+            if let Ok(content) = super::read_json_file(&path) {
+                let (table, problems) = parse_loot_table_with_problems(&content, &|name| {
                     let id = pumpkin_util::identifier::Identifier::parse(name).ok()?;
                     let (namespace, path) = (id.namespace(), id.path());
                     if !Path::new(namespace)
@@ -73,9 +76,13 @@ fn load_loot_tables_recursive<S: std::hash::BuildHasher>(
                             ))
                             .cloned()
                         })
-                })
-            {
-                registry.insert(loot_table_id, Arc::new(table));
+                });
+                for problem in problems {
+                    warn!("Loot table {loot_table_id}: {problem}");
+                }
+                if let Some(table) = table {
+                    registry.insert(loot_table_id, Arc::new(table));
+                }
             }
         }
     }

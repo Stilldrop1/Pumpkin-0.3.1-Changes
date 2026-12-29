@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::grow_to;
 use pumpkin_data::block_properties::{Axis, DoubleBlockHalf, PitcherCropLikeProperties};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::{Block, BlockDirection, BlockStateId, tag, tag::Taggable};
@@ -71,11 +72,10 @@ impl PitcherCropBlock {
         if Self::can_grow(world, lower_pos, lower_props, updated_age) {
             let mut new_lower = lower_props;
             new_lower.age = updated_age;
-            world.set_block_state(
-                lower_pos,
-                new_lower.to_state_id(&Block::PITCHER_CROP),
-                BlockFlags::NOTIFY_LISTENERS,
-            );
+            let state = new_lower.to_state_id(&Block::PITCHER_CROP);
+            if !grow_to(world, lower_pos, state, BlockFlags::NOTIFY_LISTENERS) {
+                return;
+            }
             if updated_age >= 3 {
                 let mut upper_props = new_lower;
                 upper_props.half = DoubleBlockHalf::Upper;
@@ -173,10 +173,14 @@ impl BlockBehaviour for PitcherCropBlock {
 
     fn on_entity_collision(&self, args: OnEntityCollisionArgs<'_>) {
         if args.entity.get_entity().entity_type == &EntityType::RAVAGER
-            && args.world.level_info.load().game_rules.mob_griefing
+            && args.world.may_grief(args.entity.get_entity())
         {
-            args.world
-                .break_block(args.position, None, BlockFlags::NOTIFY_ALL);
+            args.world.break_block_if_state(
+                args.position,
+                args.state.id,
+                BlockFlags::NOTIFY_ALL,
+                Some(args.entity),
+            );
         }
     }
 

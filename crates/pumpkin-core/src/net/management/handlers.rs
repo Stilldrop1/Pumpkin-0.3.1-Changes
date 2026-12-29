@@ -1,3 +1,4 @@
+use pumpkin_data::{BlockId, Enchantment, entity::EntityType, item::Item};
 use std::{
     net::IpAddr,
     num::NonZero,
@@ -154,7 +155,10 @@ async fn execute_method(
     match method {
         "rpc.discover" => {
             check_no_params(params)?;
-            Ok(OPENRPC_SCHEMA.clone())
+            Ok(super::own_methods::add_to(
+                &OPENRPC_SCHEMA,
+                server.mods.as_deref(),
+            ))
         }
 
         // ==========================================
@@ -649,7 +653,8 @@ async fn execute_method(
             Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/add" => {
-            let add_ops: Vec<OperatorDto> = parse_param(params, "add")?;
+            let mut add_ops: Vec<OperatorDto> = parse_param(params, "add")?;
+            add_ops.retain(|op| may_change(server, op, op.permission_level));
             {
                 let mut op_guard = server
                     .data
@@ -678,7 +683,12 @@ async fn execute_method(
             Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/remove" => {
-            let to_remove: Vec<PlayerDto> = parse_param(params, "remove")?;
+            let mut to_remove: Vec<PlayerDto> = parse_param(params, "remove")?;
+            let kept = allowed_operators(server, Vec::new());
+            to_remove.retain(|p| {
+                let mut kept = kept.iter().map(|op| &op.player);
+                !kept.any(|op| (p.id.is_some() && op.id == p.id) || op.name == p.name)
+            });
             {
                 let mut op_guard = server
                     .data
@@ -711,13 +721,17 @@ async fn execute_method(
         }
         "minecraft:operators/clear" => {
             check_no_params(params)?;
+            let kept = allowed_operators(server, Vec::new());
             {
                 let mut op_guard = server
                     .data
                     .operator_config
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for removed in op_guard.ops.drain(..) {
+                let is_kept = |op: &Op| kept.iter().any(|kept| kept.player.id == Some(op.uuid));
+                let (kept, removed) = op_guard.ops.drain(..).partition::<Vec<_>, _>(is_kept);
+                op_guard.ops = kept;
+                for removed in removed {
                     let dto = OperatorDto {
                         player: PlayerDto::new(Some(removed.uuid), Some(removed.name)),
                         permission_level: Some(removed.level as u8),
@@ -733,10 +747,10 @@ async fn execute_method(
                 }
                 op_guard.save();
             };
-            Ok(json!([]))
+            Ok(serde_json::to_value(get_operators(server)).unwrap_or(Value::Null))
         }
         "minecraft:operators/set" => {
-            let new_ops: Vec<OperatorDto> = parse_param(params, "operators")?;
+            let new_ops = allowed_operators(server, parse_param(params, "operators")?);
             {
                 let mut op_guard = server
                     .data
@@ -810,12 +824,30 @@ async fn execute_method(
             };
             Ok(serde_json::to_value(state).unwrap_or(Value::Null))
         }
+        "pumpkin:mods" => {
+            check_no_params(params)?;
+            Ok(json!(get_mods(server)))
+        }
+        "pumpkin:registries" => {
+            check_no_params(params)?;
+            let count = |name: &&str| json!({ "name": name, "entries": names_in(name).len() });
+            Ok(REGISTRIES.iter().map(count).collect())
+        }
+        "pumpkin:registries/content" => {
+            let wanted: RegistryPage = parse_param(params, "page")?;
+            let names = names_in(&wanted.registry);
+            let pages = names.chunks(NAMES_ON_A_PAGE).collect::<Vec<_>>();
+            let page = pages.get(wanted.number).copied().unwrap_or_default();
+            Ok(json!({ "pages": pages.len(), "entries": page }))
+        }
         "minecraft:server/save" => {
-            let _flush: bool = parse_param(params, "flush")?;
-            server
-                .save_all()
-                .await
-                .map_err(|err| RpcError::internal_error(Some(err)))?;
+            let flush: bool = parse_param(params, "flush")?;
+            let saved = if flush {
+                server.save_all_to_disk().await
+            } else {
+                server.save_all().await
+            };
+            saved.map_err(|err| RpcError::internal_error(Some(err)))?;
             Ok(json!(true))
         }
         "minecraft:server/stop" => {
@@ -1252,9 +1284,7 @@ async fn execute_method(
             Ok(serde_json::to_value(typed).unwrap_or(Value::Null))
         }
 
-        unknown => Err(RpcError::method_not_found(Some(format!(
-            "Method not found: {unknown}"
-        )))),
+        unknown => super::own_methods::call(server.mods.as_deref(), unknown, params),
     }
 }
 
@@ -1329,6 +1359,68 @@ fn get_ip_bans(server: &Server) -> Vec<IpBanDto> {
         .collect()
 }
 
+const REGISTRIES: [&str; 4] = [
+    "minecraft:block",
+    "minecraft:enchantment",
+    "minecraft:entity_type",
+    "minecraft:item",
+];
+const NAMES_ON_A_PAGE: usize = 500;
+
+#[derive(Deserialize)]
+struct RegistryPage {
+    registry: String,
+    /// The first page is zero.
+    #[serde(default)]
+    number: usize,
+}
+
+/// The full names in a registry, with those of mods. Unknown registries are empty.
+fn names_in(registry: &str) -> Vec<String> {
+    let ids = 0..=u16::MAX;
+    let names: Vec<&str> = match registry {
+        "minecraft:block" => {
+            let blocks = ids.filter_map(BlockId::new);
+            blocks.map(|id| id.to_block().name).collect()
+        }
+        "minecraft:enchantment" => {
+            let kinds = (0..=u8::MAX).filter_map(Enchantment::from_id);
+            kinds.map(|kind| kind.name).collect()
+        }
+        "minecraft:entity_type" => {
+            let kinds = ids.filter_map(EntityType::from_raw);
+            kinds.map(|kind| kind.resource_name).collect()
+        }
+        "minecraft:item" => {
+            let items = ids.filter_map(Item::from_id);
+            items.map(|item| item.registry_key).collect()
+        }
+        _ => Vec::new(),
+    };
+    let full = |name: &str| {
+        if name.contains(':') {
+            name.to_owned()
+        } else {
+            format!("minecraft:{name}")
+        }
+    };
+    names.into_iter().map(full).collect()
+}
+
+/// The mods in the order they were loaded in. The version is only known if clients need the mod too.
+fn get_mods(server: &Server) -> Vec<Value> {
+    let Some(mods) = &server.mods else {
+        return Vec::new();
+    };
+    let needs = &mods.client_needs().mods;
+    let packs = mods.data_packs();
+    let packs = packs.iter().map(|pack| {
+        let known = needs.iter().find(|known| known.id == pack.id);
+        json!({ "id": pack.id, "version": known.map(|known| &known.version) })
+    });
+    packs.collect()
+}
+
 fn get_operators(server: &Server) -> Vec<OperatorDto> {
     let guard = server
         .data
@@ -1344,6 +1436,31 @@ fn get_operators(server: &Server) -> Vec<OperatorDto> {
             bypasses_player_limit: Some(o.bypasses_player_limit),
         })
         .collect()
+}
+
+fn may_change(server: &Server, op: &OperatorDto, level: Option<u8>) -> bool {
+    let name = op.player.name.as_deref().unwrap_or_default();
+    let level = level.map_or(PermissionLvl::Four, u8_to_permission_lvl);
+    server.may_change_operator(name, op.player.id.unwrap_or_default(), level)
+}
+
+/// What the operators become when they are set to these and mods refuse some of the changes.
+fn allowed_operators(server: &Server, wanted: Vec<OperatorDto>) -> Vec<OperatorDto> {
+    let mut current = get_operators(server);
+    let mut allowed = Vec::new();
+    for op in wanted {
+        let old = current.iter().position(|old| old.player.id == op.player.id);
+        let old = old.map(|at| current.swap_remove(at));
+        let level = old.as_ref().map(|old| old.permission_level);
+        if level == Some(op.permission_level) || may_change(server, &op, op.permission_level) {
+            allowed.push(op);
+        } else {
+            allowed.extend(old);
+        }
+    }
+    current.retain(|old| !may_change(server, old, Some(0)));
+    allowed.extend(current);
+    allowed
 }
 
 fn get_gamerules(server: &Server) -> Vec<TypedGameRule> {
@@ -1423,6 +1540,27 @@ fn update_gamerule(
                 value: json!(bool_val),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registries_give_full_names() {
+        for (registry, name) in [
+            ("minecraft:block", "minecraft:stone"),
+            ("minecraft:enchantment", "minecraft:sharpness"),
+            ("minecraft:entity_type", "minecraft:cow"),
+            ("minecraft:item", "minecraft:stick"),
+        ] {
+            assert!(
+                names_in(registry).iter().any(|known| known == name),
+                "{registry}"
+            );
+        }
+        assert!(names_in("minecraft:nothing").is_empty());
     }
 }
 

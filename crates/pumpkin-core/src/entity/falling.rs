@@ -25,8 +25,7 @@ use crate::{
         entities::block_entity_from_nbt,
         placement::can_replace_with_other_block,
     },
-    entity::{Entity, EntityBase, living::LivingEntity, predicate::EntityPredicate},
-    plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent,
+    entity::{Entity, EntityBase, living::LivingEntity},
     server::Server,
     world::World,
 };
@@ -115,15 +114,7 @@ impl FallingEntity {
         let observed = world.get_block_state_id(&position);
         let spawn_pos = position.0.to_f64().add_raw(0.5, 0.0, 0.5);
         let entity = Entity::new(world.clone(), spawn_pos, &EntityType::FALLING_BLOCK);
-        if world.cancelled_by_plugin(|| {
-            EntityChangeBlockEvent::new(
-                entity.entity_id,
-                position,
-                Block::from_state_id(leftover).to_resource_location(),
-            )
-        }) {
-            return None;
-        }
+        let leftover = world.entity_changes_block(&entity, position, leftover)?;
 
         // An event handler may have run long enough for another task to change the source block.
         world.set_block_state_if(&position, leftover, BlockFlags::NOTIFY_ALL, |current| {
@@ -288,30 +279,30 @@ impl EntityBase for FallingEntity {
                     {
                         state_id = waterlogged;
                     }
-                    if world.cancelled_by_plugin(|| {
-                        EntityChangeBlockEvent::new(
-                            entity.entity_id,
-                            landing_pos,
-                            Block::from_state_id(state_id).to_resource_location(),
-                        )
-                    }) || world
-                        .set_block_state_if(&landing_pos, state_id, BlockFlags::NOTIFY_ALL, |now| {
-                            now == current_state.id
-                        })
-                        .is_none()
-                    {
-                        // Vanilla drops the block when `setBlock` refuses; here also when the cell changed under the event.
-                        self.drop_as_item(true);
-                    } else {
+                    let landed = world.entity_changes_block(entity, landing_pos, state_id);
+                    let landed = landed.filter(|state_id| {
+                        world
+                            .set_block_state_if(
+                                &landing_pos,
+                                *state_id,
+                                BlockFlags::NOTIFY_ALL,
+                                |now| now == current_state.id,
+                            )
+                            .is_some()
+                    });
+                    if let Some(state_id) = landed {
                         self.apply_block_data(&world, landing_pos);
                         self.on_land(&world, Block::from_state_id(state_id), landing_pos);
                         // block updates to watchers before the despawn, else a invisible block gap until the tick flush.
                         let placed = world.get_block_state_id(&landing_pos);
                         world.send_to_tracking_players_editioned(
                             entity,
-                            &CBlockUpdate::new(landing_pos, i32::from(placed.as_u16()).into()),
+                            &CBlockUpdate::new(landing_pos, i32::from(placed.network_id()).into()),
                             &CUpdateBlock::new(landing_pos, BlockState::to_be_network_id(placed)),
                         );
+                    } else {
+                        // Vanilla drops the block when `setBlock` refuses; here also when the cell changed under the event.
+                        self.drop_as_item(true);
                     }
                 } else {
                     self.drop_as_item(true);
@@ -360,11 +351,15 @@ impl EntityBase for FallingEntity {
         let damage = ((fall_distance as f32 * self.fall_damage_per_distance.load()).floor())
             .min(self.fall_damage_max.load(Ordering::Relaxed) as f32);
         let world = self.entity.world.load();
-        for target in world.get_entities_at_box(&self.entity.bounding_box.load()) {
-            let target_entity = target.get_entity();
-            if target_entity.entity_id == self.entity.entity_id
-                || !EntityPredicate::ExceptCreativeOrSpectator.test(target_entity)
-                || !EntityPredicate::ValidLivingEntity.test(target_entity)
+        for target in world.get_all_at_box(&self.entity.bounding_box.load()) {
+            // `EntityPredicate` only sees the base `Entity`, which has no player or living data.
+            if target.get_entity().entity_id == self.entity.entity_id
+                || target
+                    .get_player()
+                    .is_some_and(|player| player.is_creative() || player.is_spectator())
+                || !target
+                    .get_living_entity()
+                    .is_some_and(LivingEntity::is_alive)
             {
                 continue;
             }
@@ -480,15 +475,69 @@ impl EntityBase for FallingEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::{state_from_nbt, state_to_nbt};
+    use super::{FallingEntity, state_from_nbt, state_to_nbt};
+    use crate::{
+        entity::{Entity, EntityBase, ai::test_support, r#type::from_type},
+        test_support::TestServer,
+    };
     use pumpkin_data::Block;
-    use pumpkin_data::block_properties::Facing;
+    use pumpkin_data::{
+        block_properties::Facing, damage::DamageType, dimension::Dimension, entity::EntityType,
+    };
     use pumpkin_nbt::compound::NbtCompound;
+    use pumpkin_util::{GameMode, math::vector3::Vector3};
+    use pumpkin_world::chunk::ChunkData;
 
     fn wrapped(state: pumpkin_data::BlockStateId) -> NbtCompound {
         let mut nbt = NbtCompound::new();
         nbt.put_compound("BlockState", state_to_nbt(state));
         nbt
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn falling_tips_hurt_mobs_and_survival_players() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        world.level.loaded_chunks.insert(
+            pos.to_block_pos().chunk_position(),
+            ChunkData::empty_sync(0, 0),
+        );
+        for block in [
+            &Block::POINTED_DRIPSTONE,
+            &Block::SULFUR_SPIKE,
+            &Block::ICICLE,
+        ] {
+            let cow = from_type(&EntityType::COW, pos, &world, uuid::Uuid::new_v4());
+            world.spawn_entity(cow.clone());
+            for (gamemode, health) in [
+                (GameMode::Survival, 16.0),
+                (GameMode::Creative, 20.0),
+                (GameMode::Spectator, 20.0),
+            ] {
+                let (player, _peer) =
+                    test_support::java_sound_recipient(&server, &world, "Target")?;
+                player.set_client_loaded(true);
+                player.gamemode.store(gamemode);
+                player.get_entity().set_pos(pos);
+                let tip = FallingEntity::new(
+                    Entity::new(world.clone(), pos, &EntityType::FALLING_BLOCK),
+                    block.default_state.id,
+                );
+                tip.set_hurts_entities(1.0, 40);
+                tip.cause_fall_damage_from(&tip, 5.0, 1.0, DamageType::FALL);
+                assert_eq!(
+                    player.living_entity.health.load(),
+                    health,
+                    "{} {gamemode:?}",
+                    block.name
+                );
+            }
+            let health = cow.get_living_entity().unwrap().health.load();
+            assert!(health < 10.0, "{} cow {health}", block.name);
+        }
+        Ok(())
     }
 
     #[test]

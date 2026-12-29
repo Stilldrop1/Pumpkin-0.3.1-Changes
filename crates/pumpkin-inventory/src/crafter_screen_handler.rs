@@ -291,6 +291,10 @@ impl ScreenHandler for CrafterScreenHandler {
         self
     }
 
+    fn can_use(&self, player: &dyn InventoryPlayer) -> bool {
+        self.container.still_valid(player)
+    }
+
     fn get_behaviour(&self) -> &ScreenHandlerBehaviour {
         &self.behaviour
     }

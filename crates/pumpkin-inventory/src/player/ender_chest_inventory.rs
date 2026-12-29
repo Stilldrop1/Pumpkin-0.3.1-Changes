@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
     inventory::{Clearable, Inventory},
+    screen_handler::InventoryPlayer,
     viewer::ViewerCountTracker,
 };
-use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::{Block, item_stack::ItemStack};
 
 /// A player's ender chest inventory.
 ///
@@ -148,6 +149,10 @@ impl Inventory for EnderChestInventory {
 
     fn update_stack(&self, slot: usize, update: &mut dyn FnMut(&mut ItemStack) -> bool) -> bool {
         crate::update_locked_stack(&self.items, slot, update)
+    }
+
+    fn still_valid(&self, player: &dyn InventoryPlayer) -> bool {
+        player.can_use_block_menu(|block| block == &Block::ENDER_CHEST)
     }
 
     fn on_open(&self) {
