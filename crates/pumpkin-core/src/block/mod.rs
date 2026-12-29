@@ -12,6 +12,8 @@ use crate::world::loot::LootContextParameters;
 use std::sync::Arc;
 
 pub mod blocks;
+#[cfg(test)]
+mod drop_tests;
 pub mod entities;
 pub mod fluid;
 pub mod mod_block;
@@ -560,7 +562,8 @@ pub fn collect_loot(
     pos: &BlockPos,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
-    fire_block_drop_event(world, pos, roll_loot(world, block, pos, params))
+    let items = roll_loot(world, block, pos, params);
+    fire_block_drop_event(world, pos, params.this_entity, items)
 }
 
 /// Evaluate predicates against the live block without firing drop callbacks.
@@ -597,15 +600,19 @@ pub(crate) fn roll_loot(
 pub(crate) fn fire_block_drop_event(
     world: &Arc<World>,
     pos: &BlockPos,
+    breaker: Option<&dyn EntityBase>,
     items: Vec<ItemStack>,
 ) -> Vec<ItemStack> {
     let Some(server) = world.server.upgrade().filter(|_| !items.is_empty()) else {
         return items;
     };
+    let player = breaker
+        .and_then(EntityBase::get_player)
+        .and_then(|player| world.get_player_by_uuid(player.gameprofile.id));
     let event = crate::plugin::block::block_drop_item::BlockDropItemEvent::new(
         *pos,
         world.clone(),
-        None,
+        player,
         items,
     );
     let event = server.plugin_manager.fire_blocking(&server, event);
@@ -635,7 +642,7 @@ pub(crate) fn drop_rolled_loot(
     params: &LootContextParameters,
     items: Vec<ItemStack>,
 ) {
-    for stack in fire_block_drop_event(world, pos, items) {
+    for stack in fire_block_drop_event(world, pos, params.this_entity, items) {
         world.drop_stack(pos, stack);
     }
 

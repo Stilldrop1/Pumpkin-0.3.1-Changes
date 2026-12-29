@@ -840,7 +840,7 @@ impl<'a> Explosion<'a> {
                     }
                     if let Some(items) = items {
                         self.drop_experience(world, block, pos);
-                        for stack in fire_block_drop_event(world, pos, items) {
+                        for stack in fire_block_drop_event(world, pos, None, items) {
                             add_or_append_stack(&mut drops, stack, *pos);
                         }
                     }
