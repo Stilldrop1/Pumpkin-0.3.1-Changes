@@ -553,6 +553,8 @@ pub mod map_decoration;
 #[path = "generated/dye_color.rs"]
 pub mod dye_color;
 pub mod mod_blocks;
+#[cfg(feature = "item")]
+pub mod mod_items;
 
 #[cfg(feature = "entity_variant")]
 #[rustfmt::skip]

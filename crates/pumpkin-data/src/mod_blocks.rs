@@ -330,6 +330,10 @@ pub(crate) fn by_name(name: &str) -> Option<&'static Block> {
         .then(|| all().iter().find(|block| block.name == name))?
 }
 
+pub(crate) fn by_item(id: u16) -> Option<&'static Block> {
+    all().iter().find(|block| block.item_id == id && id != 0)
+}
+
 /// The properties of a state of a mod block.
 pub(crate) struct Values(pub Vec<Property>);
 

@@ -98,10 +98,9 @@ impl BlockEntity for DecoratedPotBlockEntity {
             [&dec.back, &dec.left, &dec.right, &dec.front]
                 .into_iter()
                 .map(|side| {
-                    let name = side.as_ref().map_or_else(
-                        || "minecraft:brick".to_string(),
-                        |s| format!("minecraft:{}", s.item.registry_key),
-                    );
+                    let name = side
+                        .as_ref()
+                        .map_or_else(|| "minecraft:brick".to_string(), |s| s.item.key());
                     NbtTag::String(name.into())
                 })
                 .collect::<Vec<_>>()
