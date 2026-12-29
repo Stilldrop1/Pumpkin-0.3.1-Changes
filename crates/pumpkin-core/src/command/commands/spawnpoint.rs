@@ -62,7 +62,7 @@ impl CommandExecutor for SpawnpointExecutor {
 
         let world = context.source.world();
         let dimension = world.dimension.clone();
-        let dimension_name = dimension.minecraft_name.to_string();
+        let dimension_name = world.display_name();
 
         for target in &targets {
             target.set_respawn_point(dimension.clone(), pos, yaw, pitch, true);
@@ -79,7 +79,7 @@ impl CommandExecutor for SpawnpointExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                         TextComponent::text(yaw.to_string()),
                         TextComponent::text(pitch.to_string()),
-                        TextComponent::text(dimension_name),
+                        dimension_name,
                         TextComponent::text(targets[0].gameprofile.name.clone()),
                     ],
                 ),
@@ -96,7 +96,7 @@ impl CommandExecutor for SpawnpointExecutor {
                         TextComponent::text(pos.0.z.to_string()),
                         TextComponent::text(yaw.to_string()),
                         TextComponent::text(pitch.to_string()),
-                        TextComponent::text(dimension_name),
+                        dimension_name,
                         TextComponent::text(targets.len().to_string()),
                     ],
                 ),

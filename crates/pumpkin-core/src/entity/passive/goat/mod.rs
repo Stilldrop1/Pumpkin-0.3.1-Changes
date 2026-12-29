@@ -412,7 +412,7 @@ impl Mob for GoatEntity {
         }
 
         let consumed = self.animal_interact(player, item_stack);
-        if consumed && self.is_food(item_stack) {
+        if consumed && self.eats(item_stack) {
             self.play_eating_sound();
         }
         consumed
