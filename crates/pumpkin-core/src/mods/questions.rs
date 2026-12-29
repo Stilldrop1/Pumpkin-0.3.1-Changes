@@ -121,9 +121,14 @@ names! {
     STARING = "pumpkin:staring";
     /// A player clicks a slot with the held stack in a menu.
     ///
-    /// The data is the player and whether it
-    /// is a right click. The value is the stack in the slot and the held one. A mod that changes
-    /// them or answers yes decides what happens. With no, nothing happens.
+    /// The data is the player and whether it is a right click. The value is the stack in the slot
+    /// and the held one. A mod that changes them or answers yes decides what happens. With no,
+    /// nothing happens.
+    ///
+    /// A number key holds the stack of the hotbar against the slot. A drag asks for each slot, and
+    /// so does a double click for each stack that it collects. A click with shift asks once, for
+    /// the slot that was clicked. Bedrock clients only say which stack goes where, so there a
+    /// stack that moves from slot to slot is the held one.
     STACKING = "pumpkin:stacking";
     /// A player took what a station made. The data is the player, the station and the items. The
     /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil`,
@@ -440,6 +445,63 @@ pub mod tests {
             assert!(held.map_err(|_| "lock")?.is_empty());
         };
         assert_eq!(player.inventory.get_stack(0).item, &Item::TORCH);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_combine_stacks_in_each_kind_of_click() -> Result<(), Box<dyn std::error::Error>> {
+        use SlotActionType::{Pickup, PickupAll, QuickCraft, QuickMove, Swap};
+        let combined = (ItemStack::new(1, &Item::TORCH), ItemStack::EMPTY.clone());
+        let mods = Arc::new(Answers {
+            answers: vec![(STACKING, Answer::Usual, bytes(&combined))],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "clicks")?;
+        let coal = || ItemStack::new(1, &Item::COAL);
+        crate::stores::moves::tests::add_test_items();
+        let own = Item::from_registry_key("test:ice").ok_or("no item")?;
+        let stick = || ItemStack::new(3, own);
+        let none = || ItemStack::EMPTY.clone();
+        // The slots 36 and 37 of the menu are the first ones of the hotbar.
+        let drag = [
+            (-999, 0, QuickCraft),
+            (37, 1, QuickCraft),
+            (38, 1, QuickCraft),
+            (-999, 2, QuickCraft),
+        ];
+        for (name, held, key, in_slot, clicks) in [
+            ("left", stick(), none(), coal(), &[(37, 0, Pickup)][..]),
+            ("right", stick(), none(), coal(), &[(37, 1, Pickup)]),
+            ("shift", stick(), none(), coal(), &[(37, 0, QuickMove)]),
+            ("number", none(), stick(), coal(), &[(37, 0, Swap)]),
+            ("double", stick(), none(), stick(), &[(36, 0, PickupAll)]),
+            ("drag", stick(), none(), none(), &drag),
+        ] {
+            player.inventory.set_stack(0, key);
+            player.inventory.set_stack(1, in_slot);
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            let cursor = menu.get_behaviour().cursor_stack.clone();
+            *cursor.lock().map_err(|_| "lock")? = held;
+            for (slot, button, kind) in clicks {
+                menu.on_slot_click(*slot, *button, kind.clone(), player.as_ref());
+            }
+            drop(menu);
+            assert_eq!(player.inventory.get_stack(1).item, &Item::TORCH, "{name}");
+            assert!(player.inventory.get_stack(0).is_empty(), "{name}");
+            assert!(player.inventory.get_stack(2).is_empty(), "{name}");
+            assert!(cursor.lock().map_err(|_| "lock")?.is_empty(), "{name}");
+        }
+        // The key of the slot itself changes nothing.
+        player.inventory.set_stack(0, coal());
+        {
+            let mut menu = player.player_screen_handler.lock().map_err(|_| "lock")?;
+            menu.on_slot_click(36, 0, Swap, player.as_ref());
+        };
+        assert_eq!(player.inventory.get_stack(0).item, &Item::COAL);
         server.shutdown().await;
         Ok(())
     }

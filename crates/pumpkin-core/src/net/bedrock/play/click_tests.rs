@@ -188,3 +188,108 @@ async fn a_refused_block_goes_away_for_bedrock_players() -> Result<(), Box<dyn s
     assert!(told, "the client still shows the block");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mods_combine_the_stacks_of_bedrock_players() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::Answer;
+    use crate::mods::questions::{
+        STACKING,
+        tests::{Answers, bytes},
+    };
+    use pumpkin_inventory::{Inventory, screen_handler::ScreenHandler};
+    use pumpkin_protocol::bedrock::network_item::{ContainerName, FullContainerName};
+    use pumpkin_protocol::bedrock::server::item_stack_request::{
+        ItemStackRequest, ItemStackRequestAction, ItemStackRequestSlotInfo, SItemStackRequest,
+    };
+
+    let combined = (ItemStack::new(1, &Item::TORCH), ItemStack::EMPTY.clone());
+    let mods = Arc::new(Answers {
+        answers: vec![(STACKING, Answer::Usual, bytes(&combined))],
+        news: std::sync::Mutex::default(),
+    });
+    let folder = tempfile::tempdir()?;
+    let server = server_with_mods(&folder, mods).await?;
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let client = test_client(&server).await?;
+    let player = bedrock_player(&client, &world);
+    let place = |container_name, slot_id| ItemStackRequestSlotInfo {
+        container_name: FullContainerName {
+            container_name,
+            dynamic_id: None,
+        },
+        slot_id,
+        stack_id: 0,
+    };
+    let cursor = || place(ContainerName::Cursor, 0);
+    let slot = |id| place(ContainerName::HotBar, id);
+    let put = |count| ItemStackRequestAction::Place {
+        count,
+        source: cursor(),
+        destination: slot(1),
+    };
+    for (name, held, from, action) in [
+        ("left", 3, 0, put(3)),
+        ("right", 3, 0, put(1)),
+        (
+            "take",
+            3,
+            0,
+            ItemStackRequestAction::Take {
+                count: 1,
+                source: slot(1),
+                destination: cursor(),
+            },
+        ),
+        (
+            "swap",
+            3,
+            0,
+            ItemStackRequestAction::Swap {
+                slot1: cursor(),
+                slot2: slot(1),
+            },
+        ),
+        (
+            "slot to slot",
+            0,
+            3,
+            ItemStackRequestAction::Place {
+                count: 3,
+                source: slot(0),
+                destination: slot(1),
+            },
+        ),
+    ] {
+        let stick = |count| ItemStack::new(count, &Item::STICK);
+        let or_none = |count| match count {
+            0 => ItemStack::EMPTY.clone(),
+            count => stick(count),
+        };
+        player.inventory().set_stack(0, or_none(from));
+        player
+            .inventory()
+            .set_stack(1, ItemStack::new(1, &Item::COAL));
+        let menu = player.player_screen_handler.clone();
+        let hand = menu
+            .lock()
+            .map_err(|_| "lock")?
+            .get_behaviour()
+            .cursor_stack
+            .clone();
+        *hand.lock().map_err(|_| "lock")? = or_none(held);
+        let request = ItemStackRequest {
+            request_id: VarInt(-1),
+            actions: vec![action],
+            filter_strings: Vec::new(),
+            filter_cause: 0,
+        };
+        let requests = vec![request];
+        client.handle_item_stack_request(&player, SItemStackRequest { requests });
+        assert_eq!(player.inventory().get_stack(1).item, &Item::TORCH, "{name}");
+        assert!(player.inventory().get_stack(0).is_empty(), "{name}");
+        assert!(hand.lock().map_err(|_| "lock")?.is_empty(), "{name}");
+    }
+    server.shutdown().await;
+    Ok(())
+}

@@ -58,6 +58,51 @@ fn take_crafted_output(
     crafted
 }
 
+/// Lets mods combine the stack in `slot` with the held one. Whether they did.
+fn combine_slots(
+    player: &Arc<Player>,
+    screen_handler: &mut dyn ScreenHandler,
+    [slot, held]: [&ItemStackRequestSlotInfo; 2],
+    right_click: bool,
+    updates: &mut Vec<SlotUpdate>,
+) -> bool {
+    let is_output = |slot: &ItemStackRequestSlotInfo| {
+        slot.container_name.container_name == ContainerName::CreatedOutput
+            || get_output_screen_slot(&*screen_handler, slot).is_some()
+    };
+    if is_output(slot)
+        || is_output(held)
+        || !can_swap_into(player, &*screen_handler, held, ItemStack::EMPTY)
+    {
+        return false;
+    }
+    let name = slot.container_name.container_name;
+    let Some(index) = map_bedrock_container_slot(&*screen_handler, name, slot.slot_id) else {
+        return false;
+    };
+    let name = held.container_name.container_name;
+    let from = map_bedrock_container_slot(&*screen_handler, name, held.slot_id);
+    // A stack is not combined with itself.
+    if from == Some(index) {
+        return false;
+    }
+    let stack = get_slot_stack(&*screen_handler, held, None);
+    let Some(new) = screen_handler.combine(player.as_ref(), index, &stack, right_click) else {
+        return false;
+    };
+    match from {
+        // The usual update would put the old stack somewhere else.
+        Some(index) => screen_handler.get_behaviour().slots[index].set_stack(new.clone()),
+        None => update_slot_stack(player, screen_handler, held, new.clone()),
+    }
+    let in_slot = screen_handler.get_behaviour().slots[index].get_cloned_stack();
+    for (place, stack) in [(slot, &in_slot), (held, &new)] {
+        let name = place.container_name.clone();
+        record_update(updates, name, place.slot_id, stack);
+    }
+    true
+}
+
 impl BedrockClient {
     #[allow(clippy::too_many_lines)]
     pub fn handle_item_stack_request(
@@ -183,6 +228,25 @@ impl BedrockClient {
                                 break;
                             }
                             let count = count.min(source_stack.item_count);
+                            let takes =
+                                destination.container_name.container_name == ContainerName::Cursor;
+                            let slots = if takes {
+                                [&source, &destination]
+                            } else {
+                                [&destination, &source]
+                            };
+                            let one = !takes && count < source_stack.item_count;
+                            if count > 0
+                                && combine_slots(
+                                    player,
+                                    &mut *screen_handler,
+                                    slots,
+                                    one,
+                                    &mut updates,
+                                )
+                            {
+                                continue;
+                            }
                             if count > 0 {
                                 let mut dest_stack = get_slot_stack(
                                     &*screen_handler,
@@ -348,6 +412,22 @@ impl BedrockClient {
                             {
                                 result = 1;
                                 break;
+                            }
+
+                            let slots =
+                                if slot1.container_name.container_name == ContainerName::Cursor {
+                                    [&slot2, &slot1]
+                                } else {
+                                    [&slot1, &slot2]
+                                };
+                            if combine_slots(
+                                player,
+                                &mut *screen_handler,
+                                slots,
+                                false,
+                                &mut updates,
+                            ) {
+                                continue;
                             }
 
                             let stack1 =
