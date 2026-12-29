@@ -865,7 +865,8 @@ pub mod tests {
                 projectile: Some(&EntityType::SNOWBALL),
                 creative_ammunition: &Item::FLINT,
             });
-            mod_items::publish(vec![ice, bag, bucket, compass, slingshot]).unwrap();
+            let mut egg = item("test:egg", 0, Vec::new());
+            egg.like = &Item::COW_SPAWN_EGG;
         });
         Item::COUNT + 2
     }
