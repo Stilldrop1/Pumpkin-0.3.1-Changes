@@ -334,17 +334,15 @@ impl PumpkinServer {
         mods: Option<Arc<dyn Mods>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        let server = Server::new(
+        let server = Server::with_mods(
             basic_config,
             advanced_config,
             telemetry_config,
             vanilla_data,
             plugin_loaders,
+            mods,
         )
         .await?;
-        if let Some(mods) = mods {
-            let _ = server.mods.set(mods);
-        }
 
         let result = Self::setup(server.clone(), standalone).await;
         if result.is_err() {
@@ -546,7 +544,7 @@ impl PumpkinServer {
             .fire(&self.server, ServerLoadEvent::new(LoadType::Startup))
             .await;
 
-        if let Some(mods) = self.server.mods.get() {
+        if let Some(mods) = &self.server.mods {
             mods.notify(mods::SERVER_STARTED, &[]);
         }
 
@@ -631,7 +629,7 @@ impl PumpkinServer {
         tasks.close();
         tasks.wait().await;
 
-        if let Some(mods) = self.server.mods.get() {
+        if let Some(mods) = &self.server.mods {
             mods.notify(mods::SERVER_STOPPING, &[]);
         }
         self.unload_plugins().await;
