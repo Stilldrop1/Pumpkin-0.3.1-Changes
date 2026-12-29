@@ -259,6 +259,18 @@ names! {
     /// The data is the entity and where it is. The value is whether it may, which is the game rule
     /// `mob_griefing` at first.
     GRIEFING = "pumpkin:griefing";
+    /// A plant could grow now, and has enough light.
+    ///
+    /// The data is the position and the state of the plant. The value is whether it grows, which
+    /// is left to chance at first. With yes it grows as soon as it has room, and a sapling gets to
+    /// its next stage. Cactus, sugar cane and chorus flowers do not ask this.
+    PLANT_GROWING = "pumpkin:plant_growing";
+    /// A sapling is about to become a tree.
+    ///
+    /// The data is the position and the state of the sapling. The value is the name of a
+    /// configured feature that grows instead of the usual tree, if there is one. With no, the
+    /// sapling stays.
+    TREE_GROWING = "pumpkin:tree_growing";
     /// The client of a player is told of an entity. The data is the player, the entity and its
     /// kind.
     ENTITY_SHOWN = "pumpkin:entity_shown";

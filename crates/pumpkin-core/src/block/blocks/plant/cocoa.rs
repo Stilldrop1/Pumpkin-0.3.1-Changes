@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use pumpkin_data::block_properties::{CocoaLikeProperties, HorizontalFacing};
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
@@ -92,7 +93,11 @@ impl BlockBehaviour for CocoaBlock {
     }
 
     fn random_tick(&self, args: RandomTickArgs<'_>) {
-        if rand::random::<u8>().is_multiple_of(5) {
+        if may_grow(
+            args.world,
+            args.position,
+            rand::random::<u8>().is_multiple_of(5),
+        ) {
             let state_id = args.world.get_block_state_id(args.position);
             let mut props = CocoaProperties::from_state_id(state_id);
             if props.age < MAX_AGE {

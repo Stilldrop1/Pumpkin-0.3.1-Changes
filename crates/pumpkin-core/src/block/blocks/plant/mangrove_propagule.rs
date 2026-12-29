@@ -1,3 +1,4 @@
+use crate::block::blocks::plant::may_grow;
 use std::sync::Arc;
 
 use pumpkin_data::{
@@ -127,7 +128,11 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         let state_id = args.world.get_block_state_id(args.position);
         let mut props = MangrovePropaguleLikeProperties::from_state_id(state_id);
         if !props.hanging {
-            if rand::random::<u8>().is_multiple_of(7) {
+            if may_grow(
+                args.world,
+                args.position,
+                rand::random::<u8>().is_multiple_of(7),
+            ) {
                 Self::advance_tree(args.world, args.position, args.block, props, false);
             }
         } else if props.age < MAX_AGE {

@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use std::sync::Arc;
 
 use pumpkin_data::{
@@ -74,7 +75,7 @@ impl CropBlockBase for NetherWartBlock {
     fn random_tick(&self, world: &Arc<World>, pos: &BlockPos) {
         let (block, state) = world.get_block_and_state_id(pos);
         let age = self.get_age(state, block);
-        if age < self.max_age() && rand::rng().random_range(0..10) == 0 {
+        if age < self.max_age() && may_grow(world, pos, rand::rng().random_range(0..10) == 0) {
             let grown = self.state_with_age(block, state, age + 1);
             grow_to(world, pos, grown, BlockFlags::NOTIFY_LISTENERS);
         }

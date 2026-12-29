@@ -1,4 +1,5 @@
 use crate::block::blocks::plant::grow_to;
+use crate::block::blocks::plant::may_grow;
 use pumpkin_data::block_properties::{Axis, DoubleBlockHalf, PitcherCropLikeProperties};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::{Block, BlockDirection, BlockStateId, tag, tag::Taggable};
@@ -189,7 +190,11 @@ impl BlockBehaviour for PitcherCropBlock {
         let props = PitcherCropLikeProperties::from_state_id(state_id);
         if props.half == DoubleBlockHalf::Lower && props.age < MAX_AGE {
             let f = get_available_moisture(args.world, args.position, args.block);
-            if rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0 {
+            if may_grow(
+                args.world,
+                args.position,
+                rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0,
+            ) {
                 Self::grow(args.world, args.position, props, 1);
             }
         }
