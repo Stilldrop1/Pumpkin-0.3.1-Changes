@@ -13,7 +13,6 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::pig_sound_variant::PigSoundVariant;
 use pumpkin_data::pig_variant::PigVariant;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{entity::EntityType, item::Item};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -34,13 +33,14 @@ use crate::entity::{
     },
     mob::{
         Mob, MobEntity,
-        conversion::{ConversionParams, convert_to},
+        conversion::{ConversionParams, convert_to_if},
         equipment::{RegionalDifficulty, equip_on_target},
         spawn::{EntitySpawnReason, SpawnGroupData},
     },
     passive::animal::Animal,
     player::Player,
 };
+use crate::plugin::api::events::entity::pig_zap::PigZapEvent;
 use crate::world::World;
 use pumpkin_util::Difficulty;
 
@@ -83,11 +83,7 @@ impl PigEntity {
             );
             goal_selector.add_goal(
                 4,
-                Box::new(TemptGoal::with_tag(
-                    1.2,
-                    &tag::Item::MINECRAFT_PIG_FOOD,
-                    false,
-                )),
+                Box::new(TemptGoal::with_tag(1.2, "minecraft:pig_food", false)),
             );
             goal_selector.add_goal(5, Box::new(FollowParentGoal::new(1.1)));
             goal_selector.add_goal(6, Box::new(WanderAroundGoal::water_avoiding(1.0)));
@@ -167,7 +163,10 @@ impl Animal for PigEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_PIG_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:pig_food")
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -338,24 +337,36 @@ impl Mob for PigEntity {
 
     fn mob_on_lightning_strike(&self, caller: &dyn EntityBase, lightning: &LightningBoltEntity) {
         let world = self.get_entity().world.load_full();
+        let mut cancelled = false;
         let converted = (world.level_info.load().difficulty != Difficulty::Peaceful)
             .then(|| {
-                convert_to(
+                convert_to_if(
                     self,
                     &EntityType::ZOMBIFIED_PIGLIN,
                     ConversionParams::single(false, true),
                     |zp| {
+                        cancelled = world.cancelled_by_plugin(|| {
+                            PigZapEvent::new(
+                                self.get_entity().entity_id,
+                                lightning.get_entity().entity_id,
+                                zp.get_entity().entity_id,
+                            )
+                        });
+                        if cancelled {
+                            return false;
+                        }
                         let difficulty =
                             RegionalDifficulty::at(&world, self.get_entity().pos.load());
                         zp.populate_default_equipment_slots(&world, &difficulty);
                         zp.get_mob_entity()
                             .persistence_required
                             .store(true, Ordering::Relaxed);
+                        true
                     },
                 )
             })
             .flatten();
-        if converted.is_none() {
+        if converted.is_none() && !cancelled {
             self.mob_entity
                 .living_entity
                 .on_lightning_strike(caller, lightning);
@@ -363,7 +374,7 @@ impl Mob for PigEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if !self.is_food(item_stack)
+        if !self.eats(item_stack)
             && self.is_saddled()
             && !self.get_entity().has_passengers()
             && !player.get_entity().is_sneaking()
@@ -399,10 +410,65 @@ impl ItemSteerable for PigEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestWorld;
+    use crate::{
+        entity::r#type::from_type,
+        plugin::{BoxFuture, EventPriority, EventRwHandler},
+        server::Server,
+        test_support::{TestServer, TestWorld},
+    };
+    use pumpkin_data::dimension::Dimension;
     use pumpkin_util::math::vector3::Vector3;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Protects the pig with the first id from the lightning with the second.
+    struct Protect(i32, i32);
+
+    impl EventRwHandler<PigZapEvent> for Protect {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PigZapEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = (event.entity_id, event.lightning_id) == (self.0, self.1);
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_plugin_can_protect_a_pig_from_lightning() -> TestResult {
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pos = Vector3::new(8.5, 64.0, 8.5);
+        let pig = || {
+            let pig = from_type(&EntityType::PIG, pos, &world, uuid::Uuid::new_v4());
+            assert!(world.add_entity_silent(pig.clone()));
+            pig
+        };
+        let (kept, other) = (pig(), pig());
+        let bolt =
+            LightningBoltEntity::new(Entity::new(world.clone(), pos, &EntityType::LIGHTNING_BOLT));
+        server.plugin_manager.register_blocking(
+            Arc::new(Protect(
+                kept.get_entity().entity_id,
+                bolt.get_entity().entity_id,
+            )),
+            EventPriority::Normal,
+            None,
+        );
+        for pig in [&kept, &other] {
+            pig.on_lightning_strike(pig.as_ref(), &bolt);
+        }
+        assert!(!kept.get_entity().is_removed());
+        assert!(!kept.get_entity().is_on_fire());
+        assert!(other.get_entity().is_removed());
+        let zombified = |entity: &&Arc<dyn EntityBase>| {
+            entity.get_entity().entity_type == &EntityType::ZOMBIFIED_PIGLIN
+        };
+        assert_eq!(world.entities.load().iter().filter(zombified).count(), 1);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn read_nbt_syncs_variant_and_sound_variant() -> TestResult {
@@ -431,6 +497,36 @@ mod tests {
             PigSoundVariant::Big as u8
         );
         assert!(pig.get_entity().synched_data.is_dirty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod food_tag_tests {
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::item::Item;
+
+    use super::*;
+    use crate::entity::ai::test_support::{load_tag_pack, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_food_counts_for_pigs() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let pig = PigEntity::new(Entity::new(
+            world.clone(),
+            pumpkin_util::math::vector3::Vector3::new(0.5, 64.0, 0.5),
+            &pumpkin_data::entity::EntityType::PIG,
+        ));
+        let apple = ItemStack::new(1, &Item::APPLE);
+        assert!(!pig.is_food(&apple));
+
+        load_tag_pack(&server, "item/pig_food", &["minecraft:apple"])?;
+        assert!(pig.is_food(&apple));
+        assert!(pig.is_food(&ItemStack::new(1, &Item::CARROT)));
+
+        server.shutdown().await;
         Ok(())
     }
 }

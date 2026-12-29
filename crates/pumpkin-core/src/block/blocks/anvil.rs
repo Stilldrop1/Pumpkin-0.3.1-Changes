@@ -107,10 +107,11 @@ impl ScreenHandlerFactory for AnvilScreenFactory {
         &self,
         sync_id: u8,
         player_inventory: &Arc<PlayerInventory>,
-        _player: &dyn InventoryPlayer,
+        player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let inventory = Arc::new(SimpleInventory::new(3));
-        let handler = AnvilScreenHandler::new(sync_id, player_inventory, inventory);
+        let handler = AnvilScreenHandler::new(sync_id, player_inventory, inventory)
+            .with_item_tags(player.item_tags());
         let concrete_arc = Arc::new(Mutex::new(handler));
 
         Some(concrete_arc as SharedScreenHandler)
@@ -121,5 +122,48 @@ impl ScreenHandlerFactory for AnvilScreenFactory {
             translation::java::CONTAINER_REPAIR,
             translation::bedrock::CONTAINER_REPAIR
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::{
+        data_component_impl::DamageImpl, dimension::Dimension, item::Item, item_stack::ItemStack,
+    };
+
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, load_tag_pack, server};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_materials_repair_items() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Smith")?;
+        let repaired = || -> Result<bool, &'static str> {
+            let handler = AnvilScreenFactory
+                .create_screen_handler(1, player.inventory(), player.as_ref())
+                .ok_or("no anvil screen")?;
+            let mut handler = handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let anvil = handler
+                .as_any_mut()
+                .downcast_mut::<AnvilScreenHandler>()
+                .ok_or("not an anvil")?;
+            let mut pickaxe = ItemStack::new(1, &Item::IRON_PICKAXE);
+            pickaxe.set_data_component(DamageImpl { damage: 200 });
+            anvil.inventory.set_stack(0, pickaxe);
+            anvil.inventory.set_stack(1, ItemStack::new(1, &Item::DIRT));
+            anvil.create_result(false);
+            Ok(!anvil.inventory.get_stack(2).is_empty())
+        };
+        assert!(!repaired()?);
+
+        load_tag_pack(&server, "item/iron_tool_materials", &["minecraft:dirt"])?;
+        assert!(repaired()?);
+
+        server.shutdown().await;
+        Ok(())
     }
 }

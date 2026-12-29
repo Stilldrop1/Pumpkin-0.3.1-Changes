@@ -12,7 +12,6 @@ use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::{effect::StatusEffect, tracked_data};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::Difficulty;
@@ -293,7 +292,10 @@ impl AgeableMob for BeeEntity {
 
 impl Animal for BeeEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item.has_tag(&tag::Item::MINECRAFT_BEE_FOOD)
+        self.get_entity()
+            .world
+            .load()
+            .has_live_tag(item_stack.item, "minecraft:bee_food")
     }
 }
 
@@ -614,7 +616,7 @@ impl Mob for BeeEntity {
             id if id == Item::WITHER_ROSE.id => Some(WitherRoseBlock::bee_interaction_effect()),
             _ => None,
         };
-        if self.is_food(item_stack)
+        if self.eats(item_stack)
             && let Some(effect) = effect
         {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
