@@ -111,6 +111,12 @@ kinds! {
         "mob_died" => Died { damage_type: String, attacker: Option<Id> },
         /// A player clicks it. The reply can end with the stack that is there now.
         "mob_use" => Use { player: Id, hand: String, stack: Stack },
+        /// It wears because a player used it. Reply with how much is left to wear, and the stack if
+        /// it changed.
+        "wear" => Wear { amount: i32 },
+        /// It lies on the ground, and something such as fire destroys it. Reply with a list of the
+        /// stacks that stay.
+        "destroyed" => Destroyed,
     }
 }
 
