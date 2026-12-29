@@ -41,6 +41,11 @@ impl PlannedMod {
     pub const fn manifest(&self) -> &Manifest {
         self.package.manifest()
     }
+    /// The code of the server half.
+    #[must_use]
+    pub fn component(&self) -> &[u8] {
+        self.package.module(Role::Server).unwrap_or_default()
+    }
     #[must_use]
     pub const fn abi(&self) -> &Version {
         &self.abi

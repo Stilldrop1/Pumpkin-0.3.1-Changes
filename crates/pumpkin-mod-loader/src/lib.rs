@@ -3,4 +3,5 @@
 pub mod acquisition;
 pub mod package;
 pub mod profile_store;
+pub mod runtime;
 pub mod server_plan;
