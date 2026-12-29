@@ -2864,12 +2864,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub async fn spawn_bedrock_player(
-        &self,
-        base_config: &BasicConfiguration,
-        player: Arc<Player>,
-        server: &Arc<Server>,
-    ) {
+    pub async fn spawn_bedrock_player(&self, player: Arc<Player>, server: &Arc<Server>) {
         static CREATIVE_CONTENT: std::sync::OnceLock<(
             Vec<CreativeGroupInfoPayload>,
             Vec<CreativeItemEntryPayload>,
@@ -2925,7 +2920,7 @@ impl World {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .gamemode
                 .into(),
-            hardcore: base_config.hardcore,
+            hardcore: server.is_hardcore(),
             difficulty: VarInt(level_info.difficulty as i32),
             spawn_position: BlockPos::new(
                 level_info.spawn_x,
@@ -3380,7 +3375,7 @@ impl World {
         client
             .send_packet(&CLogin::new(
                 entity_id,
-                base_config.hardcore,
+                server.is_hardcore(),
                 &dimensions,
                 server.max_players().try_into().unwrap_or(u16::MAX.into()),
                 server.view_distance().get().into(), //  TODO: view distance

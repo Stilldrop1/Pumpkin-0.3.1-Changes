@@ -1627,9 +1627,7 @@ impl BedrockClient {
 
         if let Some((player, world)) = admission_result {
             if !self.is_closed() {
-                world
-                    .spawn_bedrock_player(&server.basic_config, player.clone(), &server)
-                    .await;
+                world.spawn_bedrock_player(player.clone(), &server).await;
                 self.progress_player_packets(&player).await;
             }
             self.teardown_sub_client_player(parent.as_deref(), &server, &player)

@@ -736,6 +736,13 @@ impl Server {
             .cloned()
     }
 
+    /// Whether the world is hardcore. That is saved with the world, the setting of the server only
+    /// turns it on.
+    #[must_use]
+    pub fn is_hardcore(&self) -> bool {
+        self.level_info.load().hardcore
+    }
+
     pub fn get_world_from_dimension(&self, dimension: &Dimension) -> Arc<World> {
         self.world_for_dimension_name(dimension.minecraft_name)
     }
@@ -810,7 +817,7 @@ impl Server {
             } else {
                 let primary = self.level_info.load();
                 let mut info = LevelData::default(Seed(primary.world_gen_settings.seed as u64));
-                if self.basic_config.hardcore {
+                if self.is_hardcore() {
                     info.enable_hardcore();
                 }
                 if let Some(custom_seed) = seed {
@@ -920,7 +927,7 @@ impl Server {
                 info
             } else {
                 let mut info = LevelData::default(Seed(seed as u64));
-                if self.basic_config.hardcore {
+                if self.is_hardcore() {
                     info.enable_hardcore();
                 }
                 if initialize {
@@ -982,7 +989,7 @@ impl Server {
                     return Ok(None);
                 };
                 let mut info = LevelData::default(Seed(settings.seed as u64));
-                if self.basic_config.hardcore {
+                if self.is_hardcore() {
                     info.enable_hardcore();
                 }
                 info.world_gen_settings = settings;
@@ -1931,7 +1938,7 @@ impl Server {
             return;
         }
 
-        let new_difficulty = if self.basic_config.hardcore {
+        let new_difficulty = if self.is_hardcore() {
             Difficulty::Hard
         } else {
             difficulty
@@ -2510,6 +2517,9 @@ fn world_folder(name: &Path) -> PathBuf {
     }
     folder
 }
+
+#[cfg(test)]
+mod saved_world_tests;
 
 #[cfg(test)]
 mod worldgen_tests {
