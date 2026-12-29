@@ -3,6 +3,7 @@ use crate::entity::EntityBase;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnRuleLevel, finalize_spawn};
 use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::world::World;
+use crate::world::spawner::pack_rules;
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use pumpkin_data::biome::Spawner;
@@ -10,6 +11,7 @@ use pumpkin_data::block_properties::CampfireLikeProperties;
 use pumpkin_data::chunk::Biome;
 use pumpkin_data::entity::{EntityType, MobCategory, SpawnLocation};
 use pumpkin_data::fluid::Fluid;
+use pumpkin_data::mod_groups;
 use pumpkin_data::tag::Block::{
     MINECRAFT_CAMPFIRES, MINECRAFT_FIRE, MINECRAFT_PREVENT_MOB_SPAWNING_INSIDE,
 };
@@ -36,7 +38,7 @@ const MAGIC_NUMBER: i32 = 17 * 17;
 
 pub(crate) const SPAWN_DISTANCE_CHUNK: u8 = 8;
 
-pub struct MobCounts([AtomicI32; 8]);
+pub struct MobCounts([AtomicI32; mod_groups::MAX]);
 
 impl Default for MobCounts {
     fn default() -> Self {
@@ -387,7 +389,8 @@ impl SpawnState {
         }
         let base_entity = entity.get_entity();
         let entity_type = base_entity.entity_type;
-        if entity_type.category == &MobCategory::MISC {
+        let group = pack_rules::group(entity_type);
+        if group == &MobCategory::MISC {
             return;
         }
         let entity_pos = base_entity.block_pos.load();
@@ -398,13 +401,10 @@ impl SpawnState {
             self.spawn_potential.add_charge(&entity_pos, cost.charge);
         }
         if entity.get_mob().is_some() || entity_type.mob {
-            self.local_mob_cap_calculator.add_mob(
-                base_entity.chunk_pos.load(),
-                world,
-                entity_type.category,
-            );
+            self.local_mob_cap_calculator
+                .add_mob(base_entity.chunk_pos.load(), world, group);
         }
-        self.mob_category_counts.add(entity_type.category);
+        self.mob_category_counts.add(group);
     }
 
     pub fn remove_entity(&self, world: &World, entity: &dyn EntityBase) {
@@ -416,7 +416,8 @@ impl SpawnState {
         }
         let base_entity = entity.get_entity();
         let entity_type = base_entity.entity_type;
-        if entity_type.category == &MobCategory::MISC {
+        let group = pack_rules::group(entity_type);
+        if group == &MobCategory::MISC {
             return;
         }
         let entity_pos = base_entity.block_pos.load();
@@ -427,13 +428,10 @@ impl SpawnState {
             self.spawn_potential.remove_charge(&entity_pos, cost.charge);
         }
         if entity.get_mob().is_some() || entity_type.mob {
-            self.local_mob_cap_calculator.remove_mob(
-                base_entity.chunk_pos.load(),
-                world,
-                entity_type.category,
-            );
+            self.local_mob_cap_calculator
+                .remove_mob(base_entity.chunk_pos.load(), world, group);
         }
-        self.mob_category_counts.remove(entity_type.category);
+        self.mob_category_counts.remove(group);
     }
 
     pub fn new(
@@ -453,7 +451,8 @@ impl SpawnState {
             }
             let base_entity = entity.get_entity();
             let entity_type = base_entity.entity_type;
-            if entity_type.category == &MobCategory::MISC {
+            let group = pack_rules::group(entity_type);
+            if group == &MobCategory::MISC {
                 continue;
             }
             let chunk_pos = base_entity.chunk_pos.load();
@@ -465,9 +464,9 @@ impl SpawnState {
                 potential.add_charge(&entity_pos, cost.charge);
             }
             if entity.get_mob().is_some() || entity_type.mob {
-                local_mob_cap.add_mob(chunk_pos, world, entity_type.category);
+                local_mob_cap.add_mob(chunk_pos, world, group);
             }
-            counter.add(entity_type.category);
+            counter.add(group);
         }
         Self {
             spawnable_chunk_count: chunk_count,
@@ -517,8 +516,9 @@ pub fn get_filtered_spawning_categories(
     spawn_enemies: bool,
     spawn_passives: bool,
 ) -> Vec<&'static MobCategory> {
-    let mut ret = Vec::with_capacity(MobCategory::SPAWNING_CATEGORIES.len());
-    for category in MobCategory::SPAWNING_CATEGORIES {
+    let categories = mod_groups::all();
+    let mut ret = Vec::with_capacity(categories.len());
+    for category in categories {
         let is_type_allowed = if category.is_friendly {
             spawn_friendlies
         } else {
@@ -639,8 +639,7 @@ pub fn spawn_mobs_for_chunk_generation(
     chunk_x: i32,
     chunk_z: i32,
 ) {
-    let mob_settings = &biome.spawners;
-    let creatures = &mob_settings.creature;
+    let creatures = pumpkin_data::mod_entities::spawners(biome, &MobCategory::CREATURE);
 
     if !creatures.iter().any(|s| s.weight > 0) || !world.level_info.load().game_rules.spawn_mobs {
         return;
@@ -657,8 +656,6 @@ pub fn spawn_mobs_for_chunk_generation(
             continue;
         };
 
-        let count = spawner_data.min_count
-            + rng.random_range(0..=(spawner_data.max_count - spawner_data.min_count).max(0));
         let name = spawner_data
             .r#type
             .strip_prefix("minecraft:")
@@ -672,6 +669,7 @@ pub fn spawn_mobs_for_chunk_generation(
             continue;
         }
 
+        let count = pack_rules::group_size(entity_type, spawner_data, &mut rng);
         let mut x = xo + rng.random_range(0..16);
         let mut z = zo + rng.random_range(0..16);
         let start_x = x;
@@ -820,6 +818,20 @@ pub fn adjust_spawn_position(
     pos
 }
 
+/// Whether the group that a pack chose for this mob has room for one more.
+fn has_room(
+    spawn_state: &SpawnState,
+    world: &Arc<World>,
+    category: &'static MobCategory,
+    entity_type: &EntityType,
+    chunk: Vector2<i32>,
+) -> bool {
+    let group = pack_rules::group(entity_type);
+    group == category
+        || (spawn_state.can_spawn_for_category_global(group)
+            && spawn_state.can_spawn_for_category_local(world, group, chunk))
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn spawn_category_for_position(
     category: &'static MobCategory,
@@ -881,8 +893,7 @@ pub fn spawn_category_for_position(
                     let Some(entity_type) = EntityType::from_name(name) else {
                         break;
                     };
-                    max = spawner.min_count
-                        + rng.random_range(0..=(spawner.max_count - spawner.min_count).max(0));
+                    max = pack_rules::group_size(entity_type, spawner, &mut rng);
                     current_spawner = Some((spawner, entity_type));
                     (spawner, entity_type)
                 };
@@ -895,7 +906,8 @@ pub fn spawn_category_for_position(
                     spawner,
                     player_distance_sq,
                     is_thundering,
-                ) && spawn_state.can_spawn(entity_type, &check_pos, world)
+                ) && has_room(spawn_state, world, category, entity_type, *chunk_pos)
+                    && spawn_state.can_spawn(entity_type, &check_pos, world)
                 {
                     let spawn_pos_f64 = Vector3::new(xx, f64::from(y_start), zz);
                     let entity = from_type(entity_type, spawn_pos_f64, world, Uuid::new_v4());
@@ -993,7 +1005,8 @@ fn structure_spawn_override_at(
     pos: &BlockPos,
     below_is_nether_bricks: bool,
 ) -> Option<&'static [Spawner]> {
-    use pumpkin_data::structures::{BoundingBoxType, Structure, StructureKeys};
+    use pumpkin_data::pack_structures;
+    use pumpkin_data::structures::{BoundingBoxType, StructureKeys};
 
     if category == &MobCategory::MONSTER
         && below_is_nether_bricks
@@ -1001,16 +1014,11 @@ fn structure_spawn_override_at(
             .iter()
             .any(|b| b.structure == StructureKeys::Fortress && b.bounding_box.contains_pos(&pos.0))
     {
-        return Structure::FORTRESS
-            .spawn_overrides
-            .iter()
-            .find(|o| o.category == &MobCategory::MONSTER)
-            .map(|o| o.spawns);
+        return pack_structures::spawners(&StructureKeys::Fortress, category);
     }
 
     for entry in bounds {
-        let Some(override_entry) = Structure::get(&entry.structure)
-            .spawn_overrides
+        let Some(override_entry) = pack_structures::spawn_overrides(&entry.structure)
             .iter()
             .find(|o| o.category == category)
         else {
@@ -1100,7 +1108,10 @@ fn choose_spawner<'a, R: rand::Rng + ?Sized>(
     spawners: &'a [Spawner],
     rng: &mut R,
 ) -> Option<&'a Spawner> {
-    spawners.choose_weighted(rng, |s| s.weight).ok()
+    let chosen = spawners.choose_weighted(rng, |s| s.weight).ok()?;
+    let name = chosen.r#type;
+    let kind = EntityType::from_name(name.strip_prefix("minecraft:").unwrap_or(name));
+    kind.is_none_or(EntityType::is_enabled).then_some(chosen)
 }
 
 #[must_use]
@@ -1126,7 +1137,9 @@ pub fn is_valid_spawn_position_for_type(
     if !entity_type.summonable || !can_spawn_mob_at(world, category, spawner, block_pos) {
         return false;
     }
-    if !is_spawn_position_ok(world, block_pos, entity_type) {
+    if !is_spawn_position_ok(world, block_pos, entity_type)
+        || !pack_rules::allow(world, entity_type, block_pos)
+    {
         return false;
     }
     if !check_spawn_rules(
@@ -1143,7 +1156,9 @@ pub fn is_valid_spawn_position_for_type(
         f64::from(block_pos.0.y),
         f64::from(block_pos.0.z) + 0.5,
     );
-    world.is_space_empty(spawn_bb) && world.no_entity_collision(None, spawn_bb)
+    world.is_space_empty(spawn_bb)
+        && world.no_entity_collision(None, spawn_bb)
+        && mods_let_spawn(world, entity_type, block_pos)
 }
 
 #[must_use]
@@ -1194,6 +1209,19 @@ pub fn is_spawn_position_ok(
         }
         SpawnLocation::Unrestricted => true,
     }
+}
+
+/// How often mods are asked about natural spawns in one tick of a world. The rest spawn as usual.
+const MAX_SPAWN_QUESTIONS: u32 = 200;
+
+/// Asks mods about a natural spawn that passed all other checks of the place.
+fn mods_let_spawn(world: &World, kind: &'static EntityType, pos: &BlockPos) -> bool {
+    use crate::mods::questions::{SPAWN_TRIED, decide};
+    use std::sync::atomic::Ordering;
+    if world.spawn_questions.fetch_add(1, Ordering::Relaxed) >= MAX_SPAWN_QUESTIONS {
+        return true;
+    }
+    decide(world, SPAWN_TRIED, |data| data.with(&kind).with(pos), true)
 }
 
 #[must_use]
@@ -1314,6 +1342,36 @@ fn is_burning_block(block: &Block, state: &BlockState) -> bool {
         || block.id == Block::LAVA_CAULDRON.id
         || (block.has_tag(&MINECRAFT_CAMPFIRES)
             && CampfireLikeProperties::from_state_id(state.id).lit)
+}
+
+#[cfg(test)]
+mod mod_tests {
+    use super::*;
+    use crate::entity::ai::test_support::server_with_mods;
+    use crate::mods::Answer;
+    use crate::mods::questions::{SPAWN_TRIED, tests::Answers};
+    use std::sync::Mutex;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_stop_a_natural_spawn() -> Result<(), Box<dyn std::error::Error>> {
+        let pos = BlockPos::new(0, 80, 0);
+        for (answer, may) in [(Answer::No, false), (Answer::Usual, true)] {
+            let mods = Arc::new(Answers {
+                answers: vec![(SPAWN_TRIED, answer, vec![1])],
+                news: Mutex::default(),
+            });
+            let folder = tempfile::tempdir()?;
+            let server = server_with_mods(&folder, mods).await?;
+            let world =
+                server.get_world_from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+            assert_eq!(mods_let_spawn(&world, &EntityType::COW, &pos), may);
+            let asked = &world.spawn_questions;
+            asked.store(MAX_SPAWN_QUESTIONS, std::sync::atomic::Ordering::Relaxed);
+            assert!(mods_let_spawn(&world, &EntityType::COW, &pos));
+            server.shutdown().await;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

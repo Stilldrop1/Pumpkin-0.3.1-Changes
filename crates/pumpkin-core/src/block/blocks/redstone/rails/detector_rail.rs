@@ -24,12 +24,12 @@ use crate::block::PlacedArgs;
 use crate::entity::EntityBase;
 use crate::world::World;
 
-use super::RailProperties;
 use super::StraightRailShapeExt;
 use super::common::{
     can_place_rail_at, compute_placed_rail_shape, rail_placement_is_valid,
     update_flanking_rails_shape,
 };
+use super::{RailProperties, fitting_shape};
 use crate::entity::vehicle::minecart::{AbstractMinecart, is_minecart};
 use pumpkin_data::block_properties::DetectorRailProperties;
 
@@ -103,11 +103,8 @@ impl BlockBehaviour for DetectorRailBlock {
         let player_facing = args.player.get_entity().get_horizontal_facing();
 
         rail_props.set_waterlogged(args.replacing.water_source());
-        rail_props.set_straight_shape(compute_placed_rail_shape(
-            args.world,
-            args.position,
-            player_facing,
-        ));
+        let shape = compute_placed_rail_shape(args.world, args.position, player_facing).as_shape();
+        rail_props.set_shape(fitting_shape(args.block, shape, shape));
 
         rail_props.to_state_id(args.block)
     }

@@ -157,15 +157,12 @@ impl Hash for Modifier {
 
 #[must_use]
 pub fn attribute_from_name(name: &str) -> Option<&'static Attributes> {
-    let stripped = name.strip_prefix("minecraft:").unwrap_or(name);
-    Attributes::ALL
-        .iter()
-        .find(|attr| attr.name == name || attr.name.strip_prefix("minecraft:") == Some(stripped))
+    crate::mod_attributes::by_name(name)
 }
 
 #[must_use]
 pub fn attribute_from_id(id: u8) -> Option<&'static Attributes> {
-    Attributes::ALL.iter().find(|attr| attr.id == id)
+    crate::mod_attributes::by_id(id)
 }
 
 #[derive(Clone, Debug, Hash, PartialEq)]
@@ -896,11 +893,23 @@ impl Hash for RepairableImpl {
 impl RepairableImpl {
     #[must_use]
     pub fn is_valid_repair_item(&self, repair_item: &ItemStack) -> bool {
+        self.is_valid_repair_item_by(repair_item, |tag| {
+            repair_item.item.is_tagged_with(tag).unwrap_or(false)
+        })
+    }
+
+    /// [`Self::is_valid_repair_item`] with `in_tag` deciding which tags the item is in.
+    #[must_use]
+    pub fn is_valid_repair_item_by(
+        &self,
+        repair_item: &ItemStack,
+        in_tag: impl Fn(&str) -> bool,
+    ) -> bool {
         if repair_item.is_empty() {
             return false;
         }
         match &self.items {
-            IDSet::Tag(tag) => repair_item.item.is_tagged_with(tag).unwrap_or(false),
+            IDSet::Tag(tag) => in_tag(tag),
             IDSet::IDs(items) => items.iter().any(|item| item.id == repair_item.item.id),
         }
     }

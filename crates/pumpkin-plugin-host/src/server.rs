@@ -173,6 +173,15 @@ pub struct CommandInfo {
     pub description: String,
 }
 
+/// Figures about the process of the server.
+#[api(since = "0.2.1")]
+pub struct ProcessInfo {
+    /// The memory in use, in bytes.
+    pub used_memory: Option<u64>,
+    /// How long the server has been running, in seconds.
+    pub uptime_seconds: Option<u64>,
+}
+
 /// Snapshot of server tick timing and tick-rate state.
 #[api]
 pub struct ServerTickInfo {
@@ -205,6 +214,21 @@ impl CommandSender {
             Self::Player(player) => CoreCommandSender::Player(player),
         }
     }
+}
+
+fn read_process_info(may_read_memory: bool) -> Option<ProcessInfo> {
+    let pid = sysinfo::get_current_pid().ok()?;
+    let mut system = sysinfo::System::new().ok()?;
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_memory(),
+    );
+    let process = system.process(pid)?;
+    Some(ProcessInfo {
+        used_memory: may_read_memory.then(|| process.memory()),
+        uptime_seconds: Some(process.run_time()),
+    })
 }
 
 /// Interface for querying and managing server operators.
@@ -665,6 +689,20 @@ impl Server {
         }
     }
 
+    /// Returns figures about the process of the server.
+    /// The memory needs the same permission as in `get-sys-info`.
+    #[api(blocking, since = "0.2.1")]
+    #[must_use]
+    pub fn get_process_info(&self, ctx: &HostContext<'_>) -> ProcessInfo {
+        let may_read_memory = ctx.permissions.iter().any(|permission| {
+            permission == permissions::SYS_INFO || permission == permissions::SYS_INFO_RAM
+        });
+        read_process_info(may_read_memory).unwrap_or(ProcessInfo {
+            used_memory: None,
+            uptime_seconds: None,
+        })
+    }
+
     /// Returns the current difficulty level of the server.
     #[must_use]
     pub fn get_difficulty(&self) -> Difficulty {
@@ -709,6 +747,13 @@ impl Server {
         self.0.get_tps()
     }
 
+    /// Returns the ticks per second measured over the last 1, 5 and 15 minutes.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_tps_averages(&self) -> (f64, f64, f64) {
+        self.0.get_tps_averages().into()
+    }
+
     /// Returns a list of all online players across all worlds.
     #[must_use]
     pub fn get_all_players(&self) -> Vec<Player> {
@@ -725,6 +770,13 @@ impl Server {
     #[must_use]
     pub fn get_player_by_uuid(&self, id: Uuid) -> Option<Player> {
         self.0.get_player_by_uuid(id.into())
+    }
+
+    /// Searches for a player by entity ID, for events that give only the number.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_player_by_entity_id(&self, id: i32) -> Option<Player> {
+        self.0.get_player_by_entity_id(id)
     }
 
     /// Returns a list of all worlds on this server.
@@ -917,6 +969,13 @@ impl Server {
         self.0.broadcast_packet_all(&packet);
     }
 
+    /// Returns the chat format of the server config, with its placeholders.
+    #[api(since = "0.2.1")]
+    #[must_use]
+    pub fn get_chat_format(&self) -> String {
+        self.0.advanced_config.chat.format.clone()
+    }
+
     /// Broadcasts a tab list header and footer to all players.
     #[expect(
         clippy::needless_pass_by_value,
@@ -1042,8 +1101,7 @@ impl Server {
     /// Returns a list of all registered advancement IDs on the server.
     #[must_use]
     pub fn get_all_advancement_ids(&self) -> Vec<String> {
-        pumpkin_data::Advancement::get_identifier_list()
-            .iter()
+        pumpkin_data::pack_advancements::all()
             .map(ToString::to_string)
             .collect()
     }
@@ -1358,5 +1416,21 @@ impl From<Dimension> for CoreDimension {
             Dimension::Nether => Self::THE_NETHER,
             Dimension::End => Self::THE_END,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_of_the_process_needs_a_permission() -> Result<(), Box<dyn std::error::Error>> {
+        let allowed = read_process_info(true).ok_or("no process")?;
+        assert!(allowed.used_memory.is_some_and(|memory| memory > 0));
+        assert!(allowed.uptime_seconds.is_some());
+
+        let refused = read_process_info(false).ok_or("no process")?;
+        assert_eq!(refused.used_memory, None);
+        Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use crate::plugin::api::events::server::service_register::ServiceRegisterEvent;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -8,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    LoggerOption,
+    LoggerOption, SHOULD_STOP,
     command::{client_suggestions, node::overlay::CommandConflict},
     entity::player::Player,
     net::ClientPlatform,
@@ -172,7 +173,11 @@ impl Context {
         if self.is_closed() {
             return;
         }
-        services.insert(name.into(), service);
+        let name = name.into();
+        services.insert(name.clone(), service);
+        drop(services);
+        let event = ServiceRegisterEvent::new(name);
+        self.plugin_manager.fire(&self.server, event).await;
     }
 
     /// Admits these Java client versions for this plugin, replacing its earlier set.
@@ -363,6 +368,17 @@ impl Context {
     pub(crate) fn unregister_permissions(&self) {
         self.permission_manager
             .unregister_namespace(&self.metadata.name);
+    }
+
+    /// Releases the chunks this plugin holds. They stay when the server stops, so they are held
+    /// again after a restart.
+    pub(crate) fn release_chunks(&self) {
+        if SHOULD_STOP.load(Ordering::Acquire) {
+            return;
+        }
+        for world in self.server.worlds.load().iter() {
+            world.retain_chunk_owners(|owner| owner != self.metadata.name);
+        }
     }
 
     /// Removes the worldgen overlays this plugin added to any world.

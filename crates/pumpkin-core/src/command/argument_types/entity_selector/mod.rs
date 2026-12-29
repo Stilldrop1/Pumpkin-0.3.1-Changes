@@ -13,6 +13,11 @@ use crate::command::string_reader::StringReader;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::player::visibility::HiddenEntities;
+use crate::mods::{
+    Answer,
+    hooks::Call,
+    questions::{SELECTING, ask},
+};
 use crate::world::World;
 use pumpkin_data::Advancement;
 use pumpkin_data::entity::EntityType;
@@ -63,6 +68,8 @@ pub struct EntitySelector {
     pub uses_selector_variable: bool,
     /// Whether this selector limits entities to a certain world.
     pub is_world_limited: bool,
+    /// The name of a selector of a mod, such as `town:mayors`.
+    pub own_name: Option<String>,
 }
 
 impl EntitySelector {
@@ -73,6 +80,19 @@ impl EntitySelector {
             Err(SELECTORS_NOT_ALLOWED_ERROR_TYPE.create_without_context())
         } else {
             Ok(())
+        }
+    }
+
+    /// The entities that a mod chooses, if this is one of its selectors.
+    fn chosen(&self, source: &CommandSource) -> Result<Option<Vec<Uuid>>, CommandSyntaxError> {
+        let Some(name) = &self.own_name else {
+            return Ok(None);
+        };
+        let data = |data: Call| data.with(name).with(&source.position);
+        match ask(source.world().as_ref(), SELECTING, data, Vec::new()) {
+            (Answer::Yes, chosen) => Ok(Some(chosen)),
+            _ => Err(UNKNOWN_SELECTOR_TYPE_ERROR_TYPE
+                .create_without_context(TextComponent::text(format!("@{name}")))),
         }
     }
 
@@ -130,7 +150,7 @@ impl EntitySelector {
         } else {
             let origin = self.position_function.apply(source.position);
             let bounding_box = self.absolute_bounding_box(origin);
-            let predicate = self.predicate(origin, bounding_box, hidden);
+            let predicate = self.predicate(origin, bounding_box, self.chosen(source)?, hidden);
             if self.is_current_entity {
                 Ok(source
                     .entity
@@ -210,7 +230,7 @@ impl EntitySelector {
         } else {
             let origin = self.position_function.apply(source.position);
             let bounding_box = self.absolute_bounding_box(origin);
-            let predicate = self.predicate(origin, bounding_box, hidden);
+            let predicate = self.predicate(origin, bounding_box, self.chosen(source)?, hidden);
             if self.is_current_entity {
                 Ok(source
                     .entity
@@ -289,9 +309,11 @@ impl EntitySelector {
         &self,
         pos: Vector3<f64>,
         bounding_box: Option<BoundingBox>,
+        chosen: Option<Vec<Uuid>>,
         hidden: Arc<HiddenEntities>,
     ) -> EntitySelectorPredicate {
         let mut list = self.predicates.clone();
+        list.extend(chosen.map(EntitySelectorPredicate::OneOf));
 
         if !hidden.is_empty() {
             list.push(EntitySelectorPredicate::NotHidden(hidden));
@@ -496,6 +518,8 @@ pub enum EntitySelectorPredicate {
     /// A predicate to check loot table conditions / predicates.
     Predicate(String, bool),
 
+    /// Those that a mod chose.
+    OneOf(Vec<Uuid>),
     /// Used to combine sub-predicates.
     AllOf(Vec<Self>),
 }
@@ -580,6 +604,7 @@ impl EntitySelectorPredicate {
     pub fn test(&self, entity: &dyn EntityBase) -> bool {
         match self {
             Self::IsAlive => entity.get_entity().is_alive(),
+            Self::OneOf(chosen) => chosen.contains(&entity.get_entity().entity_uuid),
             Self::NotHidden(hidden) => !hidden.contains_key(&entity.get_entity().entity_uuid),
             Self::GameMode(mode, invert) => entity
                 .get_player()
@@ -644,7 +669,9 @@ impl EntitySelectorPredicate {
                     return false;
                 };
                 for (adv_id, expected_done) in advancements_map {
-                    if let Some(advancement) = Advancement::from_name(adv_id) {
+                    let advancement = Advancement::from_name(adv_id)
+                        .or_else(|| Advancement::from_minecraft_name(adv_id));
+                    if let Some(advancement) = advancement {
                         let is_done = player.has_advancement(advancement);
                         if is_done != *expected_done {
                             return false;

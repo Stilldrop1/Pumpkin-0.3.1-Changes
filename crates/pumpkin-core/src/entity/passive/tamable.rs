@@ -114,6 +114,8 @@ pub trait TamableAnimal: Animal {
             if event.cancelled {
                 return false;
             }
+            self.set_ordered_to_sit(event.sitting);
+            return true;
         }
         self.set_ordered_to_sit(sitting);
         true
@@ -160,7 +162,7 @@ pub trait TamableAnimal: Animal {
         if let Some(player) = world.get_player_by_uuid(player_id) {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::TameAnimal {
-                    entity_type: format!("minecraft:{}", entity.entity_type.resource_name),
+                    entity_type: entity.entity_type.key(),
                 },
             );
         }
@@ -218,5 +220,46 @@ pub trait TamableAnimal: Animal {
             .unwrap_or(false);
         self.set_ordered_to_sit(sitting);
         self.set_in_sitting_pose(sitting);
+    }
+}
+
+/// Gives a tame pet to a player or sets it free. Returns `false` for animals that can't be tamed.
+#[must_use]
+pub fn change_owner(entity: &dyn EntityBase, owner: Option<Uuid>) -> bool {
+    let Some(pet) = entity.get_mob().and_then(Mob::as_tamable) else {
+        return false;
+    };
+    pet.set_tame(owner.is_some());
+    pet.set_owner(owner);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_util::math::vector3::Vector3;
+
+    use super::*;
+    use crate::entity::{ai::test_support::world, r#type::from_type};
+
+    #[tokio::test]
+    async fn pets_get_a_new_owner_and_are_set_free() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let animal = |kind| from_type(kind, Vector3::default(), &world, Uuid::new_v4());
+        for kind in [&EntityType::WOLF, &EntityType::CAT, &EntityType::PARROT] {
+            let animal = animal(kind);
+            let pet = animal
+                .get_mob()
+                .and_then(Mob::as_tamable)
+                .ok_or("not a pet")?;
+            for owner in [Some(Uuid::from_u128(1)), Some(Uuid::from_u128(2)), None] {
+                assert!(change_owner(animal.as_ref(), owner));
+                assert_eq!((pet.get_owner(), pet.is_tame()), (owner, owner.is_some()));
+            }
+        }
+        assert!(!change_owner(animal(&EntityType::PIG).as_ref(), None));
+        world.level.shutdown().await;
+        Ok(())
     }
 }
