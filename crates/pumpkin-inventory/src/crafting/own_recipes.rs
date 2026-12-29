@@ -60,6 +60,15 @@ pub struct OwnMatch {
 
 /// Whether every need can get a thing of its own.
 fn all_served(needs: usize, things: usize, fits: impl Fn(usize, usize) -> bool) -> bool {
+    serve_all(needs, things, fits).is_some()
+}
+
+/// Gives every need a thing of its own, and says which need each thing went to.
+fn serve_all(
+    needs: usize,
+    things: usize,
+    fits: impl Fn(usize, usize) -> bool,
+) -> Option<Vec<Option<usize>>> {
     fn serve(
         need: usize,
         fits: &impl Fn(usize, usize) -> bool,
@@ -79,7 +88,9 @@ fn all_served(needs: usize, things: usize, fits: impl Fn(usize, usize) -> bool) 
         false
     }
     let mut users = vec![None; things];
-    (0..needs).all(|need| serve(need, &fits, &mut users, &mut vec![false; things]))
+    (0..needs)
+        .all(|need| serve(need, &fits, &mut users, &mut vec![false; things]))
+        .then_some(users)
 }
 
 /// With a provider, mods are asked for their tests.
@@ -147,6 +158,21 @@ pub fn match_own(
         Some(provider) => provider.compute(recipe, grid, found),
         None => Some(found),
     }
+}
+
+/// Which of these fluids each part of a recipe takes. Nothing comes back if one is missing.
+#[must_use]
+pub fn match_fluids(recipe: &OwnRecipe, given: &[(String, u64)]) -> Option<Vec<(String, u64)>> {
+    let fits = |need: usize, tank: usize| {
+        let (name, amount) = &given[tank];
+        recipe.fluids[need].matches(name, *amount)
+    };
+    let users = serve_all(recipe.fluids.len(), given.len(), fits)?;
+    let taken = recipe.fluids.iter().enumerate().map(|(need, fluid)| {
+        let tank = users.iter().position(|user| *user == Some(need))?;
+        Some((given[tank].0.clone(), fluid.amount))
+    });
+    taken.collect()
 }
 
 /// The recipe of a type that fits a grid.

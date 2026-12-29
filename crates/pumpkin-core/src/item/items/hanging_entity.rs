@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::block::registry::BlockActionResult;
-use crate::entity::Entity;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::decoration::painting::PaintingEntity;
 use crate::entity::player::Player;
+use crate::entity::{Entity, EntityBase};
 use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::plugin::api::events::hanging::HangingPlaceEvent;
 use crate::server::Server;
 use pumpkin_data::data_component_impl::PaintingVariantImpl;
 use pumpkin_data::entity::EntityType;
@@ -32,6 +33,25 @@ impl ItemMetadata for HangingEntityItem {
         ]
         .into()
     }
+}
+
+/// Fires `HangingPlaceEvent`. Returns whether the entity is placed.
+fn may_place(
+    entity: Arc<dyn EntityBase>,
+    player: &Player,
+    block_pos: BlockPos,
+    block_face: BlockDirection,
+) -> bool {
+    let world = player.world();
+    let Some(server) = world.server.upgrade() else {
+        return true;
+    };
+    let player = world.get_player_by_id(player.entity_id());
+    let event = HangingPlaceEvent::new(entity, player, block_pos, block_face);
+    !server
+        .plugin_manager
+        .fire_blocking(&server, event)
+        .cancelled
 }
 
 impl ItemBehaviour for HangingEntityItem {
@@ -60,7 +80,7 @@ impl ItemBehaviour for HangingEntityItem {
 
             let variant = if let Some(comp) = item.get_data_component::<PaintingVariantImpl>() {
                 if let Some(v) = PaintingVariant::from_name(&comp.value) {
-                    if !PaintingEntity::painting_fits(&world, location, face, v) {
+                    if !PaintingEntity::painting_fits(&world, None, location, face, v) {
                         return BlockActionResult::Consume;
                     }
                     v
@@ -90,6 +110,9 @@ impl ItemBehaviour for HangingEntityItem {
                 painting.as_ref(),
                 Some(player),
             );
+            if !may_place(painting.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(
                 Sound::EntityPaintingPlace,
                 SoundCategory::Blocks,
@@ -101,13 +124,6 @@ impl ItemBehaviour for HangingEntityItem {
             if !world.is_in_build_limit(target_pos) {
                 return BlockActionResult::Fail;
             }
-            let (support_block, support_state) = world.get_block_and_state(&location);
-            let is_diode = face.is_horizontal()
-                && (support_block == &Block::REPEATER || support_block == &Block::COMPARATOR);
-            if !support_state.is_side_solid(face) && !support_state.is_solid() && !is_diode {
-                return BlockActionResult::Consume;
-            }
-
             let entity_type = if item.item.id == Item::GLOW_ITEM_FRAME.id {
                 &EntityType::GLOW_ITEM_FRAME
             } else {
@@ -139,8 +155,14 @@ impl ItemBehaviour for HangingEntityItem {
             let frame = ItemFrameEntity::new(entity);
             crate::item::items::spawn_egg::apply_entity_variant(item, &frame, Some(player));
             frame.set_facing(face);
+            if !frame.survives() {
+                return BlockActionResult::Consume;
+            }
             let sound = frame.get_place_sound();
             let frame_arc = Arc::new(frame);
+            if !may_place(frame_arc.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(sound, SoundCategory::Blocks, &frame_pos);
             world.emit_game_event(GameEvent::EntityPlace.name(), frame_pos);
             world.spawn_entity(frame_arc);
