@@ -248,6 +248,22 @@ pub trait InventoryPlayer: Send + Sync {
         false
     }
 
+    /// Whether an enchantment can go on an item, in the enchanting table or in an anvil.
+    fn accepts_enchantment(
+        &self,
+        _item: &ItemStack,
+        _enchantment: &'static Enchantment,
+        _in_table: bool,
+        usual: bool,
+    ) -> bool {
+        usual
+    }
+
+    /// What the enchanting table gives back for an item that it enchanted.
+    fn finish_enchanting(&self, stack: ItemStack) -> ItemStack {
+        stack
+    }
+
     /// Closes the player's current handled screen.
     fn close_screen_handler(&self) {}
 

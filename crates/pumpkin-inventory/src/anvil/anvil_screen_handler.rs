@@ -226,6 +226,7 @@ impl AnvilScreenHandler {
         handler
     }
 
+    /// Names the result. The caller makes the result again with [`Self::create_result_for`].
     pub fn set_item_name(&mut self, name: &str, has_infinite_materials: bool) -> bool {
         let validated_name = validate_name(name);
         if let Some(validated_name) = validated_name
@@ -275,8 +276,17 @@ impl AnvilScreenHandler {
         self.repair_cost.load(Ordering::Relaxed)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub fn create_result(&mut self, has_infinite_materials: bool) {
+        self.make_result(has_infinite_materials, None);
+    }
+
+    /// Like [`Self::create_result`], with what is special about a player.
+    pub fn create_result_for(&mut self, player: &dyn InventoryPlayer) {
+        self.make_result(player.has_infinite_materials(), Some(player));
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn make_result(&mut self, has_infinite_materials: bool, player: Option<&dyn InventoryPlayer>) {
         let input = self.inventory.get_stack(0);
         self.only_renaming.store(false, Ordering::Relaxed);
         self.set_repair_cost(1);
@@ -360,7 +370,10 @@ impl AnvilScreenHandler {
                             if has_infinite_materials || input.item == &Item::ENCHANTED_BOOK {
                                 true
                             } else {
-                                enchantment.can_enchant(input.item)
+                                let usual = enchantment.can_enchant(input.item);
+                                player.map_or(usual, |player| {
+                                    player.accepts_enchantment(&input, enchantment, false, usual)
+                                })
                             };
 
                         for (other, _) in &enchantments {
@@ -514,7 +527,7 @@ impl ScreenHandler for AnvilScreenHandler {
                     }
                     slot.on_quick_move_crafted(slot_stack.clone(), stack_left.clone());
                     slot.on_take_item(player, &stack_left);
-                    self.create_result(player.has_infinite_materials());
+                    self.create_result_for(player);
                     self.send_content_updates();
                     return stack_left;
                 }
@@ -539,7 +552,7 @@ impl ScreenHandler for AnvilScreenHandler {
             slot.set_stack_prev(slot_stack.clone(), stack_left.clone());
             slot.on_take_item(player, &slot_stack);
             slot.mark_dirty();
-            self.create_result(player.has_infinite_materials());
+            self.create_result_for(player);
             self.send_content_updates();
         }
 
@@ -554,13 +567,13 @@ impl ScreenHandler for AnvilScreenHandler {
         player: &dyn InventoryPlayer,
     ) {
         self.internal_on_slot_click(slot_index, button, action_type, player);
-        self.create_result(player.has_infinite_materials());
+        self.create_result_for(player);
         self.send_content_updates();
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::entity_equipment::EntityEquipment;
     use crate::inventory::SimpleInventory;
@@ -571,14 +584,14 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicI32;
 
-    struct DummyPlayer {
+    pub struct DummyPlayer {
         pub exp_level: AtomicI32,
         pub creative: bool,
         pub inventory: Arc<PlayerInventory>,
     }
 
     impl DummyPlayer {
-        fn new(exp_level: i32, creative: bool) -> Self {
+        pub fn new(exp_level: i32, creative: bool) -> Self {
             Self {
                 exp_level: AtomicI32::new(exp_level),
                 creative,

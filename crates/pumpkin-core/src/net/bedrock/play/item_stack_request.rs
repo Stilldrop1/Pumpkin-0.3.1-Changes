@@ -1644,9 +1644,8 @@ fn refresh_specialized_screen_results(
                 let has_infinite = player.has_infinite_materials();
                 if let Some(name) = filter_strings.first() {
                     anvil.set_item_name(name, has_infinite);
-                } else {
-                    anvil.create_result(has_infinite);
                 }
+                anvil.create_result_for(player);
                 let result_stack = anvil.inventory.get_stack(2);
                 record_preview_update(updates, ContainerName::AnvilResultPreview, 2, &result_stack);
             }
