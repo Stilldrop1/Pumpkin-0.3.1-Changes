@@ -342,4 +342,23 @@ events! {
         /// What a critical hit multiplies the damage with.
         factor: f64,
     }
+
+    /// A player touches an experience orb. With no, it stays.
+    PickingUpExperience = "picking_up_experience" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        orb: Fixed<Id>,
+        amount: i32,
+    }
+
+    /// A player changed the settings of the game.
+    ClientSettings = "client_settings" {
+        world: Fixed<String>,
+        player: Fixed<Id>,
+        /// Such as `en_us`.
+        language: Fixed<String>,
+        view_distance: Fixed<u8>,
+        /// Whether the right hand is the main one.
+        right_handed: Fixed<bool>,
+    }
 }

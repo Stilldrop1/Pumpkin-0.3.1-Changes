@@ -78,8 +78,8 @@ names! {
     /// them or answers yes decides what happens. With no, nothing happens.
     STACKING = "pumpkin:stacking";
     /// A player took what a station made. The data is the player, the station and the items. The
-    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil` or
-    /// `grindstone`.
+    /// station is `crafting`, `smelting`, `smithing`, `stonecutting`, `brewing`, `anvil`,
+    /// `grindstone` or `trading`.
     RESULT_TAKEN = "pumpkin:result_taken";
     /// An anvil works out its result.
     ///
@@ -135,6 +135,16 @@ names! {
     /// The data is the player and the entity. The value is whether the hit is critical, whether it
     /// sweeps, and what a critical one multiplies the damage with. A critical one does not sweep.
     HITTING = "pumpkin:hitting";
+    /// A player touches an experience orb.
+    ///
+    /// The data is the player and the orb. The value is how
+    /// much the player gets. With no, the orb stays.
+    PICKING_UP_EXPERIENCE = "pumpkin:picking_up_experience";
+    /// A player changed the settings of the game.
+    ///
+    /// The data is the player, the language, the view
+    /// distance and whether the right hand is the main one.
+    CLIENT_SETTINGS = "pumpkin:client_settings";
 }
 
 /// Whether it is worth to put a question together.
@@ -205,7 +215,8 @@ pub(crate) fn ask_mods<T: Value>(
 pub mod tests {
     use super::*;
     use crate::entity::ai::test_support::{java_sound_recipient, server_with_mods};
-    use crate::entity::{Entity, combat::AttackType, living::LivingEntity};
+    use crate::entity::experience_orb::ExperienceOrbEntity;
+    use crate::entity::{Entity, EntityBase, combat::AttackType, living::LivingEntity};
     use crate::mods::{ModPack, clients::ClientNeeds, commands::ModCommand, tests::NO_NEEDS};
     use crate::server::RecipeManager;
     use crate::server::Server;
@@ -498,6 +509,25 @@ pub mod tests {
             (kind, factor.to_bits()),
             (AttackType::Critical, 2.0f64.to_bits())
         );
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mod_keeps_experience_from_a_player() -> Result<(), Box<dyn std::error::Error>> {
+        let mods = Arc::new(Answers {
+            answers: vec![(PICKING_UP_EXPERIENCE, Answer::No, Vec::new())],
+            news: Mutex::default(),
+        });
+        let folder = tempfile::tempdir()?;
+        let server = server_with_mods(&folder, mods.clone()).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "orbs")?;
+        let place = Vector3::new(0.0, 80.0, 0.0);
+        let orb = Entity::new(world.clone(), place, &EntityType::EXPERIENCE_ORB);
+        let orb = ExperienceOrbEntity::new(orb, 7);
+        orb.on_player_collision(&player);
+        assert!(!orb.get_entity().is_removed());
         server.shutdown().await;
         Ok(())
     }
