@@ -89,7 +89,12 @@ impl Behavior for WorkAtPoi {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .query_day();
         if villager.should_restock(tick.time, day) {
-            villager.restock(tick.time);
+            let time = tick.time;
+            tick.defer(move |mob| {
+                if let Some(villager) = mob.cast_any().downcast_ref::<VillagerEntity>() {
+                    villager.restock(time);
+                }
+            });
         }
     }
 

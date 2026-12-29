@@ -29,7 +29,7 @@ use crate::plugin::api::events::{
         EntityPortalEnterEvent, EntityPoseChangeEvent, EntityRemoveEvent, EntitySpawnEvent,
         EntityTargetEvent, EntityTargetLivingEntityEvent, EntityToggleSitEvent, ExpBottleEvent,
         PigZapEvent, PigZombieAngerEvent, SheepRegrowWoolEvent, StriderTemperatureChangeEvent,
-        VillagerAcquireTradeEvent, VillagerCareerChangeEvent,
+        VillagerAcquireTradeEvent, VillagerCareerChangeEvent, VillagerReplenishTradeEvent,
     },
     vehicle::{vehicle_enter::VehicleEnterEvent, vehicle_update::VehicleUpdateEvent},
     world::GenericGameEvent,
@@ -150,6 +150,7 @@ pub(in crate::world) fn plugins_observe_entity_ticks(plugins: &PluginManager) ->
         || plugins.has_handlers::<EntityPoseChangeEvent>()
         || plugins.has_handlers::<EntitySpawnEvent>()
         || plugins.has_handlers::<EntityRemoveEvent>()
+        || plugins.has_handlers::<VillagerReplenishTradeEvent>()
         || plugins.has_handlers::<VillagerAcquireTradeEvent>()
         || plugins.has_handlers::<VillagerCareerChangeEvent>()
         || plugins.has_handlers::<PigZapEvent>()

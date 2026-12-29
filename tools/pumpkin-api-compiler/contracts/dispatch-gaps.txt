@@ -24,5 +24,4 @@ PlayerShowEntityEvent
 SheepDyeWoolEvent
 SheepRegrowWoolEvent
 VaultDisplayItemEvent
-VillagerReplenishTradeEvent
 VillagerReputationChangeEvent
