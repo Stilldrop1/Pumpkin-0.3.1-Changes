@@ -1715,6 +1715,24 @@ impl WorldHandle {
         Ok(entity)
     }
 
+    /// Spawns an entity with saved data, like `/summon`. The data is set before anybody sees it.
+    #[api(blocking, since = "0.2.1")]
+    pub fn spawn_entity_with_data(
+        &self,
+        entity_type: EntityType,
+        pos: Position,
+        data: NbtInput,
+    ) -> HostResult<Result<Entity, String>, String> {
+        let entity_type = entity_type.try_into()?;
+        let pumpkin_nbt::tag::NbtTag::Compound(data) = data? else {
+            return Ok(Err("The data has to be a compound".to_string()));
+        };
+        Ok(
+            saved_data::summon(&self.0, entity_type, pos.into(), Some(&data))
+                .map_err(|error| error.to_string()),
+        )
+    }
+
     /// Spawns a dropped item entity with the given item stack at the exact position with zero initial velocity.
     #[api(blocking)]
     #[must_use]
