@@ -66,9 +66,45 @@ fn kill_with_damage(
     true
 }
 
-use pumpkin_data::BlockDirection;
+use pumpkin_data::{Block, BlockDirection};
+use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+/// Vanilla `BlockAttachedEntity.CHECK_INTERVAL`.
+const SUPPORT_CHECK_INTERVAL: i32 = 100;
+
+/// Counts one tick. Returns whether the support has to be looked at now.
+fn support_check_due(ticks: &AtomicI32) -> bool {
+    if ticks.fetch_add(1, Ordering::Relaxed) < SUPPORT_CHECK_INTERVAL {
+        return false;
+    }
+    ticks.store(0, Ordering::Relaxed);
+    true
+}
+
+/// The box around `center` that is `width` by `height` on the wall and one pixel thick.
+fn hanging_box(
+    center: Vector3<f64>,
+    facing: BlockDirection,
+    width: f64,
+    height: f64,
+) -> BoundingBox {
+    let offset = facing.to_offset();
+    let half = |step: i32, size: f64| if step == 0 { size / 2.0 } else { 0.031_25 };
+    let half_size = Vector3::new(
+        half(offset.x, width),
+        half(offset.y, height),
+        half(offset.z, width),
+    );
+    BoundingBox::new(center.sub(&half_size), center.add(&half_size))
+}
+
+/// Vanilla `DiodeBlock.isDiode`.
+fn is_diode(block: &Block) -> bool {
+    block == &Block::REPEATER || block == &Block::COMPARATOR
+}
 
 /// Vanilla `HangingEntity`: half a pixel short of the block's center, against the wall.
 const SHIFT_TO_BLOCK_WALL: f64 = 0.46875;
@@ -155,5 +191,99 @@ mod tests {
         // The client's `BlockPos.containing` of that position would be a different block,
         // which is why the block itself is sent.
         assert_ne!(BlockPos::floored_v(position), block);
+    }
+
+    /// Places `item` on the south side of `wall`. Returns what then hangs there.
+    fn hang(
+        server: &std::sync::Arc<crate::server::Server>,
+        player: &crate::entity::player::Player,
+        item: &'static pumpkin_data::item::Item,
+        wall: BlockPos,
+    ) -> Option<std::sync::Arc<dyn crate::entity::EntityBase>> {
+        use crate::item::{ItemBehaviour, items::hanging_entity::HangingEntityItem};
+        let world = player.world();
+        let before = world.entities.load_full();
+        HangingEntityItem.use_on_block(
+            &mut pumpkin_data::item_stack::ItemStack::new(1, item),
+            player,
+            wall,
+            BlockDirection::South,
+            Vector3::new(0.5, 0.5, 1.0),
+            world.get_block(&wall),
+            server,
+        );
+        world
+            .entities
+            .load()
+            .iter()
+            .find(|entity| {
+                before
+                    .iter()
+                    .all(|old| old.get_entity().entity_id != entity.get_entity().entity_id)
+            })
+            .cloned()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn paintings_and_frames_need_a_wall_and_free_space()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::{ai::test_support::java_sound_recipient, item::ItemEntity};
+        use pumpkin_data::{Block, dimension::Dimension, item::Item};
+        use pumpkin_util::math::vector2::Vector2;
+        use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world
+                    .level
+                    .loaded_chunks
+                    .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+            }
+        }
+        let (player, _peer) = java_sound_recipient(&server, &world, "Decorator")?;
+        let wall = BlockPos::new(8, 65, 8);
+        let space = BlockPos::new(8, 65, 9);
+        let set = |pos: &BlockPos, block: &Block| {
+            world.set_block_state(pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        for item in [&Item::PAINTING, &Item::ITEM_FRAME, &Item::GLOW_ITEM_FRAME] {
+            assert!(hang(&server, &player, item, wall).is_none(), "on air");
+            set(&wall, &Block::STONE);
+            set(&space, &Block::STONE);
+            assert!(hang(&server, &player, item, wall).is_none(), "in a block");
+
+            // The wall goes away, then a block takes the space.
+            for (pos, block) in [(wall, &Block::AIR), (space, &Block::STONE)] {
+                set(&wall, &Block::STONE);
+                set(&space, &Block::AIR);
+                let hanging = hang(&server, &player, item, wall).ok_or("not placed")?;
+                let tick = || {
+                    for _ in 0..101 {
+                        hanging.tick(hanging.as_ref(), &server);
+                    }
+                };
+                tick();
+                assert!(!hanging.get_entity().is_removed());
+                set(&pos, block);
+                tick();
+                assert!(hanging.get_entity().is_removed());
+                let drops: Vec<_> = world
+                    .entities
+                    .load()
+                    .iter()
+                    .filter_map(|entity| {
+                        let stack = entity.cast_any().downcast_ref::<ItemEntity>()?;
+                        Some(stack.get_item_stack().lock().ok()?.item.id)
+                    })
+                    .collect();
+                assert_eq!(drops, [item.id]);
+                world.entities.store(std::sync::Arc::new(Vec::new()));
+            }
+            set(&wall, &Block::AIR);
+            set(&space, &Block::AIR);
+        }
+        Ok(())
     }
 }

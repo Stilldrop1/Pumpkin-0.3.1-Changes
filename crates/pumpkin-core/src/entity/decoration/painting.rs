@@ -1,9 +1,10 @@
 use core::f32;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::plugin::api::events::player::player_teleport::TeleportCause;
+use crate::server::Server;
 use crate::world::World;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::damage::DamageType;
@@ -52,6 +53,7 @@ pub struct PaintingEntity {
     pub(crate) last_damage: std::sync::OnceLock<super::LastDamage>,
     pub entity: Entity,
     variant_id: AtomicU32,
+    ticks_since_last_check: AtomicI32,
 }
 
 impl PaintingEntity {
@@ -66,6 +68,7 @@ impl PaintingEntity {
             last_damage: std::sync::OnceLock::new(),
             entity,
             variant_id: AtomicU32::new(variant.id()),
+            ticks_since_last_check: AtomicI32::new(0),
         }
     }
 
@@ -120,7 +123,7 @@ impl PaintingEntity {
     }
 
     /// Checks if a painting of the specified variant fits on the wall at `location` facing `face`.
-    /// The wall blocks behind the painting must be solid, and the blocks in front must not be solid.
+    /// The wall blocks behind the painting must be solid or a diode, and nothing may be in its space.
     #[must_use]
     pub fn painting_fits(
         world: &crate::world::World,
@@ -132,7 +135,6 @@ impl PaintingEntity {
         let height = variant.height();
         let face_ccw = face.rotate_counter_clockwise();
         let ccw_offset = face_ccw.to_offset();
-        let face_offset = face.to_offset();
 
         let k = -((width as i32 - 1) / 2);
         let l = -((height as i32 - 1) / 2);
@@ -144,20 +146,43 @@ impl PaintingEntity {
                     location.0.y + (y_idx as i32 + l),
                     location.0.z + ccw_offset.z * (x_idx as i32 + k),
                 ));
-                let front_pos = wall_pos.offset(face_offset);
-
-                let wall_state = world.get_block_state(&wall_pos);
-                if !wall_state.is_solid() {
-                    return false;
-                }
-
-                let front_state = world.get_block_state(&front_pos);
-                if front_state.is_solid() {
+                let (block, state) = world.get_block_and_state(&wall_pos);
+                if !state.is_solid() && !super::is_diode(block) {
                     return false;
                 }
             }
         }
-        true
+        world.no_block_collision(super::hanging_box(
+            Self::calculate_center_pos(location, face, width, height),
+            face,
+            f64::from(width),
+            f64::from(height),
+        ))
+    }
+
+    /// Vanilla `HangingEntity.survives`.
+    fn survives(&self) -> bool {
+        // The size of a variant from a data pack is not known here.
+        if self.variant_id.load(Ordering::Relaxed) as usize >= PaintingVariant::all().len() {
+            return true;
+        }
+        let variant = self.variant();
+        let face = self.facing();
+        let world = self.entity.world.load();
+        let block = self.hanging_block(self.entity.pos.load());
+        let reach = variant.width().max(variant.height()) as i32;
+        // Nothing breaks while part of the wall is not loaded.
+        !world.has_chunks_at(
+            block.0.x - reach,
+            block.0.z - reach,
+            block.0.x + reach,
+            block.0.z + reach,
+        ) || Self::painting_fits(
+            &world,
+            block.offset(face.opposite().to_offset()),
+            face,
+            variant,
+        )
     }
 
     /// Chooses a placeable painting variant that fits the wall at `location` facing `face`.
@@ -315,6 +340,17 @@ impl EntityBase for PaintingEntity {
         {
             self.variant_id.store(raw_id, Ordering::Relaxed);
             self.sync_variant();
+        }
+    }
+
+    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        self.entity.tick(caller, server);
+        if super::support_check_due(&self.ticks_since_last_check)
+            && !self.entity.is_removed()
+            && !self.survives()
+        {
+            self.entity.remove();
+            self.drop_painting(None);
         }
     }
 
