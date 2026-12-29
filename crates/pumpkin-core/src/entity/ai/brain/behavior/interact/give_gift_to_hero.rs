@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
+use pumpkin_data::data_maps;
 use pumpkin_data::effect::StatusEffect;
+use pumpkin_data::poi_type::PoiType;
+use pumpkin_data::tag::{RegistryKey, Taggable};
 use pumpkin_data::villager::VillagerProfession;
 use rand::RngExt;
 
@@ -84,10 +87,11 @@ fn throw_gift(tick: &BrainTick<'_>, target: &Arc<dyn EntityBase>) {
                 .profession_enum()
         },
     );
-    let Some(table) = tick
-        .world
-        .get_loot_table(loot_table_to_throw(is_baby, profession))
-    else {
+    let Some(table) = tick.world.get_loot_table(
+        own_gifts(is_baby, profession)
+            .as_deref()
+            .unwrap_or_else(|| loot_table_to_throw(is_baby, profession)),
+    ) else {
         return;
     };
     let position = tick.mob.get_entity().pos.load();
@@ -182,6 +186,18 @@ fn calculate_time_until_next_gift(tick: &BrainTick<'_>) -> i32 {
             .random_range(0..=MAX_TIME_BETWEEN_GIFTS - MIN_TIME_BETWEEN_GIFTS)
 }
 
+/// Packs can name the loot table of a profession in the data map `pumpkin:raid_hero_gifts` of points
+/// of interest, where job sites have the names of professions.
+fn own_gifts(is_baby: bool, profession: VillagerProfession) -> Option<String> {
+    if is_baby {
+        return None;
+    }
+    let site = PoiType::from_name(profession.to_name())?.registry_id();
+    let map = "pumpkin:raid_hero_gifts";
+    let table = data_maps::value(RegistryKey::PointOfInterestType, map, site)?;
+    table.as_str().map(str::to_owned)
+}
+
 const fn loot_table_to_throw(is_baby: bool, profession: VillagerProfession) -> &'static str {
     if is_baby {
         return "minecraft:gameplay/hero_of_the_village/baby_gift";
@@ -234,5 +250,22 @@ mod tests {
             loot_table_to_throw(false, VillagerProfession::Nitwit),
             "minecraft:gameplay/hero_of_the_village/unemployed_gift"
         );
+    }
+
+    #[test]
+    fn packs_name_the_gifts_of_a_profession() {
+        let table = serde_json::json!("kit:gifts/mason");
+        data_maps::add(vec![data_maps::DataMap {
+            registry: RegistryKey::PointOfInterestType,
+            name: "pumpkin:raid_hero_gifts".to_owned(),
+            for_clients: false,
+            values: [(PoiType::Mason.registry_id(), ("mason".to_owned(), table))].into(),
+        }]);
+        let own = |is_baby, profession| own_gifts(is_baby, profession);
+        let mason = own(false, VillagerProfession::Mason);
+        assert_eq!(mason.as_deref(), Some("kit:gifts/mason"));
+        assert_eq!(own(true, VillagerProfession::Mason), None);
+        assert_eq!(own(false, VillagerProfession::Farmer), None);
+        assert_eq!(own(false, VillagerProfession::None), None);
     }
 }
